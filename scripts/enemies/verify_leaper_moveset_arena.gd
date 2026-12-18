@@ -11,6 +11,9 @@ func _init() -> void:
 
 func _run() -> void:
 	var main: Node = ArenaScene.instantiate()
+	# This stationary test needs the height sampler only.
+	var terrain := main.get_node("SubViewport/LeaperMovesetArena/TerrainManager") as TerrainManager
+	terrain.stream_chunks = false
 	root.add_child(main)
 
 	var arena := main.get_node_or_null("SubViewport/LeaperMovesetArena") as Node3D
@@ -27,6 +30,8 @@ func _run() -> void:
 	var director := arena.get_node_or_null("LeaperMovesetDirector") as DirectorScript
 	_fail_unless(director != null, "Missing LeaperMovesetDirector")
 	_fail_unless(director.hops_per_dir == 2, "Moveset should hop twice per heading")
+	# Shorten only the run between hops. Keep charge, flight and recovery at game speed.
+	director.run_lead_m = 2.0
 
 	var player := arena.get_node_or_null("PlayerRig") as PlayerRig
 	_fail_unless(player != null, "Moveset arena should keep a spectator player")
@@ -67,6 +72,36 @@ func _run() -> void:
 		"In-place moveset dummy should stay near the leaper for inspection"
 	)
 
+	var start := leaper.global_position
+	var landings := 0
+	var previous := leaper.leap_state
+	for _tick in 18 * Engine.physics_ticks_per_second:
+		await physics_frame
+		var offset := leaper.global_position - start
+		if not _fail_unless(
+			Vector2(offset.x, offset.z).length() < 0.01,
+			"In-place leaper drifted by %s during hop %d" % [offset, landings + 1]
+		):
+			return
+		if (
+			previous == LeaperPillScript.LeapState.LEAP
+			and leaper.leap_state == LeaperPillScript.LeapState.RECOVER
+		):
+			landings += 1
+			if landings == 3:
+				break
+		previous = leaper.leap_state
+	if not _fail_unless(
+		landings == 3 and leaper.practice_facing.x < 0.0,
+		"Expected two east-facing hops and a west-facing hop"
+	):
+		return
+
+	main.queue_free()
+	await process_frame
+	# The audio thread still releases voices in real time under --fixed-fps.
+	OS.delay_msec(220)
+	await process_frame
 	print("Leaper moveset arena verification passed.")
 	quit(0)
 

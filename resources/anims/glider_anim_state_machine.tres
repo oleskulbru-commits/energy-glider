@@ -55,8 +55,7 @@ xfade_time = 0.05
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_j30qe"]
-xfade_time = 0.2
-xfade_curve = SubResource("Curve_ybsss")
+advance_mode = 2
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_5qn3p"]
 xfade_time = 0.2
@@ -105,8 +104,7 @@ nodes/time_scale/position = Vector2(240, 100)
 node_connections = [&"output", 0, &"time_scale", &"time_scale", 0, &"clip"]
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_nsd01"]
-xfade_time = 0.05
-xfade_curve = SubResource("Curve_ybsss")
+advance_mode = 2
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_vpgak"]
 xfade_time = 0.2
@@ -277,8 +275,7 @@ xfade_time = 0.05
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_0x07r"]
-xfade_time = 0.2
-xfade_curve = SubResource("Curve_ybsss")
+advance_mode = 2
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_ww8ka"]
 xfade_time = 0.2

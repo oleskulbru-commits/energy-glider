@@ -44,6 +44,7 @@ var _stream_hunter := false
 func _ready() -> void:
 	super._ready()
 	add_to_group("night_scarab")
+	_insect_loop = &"scarab_chatter"
 	contact_damage = SCARAB_CONTACT_DAMAGE
 	_max_health = SCARAB_MAX_HEALTH
 	_hp = SCARAB_MAX_HEALTH
@@ -56,6 +57,8 @@ func _ready() -> void:
 
 func configure(terrain: TerrainManager, target: Node3D, _speed: float = MOVE_SPEED) -> void:
 	super.configure(terrain, target, MOVE_SPEED)
+	if _full_sim:
+		EnemyAudio.follow(self, _insect_loop)
 
 
 func apply_level_hp(_level: int) -> void:
@@ -219,6 +222,10 @@ func _set_full_sim(on: bool) -> void:
 	if _full_sim == on:
 		return
 	_full_sim = on
+	if on:
+		EnemyAudio.follow(self, _insect_loop)
+	else:
+		EnemyAudio.stop(self, _insect_loop)
 	if _collision != null:
 		_collision.disabled = not on
 

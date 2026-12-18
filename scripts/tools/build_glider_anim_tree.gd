@@ -132,7 +132,7 @@ func _build_locomotion_state_machine(ease: Curve) -> AnimationNodeStateMachine:
 	sm.add_node("exit", _make_seek_timescaled_clip("Eve_Idle_To_Forward"), Vector2(280, 0))
 
 	sm.add_transition("Start", "enter", _make_transition(XFADE_START, ease))
-	sm.add_transition("Start", "move", _make_transition(AIR_XFADE, ease))
+	sm.add_transition("Start", "move", _make_nested_start_transition())
 	sm.add_transition("enter", "move", _make_auto_end_transition(AIR_XFADE, ease))
 	sm.add_transition("move", "exit", _make_transition(AIR_XFADE, ease))
 	sm.add_transition("exit", "enter", _make_transition(AIR_XFADE, ease))
@@ -180,7 +180,7 @@ func _build_brake_state_machine(ease: Curve) -> AnimationNodeStateMachine:
 	sm.add_node("enter", _make_clip("Eve_Forward"), Vector2(0, 0))
 	sm.add_node("loop", _make_timescaled_loop_clip("Eve_Boost"), Vector2(280, 0))
 
-	sm.add_transition("Start", "enter", _make_transition(XFADE_START, ease))
+	sm.add_transition("Start", "enter", _make_nested_start_transition())
 	sm.add_transition("enter", "loop", _make_auto_end_transition(AIR_XFADE, ease))
 	sm.add_transition("loop", "enter", _make_transition(AIR_XFADE, ease))
 	return sm
@@ -193,7 +193,7 @@ func _build_boost_state_machine(ease: Curve) -> AnimationNodeStateMachine:
 	sm.add_node("exit", _make_seek_timescaled_clip("Eve_Forward_To_Boost"), Vector2(560, 0))
 
 	sm.add_transition("Start", "enter", _make_transition(XFADE_START, ease))
-	sm.add_transition("Start", "loop", _make_transition(AIR_XFADE, ease))
+	sm.add_transition("Start", "loop", _make_nested_start_transition())
 	sm.add_transition("enter", "loop", _make_auto_end_transition(AIR_XFADE, ease))
 	sm.add_transition("loop", "exit", _make_transition(AIR_XFADE, ease))
 	sm.add_transition("enter", "exit", _make_transition(AIR_XFADE, ease))
@@ -297,6 +297,14 @@ func _make_transition(xfade: float, curve: Curve = null) -> AnimationNodeStateMa
 	transition.xfade_time = xfade
 	if curve != null:
 		transition.xfade_curve = curve
+	return transition
+
+
+func _make_nested_start_transition() -> AnimationNodeStateMachineTransition:
+	# A root transition can reset its child after the controller selected a clip.
+	# Start has no pose, so leave it immediately, without blending from it.
+	var transition := AnimationNodeStateMachineTransition.new()
+	transition.advance_mode = AnimationNodeStateMachineTransition.ADVANCE_MODE_AUTO
 	return transition
 
 

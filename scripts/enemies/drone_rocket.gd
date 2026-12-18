@@ -112,6 +112,7 @@ func _apply_spawn_transform(spawn_transform: Transform3D, origin: Vector3) -> vo
 
 
 func _begin_straight_phase() -> void:
+	EnemyAudio.play(self, &"rocket_launch", global_position)
 	if _launch_dir.length_squared() < 0.0001:
 		_launch_dir = -global_transform.basis.z
 		if _launch_dir.length_squared() < 0.0001:
@@ -182,6 +183,7 @@ func _consume_straight(delta: float) -> float:
 
 
 func _begin_homing() -> void:
+	EnemyAudio.follow(self, &"rocket_incoming")
 	_origin = global_position
 	_straight_ghost_pos = global_position
 	_flight_t = 0.0
@@ -277,6 +279,7 @@ func _tick_pass_through(delta: float) -> void:
 
 
 func _begin_pass_through() -> void:
+	EnemyAudio.stop(self, &"rocket_incoming")
 	_pass_through = true
 	var dir := _dir
 	if dir.length_squared() < 0.0001:
@@ -363,6 +366,7 @@ func _spawn_explosion_at(point: Vector3) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
+	EnemyAudio.play(self, &"rocket_impact", point)
 	AerialExplosionVfxScript.spawn(
 		tree,
 		point,

@@ -1,137 +1,91 @@
 class_name LeaperAirStreaks
-extends Node3D
+extends MeshInstance3D
 
-## Body streaks while the leaper is in its leap arc.
+## Short world-space ribbons shed by the carapace and both claws during a leap.
 
-const SAND_PUFF_PATH := "res://assets/vfx/effect_textures/radial_smoke_puff.png"
+const ANCHORS := [&"spine.009", &"hand.L", &"hand.R"]
+const LIFETIME_SEC := 0.16
 
-const BASE_AMOUNT := 240
-const BASE_LIFETIME := 0.95
-const BASE_VELOCITY := 22.0
-const STREAK_COLOR := Color(0.86, 0.68, 0.32, 0.88)
-const EMISSION_EXTENTS := Vector3(1.1, 1.35, 1.6)
-const STREAK_SIZE := Vector2(0.09, 3.3)
 
-var _particles: CPUParticles3D
-var _host: LeaperPill
-var _anim: LeaperAnimController
-var _last_pos := Vector3.ZERO
-var _has_last := false
-var _was_emitting := false
+class Sample:
+	var age := 0.0
+	var points := PackedVector3Array()
+
+
+var _bones := PackedInt32Array()
+var _history: Array[Sample] = []
+var _ribbons := ImmediateMesh.new()
+var _was_flying := false
+
+@onready var _host := get_node_or_null("../..") as LeaperPill
+@onready var _anim := get_node("../LeaperAnimController") as LeaperAnimController
+@onready var _skeleton := get_node("../Model/Leaper_Rig/Skeleton3D") as Skeleton3D
 
 
 func _ready() -> void:
-	_host = _find_host()
-	_anim = _find_anim()
-	_particles = CPUParticles3D.new()
-	_particles.name = "Streaks"
-	_particles.emitting = false
-	_particles.amount = BASE_AMOUNT
-	_particles.lifetime = BASE_LIFETIME
-	_particles.explosiveness = 0.0
-	_particles.randomness = 0.2
-	_particles.direction = Vector3(0.0, -1.0, 0.0)
-	_particles.spread = 2.0
-	_particles.gravity = Vector3.ZERO
-	_particles.initial_velocity_min = BASE_VELOCITY * 0.75
-	_particles.initial_velocity_max = BASE_VELOCITY * 1.05
-	_particles.scale_amount_min = 1.1
-	_particles.scale_amount_max = 1.85
-	_particles.particle_flag_align_y = true
-	_particles.color = STREAK_COLOR
-	_particles.local_coords = true
-	_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	_particles.emission_box_extents = EMISSION_EXTENTS
-	_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_particles)
-	_configure_particle_mesh()
+	mesh = _ribbons
+	hide()
+	for anchor in ANCHORS:
+		var bone := _skeleton.find_bone(anchor)
+		if bone < 0:
+			push_warning("Missing leaper trail anchor: %s" % anchor)
+			set_physics_process(false)
+			return
+		_bones.append(bone)
 
 
-func _physics_process(_delta: float) -> void:
-	_update_streaks(_delta)
-
-
-func _update_streaks(delta: float) -> void:
-	if _particles == null:
+func _physics_process(delta: float) -> void:
+	if _host == null or delta <= 0.0:
 		return
-	if _host == null or not is_instance_valid(_host):
-		_host = _find_host()
-	if _anim == null or not is_instance_valid(_anim):
-		_anim = _find_anim()
-	if _host == null:
-		_stop_streaks()
+	var flying := _host.leap_state == LeaperPill.LeapState.LEAP and _anim.is_air_streak_active()
+	if not flying and _history.is_empty():
 		return
 
-	var streak_window := (
-		_host.leap_state == LeaperPill.LeapState.LEAP
-		and _anim != null
-		and _anim.is_air_streak_active()
-	)
-	if not streak_window:
-		_stop_streaks()
+	if flying and not _was_flying:
+		_history.clear()
+	for sample in _history:
+		sample.age += delta
+	while not _history.is_empty() and _history.back().age >= LIFETIME_SEC:
+		_history.pop_back()
+
+	# The body reaches the impact point and enters RECOVER in the same physics tick.
+	var landed := _was_flying and _host.leap_state == LeaperPill.LeapState.RECOVER
+	if flying or landed:
+		var sample := Sample.new()
+		for bone in _bones:
+			sample.points.append(_skeleton.to_global(_skeleton.get_bone_global_pose(bone).origin))
+		_history.push_front(sample)
+	_was_flying = flying
+	_draw_ribbons()
+
+
+func _draw_ribbons() -> void:
+	_ribbons.clear_surfaces()
+	visible = _history.size() >= 2
+	if not visible:
 		return
 
-	var world_motion := _host.leap_motion_direction()
-	if world_motion.length_squared() < 0.0001:
-		world_motion = Vector3.UP
-
-	var pos := _host.global_position
-	var speed := 0.0
-	if _has_last and delta > 0.0:
-		speed = pos.distance_to(_last_pos) / delta
-	elif _host._leap_sec > 0.001:
-		speed = _host._leap_origin.distance_to(_host._leap_impact) / _host._leap_sec
-	_last_pos = pos
-	_has_last = true
-
-	var local_motion := global_transform.basis.inverse() * world_motion
-	if local_motion.length_squared() < 0.0001:
-		local_motion = Vector3(0.0, 1.0, 0.0)
-
-	_particles.emitting = true
-	_was_emitting = true
-	_particles.direction = -local_motion.normalized()
-	var boost := clampf(speed / 40.0, 0.65, 2.5)
-	_particles.amount = maxi(1, int(round(float(BASE_AMOUNT) * boost)))
-	var alpha := clampf(STREAK_COLOR.a * boost, 0.45, 1.0)
-	_particles.color = Color(STREAK_COLOR.r, STREAK_COLOR.g, STREAK_COLOR.b, alpha)
-
-
-func _stop_streaks() -> void:
-	_has_last = false
-	if _particles == null:
-		return
-	if _was_emitting or _particles.emitting:
-		_particles.emitting = false
-	_was_emitting = false
-
-
-func _find_host() -> LeaperPill:
-	var node: Node = self
-	while node != null:
-		if node is LeaperPill:
-			return node as LeaperPill
-		node = node.get_parent()
-	return null
-
-
-func _find_anim() -> LeaperAnimController:
-	var skin := get_parent()
-	if skin == null:
-		return null
-	return skin.get_node_or_null("LeaperAnimController") as LeaperAnimController
-
-
-func _configure_particle_mesh() -> void:
-	var quad := QuadMesh.new()
-	quad.size = STREAK_SIZE
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.vertex_color_use_as_albedo = true
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_texture = load(SAND_PUFF_PATH) as Texture2D
-	quad.material = mat
-	_particles.mesh = quad
-	_particles.visibility_aabb = AABB(Vector3(-18.0, -14.0, -18.0), Vector3(36.0, 28.0, 36.0))
+	# At the apex of a vertical practice hop the wake collapses before reversing.
+	var head := _history.front() as Sample
+	var tail := _history.back() as Sample
+	var strength := smoothstep(0.08, 1.6, head.points[0].distance_to(tail.points[0]))
+	strength *= 1.0 - smoothstep(0.0, LIFETIME_SEC * 0.7, head.age)
+	var world_to_local := global_transform.affine_inverse()
+	for strand in _bones.size():
+		_ribbons.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		_ribbons.surface_set_uv2(Vector2(strand, strength))
+		for i in _history.size():
+			var sample := _history[i]
+			var newer := _history[maxi(i - 1, 0)].points[strand]
+			var older := _history[mini(i + 1, _history.size() - 1)].points[strand]
+			# The shader expands each pair towards the camera, perpendicular to the path.
+			var tangent := world_to_local.basis * (newer - older)
+			var direction := Vector3.UP if tangent.is_zero_approx() else tangent.normalized()
+			_ribbons.surface_set_normal(direction)
+			var center := world_to_local * sample.points[strand]
+			var along := (sample.age - head.age) / (tail.age - head.age)
+			_ribbons.surface_set_uv(Vector2(along, -1.0))
+			_ribbons.surface_add_vertex(center)
+			_ribbons.surface_set_uv(Vector2(along, 1.0))
+			_ribbons.surface_add_vertex(center)
+		_ribbons.surface_end()

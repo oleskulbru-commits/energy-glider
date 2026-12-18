@@ -400,7 +400,9 @@ func _verify_leaper() -> void:
 	root.add_child(jumper)
 	jumper.configure(null, dummy)
 	jumper.global_position = Vector3(0.4, 4.0, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
+	jumper._begin_leap()
+	for child in root.get_children():
+		_fail_unless(not (child is GroundReticle), "A leaper should not mark its landing point")
 	jumper.call("_update_contact", 0.05)
 	_fail_unless(
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
@@ -419,25 +421,26 @@ func _verify_leaper() -> void:
 		"Touching a charging leaper should deal contact damage"
 	)
 	health.current = PlayerHealth.BASE_HEALTH
-	dummy.global_position = Vector3(0.4, 4.0, 0.0)
+	dummy.global_position = Vector3(20.0, 4.0, 0.0)
 	jumper.global_position = Vector3(0.4, 4.0, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
-	jumper.set("_leap_origin", Vector3(0.4, 4.0, 0.0))
-	jumper.set("_leap_impact", Vector3(20.0, 0.0, 0.0))
-	jumper.set("_leap_t", 0.0)
+	jumper._begin_leap()
+	# Cross the leaper's path after it has committed to a distant landing.
+	dummy.global_position = Vector3(0.4, 4.0, 0.0)
 	jumper.set("_in_contact", false)
 	jumper.set("_damage_timer", 0.0)
 	jumper.call("_tick_leap", 0.05)
+	_fail_unless(
+		is_equal_approx(jumper.global_basis.determinant(), 1.0),
+		"The airborne leaper must keep a valid rotation for landing"
+	)
 	_fail_unless(
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
 		"Gliding through a leaping leaper away from the landing mark should still deal contact"
 	)
 	health.current = PlayerHealth.BASE_HEALTH
 	dummy.global_position = Vector3(0.0, 0.4, 0.0)
-	jumper.global_position = Vector3(0.4, 0.4, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
-	jumper.set("_leap_origin", Vector3(0.4, 0.0, 0.0))
-	jumper.set("_leap_impact", Vector3.ZERO)
+	jumper.global_position = Vector3(0.4, 0.0, 0.0)
+	jumper._begin_leap()
 	jumper.set("_leap_t", 0.9)
 	jumper.set("_in_contact", false)
 	jumper.set("_damage_timer", 0.0)

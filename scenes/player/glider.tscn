@@ -8,6 +8,7 @@
 [ext_resource type="Script" uid="uid://c0biw70j6y763" path="res://scripts/player/player_death_sequence.gd" id="15_death"]
 [ext_resource type="Script" uid="uid://bvbu4ji66w40i" path="res://scripts/player/speed_wind_streaks.gd" id="16_speed_streaks"]
 [ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="17_cam_attrs"]
+[ext_resource type="Script" uid="uid://bov25lxyrksu4" path="res://scripts/audio/hoverboard_audio.gd" id="18_audio"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_glider"]
 size = Vector3(0.8, 0.15, 2)
@@ -57,3 +58,6 @@ player_health_path = NodePath("../../PlayerHealth")
 
 [node name="PlayerDeathSequence" type="Node" parent="." unique_id=1256556050]
 script = ExtResource("15_death")
+
+[node name="HoverboardAudio" type="Node" parent="."]
+script = ExtResource("18_audio")

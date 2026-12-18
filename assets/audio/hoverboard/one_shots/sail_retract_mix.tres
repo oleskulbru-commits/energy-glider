@@ -1,0 +1,11 @@
+[gd_resource type="AudioStreamSynchronized" format=3 uid="uid://b218cmd4eyjr"]
+
+[ext_resource type="AudioStream" uid="uid://bhoxwpwdrjqph" path="res://assets/audio/hoverboard/one_shots/sail_mast_retract.wav" id="2_xji0i"]
+[ext_resource type="AudioStream" uid="uid://b56pk46uijvp" path="res://assets/audio/hoverboard/one_shots/sail_solar_retract.wav" id="3_3br7a"]
+
+[resource]
+stream_count = 2
+stream_0/stream = ExtResource("2_xji0i")
+stream_0/volume = -7.0
+stream_1/stream = ExtResource("3_3br7a")
+stream_1/volume = -8.0

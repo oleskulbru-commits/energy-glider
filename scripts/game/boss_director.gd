@@ -7,6 +7,7 @@ extends Node3D
 signal boss_spawned(boss: Node)
 signal boss_health_changed(current: int, max_hp: int)
 signal boss_despawned
+signal theme_playing_changed(playing: bool)
 
 const SunEaterScene := preload("res://scenes/enemies/sun_eater.tscn")
 const EonDirectorScript := preload("res://scripts/game/eon_director.gd")
@@ -47,6 +48,7 @@ func _ready() -> void:
 	if tower_visit_path != NodePath():
 		_visit = get_node_or_null(tower_visit_path) as TowerVisitController
 	_theme = AudioStreamPlayer.new()
+	_theme.bus = &"MusicUnderDialogue"
 	_theme.name = "SunEaterTheme"
 	_theme.stream = SunEaterTheme
 	if _theme.stream is AudioStreamMP3:
@@ -235,6 +237,7 @@ func _play_theme() -> void:
 	_theme_fade_t = -1.0
 	_theme.volume_db = 0.0
 	_theme.play()
+	theme_playing_changed.emit(true)
 
 
 func _fade_theme() -> void:
@@ -250,6 +253,7 @@ func _tick_theme_fade(delta: float) -> void:
 	_theme_fade_t = maxf(_theme_fade_t - delta, 0.0)
 	if _theme_fade_t <= 0.0:
 		_theme.stop()
+		theme_playing_changed.emit(false)
 		_theme.volume_db = 0.0
 		_theme_fade_t = -1.0
 		return

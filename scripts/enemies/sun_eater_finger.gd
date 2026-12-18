@@ -200,6 +200,7 @@ func _finish_slam() -> void:
 	global_position = _slam_to
 	_clear_reticle()
 	FingerShockwaveScript.spawn(get_tree(), _impact, _terrain)
+	EnemyAudio.play(self, &"finger_slam", _impact)
 	_hurt_player_at_impact()
 
 

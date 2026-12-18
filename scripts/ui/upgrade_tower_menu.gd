@@ -2,6 +2,7 @@ class_name UpgradeTowerMenu
 extends CanvasLayer
 
 signal closed
+signal visit_finished(tower_index: int, is_bonus: bool, picked: StringName)
 
 const SELECTED_MODULATE := Color(1.0, 1.0, 1.0, 1.0)
 const IDLE_MODULATE := Color(0.92, 0.88, 0.8, 1.0)
@@ -216,16 +217,20 @@ func _on_keep_pressed() -> void:
 
 func _confirm_and_close(wait_until_dawn: bool) -> void:
 	var took_unlock := false
+	var picked: StringName = &""
+	var tower := _tower
 	if _state != null and _tower != null:
 		if _state.remaining_count(_tower.tower_index) > 0:
 			if _selected_slot < 0:
 				return
-			var picked := _state.pick_offer(_tower.tower_index, _selected_slot)
+			picked = _state.pick_offer(_tower.tower_index, _selected_slot)
 			took_unlock = UpgradeCatalog.is_weapon_unlock(picked)
 		_state.note_visit_outcome(took_unlock)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
 		_wait_until_dawn()
 	_close()
+	if is_instance_valid(tower):
+		visit_finished.emit(tower.tower_index, tower.is_bonus, picked)
 
 
 func _wait_until_dawn() -> void:

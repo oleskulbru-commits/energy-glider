@@ -25,15 +25,15 @@
 [ext_resource type="Script" path="res://scripts/world/bonus_tower_garrison.gd" id="24_garrison"]
 [ext_resource type="Script" path="res://scripts/game/boss_director.gd" id="25_boss"]
 [ext_resource type="Script" path="res://scripts/audio/gameplay_music.gd" id="25_gameplay_music"]
-[ext_resource type="AudioStream" uid="uid://djbrwqnhdw2t7" path="res://assets/sound/music/Mars Horizon.mp3" id="26_mars_horizon"]
+[ext_resource type="Script" path="res://scripts/audio/eve_dialogue.gd" id="26_eve"]
 
 [node name="GameWorld" type="Node3D"]
 
-[node name="GameplayMusic" type="AudioStreamPlayer" parent="."]
+[node name="GameplayMusic" type="Node" parent="."]
 script = ExtResource("25_gameplay_music")
-stream = ExtResource("26_mars_horizon")
-music_stream = ExtResource("26_mars_horizon")
-volume_db = -18.0
+
+[node name="EveDialogue" type="Node" parent="."]
+script = ExtResource("26_eve")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = ExtResource("19_env")

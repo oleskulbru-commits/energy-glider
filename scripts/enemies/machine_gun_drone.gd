@@ -30,6 +30,7 @@ var _charge_clearance_m := CRUISE_HEIGHT_M
 var _pass_damage_dealt := false
 var _exit_left := 0.0
 var _mg_cooldown := 0.0
+var _burst_playing := false
 var _gun_barrel: Node3D
 var _muzzle_flash: MuzzleFlash
 var _tracer_size_ref: MeshInstance3D
@@ -134,6 +135,7 @@ func _begin_charge() -> void:
 		_hold_x
 	)
 	_phase = FlyPhase.CHARGE
+	EnemyAudio.play(self, &"gun_spin", global_position)
 	_charge_heading = charge_heading_xz(global_position, _target.global_position)
 	_charge_clearance_m = terrain_clearance_m(global_position, _terrain)
 
@@ -195,18 +197,22 @@ func _deal_pass_damage() -> void:
 func _begin_exit() -> void:
 	_phase = FlyPhase.EXIT
 	_exit_left = EXIT_DESPAWN_SEC
+	EnemyAudio.play(self, &"gun_pass", global_position)
 
 
 func _update_weapons(delta: float) -> void:
 	_mg_cooldown = maxf(_mg_cooldown - delta, 0.0)
-	if _phase != FlyPhase.CHARGE:
-		_stop_muzzle_flash()
-		return
-	if _stun_left > 0.0:
+	if _phase != FlyPhase.CHARGE or _stun_left > 0.0:
+		if _burst_playing:
+			EnemyAudio.stop(self, &"gun_burst")
+			_burst_playing = false
 		_stop_muzzle_flash()
 		return
 	if _mg_cooldown > 0.0:
 		return
+	if not _burst_playing:
+		EnemyAudio.follow(self, &"gun_burst")
+		_burst_playing = true
 	_fire_mg_round()
 	_mg_cooldown = MG_FIRE_INTERVAL_SEC
 

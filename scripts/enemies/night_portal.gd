@@ -66,6 +66,7 @@ func configure(boss: SunEater, world_pos: Vector3, facing_xz: Vector3, width_m: 
 	_apply_width()
 	_set_enterable(false)
 	_apply_visual_progress(0.0)
+	EnemyAudio.play(self, &"portal_open", global_position)
 
 
 func width_m() -> float:
@@ -99,6 +100,7 @@ func _physics_process(delta: float) -> void:
 				_phase_t = 0.0
 				_set_enterable(true)
 				_apply_visual_progress(1.0)
+				EnemyAudio.follow(self, &"portal_hum")
 		Phase.LIVE:
 			_apply_visual_progress(1.0)
 			if _phase_t >= LIVE_SEC:
@@ -121,6 +123,7 @@ func begin_close() -> void:
 func _begin_close() -> void:
 	_phase = Phase.CLOSING
 	_phase_t = 0.0
+	EnemyAudio.stop(self, &"portal_hum")
 	_set_enterable(false)
 
 

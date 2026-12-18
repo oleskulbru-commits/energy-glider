@@ -3,12 +3,10 @@ extends SwarmPill
 
 ## Leaper fodder: climbs out of sand, chases, then intercept-leaps once.
 
-const GroundReticleScript := preload("res://scripts/enemies/ground_reticle.gd")
 const SandImpactDustScript := preload("res://scripts/enemies/sand_impact_dust.gd")
 
 const MOVE_SPEED := 8.0
 const PILL_COLOR := Color(0.58, 0.18, 0.92)
-const RETICLE_COLOR := Color(0.72, 0.28, 0.98, 0.9)
 const LEAP_RANGE_MIN_M := 175.0
 const LEAP_RANGE_M := 200.0
 const LEAP_RANGE_MAX_M := 225.0
@@ -18,14 +16,18 @@ const LEAP_SEC := 2.0
 const RECOVER_SEC := 0.5
 const SPLASH_RADIUS_M := 2.0
 ## Bezier control height above the higher end. The pill crests at half of this.
-## 0.24 per meter of travel puts a 200 m leap about 24 m up, clear of the dunes.
+## A flat 200 m leap crests about 24 m up. Raise it only for intervening ridges.
 const LOFT_PER_METER := 0.24
 const LOFT_MIN_M := 8.0
-const PILL_MESH_RADIUS := 0.38
-const PILL_MESH_HEIGHT := 1.05
+const ROUTE_SAMPLE_M := 2.0
+const RIDGE_CLEARANCE_M := 1.0
+const LEAPER_SIZE_MULT := 0.75
+const PILL_MESH_RADIUS := 0.38 * LEAPER_SIZE_MULT
+const PILL_MESH_HEIGHT := 1.05 * LEAPER_SIZE_MULT
 ## Target standing height in meters after undoing the imported armature shrink.
-const LEAPER_LIVING_SCALE := 1.15
+const LEAPER_LIVING_SCALE := 1.15 * LEAPER_SIZE_MULT
 const LEAPER_RIG_PATH := "Visual/Model/Leaper_Rig"
+const TORSO_BONE := &"spine.004"
 ## Match glider idle settle: below this tangent speed, lead as if the board is still.
 const LEAD_IDLE_SPEED_MPS := 0.35
 ## Vertical slop so a glider clipping the capsule still counts as a touch.
@@ -52,12 +54,27 @@ var _jump_range_m := LEAP_RANGE_M
 var _leap_sec := LEAP_SEC
 var _leap_origin := Vector3.ZERO
 var _leap_impact := Vector3.ZERO
-var _reticle: GroundReticle
+var _leap_loft := LOFT_MIN_M
+var _leap_hit := false
+var _torso_bone := -1
+
+@onready var _skeleton := get_node_or_null(LEAPER_RIG_PATH + "/Skeleton3D") as Skeleton3D
+@onready var _hitbox := get_node_or_null("CollisionShape3D") as CollisionShape3D
 
 
 func _ready() -> void:
 	super._ready()
+	# SwarmPill has cached the foot offset for navigation. Only the weapon shape
+	# follows the animated shell, including during takeoff and landing blends.
+	if _skeleton != null and _hitbox != null:
+		_torso_bone = _skeleton.find_bone(TORSO_BONE)
+		if _torso_bone >= 0:
+			_skeleton.skeleton_updated.connect(_sync_torso_hitbox)
+			_sync_torso_hitbox()
+		else:
+			push_warning("Missing leaper torso bone %s" % TORSO_BONE)
 	add_to_group("leaper_pill")
+	_insect_loop = &"crawler_scuttle"
 	_leaper_anim = _find_leaper_anim()
 	if _leaper_anim != null and not _leaper_anim.spawn_finished.is_connected(_on_spawn_finished):
 		_leaper_anim.spawn_finished.connect(_on_spawn_finished)
@@ -122,6 +139,8 @@ func reset_for_next_hop(run_lead_m: float = 50.0) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_tick_hit_fragment_cooldown(delta)
+	_stun_left = maxf(_stun_left - delta, 0.0)
 	if _target == null or not is_instance_valid(_target):
 		if practice_lane:
 			return
@@ -138,23 +157,25 @@ func _physics_process(delta: float) -> void:
 
 	if _is_spawn_active():
 		velocity = Vector3.ZERO
-		move_and_slide()
+		_hit_velocity = Vector3.ZERO
 		_snap_to_terrain()
 		_align_to_terrain(_flat_seek_to_target())
 		return
 
 	if leap_state == LeapState.LEAP:
+		# The airborne trajectory is committed. Never save a push for after landing.
+		_hit_velocity = Vector3.ZERO
 		_tick_leap(delta)
 		return
 
-	_stun_left = maxf(_stun_left - delta, 0.0)
-	if _stun_left > 0.0:
+	if is_stunned():
 		velocity = Vector3.ZERO
 		_hit_velocity = Vector3.ZERO
-		move_and_slide()
-		_snap_to_terrain()
-		_update_contact(delta)
-		return
+		_sync_anim_speed()
+		# The landing and stand-up clips still play while stunned.
+		if leap_state != LeapState.RECOVER:
+			_snap_to_terrain()
+			return
 
 	match leap_state:
 		LeapState.CHARGE:
@@ -183,13 +204,7 @@ func _tick_chase(delta: float) -> void:
 		velocity = _last_seek_dir * _get_move_speed()
 	else:
 		velocity = Vector3.ZERO
-	velocity += _hit_velocity
-	_hit_velocity = _hit_velocity.move_toward(
-		Vector3.ZERO,
-		HIT_KNOCKBACK_SPEED / maxf(HIT_KNOCKBACK_DECAY_SEC, 0.001) * delta
-	)
-	move_and_slide()
-	_snap_to_terrain()
+	_move_grounded(delta)
 	_align_to_terrain(_flat_velocity_dir())
 	_update_contact(delta)
 	_sync_anim_speed()
@@ -197,6 +212,8 @@ func _tick_chase(delta: float) -> void:
 
 func _begin_charge() -> void:
 	leap_state = LeapState.CHARGE
+	EnemyAudio.stop(self, _insect_loop)
+	EnemyAudio.follow(self, &"leaper_charge")
 	_charge_dir = _charge_heading()
 	_charge_speed_start = _charge_entry_speed()
 	_charge_duration = _charge_duration_sec()
@@ -215,13 +232,7 @@ func _tick_charge(delta: float) -> void:
 	var duration := maxf(_charge_duration, 0.001)
 	var coast_frac := _charge_left / duration
 	velocity = _charge_dir * (_charge_speed_start * coast_frac)
-	velocity += _hit_velocity
-	_hit_velocity = _hit_velocity.move_toward(
-		Vector3.ZERO,
-		HIT_KNOCKBACK_SPEED / maxf(HIT_KNOCKBACK_DECAY_SEC, 0.001) * delta
-	)
-	move_and_slide()
-	_snap_to_terrain()
+	_move_grounded(delta)
 	if _charge_dir.length_squared() > 0.0001:
 		_align_to_terrain(_charge_dir)
 	else:
@@ -252,6 +263,8 @@ func _charge_heading() -> Vector3:
 
 
 func _charge_entry_speed() -> float:
+	if practice_in_place:
+		return 0.0
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	if flat.length_squared() > 0.01:
 		return flat.length()
@@ -261,8 +274,11 @@ func _charge_entry_speed() -> float:
 func _begin_leap() -> void:
 	leap_state = LeapState.LEAP
 	_has_leapt = true
+	_leap_hit = false
 	_leap_t = 0.0
 	_leap_origin = global_position
+	EnemyAudio.play(self, &"leaper_jump", _leap_origin)
+	EnemyAudio.follow(self, &"leaper_fly")
 	if practice_in_place:
 		_leap_impact = _practice_landing_point(_leap_origin)
 	else:
@@ -274,11 +290,10 @@ func _begin_leap() -> void:
 			_collision_bottom_y,
 			_leap_sec
 		)
+	_leap_loft = _leap_loft_m()
 	motion_mode = MOTION_MODE_FLOATING
 	_hit_velocity = Vector3.ZERO
 	velocity = Vector3.ZERO
-	if not practice_in_place:
-		_place_landing_reticle()
 	if _leaper_anim != null:
 		_leaper_anim.play_leap(_leap_sec)
 
@@ -289,26 +304,28 @@ func _tick_leap(delta: float) -> void:
 		global_position = _leap_impact
 		_on_landed()
 		return
-	var loft := _leap_loft_m()
-	global_position = DroneRocket.arc_position(_leap_origin, _leap_impact, _leap_t, loft)
+	global_position = _leap_position(_leap_t)
 	var along := Vector3(_leap_impact.x - _leap_origin.x, 0.0, _leap_impact.z - _leap_origin.z)
 	if along.length_squared() > 0.0001:
 		_align_airborne(along.normalized())
 	elif practice_in_place and practice_facing.length_squared() > 0.0001:
 		_align_airborne(practice_facing)
-	if not _landing_owns_hit():
+	if not _leap_hit and not _landing_owns_hit():
 		_update_contact(delta)
 
 
 func _on_landed() -> void:
 	motion_mode = MOTION_MODE_GROUNDED
-	_clear_reticle()
 	_snap_to_terrain()
+	EnemyAudio.stop(self, &"leaper_fly")
+	EnemyAudio.play(self, &"leaper_land", global_position)
 	_spawn_landing_dust()
 	_apply_landing_hit()
 	leap_state = LeapState.RECOVER
 	_recover_left = RECOVER_SEC
 	if _leaper_anim != null:
+		# The state machine can blend back to run before the recovery timer ends.
+		_leaper_anim.set_run_speed(0.0)
 		_leaper_anim.play_land()
 		_recover_left = maxf(_recover_left, _leaper_anim.recover_duration())
 
@@ -316,14 +333,25 @@ func _on_landed() -> void:
 func _tick_recover(delta: float) -> void:
 	_recover_left = maxf(_recover_left - delta, 0.0)
 	velocity = Vector3.ZERO
-	move_and_slide()
-	_snap_to_terrain()
+	_move_grounded(delta)
 	_orient_toward_target()
 	_update_contact(delta)
 	if _recover_left <= 0.0 and (_leaper_anim == null or not _leaper_anim.is_recover_active()):
 		leap_state = LeapState.CHASE
-		if _leaper_anim != null:
-			_leaper_anim.set_run_speed(_get_move_speed())
+		EnemyAudio.follow(self, _insect_loop)
+		_sync_anim_speed()
+
+
+func _move_grounded(delta: float) -> void:
+	if practice_in_place:
+		_hit_velocity = Vector3.ZERO
+	velocity += _hit_velocity
+	_hit_velocity = _hit_velocity.move_toward(
+		Vector3.ZERO, HIT_KNOCKBACK_SPEED / HIT_KNOCKBACK_DECAY_SEC * delta
+	)
+	if not velocity.is_zero_approx():
+		move_and_slide()
+	_snap_to_terrain()
 
 
 func spawns_climb_dust() -> bool:
@@ -367,8 +395,15 @@ func _spawn_landing_dust() -> void:
 	)
 
 
+func _tick_contact() -> void:
+	# Body contact can precede the target entering the landing zone by a few ticks.
+	if leap_state == LeapState.LEAP:
+		_leap_hit = true
+	super._tick_contact()
+
+
 func _apply_landing_hit() -> void:
-	if practice_lane:
+	if practice_lane or is_stunned() or _leap_hit:
 		return
 	if _target == null or not is_instance_valid(_target):
 		return
@@ -382,6 +417,7 @@ func _apply_landing_hit() -> void:
 	var amount := landing_damage_for(direct, splash, contact_damage)
 	if amount <= 0:
 		return
+	_leap_hit = true
 	if direct:
 		_apply_knockback()
 	var health := get_tree().get_first_node_in_group("player_health")
@@ -391,39 +427,11 @@ func _apply_landing_hit() -> void:
 	_damage_timer = DAMAGE_INTERVAL_SEC
 
 
-func _place_landing_reticle() -> void:
-	_clear_reticle()
-	var tree := get_tree()
-	if tree == null:
-		return
-	var parent: Node = tree.current_scene
-	if parent == null:
-		parent = get_parent()
-	if parent == null:
-		return
-	var reticle: GroundReticle = GroundReticleScript.new()
-	parent.add_child(reticle)
-	reticle.place(_leap_impact, _leap_sec, _terrain, RETICLE_COLOR)
-	_reticle = reticle
-
-
-func _clear_reticle() -> void:
-	if _reticle != null and is_instance_valid(_reticle):
-		_reticle.queue_free()
-	_reticle = null
-
-
 func _align_airborne(flat_forward: Vector3) -> void:
 	var forward := Vector3(flat_forward.x, 0.0, flat_forward.z)
 	if forward.length_squared() < 0.0001:
 		return
-	forward = forward.normalized()
-	var right := Vector3.UP.cross(forward)
-	if right.length_squared() < 0.0001:
-		return
-	right = right.normalized()
-	var up := forward.cross(right).normalized()
-	global_transform.basis = Basis(right, up, -forward).orthonormalized()
+	global_basis = Basis.looking_at(forward, Vector3.UP)
 
 
 func _target_velocity() -> Vector3:
@@ -452,7 +460,7 @@ func _target_ground_normal() -> Vector3:
 
 
 func _is_touching_target() -> bool:
-	if practice_lane:
+	if practice_lane or is_stunned():
 		return false
 	if _target == null or not is_instance_valid(_target):
 		return false
@@ -491,7 +499,6 @@ func _blocks_behind_despawn() -> bool:
 func _tick_chase_in_place(delta: float) -> void:
 	_practice_run_left = maxf(_practice_run_left - delta, 0.0)
 	velocity = Vector3.ZERO
-	move_and_slide()
 	_snap_to_terrain()
 	if practice_facing.length_squared() > 0.0001:
 		_align_to_terrain(practice_facing)
@@ -505,27 +512,46 @@ func _tick_chase_in_place(delta: float) -> void:
 
 
 func _practice_landing_point(origin: Vector3) -> Vector3:
-	var land_y := origin.y
-	if _terrain != null:
-		land_y = _terrain.sample_height(origin.x, origin.z)
-	return Vector3(
-		origin.x,
-		land_y - _collision_bottom_y + GROUND_CLEARANCE_M,
-		origin.z
-	)
+	if _terrain == null:
+		return origin
+	return Vector3(origin.x, _route_floor(origin), origin.z)
 
 
 func _leap_loft_m() -> float:
 	if practice_in_place:
 		var flat_end := _leap_origin + practice_facing * LEAP_RANGE_M
 		return loft_for_span(_leap_origin, flat_end)
-	return loft_for_span(_leap_origin, _leap_impact)
+	var base := loft_for_span(_leap_origin, _leap_impact)
+	if _terrain == null:
+		return base
+	# Solve once at launch. Moving only the quadratic control point's Y raises
+	# each sample by 2(1-t)t times that change, preserving the lead and duration.
+	var offset := _leap_impact - _leap_origin
+	var span := Vector2(offset.x, offset.z).length()
+	var steps := ceili(span / ROUTE_SAMPLE_M)
+	var loft := base
+	for i in range(1, steps):
+		var t := float(i) / steps
+		var point := _leap_origin + DroneRocket.arc_position(Vector3.ZERO, offset, t, base)
+		# Taper the buffer near takeoff and landing so short hops stay low.
+		var buffer := minf(RIDGE_CLEARANCE_M, minf(t, 1.0 - t) * span * 0.1)
+		var extra := (_route_floor(point) + buffer - point.y) / (2.0 * (1.0 - t) * t)
+		loft = maxf(loft, base + extra)
+	return loft
 
 
-func leap_motion_direction() -> Vector3:
-	if leap_state != LeapState.LEAP:
-		return Vector3.ZERO
-	return DroneRocket.arc_velocity(_leap_origin, _leap_impact, _leap_t, _leap_loft_m())
+func _leap_position(t: float) -> Vector3:
+	# Evaluate relative to takeoff to retain precision far west of the origin.
+	var offset := _leap_impact - _leap_origin
+	var point := _leap_origin + DroneRocket.arc_position(Vector3.ZERO, offset, t, _leap_loft)
+	if _terrain != null and not practice_in_place:
+		# A sharp crest can still fall between the launch samples.
+		point.y = maxf(point.y, _route_floor(point))
+	return point
+
+
+func _route_floor(point: Vector3) -> float:
+	return _terrain.sample_height(point.x, point.z) - _collision_bottom_y + GROUND_CLEARANCE_M
 
 
 func _flat_facing(dir: Vector3) -> Vector3:
@@ -536,7 +562,6 @@ func _flat_facing(dir: Vector3) -> Vector3:
 
 
 func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
-	_clear_reticle()
 	set_physics_process(false)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
@@ -554,6 +579,15 @@ func _apply_hitbox_scale() -> void:
 	pass
 
 
+func _sync_torso_hitbox() -> void:
+	var torso := _skeleton.get_bone_global_pose(_torso_bone).origin
+	_hitbox.position = to_local(_skeleton.to_global(torso))
+
+
+func _hit_fragment_spawn_pos(hit_dir: Vector3) -> Vector3:
+	return hit_center() - hit_dir.normalized() * HIT_FRAGMENT_HIT_OFFSET_M
+
+
 func _apply_visual_scale() -> void:
 	var model := get_node_or_null("Visual/Model") as Node3D
 	if model == null:
@@ -564,12 +598,13 @@ func _apply_visual_scale() -> void:
 		armature = absf(rig.transform.basis.get_scale().x)
 	var s := LEAPER_LIVING_SCALE / maxf(armature, 0.0001)
 	model.scale = Vector3(s, s, s)
+	_apply_sand_marker_positions(LEAPER_SIZE_MULT)
 
 
 func _sync_anim_speed() -> void:
 	if _leaper_anim == null or _is_spawn_active():
 		return
-	_leaper_anim.set_run_speed(_get_move_speed())
+	_leaper_anim.set_run_speed(0.0 if is_stunned() else _get_move_speed())
 
 
 func _is_spawn_active() -> bool:

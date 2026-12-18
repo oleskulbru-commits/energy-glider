@@ -23,6 +23,7 @@ func _init() -> void:
 
 func _run() -> void:
 	var terrain: TerrainManager = TerrainManagerScript.new()
+	terrain.stream_chunks = false
 	root.add_child(terrain)
 
 	var pill: LeaperPill = LeaperPillScene.instantiate() as LeaperPill
@@ -30,7 +31,8 @@ func _run() -> void:
 
 	var target := Node3D.new()
 	root.add_child(target)
-	target.global_position = Vector3(10.0, 0.0, 0.0)
+	# Keep the target outside charge range until the test has observed the run.
+	target.global_position = Vector3(LeaperPill.LEAP_RANGE_MAX_M + 50.0, 0.0, 0.0)
 	pill.configure(terrain, target)
 
 	await process_frame
@@ -71,15 +73,27 @@ func _run() -> void:
 
 	var model := pill.get_node_or_null("Visual/Model") as Node3D
 	_fail_unless(model != null, "Missing Visual/Model")
-	_fail_unless(model.scale.x > 1.0, "Leaper model should undo armature shrink")
+	var rig := pill.get_node(LeaperPill.LEAPER_RIG_PATH) as Node3D
+	_fail_unless(
+		rig.global_basis.get_scale().abs().is_equal_approx(Vector3.ONE * 1.15 * 0.75),
+		"Leaper rig should be 75% of its original size after undoing armature shrink"
+	)
 
 	var air_streaks := pill.get_node_or_null("Visual/LeaperAirStreaks") as LeaperAirStreaks
 	_fail_unless(air_streaks != null, "Leaper skin should include air streaks")
+	_fail_unless(
+		not air_streaks.visible and air_streaks.mesh.get_surface_count() == 0,
+		"Leaper should spawn with no trail geometry"
+	)
 
 	var col := pill.get_node_or_null("CollisionShape3D") as CollisionShape3D
 	_fail_unless(col != null and col.shape is CapsuleShape3D, "Leaper should keep a capsule hitbox")
 	var capsule := col.shape as CapsuleShape3D
-	_fail_unless(capsule.height > 0.7, "Leaper capsule should stay taller than the crawler")
+	_fail_unless(
+		is_equal_approx(capsule.height, 0.9 * 0.75) and is_equal_approx(capsule.radius, 0.4 * 0.75),
+		"Leaper capsule should shrink by the same 25% as the model"
+	)
+	_fail_unless(is_zero_approx(pill._collision_bottom_y), "Terrain snap should use the feet")
 
 	if player.has_animation("Leaper_ClimbUp"):
 		_fail_unless(anim.is_spawn_active(), "Spawn gate should stay active while ClimbUp plays")
@@ -102,6 +116,8 @@ func _run() -> void:
 		"Leaper should start run after climb (got %s)" % after_spawn
 	)
 
+	await _wait_for_state(playback, [&"run"], 1.0)
+	_verify_torso_target(pill, &"run")
 	anim.play_stop_run()
 	var stop_node := await _wait_for_state(playback, [&"stop_run"], 0.6)
 	_fail_unless(
@@ -109,6 +125,8 @@ func _run() -> void:
 		"play_stop_run should travel toward stop_run (got %s)" % stop_node
 	)
 
+	await create_timer(0.6).timeout
+	_verify_torso_target(pill, &"stop_run")
 	anim.play_leap(2.0)
 	var leap_node := await _wait_for_state(playback, [&"jump", &"air"], 0.6)
 	_fail_unless(
@@ -116,6 +134,12 @@ func _run() -> void:
 		"play_leap should travel to jump or air (got %s)" % leap_node
 	)
 
+	await create_timer(0.3).timeout
+	_verify_torso_target(pill, &"jump")
+	await _wait_for_state(playback, [&"air"], 1.0)
+	await create_timer(0.25).timeout
+	_verify_torso_target(pill, &"air")
+	_verify_wake(pill, air_streaks)
 	anim.play_land()
 	await process_frame
 	_fail_unless(anim.is_recover_active(), "play_land should hold recover until stand-up finishes")
@@ -123,33 +147,57 @@ func _run() -> void:
 		anim.recover_duration() > LeaperPill.RECOVER_SEC,
 		"Recover wait should cover land + stand-up clips"
 	)
-
-	if air_streaks != null:
-		pill.leap_state = LeaperPill.LeapState.LEAP
-		pill._leap_origin = pill.global_position
-		pill._leap_impact = pill.global_position + Vector3(20.0, 0.0, 0.0)
-		pill._leap_t = 0.35
-		anim.play_leap(2.0)
-		var streak_fx := air_streaks.get_node_or_null("Streaks") as CPUParticles3D
-		_fail_unless(streak_fx != null, "Leaper air streaks should spawn a particle emitter")
-		var streak_node := await _wait_for_state(playback, [&"jump", &"air"], 0.8)
-		_fail_unless(
-			streak_node == &"jump" or streak_node == &"air",
-			"Streak test should reach jump or air (got %s)" % streak_node
-		)
-		await process_frame
-		await process_frame
-		_fail_unless(streak_fx.emitting, "Air streaks should emit during jump/air")
-		pill.leap_state = LeaperPill.LeapState.CHASE
-		for _i in 12:
-			air_streaks.call("_physics_process", 1.0 / 60.0)
-			await process_frame
-		_fail_unless(not streak_fx.emitting, "Air streaks should stop outside jump/air")
+	await _wait_for_state(playback, [&"stand_up"], 0.6)
+	_verify_torso_target(pill, &"stand_up")
 
 	if not _ok:
 		return
 	print("Leaper skin / AnimationTree verification passed.")
 	quit(0)
+
+
+func _verify_torso_target(pill: LeaperPill, state: StringName) -> void:
+	var tree := pill.get_node("Visual/AnimationTree") as AnimationTree
+	var playback := tree.get("parameters/playback") as AnimationNodeStateMachinePlayback
+	_fail_unless(playback.get_current_node() == state, "Expected pose %s" % state)
+	var skeleton := pill.get_node("Visual/Model/Leaper_Rig/Skeleton3D") as Skeleton3D
+	var chest := skeleton.get_bone_global_pose(skeleton.find_bone("spine.004")).origin
+	var torso := skeleton.to_global(chest)
+	var col := pill.get_node("CollisionShape3D") as CollisionShape3D
+	var aim := WeaponTargeting.lock_point(pill, pill.global_position + Vector3.RIGHT * 30.0)
+	_fail_unless(col.global_position.distance_to(torso) < 0.1, "%s hitbox missed the torso" % state)
+	_fail_unless(aim.distance_to(torso) <= pill.hit_radius() + 0.01, "%s aim missed the torso" % state)
+	_fail_unless(is_zero_approx(pill._collision_bottom_y), "Posing should not move the feet")
+
+
+func _verify_wake(pill: LeaperPill, wake: LeaperAirStreaks) -> void:
+	# Step a known path without having render frame rate determine the sample count.
+	var step := 1.0 / 60.0
+	pill.set_physics_process(false)
+	pill.global_basis = Basis.looking_at(Vector3.RIGHT)
+	pill.leap_state = LeaperPill.LeapState.LEAP
+	for i in 15:
+		pill.global_position += Vector3(1.5, 0.35 - 0.05 * i, 0.0)
+		wake._physics_process(step)
+	_fail_unless(wake.visible and wake.mesh.get_surface_count() == 3, "Expected three airborne ribbons")
+	var bounds := wake.global_transform * wake.get_aabb()
+	_fail_unless(bounds.size.x > 10.0 and bounds.size.x < 16.0, "Wake should retain only recent motion")
+
+	pill.global_position += Vector3(1.5, -0.4, 0.0)
+	pill.leap_state = LeaperPill.LeapState.RECOVER
+	wake._physics_process(step)
+	var landed := wake.global_transform * wake.get_aabb()
+	_fail_unless(landed.end.x > bounds.end.x + 1.0, "Wake should reach the landing point")
+	pill.global_position += Vector3.RIGHT * 3.0
+	wake._physics_process(step)
+	var faded := wake.global_transform * wake.get_aabb()
+	_fail_unless(
+		wake.visible and is_equal_approx(faded.end.x, landed.end.x) and faded.size.x < landed.size.x,
+		"The wake should fade in place after landing"
+	)
+	for _i in 12:
+		wake._physics_process(step)
+	_fail_unless(not wake.visible and wake.mesh.get_surface_count() == 0, "Clear spent ribbons")
 
 
 func _wait_for_state(
@@ -161,8 +209,8 @@ func _wait_for_state(
 		for name in names:
 			if current == name:
 				return current
-		await process_frame
-		waited += 1.0 / 60.0
+		await physics_frame
+		waited += 1.0 / Engine.physics_ticks_per_second
 		current = StringName(playback.get_current_node())
 	return current
 

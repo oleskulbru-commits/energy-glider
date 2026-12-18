@@ -3,6 +3,10 @@
 [ext_resource type="PackedScene" uid="uid://o5klxmtwrw0o" path="res://assets/3dmodels/enemies/leaper/leaper_animated_v001.glb" id="1_leaper"]
 [ext_resource type="Script" path="res://scripts/enemies/leaper_anim_controller.gd" id="2_anim"]
 [ext_resource type="Script" path="res://scripts/enemies/leaper_air_streaks.gd" id="3_streaks"]
+[ext_resource type="Shader" path="res://assets/vfx/shaders/leaper_wake.gdshader" id="4_wake"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wake"]
+shader = ExtResource("4_wake")
 
 [node name="LeaperSkin" type="Node3D"]
 
@@ -20,6 +24,10 @@ callback_mode_process = 1
 [node name="LeaperAnimController" type="Node" parent="."]
 script = ExtResource("2_anim")
 
-[node name="LeaperAirStreaks" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.55, 0)
+[node name="LeaperAirStreaks" type="MeshInstance3D" parent="."]
+visible = false
+material_override = SubResource("ShaderMaterial_wake")
+cast_shadow = 0
+extra_cull_margin = 1.0
+gi_mode = 0
 script = ExtResource("3_streaks")
