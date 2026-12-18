@@ -96,6 +96,17 @@ func _verify_toggle_checkmark_from_signal() -> void:
 	_fail_unless(upgrade_check.text == "✓", "Toggling an upgrade should draw a checkmark")
 	upgrade_check.button_pressed = false
 	_fail_unless(upgrade_check.text == "", "Untoggling an upgrade should clear the checkmark")
+	var spin := upgrade_rows.get_child(0).get_child(3) as SpinBox
+	_fail_unless(spin.editable, "Unchecked upgrades must allow immediate adjustment")
+	spin.value = 2
+	_fail_unless(upgrade_check.button_pressed, "Changing the value should enable the upgrade")
+	upgrade_check.button_pressed = false
+	_fail_unless(menu._collect_enabled_stats().is_empty(), "Unchecked values should not apply")
+	spin.value -= 1
+	_fail_unless(upgrade_check.button_pressed, "Decreasing a value should re-enable the upgrade")
+	menu.close()
+	menu.open()
+	_fail_unless(not upgrade_check.button_pressed and spin.value == 0, "Reopening should clear upgrades")
 	menu.queue_free()
 
 

@@ -1,7 +1,10 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/god_mode_menu.gd" id="1_menu"]
 [ext_resource type="Theme" path="res://themes/hud_theme.tres" id="2_theme"]
+
+[ext_resource type="Script" path="res://scripts/ui/upgrade_panel_frame.gd" id="frame"]
+[ext_resource type="FontFile" path="res://assets/fonts/bungee/Bungee-Regular.ttf" id="title"]
 
 [node name="GodModeMenu" type="Control"]
 visible = false
@@ -15,84 +18,107 @@ mouse_filter = 0
 theme = ExtResource("2_theme")
 script = ExtResource("1_menu")
 
-[node name="Dim" type="ColorRect" parent="."]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 0
-color = Color(0.02, 0.02, 0.03, 0.72)
-
 [node name="Center" type="CenterContainer" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 0
 
-[node name="Panel" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(760, 620)
+[node name="Content" type="Control" parent="Center"]
+custom_minimum_size = Vector2(1760, 1040)
 layout_mode = 2
-theme_type_variation = &"HudOverlay"
 
-[node name="VBox" type="VBoxContainer" parent="Center/Panel"]
-layout_mode = 2
-theme_override_constants/separation = 14
+[node name="FrameArt" type="Control" parent="Center/Content"]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = 154
+mouse_filter = 2
+script = ExtResource("frame")
 
-[node name="TitleLabel" type="Label" parent="Center/Panel/VBox"]
-layout_mode = 2
-theme_type_variation = &"HudStoppedTitle"
+[node name="Title" type="Label" parent="Center/Content"]
+offset_top = 269
+offset_right = 1760
+offset_bottom = 369
+theme_override_fonts/font = ExtResource("title")
+theme_override_font_sizes/font_size = 54
+theme_override_colors/font_color = Color(1, 0.86, 0.57, 1)
 text = "GOD MODE"
 horizontal_alignment = 1
+vertical_alignment = 1
 
-[node name="Scroll" type="ScrollContainer" parent="Center/Panel/VBox"]
-layout_mode = 2
-custom_minimum_size = Vector2(0, 420)
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-
-[node name="ContentVBox" type="VBoxContainer" parent="Center/Panel/VBox/Scroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 10
-custom_minimum_size = Vector2(700, 0)
-
-[node name="WeaponsHeader" type="Label" parent="Center/Panel/VBox/Scroll/ContentVBox"]
-layout_mode = 2
-theme_type_variation = &"HudValue"
-text = "Choose your weapons:"
-
-[node name="WeaponRows" type="VBoxContainer" parent="Center/Panel/VBox/Scroll/ContentVBox"]
+[node name="WeaponsHeader" type="Label" parent="Center/Content"]
 unique_name_in_owner = true
-layout_mode = 2
+offset_left = 140
+offset_top = 373
+theme_type_variation = &"HudStoppedTitle"
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 0.81, 0.47, 1)
+text = "WEAPONS"
+
+[node name="WeaponRows" type="VBoxContainer" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 140
+offset_right = 460
+offset_top = 420
 theme_override_constants/separation = 6
 
-[node name="UpgradesHeader" type="Label" parent="Center/Panel/VBox/Scroll/ContentVBox"]
-layout_mode = 2
-theme_type_variation = &"HudValue"
-text = "Upgrades:"
-
-[node name="UpgradeRows" type="VBoxContainer" parent="Center/Panel/VBox/Scroll/ContentVBox"]
+[node name="CombatHeader" type="Label" parent="Center/Content"]
 unique_name_in_owner = true
-layout_mode = 2
+offset_left = 500
+offset_top = 373
+theme_type_variation = &"HudStoppedTitle"
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 0.81, 0.47, 1)
+text = "WEAPON STATS"
+
+[node name="UpgradeRows" type="VBoxContainer" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 500
+offset_right = 1030
+offset_top = 420
 theme_override_constants/separation = 6
 
-[node name="Buttons" type="HBoxContainer" parent="Center/Panel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 16
-alignment = 1
-
-[node name="BackButton" type="Button" parent="Center/Panel/VBox/Buttons"]
+[node name="UtilityHeader" type="Label" parent="Center/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(140, 40)
-text = "Go back"
+offset_left = 1070
+offset_top = 373
+theme_type_variation = &"HudStoppedTitle"
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 0.81, 0.47, 1)
+text = "GLIDER & SUPPORT"
 
-[node name="StartButton" type="Button" parent="Center/Panel/VBox/Buttons"]
+[node name="UtilityRows" type="VBoxContainer" parent="Center/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(140, 40)
-disabled = true
-text = "Start"
+offset_left = 1070
+offset_right = 1600
+offset_top = 420
+theme_override_constants/separation = 6
+
+[node name="BackButton" type="Button" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 140
+offset_top = 891
+offset_right = 460
+offset_bottom = 967
+text = "BACK"
+
+[node name="StartButton" type="Button" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 665
+offset_top = 891
+offset_right = 1095
+offset_bottom = 967
+text = "START RUN"
+
+[node name="Status" type="Label" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 1110
+offset_right = 1600
+offset_top = 891
+offset_bottom = 967
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.65, 0.81, 0.93, 1)
+horizontal_alignment = 2
+vertical_alignment = 1

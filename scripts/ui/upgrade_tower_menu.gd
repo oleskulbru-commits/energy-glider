@@ -4,7 +4,7 @@ extends CanvasLayer
 signal closed
 
 const SELECTED_MODULATE := Color(1.0, 1.0, 1.0, 1.0)
-const EMPTY_MODULATE := Color(0.55, 0.52, 0.48, 1.0)
+const EMPTY_MODULATE := Color(0.72, 0.72, 0.72, 1.0)
 const IDLE_FRAME := Color(1.0, 1.0, 1.0, 1.0)
 const EMPTY_FRAME := Color(0.55, 0.52, 0.48, 1.0)
 const GLOW_INSET_L := 0.034
@@ -25,12 +25,6 @@ const ICON_FRAME_EPIC := preload("res://assets/ui/upgrade_menu/icon_frame_epic.p
 const ICON_FRAME_LEGENDARY := preload("res://assets/ui/upgrade_menu/icon_frame_legendary.png")
 const IconHostScript := preload("res://scripts/ui/upgrade_icon_host.gd")
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
-const HEADER_ORNAMENT := preload("res://assets/ui/upgrade_menu/header_ornament.png")
-const HEADER_DIAMOND := preload("res://assets/ui/upgrade_menu/header_diamond.png")
-const ARCH_SCALE := 1.12
-const ARCH_SRC := Rect2(360, 0, 276, 166)
-const BAR_SRC := Rect2(0, 162, 996, 18)
-const DIAMOND_SIZE := Vector2(168, 42)
 const REWARD_SLOT_X := [0.604, 0.771, 0.936]
 const REWARD_SLOT_Y := 0.60
 const REWARD_SLOT_SCALE := 0.09
@@ -52,10 +46,8 @@ var _card_buttons: Array[Button] = []
 var _card_frames: Array[Control] = []
 var _button_style := StyleBoxEmpty.new()
 var _glow: TextureRect
-var _header: TextureRect
-var _header_bar: TextureRect
-var _diamond: TextureRect
 var _reward_slots: Array[Control] = []
+var _reward_amounts: Array[Label] = []
 var _reward_icons: Array[TextureRect] = []
 var _reward_checks: Array[TextureRect] = []
 var _keep_rest_style: StyleBox
@@ -64,7 +56,20 @@ var _reward_tip: PanelContainer
 var _reward_tip_label: Label
 
 
+@onready var _art = $Root/Center/FrameHost/FrameArt
+@onready var _hint: Control = %TowerLabel.get_node("../HintLabel")
+@onready var _actions: Control = %KeepButton.get_parent()
+var _elapsed := 0.0
+var _paid_slot := -1
+var _sparks := Control.new()
+
+
 func _ready() -> void:
+	set_process(false)
+	_sparks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sparks.z_index = 3
+	_keep_button.add_child(_sparks)
+	_sparks.draw.connect(_draw_reward_fx)
 	add_to_group("upgrade_tower_menu")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
@@ -81,11 +86,7 @@ func _ready() -> void:
 	_glow.visible = false
 	_glow.z_index = 1
 	_root.add_child(_glow)
-	_header_bar = _ornament_rect("HeaderBar", _atlas(HEADER_ORNAMENT, BAR_SRC))
-	_header = _ornament_rect("HeaderOrnament", _atlas(HEADER_ORNAMENT, ARCH_SRC))
-	_diamond = _ornament_rect("HeaderDiamond", HEADER_DIAMOND)
 	_root.resized.connect(_place_selection_glow)
-	_root.resized.connect(_place_header_ornament)
 	_build_reward_slots()
 
 
@@ -98,11 +99,15 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig) -> vo
 	_state = state
 	_rig = rig
 	_selected_slot = -1
+	%TowerLabel.text = "BONUS TOWER" if tower.is_bonus else "UPGRADE TOWER   /   %02d" % tower.tower_index
+	_elapsed = 0.0
+	_paid_slot = -1
 	_resolve_keep_going_arrival()
 	_refresh_cards()
 	visible = true
 	_root.visible = true
-	call_deferred("_place_header_ornament")
+	set_process(true)
+	_process(0.0)
 	_set_glide_audible_while_paused(true)
 	get_tree().paused = true
 	var viewport := get_viewport()
@@ -122,6 +127,12 @@ func _cache_cards() -> void:
 			continue
 		var slot := _card_buttons.size()
 		button.pressed.connect(_on_card_pressed.bind(slot))
+		var inner := button.get_parent() as Control
+		inner.draw.connect(_paint_card.bind(inner, slot))
+		button.mouse_entered.connect(_highlight_card.bind(slot))
+		button.mouse_exited.connect(_highlight_card.bind(slot))
+		button.focus_entered.connect(_highlight_card.bind(slot))
+		button.focus_exited.connect(_highlight_card.bind(slot))
 		for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
 			button.add_theme_stylebox_override(style_name, _button_style)
 		button.icon = null
@@ -131,13 +142,49 @@ func _cache_cards() -> void:
 		_card_frames.append(child as Control)
 
 
+func _paint_card(inner: Control, slot: int) -> void:
+	if _card_buttons[slot].disabled:
+		return
+	var rarity := inner.get_node("RarityLabel") as Label
+	var tint := rarity.get_theme_color("font_color")
+	var accent := Color("ffc661") if slot == _selected_slot else tint
+	var w := inner.size.x
+	var h := inner.size.y
+	var points := PackedVector2Array([
+		Vector2(12,-8), Vector2(w-12,-8), Vector2(w+14,18), Vector2(w+14,h-6),
+		Vector2(w-12,h+20), Vector2(12,h+20), Vector2(-14,h-6), Vector2(-14,18)
+	])
+	var top := Color(accent, 0.24)
+	var bottom := Color(tint, 0.075)
+	inner.draw_polygon(points, PackedColorArray([top,top,top,bottom,bottom,bottom,bottom,top]))
+	for x in [0.0, w-24.0]:
+		inner.draw_line(Vector2(x,17), Vector2(x+24,17), accent, 2, true)
+
+
+	if _card_buttons[slot].get_meta("legendary", false):
+		for i in 9:
+			var f := fmod(_elapsed * 0.34 + i * 0.37, 1.0)
+			var pos := Vector2(-6 if i % 2 == 0 else w + 6, h * (1.0 - f))
+			inner.draw_circle(pos, 2.5, Color("ffe79c", sin(f * PI)))
+
+
+func _highlight_card(slot: int) -> void:
+	var button := _card_buttons[slot]
+	if button.disabled:
+		return
+	var active := button.is_hovered() or button.has_focus() or slot == _selected_slot
+	var brightness := 1.22 if active else 1.0
+	_card_frames[slot].modulate = Color(brightness, brightness, brightness, _card_frames[slot].modulate.a)
+
+
 func _refresh_cards() -> void:
 	var offers := PackedStringArray()
 	if _state != null and _tower != null:
 		offers = _state.get_offers(_tower.tower_index)
 	for i in _card_buttons.size():
 		var button := _card_buttons[i]
-		var wrapper := button.get_parent()
+		var wrapper := button.get_parent() as Control
+		wrapper.queue_redraw()
 		if wrapper == _cards:
 			wrapper = button
 		var frame := _card_frames[i] if i < _card_frames.size() else null
@@ -148,14 +195,18 @@ func _refresh_cards() -> void:
 			continue
 		if frame != null:
 			frame.visible = true
+			frame.modulate = Color.WHITE
 		wrapper.visible = true
 		button.visible = true
 		var id := StringName(offers[i])
 		var empty := UpgradeCatalog.is_empty_offer(id)
+		button.set_meta("legendary", not empty and UpgradeCatalog.rarity_of(id) == UpgradeCatalog.RARITY_LEGENDARY)
 		if empty:
 			_apply_empty_card(button, wrapper)
 			continue
 		button.disabled = false
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_highlight_card(i)
 		button.icon = null
 		button.text = ""
 		button.tooltip_text = _card_tooltip(id)
@@ -187,6 +238,7 @@ func _refresh_cards() -> void:
 
 func _apply_empty_card(button: Button, wrapper: Node) -> void:
 	button.disabled = true
+	button.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	button.icon = null
 	button.text = "Empty"
 	button.tooltip_text = "Empty"
@@ -319,56 +371,6 @@ func _place_selection_glow() -> void:
 	_glow.visible = true
 
 
-func _atlas(texture: Texture2D, region: Rect2) -> AtlasTexture:
-	var atlas := AtlasTexture.new()
-	atlas.atlas = texture
-	atlas.region = region
-	return atlas
-
-
-func _ornament_rect(node_name: String, texture: Texture2D) -> TextureRect:
-	var rect := TextureRect.new()
-	rect.name = node_name
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rect.texture = texture
-	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	rect.stretch_mode = TextureRect.STRETCH_SCALE
-	rect.z_index = 2
-	rect.visible = false
-	_root.add_child(rect)
-	return rect
-
-
-func _place_header_ornament() -> void:
-	var host := _root.get_node_or_null("Center/FrameHost") as Control
-	var frame := host.get_node_or_null("FrameArt") if host != null else null
-	if host == null or frame == null or _header == null or host.size.x < 2.0:
-		return
-	if not frame.has_method("top_stroke_y") or not frame.has_method("top_bar_span"):
-		return
-	var origin := host.global_position - _root.global_position
-	var stroke_y: float = frame.top_stroke_y()
-	var span: Vector2 = frame.top_bar_span()
-	var seat_y := stroke_y + 28.0
-	var bar_h := 20.0
-	_header_bar.position = origin + Vector2(span.x, seat_y - bar_h)
-	_header_bar.size = Vector2(span.y - span.x, bar_h)
-	_header_bar.visible = true
-	var arch_size := ARCH_SRC.size * ARCH_SCALE
-	_header.size = arch_size
-	_header.position = origin + Vector2(
-		(host.size.x - arch_size.x) * 0.5,
-		seat_y - arch_size.y
-	)
-	_header.visible = true
-	_diamond.size = DIAMOND_SIZE
-	_diamond.position = origin + Vector2(
-		(host.size.x - DIAMOND_SIZE.x) * 0.5,
-		seat_y - DIAMOND_SIZE.y * 0.85
-	)
-	_diamond.visible = true
-
-
 func _apply_bonus_label(wrapper: Node, id: StringName) -> void:
 	var bonus := wrapper.get_node_or_null("BonusLabel") as Label
 	if bonus == null:
@@ -397,6 +399,7 @@ func _on_card_pressed(slot: int) -> void:
 		return
 	if UpgradeCatalog.is_empty_offer(StringName(offers[slot])):
 		return
+	_elapsed = maxf(_elapsed, 0.9)
 	_selected_slot = slot
 	_refresh_cards()
 
@@ -429,7 +432,10 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 func _resolve_keep_going_arrival() -> void:
 	if _state == null or _tower == null:
 		return
+	var tier: int = _state.keep_going_rewards.streak()
 	_state.pay_keep_going_arrival(_tower.tower_index, _tower.is_bonus)
+	if _state.keep_going_rewards.last_payout_amount > 0:
+		_paid_slot = tier
 
 
 func _commit_keep_going(wait_until_dawn: bool) -> void:
@@ -467,6 +473,22 @@ func _build_reward_slots() -> void:
 		mark.visible = false
 		icon.add_child(mark)
 		mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var amount := Label.new()
+		amount.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		amount.theme_type_variation = &"HudValue"
+		amount.add_theme_font_size_override("font_size", 28)
+		amount.add_theme_color_override("font_color", Color("fff1bd"))
+		var badge := StyleBoxFlat.new()
+		badge.bg_color = Color("160f08")
+		badge.set_corner_radius_all(6)
+		badge.set_content_margin(SIDE_LEFT, 6)
+		badge.set_content_margin(SIDE_RIGHT, 6)
+		amount.add_theme_stylebox_override("normal", badge)
+		icon.add_child(amount)
+		amount.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		amount.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		amount.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_reward_amounts.append(amount)
 		_keep_button.add_child(slot)
 		_reward_slots.append(slot)
 		_reward_icons.append(icon)
@@ -507,6 +529,7 @@ func _refresh_reward_slots() -> void:
 		var icon_tex: Texture2D = null
 		var claimed := false
 		var tip := ""
+		var quantity := 0
 		if rewards != null and open_tier >= 0:
 			if i < open_tier:
 				icon_tex = rewards.icon_for(rewards.paid_id(_tower.tower_index, i, _tower.is_bonus))
@@ -516,7 +539,11 @@ func _refresh_reward_slots() -> void:
 			elif i == open_tier:
 				icon_tex = rewards.icon_for(rewards.preview_id(_tower.tower_index, _tower.is_bonus))
 				if icon_tex != null:
-					tip = OFFER_TIP % rewards.preview_amount(_tower.tower_index, _tower.is_bonus)
+					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus)
+					tip = OFFER_TIP % quantity
+		_reward_amounts[i].text = "+%d" % quantity if quantity > 0 else ""
+		_reward_amounts[i].visible = quantity > 0
+		_reward_amounts[i].set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 		var show := icon_tex != null
 		slot.visible = show
 		slot.set_meta("reward_tip", tip)
@@ -607,17 +634,12 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
+	set_process(false)
 	_hide_reward_tip()
 	visible = false
 	_root.visible = false
 	if _glow != null:
 		_glow.visible = false
-	if _header != null:
-		_header.visible = false
-	if _header_bar != null:
-		_header_bar.visible = false
-	if _diamond != null:
-		_diamond.visible = false
 	get_tree().paused = false
 	_set_glide_audible_while_paused(false)
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):
@@ -636,3 +658,57 @@ func _clear_enemies_until_dawn_grace() -> void:
 	var spawner := get_tree().get_first_node_in_group("enemy_stream_spawner") as EnemyStreamSpawner
 	if spawner != null:
 		spawner.reset_after_dawn()
+
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	_art.animate(_elapsed)
+	_root.modulate.a = smoothstep(0.0, 0.18, _elapsed)
+	_art.modulate.a = smoothstep(0.08, 0.3, _elapsed)
+	%TowerLabel.modulate.a = smoothstep(0.2, 0.4, _elapsed)
+	_hint.modulate.a = smoothstep(0.26, 0.46, _elapsed)
+	_actions.modulate.a = smoothstep(0.55, 0.85, _elapsed)
+	for i in _card_frames.size():
+		var card := _card_frames[i]
+		if not card.visible:
+			continue
+		var button := _card_buttons[i]
+		var intro := smoothstep(0.0, 0.22, _elapsed - 0.32 - i * 0.06)
+		card.modulate.a = intro
+		var lift := -8.0 if button.is_hovered() and not button.disabled else 0.0
+		if intro < 1.0:
+			card.position.y = 22.0 * (1.0 - intro)
+		else:
+			card.position.y = lerpf(card.position.y, lift, 1.0 - exp(-delta * 22.0))
+		if button.get_meta("legendary", false):
+			(button.get_parent() as Control).queue_redraw()
+	if _selected_slot >= 0:
+		_place_selection_glow()
+		_glow.modulate.a = 0.86 + 0.14 * sin(_elapsed * 4.0)
+	for i in _reward_icons.size():
+		var brightness := 1.0
+		if not _reward_checks[i].visible:
+			brightness += 0.5 * pow(maxf(0, sin(_elapsed * 2.8)), 10)
+		_reward_icons[i].self_modulate = Color(brightness, brightness, brightness)
+		_reward_checks[i].modulate.a = smoothstep(0.92, 1.16, _elapsed) if i == _paid_slot else 1.0
+	_sparks.queue_redraw()
+
+
+func _draw_reward_fx() -> void:
+	var gold := Color("ffe7a5")
+	if not _keep_button.disabled:
+		for i in 2:
+			var phase := fmod(_elapsed * 1.1 + 1.8 - i * 0.15, 1.8)
+			var center := _keep_button.size * Vector2(0.13 + i * 0.015, 0.60)
+			var arrow := PackedVector2Array([center - Vector2(12,14), center, center + Vector2(-12,14)])
+			_sparks.draw_polyline(arrow, Color(gold, sin(PI * minf(phase, 1.0))), 4, true)
+	var progress := (_elapsed - 0.73) / 0.62
+	if _paid_slot < 0 or progress < 0 or progress >= 1:
+		return
+	var slot := _reward_slots[_paid_slot]
+	var origin := slot.position + slot.size * 0.5
+	for i in 24:
+		var axis := Vector2.RIGHT.rotated(i * TAU / 24)
+		var radius := (72 + i % 5 * 10) * (1 - pow(1 - progress, 3))
+		var point := origin + axis * radius + Vector2.DOWN * 28 * progress * progress
+		_sparks.draw_line(point, point + axis * 9, Color(gold, 1 - progress), 3, true)
