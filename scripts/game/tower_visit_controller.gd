@@ -46,8 +46,8 @@ func _process(_delta: float) -> void:
 	if _state.has_visited_this_life(tower.tower_index):
 		return
 	_state.mark_visited_this_life(tower.tower_index)
-	_apply_visit_heal(tower)
-	_menu.open_for(tower, _state, _rig)
+	var restored := _apply_visit_heal(tower)
+	_menu.open_for(tower, _state, _rig, restored)
 
 
 func open_boss_reward(tower: UpgradeTower) -> void:
@@ -64,8 +64,8 @@ func open_boss_reward(tower: UpgradeTower) -> void:
 	if _state.has_visited_this_life(tower.tower_index):
 		return
 	_state.mark_visited_this_life(tower.tower_index)
-	_apply_visit_heal(tower)
-	_menu.open_for(tower, _state, _rig)
+	var restored := _apply_visit_heal(tower)
+	_menu.open_for(tower, _state, _rig, restored)
 
 
 ## True after the first E.O.N pickup this run, including after Try Again.
@@ -84,15 +84,18 @@ static func visit_heal_amount(tower_index: int) -> int:
 	return maxi(tower_index, 0) * VISIT_HEAL_PER_TOWER_INDEX
 
 
-func _apply_visit_heal(tower: UpgradeTower) -> void:
+func _apply_visit_heal(tower: UpgradeTower) -> int:
 	var amount := visit_heal_amount(tower.visit_heal_level())
 	if amount <= 0:
-		return
-	var health := _rig.get_node_or_null("PlayerHealth") as PlayerHealth
+		return 0
+	var health := _rig.get_node_or_null("PlayerHealth") as PlayerHealth if _rig != null else null
 	if health == null:
 		health = get_tree().get_first_node_in_group("player_health") as PlayerHealth
 	if health != null:
+		var before := health.current
 		health.heal(amount)
+		return health.current - before
+	return 0
 
 
 static func xz_distance(a: Vector3, b: Vector3) -> float:

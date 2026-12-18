@@ -30,6 +30,9 @@ const MOON := preload("res://assets/ui/upgrade_menu/wait_until_dawn_moon.png")
 const TIERS := [Color("ee9960"), Color("c3d7ef"), Color("ffc653")]
 @onready var _track: Control = %RewardTrack
 var _reward_hover := false
+const KEEP_FLASH_SECONDS := 0.5
+var _preview_slot := -1
+var _keep_flash := 0.0
 const CLAIMED_TIP := "This reward has been claimed."
 const CLAIMED_MARK := preload("res://assets/ui/upgrade_menu/reward_claimed.png")
 
@@ -92,7 +95,7 @@ func is_open() -> bool:
 	return visible
 
 
-func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig) -> void:
+func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, restored_hp := 0) -> void:
 	_tower = tower
 	_state = state
 	_rig = rig
@@ -102,6 +105,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig) -> vo
 	_paid_slot = -1
 	_resolve_keep_going_arrival()
 	_refresh_cards()
+	_set_action_tips(restored_hp)
 	visible = true
 	_root.visible = true
 	set_process(true)
@@ -390,6 +394,8 @@ func _card_tooltip(id: StringName) -> String:
 
 
 func _on_card_pressed(slot: int) -> void:
+	if _keep_flash > 0:
+		return
 	var offers := PackedStringArray()
 	if _state != null and _tower != null:
 		offers = _state.get_offers(_tower.tower_index)
@@ -413,6 +419,8 @@ func _on_keep_pressed() -> void:
 
 
 func _confirm_and_close(wait_until_dawn: bool) -> void:
+	if _keep_flash > 0 or not visible:
+		return
 	var took_unlock := false
 	if _state != null and _tower != null:
 		if _state.remaining_count(_tower.tower_index) > 0:
@@ -424,6 +432,10 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 		_commit_keep_going(wait_until_dawn)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
 		_wait_until_dawn()
+	if not wait_until_dawn and _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
+		_hide_reward_tip()
+		_keep_flash = KEEP_FLASH_SECONDS
+		return
 	_close()
 
 
@@ -450,6 +462,8 @@ func _build_reward_slots() -> void:
 		for state in ["normal","hover","focus","pressed","disabled","hover_pressed"]:
 			button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		button.draw.connect(_draw_action.bind(button))
+		button.mouse_entered.connect(_show_reward_tip.bind(button))
+		button.mouse_exited.connect(_hide_reward_tip)
 	_track.draw.connect(_draw_track)
 	for i in KeepGoingRewards.TIER_COUNT:
 		var slot := Control.new()
@@ -512,6 +526,21 @@ func _layout_reward_slots() -> void:
 	_track.queue_redraw()
 
 
+func _set_action_tips(restored_hp: int) -> void:
+	var wait_tip := "Skip to dawn to avoid the dangers of the night."
+	var keep_tip := "Keep travelling without skipping ahead.\nBeware of the dangers of the night."
+	if _preview_slot >= 0:
+		wait_tip += "\nYour reward streak resets to bronze."
+		keep_tip += "\n\nReach the next tower to the west to claim"
+		if _preview_slot == KeepGoingRewards.TIER_GOLD:
+			keep_tip += "\nthe gold reward. The next tier is bronze."
+		else:
+			keep_tip += "\nthe highlighted reward and advance to the next tier."
+	var healing := "\nYou recovered %d HP on arrival." % restored_hp
+	_wait_button.set_meta("reward_tip", wait_tip + "\n\nEnemies despawn." + healing)
+	_keep_button.set_meta("reward_tip", keep_tip + "\n\nEnemies remain active." + healing)
+
+
 func _refresh_reward_slots() -> void:
 	_layout_reward_slots()
 	var rewards = null
@@ -520,6 +549,7 @@ func _refresh_reward_slots() -> void:
 		rewards = _state.keep_going_rewards
 		open_tier = rewards.shown_tier(_tower.tower_index, _tower.is_bonus)
 	_track.visible = open_tier >= 0
+	_preview_slot = -1
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
 		var icon_tex: Texture2D = null
@@ -536,6 +566,7 @@ func _refresh_reward_slots() -> void:
 				var id: StringName = rewards.preview_id(_tower.tower_index, _tower.is_bonus)
 				icon_tex = rewards.icon_for(id)
 				if icon_tex != null:
+					_preview_slot = i
 					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus)
 					tip = rewards.offer_tip(id, quantity)
 		_reward_amounts[i].text = "+%d" % quantity if quantity > 0 else ""
@@ -572,12 +603,20 @@ func _build_reward_tip() -> void:
 
 
 func _show_reward_tip(slot: Control) -> void:
-	if _reward_tip == null:
+	if _reward_tip == null or _keep_flash > 0:
 		return
 	var text := str(slot.get_meta("reward_tip", ""))
 	if text.is_empty():
 		_hide_reward_tip()
 		return
+	if slot is Button:
+		_reward_tip_label.add_theme_font_override("font", ACTION_FONT)
+		_reward_tip_label.add_theme_font_size_override("font_size", 26)
+		_reward_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	else:
+		_reward_tip_label.remove_theme_font_override("font")
+		_reward_tip_label.add_theme_font_size_override("font_size", 36)
+		_reward_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_reward_tip_label.text = text
 	_reward_tip.visible = true
 	var box := _reward_tip.get_combined_minimum_size()
@@ -597,6 +636,8 @@ func _hide_reward_tip() -> void:
 
 
 func _on_reward_slot_mouse_entered(slot: Control) -> void:
+	if _keep_flash > 0:
+		return
 	_reward_hover = true
 	_show_reward_tip(slot)
 
@@ -629,6 +670,7 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
+	_keep_flash = 0.0
 	_reward_hover = false
 	set_process(false)
 	_hide_reward_tip()
@@ -657,6 +699,11 @@ func _clear_enemies_until_dawn_grace() -> void:
 
 
 func _process(delta: float) -> void:
+	if _keep_flash > 0:
+		_keep_flash -= delta
+		if _keep_flash <= 0:
+			_close()
+			return
 	var still: bool = GameSettings.preferences.get("reduced",false)
 	_elapsed = 2.0 if still else _elapsed + delta
 	_art.animate(_elapsed)
@@ -693,6 +740,9 @@ func _process(delta: float) -> void:
 
 
 func _draw_reward_fx() -> void:
+	if _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
+		if _keep_flash > 0 or (not _keep_button.disabled and (_keep_button.is_hovered() or _keep_button.has_focus())):
+			_draw_preview_lights(_reward_slots[_preview_slot])
 	var gold := Color("ffe7a5")
 	var progress := (_elapsed - 0.73) / 0.62
 	if _paid_slot < 0 or progress < 0 or progress >= 1:
@@ -704,6 +754,29 @@ func _draw_reward_fx() -> void:
 		var radius := (72 + i % 5 * 10) * (1 - pow(1 - progress, 3))
 		var point := origin + axis * radius + Vector2.DOWN * 28 * progress * progress
 		_sparks.draw_line(point, point + axis * 9, Color(gold, 1 - progress), 3, true)
+
+
+func _draw_preview_lights(slot: Control) -> void:
+	var strength := 0.48
+	if _keep_flash > 0:
+		strength = 0.75 + 0.25 * sin(PI * _keep_flash / KEEP_FLASH_SECONDS)
+	var center := slot.position + slot.size * 0.5
+	# Follow the center of the 2 px stroke, including its rounded corners.
+	var half_side := slot.size.x * 0.5 - 1.0
+	var inner := half_side - 9.0
+	var speeds := [0.36, 0.57, 0.83, 0.45, 0.68]
+	for i in speeds.size():
+		var phase: float = _elapsed * speeds[i] + i * 0.2
+		for j in 7:
+			var ray := Vector2.RIGHT.rotated(TAU * (phase - j * 0.007))
+			var edge := ray * (half_side / maxf(absf(ray.x), absf(ray.y)))
+			var base := edge.clampf(-inner, inner)
+			var point := center + base + (edge - base).normalized() * 9.0
+			var alpha := strength * (1.0 - j / 7.0)
+			_sparks.draw_circle(point, 7.0, Color(1, 0.62, 0.16, alpha * 0.08), true, -1, true)
+			_sparks.draw_circle(point, 2.7, Color(1, 0.84, 0.46, alpha * 0.7), true, -1, true)
+			if j == 0:
+				_sparks.draw_circle(point, 1.8, Color(1, 0.98, 0.86, alpha), true, -1, true)
 
 
 func _draw_action(button: Button) -> void:
