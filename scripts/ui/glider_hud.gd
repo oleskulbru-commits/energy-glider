@@ -150,7 +150,39 @@ var _laser_hit_hue_tween: Tween
 var _fail_overlay_style: StyleBoxEmpty
 
 
+const MenuUI := preload("res://scripts/ui/menu_style.gd")
+var _sunset := ColorRect.new()
+
+
+func apply_preferences() -> void:
+	var factor := float(GameSettings.preferences.get("hud_size",100)) / 100.0
+	for label in find_children("*","Label",true,false):
+		if _stopped_overlay.is_ancestor_of(label):
+			continue
+		if not label.has_meta("hud_base_size"):
+			label.set_meta("hud_base_size",label.get_theme_font_size("font_size"))
+		label.add_theme_font_size_override("font_size",roundi(float(label.get_meta("hud_base_size")) * factor))
+
+
 func _ready() -> void:
+	add_to_group("preferences_listener")
+	apply_preferences()
+	_sunset.material = preload("res://themes/dune_sky.tres")
+	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sunset.hide()
+	_stopped_overlay.add_child(_sunset)
+	_stopped_overlay.move_child(_sunset,0)
+	var shade := ColorRect.new()
+	shade.color = Color("26050bc4")
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sunset.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.draw.connect(_draw_embers.bind(shade))
+	for b in [_try_again_button,_restart_button,_main_menu_button]:
+		MenuUI.style(b, b == _try_again_button)
+		b.custom_minimum_size = Vector2(342,72)
+	_death_buttons.add_theme_constant_override("separation",22)
+	$StoppedOverlay/Margin.add_theme_constant_override("margin_bottom",64)
 	layer = 10
 	add_to_group("glider_hud")
 	_rig = get_parent() as PlayerRig
@@ -320,6 +352,23 @@ func _lock_eon_tracker_layout() -> void:
 	_eon_tracker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+func _draw_embers(canvas: ColorRect) -> void:
+	var reduced: bool = GameSettings.preferences.get("reduced",false)
+	var clock := 0.0 if reduced else Time.get_ticks_msec() * 0.001
+	for i in 86:
+		var t := fmod(i * 0.618 + clock * (0.05 + i % 4 * 0.01),1.0)
+		var side := 1 if i % 2 == 0 else -1
+		var x := canvas.size.x * 0.5 + side * (620 + i * 67 % 315 + sin(t * 9 + i) * 24)
+		var p := Vector2(x,canvas.size.y * (1 - t))
+		canvas.draw_line(p,p + Vector2(2,5),Color(1.0,0.49,0.16,sin(t*PI)*0.75),2,true)
+	for side in [-1,1]:
+		var corner := Vector2(canvas.size.x * 0.5 + side * 725,canvas.size.y - 100)
+		var bronze := Color("b07152")
+		canvas.draw_polyline(PackedVector2Array([corner - Vector2(124*side,0),corner,
+			corner + Vector2(32*side,-32),corner + Vector2(32*side,-196)]),bronze,3,true)
+		canvas.draw_line(corner + Vector2(32*side,-213),corner + Vector2(32*side,-309),bronze,2,true)
+
+
 func _process(delta: float) -> void:
 	if _player == null and _rig != null:
 		_player = _rig.get_node_or_null("Glider") as GliderPlayer
@@ -440,11 +489,9 @@ func _update_death_overlay() -> void:
 	if _stopped_overlay != null:
 		_stopped_overlay.add_theme_stylebox_override("panel", _fail_overlay_style)
 	var can_retry := _director != null and _director.can_try_again()
-	var flavor := (
-		"You have failed your mission. Fix it."
-		if can_retry
-		else "You have failed your mission. The eternals condemn you for all eternity."
-	)
+	_sunset.show()
+	_sunset.get_child(0).queue_redraw()
+	var flavor := "MISSION FAILED" if can_retry else "MISSION FAILED  /  E.O.N. LOST"
 	if _death_stats_panel != null:
 		_death_stats_panel.set_flavor_text(flavor)
 		if not _death_board_populated:
@@ -453,6 +500,7 @@ func _update_death_overlay() -> void:
 			var damage_stats := get_tree().get_first_node_in_group("run_damage_stats") as RunDamageStatsScript
 			_death_stats_panel.populate(_director, terrain, upgrade_state, damage_stats)
 			_death_board_populated = true
+			$StoppedOverlay/Margin/VBox/Scroll.scroll_vertical = 0
 	if _stopped_distance != null:
 		_stopped_distance.visible = false
 	if _stopped_summary != null:
@@ -885,6 +933,7 @@ func _update_safe_chip(delta: float) -> void:
 
 
 func _update_stopped_overlay() -> void:
+	_sunset.hide()
 	if _stopped_overlay != null:
 		_stopped_overlay.remove_theme_stylebox_override("panel")
 	if _death_stats_panel != null:

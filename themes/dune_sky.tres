@@ -9,24 +9,26 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+global uniform bool still_menus;
 void fragment() {
+    float clock = still_menus ? 0.0 : TIME;
     vec2 p = (UV - vec2(0.5, 0.134)) * vec2(1.77778, 1.0);
     float r = length(p);
     float sky = smoothstep(-0.16, 0.13, p.y);
     vec3 c = mix(vec3(0.024, 0.046, 0.11), vec3(0.75, 0.29, 0.16), sky);
-    c += vec3(1.0, 0.45, 0.11) * exp(-r * 7.0) * (1.0 + 0.09 * sin(TIME * 1.4));
+    c += vec3(1.0, 0.45, 0.11) * exp(-r * 7.0) * (1.0 + 0.09 * sin(clock * 1.4));
     vec2 stars = p * 84.0;
     float sparkle = smoothstep(0.965, 1.0, hash(floor(stars)));
-    sparkle *= 0.65 + 0.35 * sin(TIME * 2.0 + hash(floor(stars) + 5.0) * 63.0);
+    sparkle *= 0.65 + 0.35 * sin(clock * 2.0 + hash(floor(stars) + 5.0) * 63.0);
     c += sparkle * (1.0 - smoothstep(0.01, 0.105, length(fract(stars)-0.5)));
     c = mix(c, vec3(1.0, 0.89 - p.y * 2.5, 0.51), 1.0-smoothstep(0.083, 0.085, r));
 
-    float shimmer = 0.0007 * sin(p.x * 180.0 + TIME * 2.5) * sin(p.y * 100.0 - TIME);
+    float shimmer = 0.0007 * sin(p.x * 180.0 + clock * 2.5) * sin(p.y * 100.0 - clock);
     // Windward faces catch the last light along each ridge.
     for (int i = 0; i < 5; i++) {
         float layer = float(i);
         float u = p.x * (8.0 + layer) + layer * 2.4;
-        u += (0.045 + layer * 0.035) * sin(TIME * 0.32 + layer * 0.5);
+        u += (0.045 + layer * 0.035) * sin(clock * 0.32 + layer * 0.5);
         float ridge = 0.048 + layer * 0.048 + 0.048 * sin(u)
                     + 0.016 * sin(u * 2.1) + 0.012 * cos(u * 3.5);
         float depth = p.y - ridge + shimmer;

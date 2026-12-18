@@ -201,7 +201,7 @@ func _play_choose_later(token: int) -> void:
 		return
 	if _choose_voice == null:
 		return
-	# Muted for filming Ã¢â‚¬â€ restore _choose_voice.play() when done.
+	# Muted for filming — restore _choose_voice.play() when done.
 
 
 func _schedule_eon_voice() -> void:
@@ -222,7 +222,7 @@ func _play_eon_later(token: int) -> void:
 		return
 	if _eon_voice == null:
 		return
-	# Muted for filming Ã¢â‚¬â€ restore _eon_voice.play() when done.
+	# Muted for filming — restore _eon_voice.play() when done.
 
 
 func _style_start() -> void:
@@ -242,7 +242,8 @@ func _style_start() -> void:
 
 
 func _process(delta: float) -> void:
-	_elapsed += delta
+	var still: bool = GameSettings.preferences.get("reduced",false)
+	_elapsed = 1.0 if still else _elapsed + delta
 	if not _main_panel.visible:
 		return
 	%FrameArt.animate(_elapsed)
@@ -250,7 +251,7 @@ func _process(delta: float) -> void:
 		var button := _buttons[i]
 		var intro := smoothstep(0.0, 0.24, _elapsed - i * 0.06)
 		button.modulate.a = intro
-		var lift := -9.0 if button.is_hovered() or button.has_focus() else 0.0
+		var lift := -9.0 if not still and (button.is_hovered() or button.has_focus()) else 0.0
 		button.position.y = lerpf(button.position.y, lift, 1.0 - exp(-22 * delta)) if intro >= 1 else (1 - intro) * 20
 		if _selected == FAMILIES[i]:
 			button.queue_redraw()

@@ -21,68 +21,53 @@ var vestiges: int = 0
 @onready var _hover_glow: TextureRect = %HoverGlow
 @onready var _vestiges: HBoxContainer = %Vestiges
 @onready var _vestiges_label: Label = %VestigesLabel
-@onready var _options_menu: Control = %OptionsMenu
-@onready var _audio_menu: Control = %AudioMenu
-@onready var _gameplay_button: TextureButton = %GameplayButton
-@onready var _controls_button: TextureButton = %ControlsButton
-@onready var _audio_button: TextureButton = %AudioButton
-@onready var _graphics_button: TextureButton = %GraphicsButton
-@onready var _accessibility_button: TextureButton = %AccessibilityButton
-@onready var _back_button: TextureButton = %BackButton
 @onready var _menu_theme: AudioStreamPlayer = %MenuTheme
-@onready var _mute_all: TextureButton = %MuteAllToggle
-@onready var _audio_back_button: TextureButton = %AudioBackButton
-@onready var _restore_defaults_button: TextureButton = %RestoreDefaultsButton
-@onready var _master_volume: VolumeSlider = %MasterVolume
-@onready var _music_volume: VolumeSlider = %MusicVolume
-@onready var _sfx_volume: VolumeSlider = %SfxVolume
-@onready var _ui_volume: VolumeSlider = %UiVolume
+const UI := preload("res://scripts/ui/menu_style.gd")
+var _options := preload("res://scripts/ui/options_panel.gd").new()
+var _brand := Control.new()
+var _wordmark := FontVariation.new()
+var _time := 0.0
+var _archive_open := false
 
 var _buttons: Array[TextureButton] = []
 var _hovered_button: TextureButton
 var _glow_tween: Tween
 var _theme_fade_tween: Tween
 var _starting_game := false
-var _options_open := false
-var _audio_open := false
 
 
 func _ready() -> void:
 	GameSettingsScript.apply()
 	_cover_window()
 	get_tree().root.size_changed.connect(_cover_window)
-	_buttons = [
-		_play_button,
-		_unlocks_button,
-		_options_button,
-		_quit_button,
-		_gameplay_button,
-		_controls_button,
-		_audio_button,
-		_graphics_button,
-		_accessibility_button,
-		_back_button,
-		_audio_back_button,
-		_restore_defaults_button,
-	]
+	_buttons = [_play_button, _unlocks_button, _options_button, _quit_button]
+	add_child(_brand)
+	_wordmark.base_font = UI.BODY
+	_wordmark.spacing_glyph = 11
+	_brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_brand.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_brand.draw.connect(_paint_brand)
+	add_child(_options)
+	_options.dismissed.connect(_close_options)
+	_vestiges.draw.connect(_paint_balance)
+	$Background.material = ShaderMaterial.new()
+	$Background.material.shader = preload("res://shaders/menu_haze.gdshader")
+	if not GameSettings.preferences.get("reduced",false):
+		_buttons_box.modulate.a = 0.0
+		create_tween().tween_property(_buttons_box,"modulate:a",1.0,0.6)
 	vestiges = VestigeBankScript.get_total()
 	_vestiges_label.text = str(vestiges)
 	_play_button.pressed.connect(_on_play_pressed)
 	_unlocks_button.pressed.connect(_on_unlocks_pressed)
 	_options_button.pressed.connect(_on_options_pressed)
-	_audio_button.pressed.connect(_open_audio)
-	_back_button.pressed.connect(_close_options)
-	_audio_back_button.pressed.connect(_close_audio)
-	_restore_defaults_button.pressed.connect(_on_restore_defaults_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	for button in _buttons:
+		button.focus_entered.connect(_on_button_focused.bind(button))
 		button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
 		button.mouse_exited.connect(_on_button_mouse_exited.bind(button))
 	_hover_glow.modulate.a = 0.0
 	_hover_glow.visible = false
 	resized.connect(_place_glow_if_hovered)
-	_sync_mute_all_from_bus()
-	_mute_all.toggled.connect(_on_mute_all_toggled)
 	_play_menu_theme()
 	call_deferred("_focus_play")
 
@@ -104,7 +89,7 @@ func _cover_window() -> void:
 
 
 func _on_play_pressed() -> void:
-	if _starting_game:
+	if _starting_game or _options.visible:
 		return
 	_starting_game = true
 	_play_button.disabled = true
@@ -129,96 +114,38 @@ func _start_game() -> void:
 
 
 func _on_unlocks_pressed() -> void:
-	pass
+	_open_options(true)
 
 
 func _on_options_pressed() -> void:
-	_open_options()
+	_open_options(false)
 
 
-func _input(event: InputEvent) -> void:
-	if not event.is_action_pressed("ui_cancel"):
+func _open_options(archive: bool) -> void:
+	if _starting_game:
 		return
-	if _audio_open:
-		_close_audio()
-		get_viewport().set_input_as_handled()
-		return
-	if not _options_open:
-		return
-	_close_options()
-	get_viewport().set_input_as_handled()
-
-
-func _open_options() -> void:
-	if _options_open or _starting_game:
-		return
-	_options_open = true
 	_hovered_button = null
 	_fade_glow(0.0)
-	_buttons_box.visible = false
-	_options_menu.visible = true
-	_gameplay_button.grab_focus()
-
-
-func _open_audio() -> void:
-	if not _options_open or _audio_open:
-		return
-	_audio_open = true
-	_hovered_button = null
-	_fade_glow(0.0)
-	_options_menu.visible = false
-	_audio_menu.visible = true
-	var focus_owner := get_viewport().gui_get_focus_owner()
-	if focus_owner != null:
-		focus_owner.release_focus()
-
-
-func _close_audio() -> void:
-	if not _audio_open:
-		return
-	_audio_open = false
-	_hovered_button = null
-	_fade_glow(0.0)
-	_audio_menu.visible = false
-	_options_menu.visible = true
-	_audio_button.grab_focus()
+	_buttons_box.hide()
+	_brand.hide()
+	_vestiges.hide()
+	$Background.material.set_shader_parameter("dimmed",true)
+	_archive_open = archive
+	_options.open(archive)
 
 
 func _close_options() -> void:
-	if not _options_open:
-		return
-	_audio_open = false
-	_audio_menu.visible = false
-	_options_open = false
-	_hovered_button = null
-	_fade_glow(0.0)
-	_options_menu.visible = false
-	_buttons_box.visible = true
-	_options_button.grab_focus()
+	$Background.material.set_shader_parameter("dimmed",false)
+	_buttons_box.show()
+	_brand.show()
+	_vestiges.show()
+	(_unlocks_button if _archive_open else _options_button).grab_focus()
 
 
 func _on_quit_pressed() -> void:
+	if _starting_game:
+		return
 	get_tree().quit()
-
-
-func _sync_mute_all_from_bus() -> void:
-	var muted := GameSettingsScript.is_muted()
-	_mute_all.set_pressed_no_signal(muted)
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_counted(not muted)
-
-
-func _on_mute_all_toggled(muted: bool) -> void:
-	GameSettingsScript.set_muted(muted)
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_counted(not muted)
-
-
-func _on_restore_defaults_pressed() -> void:
-	GameSettingsScript.restore_audio_defaults()
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_volume(GameSettingsScript.DEFAULT_VOLUME)
-	_sync_mute_all_from_bus()
 
 
 func _play_menu_theme() -> void:
@@ -240,6 +167,12 @@ func _begin_menu_theme() -> void:
 
 func _focus_play() -> void:
 	_play_button.grab_focus()
+
+
+func _on_button_focused(button: TextureButton) -> void:
+	if _buttons_box.visible:
+		_place_glow(button)
+		_fade_glow(1.0)
 
 
 func _on_button_mouse_entered(button: TextureButton) -> void:
@@ -295,3 +228,42 @@ func _fade_glow(target_alpha: float) -> void:
 func _hide_glow_if_clear() -> void:
 	if _hover_glow.modulate.a <= 0.001 and _hovered_button == null:
 		_hover_glow.visible = false
+
+
+func _process(delta: float) -> void:
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	$Background.material.set_shader_parameter("motion", not reduced)
+	if _brand.visible and not reduced:
+		_time += delta
+		_brand.queue_redraw()
+
+
+func _paint_balance() -> void:
+	var width := _vestiges_label.size.x + 165
+	var bounds := Rect2(_vestiges.size.x - width, 0, width, _vestiges.size.y)
+	_vestiges.draw_style_box(UI.box(Color("10192dda"), UI.GOLD), bounds.grow_individual(0, 8, 14, 8))
+
+
+func _paint_brand() -> void:
+	var pos := Vector2(89, _buttons_box.size.y * 0.5 - 354)
+	var title := ProjectSettings.get_setting("application/config/name","Energy Glider") as String
+	title = title.replace("_"," ").to_upper()
+	_brand.draw_string(_wordmark,pos + Vector2(1,3),title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("231910b0"))
+	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("fff0c4"))
+	_brand.draw_line(pos + Vector2(0,28),pos + Vector2(660,28),Color("ffe399"),3,true)
+	for button in _buttons:
+		if button.has_focus() and not GameSettings.preferences.get("reduced",false):
+			var rect := button.get_global_rect()
+			var shine := fmod(_time,3.0)/3.0
+			var point := rect.position + Vector2(rect.size.x * (0.14 + 0.72 * shine), 10)
+			_brand.draw_line(point - Vector2(14,0), point + Vector2(14,0), Color(UI.GOLD,sin(PI*shine)),3,true)
+	var version: String = ProjectSettings.get_setting("application/config/version","")
+	_brand.draw_string(UI.BOLD,Vector2(70,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,24,Color("fff0ce"))
+	if GameSettings.preferences.get("reduced",false):
+		return
+	var phase := fmod(_time, 5.0) / 5.0
+	_brand.draw_circle(pos + Vector2(660*phase,28),5,Color.WHITE)
+	for i in 75:
+		var t := fmod(_time * (0.04 + i%5 * 0.008) + i*0.618,1.0)
+		var point := Vector2(fmod(i * 419.0 + t * 330, size.x),size.y * (1.0 - 0.55*t))
+		_brand.draw_circle(point,1.2 + i%3,Color(UI.GOLD,0.68*sin(t*PI)))

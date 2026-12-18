@@ -6,6 +6,8 @@ extends SubViewportContainer
 
 
 func _ready() -> void:
+	add_to_group("preferences_listener")
+	apply_preferences()
 	var window := get_window()
 	if window != null:
 		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
@@ -31,3 +33,8 @@ func _on_root_size_changed() -> void:
 func _ensure_layout() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	stretch_shrink = maxi(pixel_scale, 1)
+
+
+func apply_preferences() -> void:
+	var level := clampi(GameSettings.preferences.get("quality",2),0,2)
+	_sub_viewport.scaling_3d_scale = [0.6,0.8,1.0][level]

@@ -9,6 +9,10 @@ var elapsed := 0.0
 
 
 func animate(seconds: float) -> void:
+	if GameSettings.preferences.get("reduced",false):
+		if elapsed == 4.0:
+			return
+		seconds = 4.0
 	elapsed = seconds
 	queue_redraw()
 

@@ -106,3 +106,10 @@ aim={
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+
+[shader_globals]
+
+still_menus={
+"type": "bool",
+"value": false
+}

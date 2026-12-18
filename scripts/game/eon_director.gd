@@ -43,6 +43,9 @@ var next_upgrade_tower_label := "1"
 
 var phase: Phase = Phase.AWAITING_EON
 var integrity: int = INTEGRITY_START
+var previous_integrity := INTEGRITY_START
+var personal_best := false
+var furthest_west := 0.0
 var death_position := Vector3.ZERO
 var awaiting_death_choice := false
 var death_fade_active := false
@@ -88,7 +91,18 @@ func _ready() -> void:
 	call_deferred("_boot")
 
 
+func _track_weapons(state: RunUpgradeState) -> void:
+	for id in state.owned_weapon_ids():
+		var key := "seen_" + id
+		if not GameSettings.preferences.get(key,false):
+			GameSettings.remember(key,true)
+
+
 func _boot() -> void:
+	var upgrades := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+	if upgrades != null:
+		upgrades.weapons_changed.connect(_track_weapons.bind(upgrades))
+		_track_weapons(upgrades)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
@@ -103,6 +117,8 @@ func _boot() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _rig != null and _terrain != null and not awaiting_death_choice:
+		furthest_west = maxf(furthest_west, _terrain.run_origin.x - _rig.get_tracking_position().x)
 	if _eon == null or phase != Phase.AWAITING_EON or _rig == null:
 		return
 	var glider := _get_glider()
@@ -247,6 +263,7 @@ const MAIN_MENU_SCENE := "res://scenes/ui/main_menu.tscn"
 
 
 func request_main_menu() -> void:
+	_save_distance()
 	_deposit_vestige_run()
 	var tree := get_tree()
 	if tree == null:
@@ -256,11 +273,18 @@ func request_main_menu() -> void:
 
 
 func request_restart() -> void:
+	_save_distance()
 	_deposit_vestige_run()
 	var cfg := ConfigFile.new()
 	cfg.set_value("terrain", "world_seed", randi())
 	cfg.save(RUN_SESSION_PATH)
 	get_tree().reload_current_scene()
+
+
+func _save_distance() -> void:
+	personal_best = furthest_west > float(GameSettings.preferences.get("best_west",0.0))
+	if personal_best:
+		GameSettings.remember("best_west",furthest_west)
 
 
 func _deposit_vestige_run() -> void:
@@ -358,6 +382,8 @@ func _on_player_run_ended() -> void:
 	# Integrity still deteriorates after the first-ever pickup for this run.
 	_respawn_eon_at_death = should_respawn_eon_at_death(phase == Phase.RUNNING)
 	phase = Phase.AWAITING_EON
+	previous_integrity = integrity
+	_save_distance()
 	if should_apply_integrity_loss_on_death(_run_bootstrapped):
 		integrity = apply_death_integrity_loss(integrity)
 		integrity_changed.emit(integrity)

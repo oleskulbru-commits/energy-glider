@@ -661,7 +661,8 @@ func _clear_enemies_until_dawn_grace() -> void:
 
 
 func _process(delta: float) -> void:
-	_elapsed += delta
+	var still: bool = GameSettings.preferences.get("reduced",false)
+	_elapsed = 2.0 if still else _elapsed + delta
 	_art.animate(_elapsed)
 	_root.modulate.a = smoothstep(0.0, 0.18, _elapsed)
 	_art.modulate.a = smoothstep(0.08, 0.3, _elapsed)
@@ -675,7 +676,7 @@ func _process(delta: float) -> void:
 		var button := _card_buttons[i]
 		var intro := smoothstep(0.0, 0.22, _elapsed - 0.32 - i * 0.06)
 		card.modulate.a = intro
-		var lift := -8.0 if button.is_hovered() and not button.disabled else 0.0
+		var lift := -8.0 if not still and button.is_hovered() and not button.disabled else 0.0
 		if intro < 1.0:
 			card.position.y = 22.0 * (1.0 - intro)
 		else:

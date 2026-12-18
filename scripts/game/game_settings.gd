@@ -75,3 +75,67 @@ static func _load() -> ConfigFile:
 	var cfg := ConfigFile.new()
 	cfg.load(save_path)
 	return cfg
+
+# Runtime preferences are cached so input and camera updates never read disk.
+static var preferences := {}
+static var defaults := {}
+const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "strafe_right",
+		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game"]
+
+
+static func remember(key: String, value: Variant) -> void:
+	preferences[key] = value
+	var cfg := _load()
+	cfg.set_value("preferences", key, value)
+	cfg.save(save_path)
+
+
+static func load_preferences() -> void:
+	var cfg := _load()
+	preferences.clear()
+	if cfg.has_section("preferences"):
+		for key in cfg.get_section_keys("preferences"):
+			preferences[key] = cfg.get_value("preferences", key)
+	for action in ACTIONS:
+		if not defaults.has(action):
+			defaults[action] = InputMap.action_get_events(action)
+		var saved: Variant = preferences.get("bind_" + action)
+		if saved is Array:
+			bind(action, saved)
+	if DisplayServer.get_name() != "headless":
+		apply_video()
+
+
+static func bind(action: String, binding: Array) -> void:
+	InputMap.action_erase_events(action)
+	for original in defaults[action]:
+		if binding.is_empty() or original is InputEventJoypadMotion:
+			InputMap.action_add_event(action, original)
+	for pair in binding:
+		var event: InputEvent
+		match pair[0]:
+			"key":
+				event = InputEventKey.new()
+				event.physical_keycode = pair[1]
+			"pad":
+				event = InputEventJoypadButton.new()
+				event.button_index = pair[1]
+			"mouse":
+				event = InputEventMouseButton.new()
+				event.button_index = pair[1]
+			_:
+				continue
+		InputMap.action_add_event(action, event)
+
+
+static func apply_video() -> void:
+	if preferences.has("fullscreen"):
+		var mode := DisplayServer.WINDOW_MODE_FULLSCREEN if preferences.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
+		if DisplayServer.window_get_mode() != mode:
+			DisplayServer.window_set_mode(mode)
+	if preferences.has("resolution") and not preferences.get("fullscreen", false):
+		DisplayServer.window_set_size(preferences.resolution)
+	if preferences.has("vsync"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if preferences.vsync else DisplayServer.VSYNC_DISABLED)
+	if preferences.has("fps"):
+		Engine.max_fps = preferences.fps
