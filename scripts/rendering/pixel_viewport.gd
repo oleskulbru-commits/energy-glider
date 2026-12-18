@@ -1,6 +1,7 @@
 extends SubViewportContainer
 
 @export var pixel_scale := 3
+var staged_behind_menu := false
 
 @onready var _sub_viewport: SubViewport = $SubViewport
 
@@ -9,7 +10,8 @@ func _ready() -> void:
 	add_to_group("preferences_listener")
 	apply_preferences()
 	var window := get_window()
-	if window != null:
+	# The main menu restores KEEP on exit, after weapon selection fades out.
+	if window != null and not staged_behind_menu:
 		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_anchors_preset(Control.PRESET_FULL_RECT)

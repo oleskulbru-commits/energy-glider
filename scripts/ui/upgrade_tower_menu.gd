@@ -25,12 +25,12 @@ const ICON_FRAME_EPIC := preload("res://assets/ui/upgrade_menu/icon_frame_epic.p
 const ICON_FRAME_LEGENDARY := preload("res://assets/ui/upgrade_menu/icon_frame_legendary.png")
 const IconHostScript := preload("res://scripts/ui/upgrade_icon_host.gd")
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
-const REWARD_SLOT_X := [0.604, 0.771, 0.936]
-const REWARD_SLOT_Y := 0.60
-const REWARD_SLOT_SCALE := 0.09
-const REWARD_FRAME_SCALE := 0.125
+const ACTION_FONT := preload("res://assets/fonts/Rajdhani-Bold.ttf")
+const MOON := preload("res://assets/ui/upgrade_menu/wait_until_dawn_moon.png")
+const TIERS := [Color("ee9960"), Color("c3d7ef"), Color("ffc653")]
+@onready var _track: Control = %RewardTrack
+var _reward_hover := false
 const CLAIMED_TIP := "This reward has been claimed."
-const OFFER_TIP := "Reach the next tower to get: %d vestiges"
 const CLAIMED_MARK := preload("res://assets/ui/upgrade_menu/reward_claimed.png")
 
 @onready var _root: Control = %Root
@@ -50,8 +50,6 @@ var _reward_slots: Array[Control] = []
 var _reward_amounts: Array[Label] = []
 var _reward_icons: Array[TextureRect] = []
 var _reward_checks: Array[TextureRect] = []
-var _keep_rest_style: StyleBox
-var _keep_hover_style: StyleBox
 var _reward_tip: PanelContainer
 var _reward_tip_label: Label
 
@@ -68,7 +66,7 @@ func _ready() -> void:
 	set_process(false)
 	_sparks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sparks.z_index = 3
-	_keep_button.add_child(_sparks)
+	_track.add_child(_sparks)
 	_sparks.draw.connect(_draw_reward_fx)
 	add_to_group("upgrade_tower_menu")
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -448,9 +446,12 @@ func _commit_keep_going(wait_until_dawn: bool) -> void:
 
 
 func _build_reward_slots() -> void:
-	_keep_rest_style = _keep_button.get_theme_stylebox("normal")
-	_keep_hover_style = _keep_button.get_theme_stylebox("hover")
-	for i in REWARD_SLOT_X.size():
+	for button in [_wait_button, _keep_button]:
+		for state in ["normal","hover","focus","pressed","disabled","hover_pressed"]:
+			button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		button.draw.connect(_draw_action.bind(button))
+	_track.draw.connect(_draw_track)
+	for i in KeepGoingRewards.TIER_COUNT:
 		var slot := Control.new()
 		slot.name = "RewardSlot%d" % i
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -489,32 +490,26 @@ func _build_reward_slots() -> void:
 		amount.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		amount.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		_reward_amounts.append(amount)
-		_keep_button.add_child(slot)
+		_track.add_child(slot)
 		_reward_slots.append(slot)
 		_reward_icons.append(icon)
 		_reward_checks.append(mark)
-	if not _keep_button.resized.is_connected(_layout_reward_slots):
-		_keep_button.resized.connect(_layout_reward_slots)
+	if not _track.resized.is_connected(_layout_reward_slots):
+		_track.resized.connect(_layout_reward_slots)
 	_build_reward_tip()
 	_layout_reward_slots()
 
 
 func _layout_reward_slots() -> void:
-	if _keep_button == null:
-		return
-	var frame := _keep_button.size.x * REWARD_FRAME_SCALE
-	var icon_side := _keep_button.size.x * REWARD_SLOT_SCALE
-	var inset := (frame - icon_side) * 0.5
+	var cell := _track.size.x / _reward_slots.size()
+	var side := minf(100, cell * 0.8)
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
-		slot.size = Vector2(frame, frame)
-		slot.position = Vector2(
-			_keep_button.size.x * REWARD_SLOT_X[i] - frame * 0.5,
-			_keep_button.size.y * REWARD_SLOT_Y - frame * 0.5
-		)
-		var icon := _reward_icons[i]
-		icon.position = Vector2(inset, inset)
-		icon.size = Vector2(icon_side, icon_side)
+		slot.size = Vector2.ONE * side
+		slot.position = Vector2(cell * (i + 0.5), 91) - slot.size * 0.5
+		_reward_icons[i].position = slot.size * 0.1
+		_reward_icons[i].size = slot.size * 0.8
+	_track.queue_redraw()
 
 
 func _refresh_reward_slots() -> void:
@@ -524,6 +519,7 @@ func _refresh_reward_slots() -> void:
 	if _state != null and _tower != null and _state.keep_going_rewards != null:
 		rewards = _state.keep_going_rewards
 		open_tier = rewards.shown_tier(_tower.tower_index, _tower.is_bonus)
+	_track.visible = open_tier >= 0
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
 		var icon_tex: Texture2D = null
@@ -537,10 +533,11 @@ func _refresh_reward_slots() -> void:
 				if claimed:
 					tip = CLAIMED_TIP
 			elif i == open_tier:
-				icon_tex = rewards.icon_for(rewards.preview_id(_tower.tower_index, _tower.is_bonus))
+				var id: StringName = rewards.preview_id(_tower.tower_index, _tower.is_bonus)
+				icon_tex = rewards.icon_for(id)
 				if icon_tex != null:
 					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus)
-					tip = OFFER_TIP % quantity
+					tip = rewards.offer_tip(id, quantity)
 		_reward_amounts[i].text = "+%d" % quantity if quantity > 0 else ""
 		_reward_amounts[i].visible = quantity > 0
 		_reward_amounts[i].set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -600,14 +597,12 @@ func _hide_reward_tip() -> void:
 
 
 func _on_reward_slot_mouse_entered(slot: Control) -> void:
-	if _keep_button != null and not _keep_button.disabled and _keep_hover_style != null:
-		_keep_button.add_theme_stylebox_override("normal", _keep_hover_style)
+	_reward_hover = true
 	_show_reward_tip(slot)
 
 
 func _on_reward_slot_mouse_exited() -> void:
-	if _keep_button != null and _keep_rest_style != null:
-		_keep_button.add_theme_stylebox_override("normal", _keep_rest_style)
+	_reward_hover = false
 	_hide_reward_tip()
 
 
@@ -634,6 +629,7 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
+	_reward_hover = false
 	set_process(false)
 	_hide_reward_tip()
 	visible = false
@@ -692,17 +688,12 @@ func _process(delta: float) -> void:
 			brightness += 0.5 * pow(maxf(0, sin(_elapsed * 2.8)), 10)
 		_reward_icons[i].self_modulate = Color(brightness, brightness, brightness)
 		_reward_checks[i].modulate.a = smoothstep(0.92, 1.16, _elapsed) if i == _paid_slot else 1.0
+	_keep_button.queue_redraw()
 	_sparks.queue_redraw()
 
 
 func _draw_reward_fx() -> void:
 	var gold := Color("ffe7a5")
-	if not _keep_button.disabled:
-		for i in 2:
-			var phase := fmod(_elapsed * 1.1 + 1.8 - i * 0.15, 1.8)
-			var center := _keep_button.size * Vector2(0.13 + i * 0.015, 0.60)
-			var arrow := PackedVector2Array([center - Vector2(12,14), center, center + Vector2(-12,14)])
-			_sparks.draw_polyline(arrow, Color(gold, sin(PI * minf(phase, 1.0))), 4, true)
 	var progress := (_elapsed - 0.73) / 0.62
 	if _paid_slot < 0 or progress < 0 or progress >= 1:
 		return
@@ -713,3 +704,51 @@ func _draw_reward_fx() -> void:
 		var radius := (72 + i % 5 * 10) * (1 - pow(1 - progress, 3))
 		var point := origin + axis * radius + Vector2.DOWN * 28 * progress * progress
 		_sparks.draw_line(point, point + axis * 9, Color(gold, 1 - progress), 3, true)
+
+
+func _draw_action(button: Button) -> void:
+	var keep := button == _keep_button
+	var accent := Color("ffca72") if keep else Color("88dcff")
+	var active := not button.disabled and (button.is_hovered() or button.has_focus() or (keep and _reward_hover))
+	var w := button.size.x
+	var h := button.size.y
+	var y := h * 0.5
+	var edge := PackedVector2Array([Vector2(3,y),Vector2(44,4),Vector2(w-44,4),
+		Vector2(w-3,y),Vector2(w-44,h-4),Vector2(44,h-4)])
+	var base := Color("382313") if keep else Color("0b263f")
+	var bright := base.lerp(accent,0.42 if active else 0.20)
+	button.draw_polygon(edge,PackedColorArray([bright,bright,base,base,base,base]))
+	edge.append(edge[0])
+	button.draw_polyline(edge,Color(accent,0.18),9,true)
+	button.draw_polyline(edge,accent,3 if active else 2,true)
+	for sign_y in [-1,1]:
+		var line_y: float = y + sign_y * (y-11)
+		button.draw_line(Vector2(55,line_y),Vector2(w-55,line_y),Color(accent,0.42),1.5,true)
+	var origin := Vector2(84,y)
+	if keep:
+		var animate: bool = not button.disabled and not GameSettings.preferences.get("reduced",false)
+		for i in 3:
+			var wave := sin(_elapsed * 5.0 - i * 1.35) if animate else 0.0
+			var point := origin + Vector2(15*i-8,0)
+			var arrow := PackedVector2Array([point-Vector2(14,17),point,point+Vector2(-14,17)])
+			button.draw_polyline(arrow,Color(accent,0.72+0.28*wave),5,true)
+	else:
+		button.draw_texture_rect(MOON,Rect2(origin-Vector2(25,25),Vector2(50,50)),false)
+	var caption := "KEEP GOING" if keep else "WAIT UNTIL DAWN"
+	button.draw_string(ACTION_FONT,Vector2(117,y+13),caption,HORIZONTAL_ALIGNMENT_CENTER,int(w-166),36,Color.WHITE if active else accent)
+
+
+func _draw_track() -> void:
+	var w := _track.size.x
+	_track.draw_string(ACTION_FONT,Vector2(0,25),"REWARDS",HORIZONTAL_ALIGNMENT_CENTER,int(w),24,Color("ffdc9a"))
+	_track.draw_line(Vector2(0,91),Vector2(w,91),Color("946e43"),2,true)
+	for i in _reward_slots.size():
+		var slot := _reward_slots[i]
+		var tint: Color = TIERS[mini(i, TIERS.size()-1)]
+		var frame := Rect2(slot.position,slot.size)
+		var box := preload("res://scripts/ui/menu_style.gd").box(Color("101624"),tint)
+		_track.draw_style_box(box,frame)
+		if not slot.visible:
+			var c := frame.get_center()
+			_track.draw_polyline(PackedVector2Array([c+Vector2.UP*11,c+Vector2.RIGHT*9,
+				c+Vector2.DOWN*11,c+Vector2.LEFT*9,c+Vector2.UP*11]),Color(tint,0.65),2,true)

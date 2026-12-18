@@ -44,6 +44,7 @@ var next_upgrade_tower_label := "1"
 var phase: Phase = Phase.AWAITING_EON
 var integrity: int = INTEGRITY_START
 var previous_integrity := INTEGRITY_START
+var startup_complete := false
 var personal_best := false
 var furthest_west := 0.0
 var death_position := Vector3.ZERO
@@ -113,6 +114,7 @@ func _boot() -> void:
 	_sync_next_tower_label()
 	_spawn_eon_near_start()
 	phase = Phase.AWAITING_EON
+	startup_complete = true
 	objective_changed.emit(get_objective_text())
 
 

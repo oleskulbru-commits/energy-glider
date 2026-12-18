@@ -132,6 +132,14 @@ theme_override_font_sizes/font_size = 26
 text = "Start with one. Find the others in the towers."
 horizontal_alignment = 1
 
+[node name="BackButton" type="Button" parent="Root/Center/MainPanel/Content"]
+unique_name_in_owner = true
+offset_left = 160.0
+offset_top = 887.0
+offset_right = 390.0
+offset_bottom = 953.0
+text = "BACK"
+
 [node name="StartButton" type="Button" parent="Root/Center/MainPanel/Content"]
 unique_name_in_owner = true
 offset_left = 665.0

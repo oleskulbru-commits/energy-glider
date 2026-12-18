@@ -3,6 +3,8 @@ extends Control
 
 signal back_requested
 signal started
+signal start_requested
+var wait_for_world := false
 
 const BOLD := preload("res://assets/fonts/Rajdhani-Bold.ttf")
 const STAT_NAMES := {
@@ -304,6 +306,9 @@ func _on_back_pressed() -> void:
 
 func _on_start_pressed() -> void:
 	if _selected_weapon_count() <= 0:
+		return
+	if wait_for_world:
+		start_requested.emit()
 		return
 	if _state != null:
 		_state.apply_god_mode_loadout(_collect_weapons(), _collect_enabled_stats())

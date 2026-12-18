@@ -1,5 +1,15 @@
 extends Control
 
+const PICKER := preload("res://scenes/ui/weapon_select_menu.tscn")
+var _picker: WeaponSelectMenu
+var _queued := false
+var _loaded := false
+var _bar: ProgressBar
+var _world: Node
+var _loading_time := 0.0
+var _game: SubViewportContainer
+var _reveal: Tween
+
 const GAME_SCENE := "res://scenes/main.tscn"
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
@@ -33,6 +43,7 @@ var _age := [1.0,1.0,1.0,1.0]
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	GameSettingsScript.apply()
 	_cover_window()
 	get_tree().root.size_changed.connect(_cover_window)
@@ -67,6 +78,13 @@ func _ready() -> void:
 		b.draw.connect(_draw_action.bind(b,i))
 	_play_menu_theme()
 	call_deferred("_focus_play")
+	_picker = PICKER.instantiate()
+	_picker.staging = true
+	_picker.launch_requested.connect(_queue_start)
+	_picker.back_requested.connect(_back_to_main)
+	add_child(_picker)
+	if DisplayServer.get_name() != "headless":
+		_picker.warm_up()
 
 
 func _exit_tree() -> void:
@@ -92,22 +110,183 @@ func _on_play_pressed() -> void:
 	_play_button.disabled = true
 	if _theme_fade_tween != null and _theme_fade_tween.is_valid():
 		_theme_fade_tween.kill()
-	var from_volume := db_to_linear(_menu_theme.volume_db)
-	if not _menu_theme.playing or from_volume <= 0.001:
-		_start_game()
+	if _menu_theme.playing:
+		_theme_fade_tween = create_tween()
+		_theme_fade_tween.tween_method(_set_theme_linear_volume, db_to_linear(_menu_theme.volume_db), 0.0, MENU_THEME_FADE_TIME)
+		_theme_fade_tween.tween_callback(_menu_theme.stop)
+	for b in _buttons:
+		b.disabled = true
+	if _game != null:
+		_game.show()
+		_game.get_node("SubViewport").render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_cover_game()
+	_picker.open()
+	_picker._rifle_button.grab_focus()
+	_picker._root.modulate.a = 0.12
+	if GameSettings.preferences.get("reduced",false):
+		_picker._root.modulate.a = 1.0
+	else:
+		_reveal = create_tween()
+		_reveal.tween_property(_picker._root,"modulate:a",1.0,0.18)
+	if _bar != null:
 		return
+	_bar = ProgressBar.new()
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.show_percentage = false
+	_bar.max_value = 1.0
+	_bar.step = 0.001
+	_bar.add_theme_stylebox_override("background", UI.box(Color("182235"), Color.TRANSPARENT))
+	_bar.add_theme_stylebox_override("fill", UI.box(UI.GOLD, UI.GOLD))
+	_picker._root.add_child(_bar)
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_bar.offset_top = -6
+	_bar.value = 0.02
+	await get_tree().process_frame
+	_load_world()
+
+
+func _back_to_main() -> void:
+	if _queued or not _starting_game:
+		return
+	_starting_game = false
+	if _reveal != null:
+		_reveal.kill()
+	_picker._root.modulate.a = 1.0
+	_picker.hide()
+	_picker.set_process(false)
+	_picker._cancel_choose_voice()
+	if _game != null:
+		_game.hide()
+		if _loaded:
+			_game.get_node("SubViewport").render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_buttons_box.show()
+	_brand.show()
+	_vestiges.show()
+	for b in _buttons:
+		b.disabled = false
+	_play_button.grab_focus()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _theme_fade_tween != null:
+		_theme_fade_tween.kill()
+	if not _menu_theme.playing:
+		_begin_menu_theme()
 	_theme_fade_tween = create_tween()
-	_theme_fade_tween.tween_method(_set_theme_linear_volume, from_volume, 0.0, MENU_THEME_FADE_TIME)
-	_theme_fade_tween.tween_callback(_start_game)
+	_theme_fade_tween.tween_method(_set_theme_linear_volume,db_to_linear(_menu_theme.volume_db),1.0,0.4)
+
+
+func _cover_game() -> void:
+	_buttons_box.hide()
+	_brand.hide()
+	_vestiges.hide()
 
 
 func _set_theme_linear_volume(linear: float) -> void:
 	_menu_theme.volume_db = linear_to_db(maxf(linear, 0.0001))
 
 
-func _start_game() -> void:
-	_menu_theme.stop()
-	get_tree().change_scene_to_file(GAME_SCENE)
+func _load_world() -> void:
+	if ResourceLoader.load_threaded_request(GAME_SCENE,"PackedScene") != OK:
+		_load_failed()
+		return
+	var progress := []
+	while true:
+		await get_tree().process_frame
+		var status := ResourceLoader.load_threaded_get_status(GAME_SCENE,progress)
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			break
+		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_load_failed()
+			return
+		_bar.value = 0.02 + 0.63 * float(progress[0])
+	var packed := ResourceLoader.load_threaded_get(GAME_SCENE) as PackedScene
+	if packed == null:
+		_load_failed()
+		return
+	_bar.value = 0.66
+	await get_tree().process_frame
+	var game := packed.instantiate()
+	if game == null:
+		_load_failed()
+		return
+	_world = game.get_node("SubViewport/GameWorld")
+	# Reuse the live menu, including any unconfirmed God Mode edits.
+	_world.get_node("WeaponSelectMenu").free()
+	_bar.value = 0.74
+	await get_tree().process_frame
+	while _picker._root.modulate.a < 1.0:
+		await get_tree().process_frame
+	_game = game
+	game.staged_behind_menu = true
+	if _starting_game:
+		_cover_game()
+	else:
+		game.hide()
+	var tree := get_tree()
+	tree.root.add_child(game)
+	tree.current_scene = game
+	_picker.bind_world()
+	var pause := PauseMenu.find_menu(tree)
+	if pause:
+		pause.set_process_input(false)
+	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
+	var director := tree.get_first_node_in_group("eon_director") as EonDirector
+	var viewport := game.get_node("SubViewport") as SubViewport
+	viewport.gui_disable_input = true
+	var deadline := Time.get_ticks_msec() + 60000
+	while not director.startup_complete or terrain.spawn_progress() < 1.0:
+		if Time.get_ticks_msec() > deadline:
+			push_error("World startup timed out")
+			tree.paused = false
+			tree.change_scene_to_file(scene_file_path)
+			queue_free()
+			return
+		_bar.value = 0.76 + 0.22 * terrain.spawn_progress()
+		await tree.process_frame
+	_bar.value = 1.0
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	_loaded = true
+	if not _starting_game:
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_bar.hide()
+	if _queued:
+		_finish_launch()
+
+
+func _queue_start() -> void:
+	if _queued:
+		return
+	_queued = true
+	_picker.set_process_input(false)
+	_picker._root.process_mode = Node.PROCESS_MODE_DISABLED
+	_picker._god_mode_menu.process_mode = Node.PROCESS_MODE_DISABLED
+	if _loaded:
+		_finish_launch()
+
+
+func _finish_launch() -> void:
+	await get_tree().process_frame
+	if not GameSettings.preferences.get("reduced",false):
+		await create_tween().tween_property(_picker._root,"modulate:a",0.0,0.25).finished
+	_bar.queue_free()
+	_picker.reparent(_world,false)
+	_picker._root.modulate.a = 1.0
+	_picker._root.process_mode = Node.PROCESS_MODE_INHERIT
+	_picker._god_mode_menu.process_mode = Node.PROCESS_MODE_INHERIT
+	_picker._start_button.text = "START RUN"
+	_picker._god_mode_menu._start_button.text = "START RUN"
+	_picker.get_viewport().gui_disable_input = false
+	var pause := PauseMenu.find_menu(get_tree())
+	if pause:
+		pause.set_process_input(true)
+	_picker.launch()
+	queue_free()
+
+
+func _load_failed() -> void:
+	push_error("Could not load " + GAME_SCENE)
+	get_tree().paused = false
+	get_tree().reload_current_scene()
 
 
 func _on_unlocks_pressed() -> void:
@@ -206,6 +385,12 @@ func _draw_action(b: TextureButton, i: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _starting_game:
+		if _queued and not _loaded:
+			_loading_time += delta
+			var b := _picker._god_mode_menu._start_button if _picker._god_mode_menu.visible else _picker._start_button
+			b.text = "LOADING" + ".".repeat(1 + int(_loading_time * 3) % 3)
+		return
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	for i in _buttons.size():
 		var b := _buttons[i]

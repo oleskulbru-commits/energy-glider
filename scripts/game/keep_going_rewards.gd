@@ -31,6 +31,7 @@ var _pools: Array[PackedStringArray] = [
 	PackedStringArray(),
 ]
 var _icons: Dictionary = {}
+var _reward_names := {VESTIGE: "Vestige"}
 var _sealed := false
 
 
@@ -48,10 +49,18 @@ func set_pool(tier: int, ids: PackedStringArray) -> void:
 	_pools[tier] = ids
 
 
-func register_icon(id: StringName, texture: Texture2D) -> void:
+func register_icon(id: StringName, texture: Texture2D, display_name := "") -> void:
 	if id == &"" or texture == null:
 		return
 	_icons[id] = texture
+	if not display_name.is_empty():
+		_reward_names[id] = display_name
+
+
+func offer_tip(id: StringName, amount: int) -> String:
+	var title: String = _reward_names.get(id, String(id).capitalize())
+	var prefix := "%d " % amount if amount > 0 else ""
+	return "Reach the next tower to get: " + prefix + title
 
 
 func icon_for(id: StringName) -> Texture2D:

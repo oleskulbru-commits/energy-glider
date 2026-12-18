@@ -1,6 +1,10 @@
 class_name WeaponSelectMenu
 extends CanvasLayer
 
+signal launch_requested
+signal back_requested
+var staging := false
+
 ## Paused start / Try Again pick: one of the available weapons.
 
 const BOLD := preload("res://assets/fonts/Rajdhani-Bold.ttf")
@@ -58,6 +62,8 @@ func _ready() -> void:
 		for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			button.add_theme_color_override(key, Color.TRANSPARENT)
 	_style_start()
+	preload("res://scripts/ui/menu_style.gd").style(%BackButton)
+	%BackButton.pressed.connect(_go_back)
 	_start_button.pressed.connect(_on_start_pressed)
 	if show_god_mode:
 		_god_mode_button.pressed.connect(_on_god_mode_pressed)
@@ -71,10 +77,48 @@ func _ready() -> void:
 	for id in [UpgradeCatalog.ID_UNLOCK_RIFLE, UpgradeCatalog.ID_UNLOCK_LASER,
 			UpgradeCatalog.ID_UNLOCK_TESLA, UpgradeCatalog.ID_UNLOCK_ROCKET, UpgradeCatalog.ID_UNLOCK_SHOTGUN]:
 		_icons.append(UpgradeCatalog.icon_for(id))
-	call_deferred("_bind_and_open")
+	if staging:
+		_god_mode_menu.wait_for_world = true
+		_god_mode_menu.start_requested.connect(launch_requested.emit)
+	else:
+		call_deferred("_bind_and_open")
+
+
+func _input(event: InputEvent) -> void:
+	if visible and layer == 21 and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		if _god_mode_menu.visible:
+			_god_mode_menu._on_back_pressed()
+		else:
+			_go_back()
+
+
+func _go_back() -> void:
+	if staging:
+		back_requested.emit()
+		return
+	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
+	if director:
+		director.request_main_menu()
+
+
+func warm_up() -> void:
+	# Render once behind the opaque main menu to prepare UI pipelines.
+	layer = -1
+	_root.show()
+	show()
+	await RenderingServer.frame_post_draw
+	if layer == -1:
+		hide()
+		_root.hide()
 
 
 func _bind_and_open() -> void:
+	bind_world()
+	open()
+
+
+func bind_world() -> void:
 	_state = get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 	var health := get_tree().get_first_node_in_group("player_health") as PlayerHealth
 	if health != null:
@@ -85,7 +129,16 @@ func _bind_and_open() -> void:
 	if director != null and director.has_signal("attempt_started"):
 		if not director.attempt_started.is_connected(_on_attempt_started):
 			director.attempt_started.connect(_on_attempt_started)
-	open()
+
+
+func launch() -> void:
+	set_process_input(true)
+	staging = false
+	_god_mode_menu.wait_for_world = false
+	if _god_mode_menu.visible:
+		_god_mode_menu._on_start_pressed()
+	else:
+		_on_start_pressed()
 
 
 func _on_attempt_started() -> void:
@@ -97,6 +150,7 @@ func is_open() -> bool:
 
 
 func open() -> void:
+	layer = 21
 	if _state != null and (
 		_state.has_rifle or _state.has_laser or _state.has_tesla or _state.has_rocket or _state.has_shotgun
 	):
@@ -135,6 +189,9 @@ func _on_weapon_pressed(family: StringName) -> void:
 
 func _on_start_pressed() -> void:
 	if _selected == &"":
+		return
+	if staging:
+		launch_requested.emit()
 		return
 	if _state != null:
 		_state.grant_starter(_selected)
