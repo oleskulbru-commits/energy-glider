@@ -3,13 +3,9 @@ extends Control
 const GAME_SCENE := "res://scenes/main.tscn"
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
-const GLOW_PAD_SCALE := 0.06
-const GLOW_FADE_TIME := 0.22
 const MENU_THEME_DELAY := 2.0
 const MENU_THEME_FADE_TIME := 1.0
 
-@export var play_hover_texture: Texture2D
-@export var small_hover_texture: Texture2D
 
 var vestiges: int = 0
 
@@ -18,7 +14,6 @@ var vestiges: int = 0
 @onready var _unlocks_button: TextureButton = %UnlocksButton
 @onready var _options_button: TextureButton = %OptionsButton
 @onready var _quit_button: TextureButton = %QuitButton
-@onready var _hover_glow: TextureRect = %HoverGlow
 @onready var _vestiges: HBoxContainer = %Vestiges
 @onready var _vestiges_label: Label = %VestigesLabel
 @onready var _menu_theme: AudioStreamPlayer = %MenuTheme
@@ -30,10 +25,11 @@ var _time := 0.0
 var _archive_open := false
 
 var _buttons: Array[TextureButton] = []
-var _hovered_button: TextureButton
-var _glow_tween: Tween
 var _theme_fade_tween: Tween
 var _starting_game := false
+var _caption := FontVariation.new()
+var _strength := [0.0,0.0,0.0,0.0]
+var _age := [1.0,1.0,1.0,1.0]
 
 
 func _ready() -> void:
@@ -61,13 +57,14 @@ func _ready() -> void:
 	_unlocks_button.pressed.connect(_on_unlocks_pressed)
 	_options_button.pressed.connect(_on_options_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
-	for button in _buttons:
-		button.focus_entered.connect(_on_button_focused.bind(button))
-		button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
-		button.mouse_exited.connect(_on_button_mouse_exited.bind(button))
-	_hover_glow.modulate.a = 0.0
-	_hover_glow.visible = false
-	resized.connect(_place_glow_if_hovered)
+	_caption.base_font = UI.BODY
+	_caption.spacing_glyph = 8
+	for i in _buttons.size():
+		var b := _buttons[i]
+		b.mouse_entered.connect(b.grab_focus)
+		b.mouse_exited.connect(b.release_focus)
+		b.focus_entered.connect(_ignite.bind(i))
+		b.draw.connect(_draw_action.bind(b,i))
 	_play_menu_theme()
 	call_deferred("_focus_play")
 
@@ -124,8 +121,6 @@ func _on_options_pressed() -> void:
 func _open_options(archive: bool) -> void:
 	if _starting_game:
 		return
-	_hovered_button = null
-	_fade_glow(0.0)
 	_buttons_box.hide()
 	_brand.hide()
 	_vestiges.hide()
@@ -169,69 +164,55 @@ func _focus_play() -> void:
 	_play_button.grab_focus()
 
 
-func _on_button_focused(button: TextureButton) -> void:
-	if _buttons_box.visible:
-		_place_glow(button)
-		_fade_glow(1.0)
+func _ignite(i: int) -> void:
+	_age[i] = 0.0
 
 
-func _on_button_mouse_entered(button: TextureButton) -> void:
-	_hovered_button = button
-	button.grab_focus()
-	_place_glow(button)
-	_fade_glow(1.0)
-
-
-func _on_button_mouse_exited(button: TextureButton) -> void:
-	if _hovered_button != button:
-		return
-	_hovered_button = null
-	call_deferred("_fade_out_if_idle")
-
-
-func _fade_out_if_idle() -> void:
-	if _hovered_button != null:
-		return
-	_fade_glow(0.0)
-
-
-func _place_glow_if_hovered() -> void:
-	if _hovered_button != null:
-		_place_glow(_hovered_button)
-
-
-func _place_glow(button: TextureButton) -> void:
-	var texture := small_hover_texture if button != _play_button else play_hover_texture
-	if texture != null:
-		_hover_glow.texture = texture
-	var rect := button.get_global_rect()
-	var pad := rect.size * GLOW_PAD_SCALE
-	_hover_glow.global_position = rect.position - pad
-	_hover_glow.size = rect.size + pad * 2.0
-
-
-func _fade_glow(target_alpha: float) -> void:
-	if _glow_tween != null and _glow_tween.is_valid():
-		_glow_tween.kill()
-	var current := _hover_glow.modulate.a
-	if is_equal_approx(current, target_alpha):
-		_hover_glow.visible = target_alpha > 0.0
-		return
-	_hover_glow.visible = true
-	var duration := GLOW_FADE_TIME * absf(target_alpha - current)
-	_glow_tween = create_tween()
-	_glow_tween.tween_property(_hover_glow, "modulate:a", target_alpha, duration)
-	if target_alpha <= 0.0:
-		_glow_tween.tween_callback(_hide_glow_if_clear)
-
-
-func _hide_glow_if_clear() -> void:
-	if _hover_glow.modulate.a <= 0.001 and _hovered_button == null:
-		_hover_glow.visible = false
+func _draw_action(b: TextureButton, i: int) -> void:
+	var t: float = _strength[i]
+	var still: bool = GameSettings.preferences.get("reduced",false)
+	var motion := 0.0 if still else t
+	var y := b.size.y * 0.5
+	var end := b.size.x - 46 + motion * 38
+	var edge := Color("c29a69").lerp(Color("ffe8a3"),t)
+	var rim := PackedVector2Array([Vector2(8,y),Vector2(57,y-49),Vector2(end-49,y-49),
+		Vector2(end,y),Vector2(end-49,y+49),Vector2(57,y+49)])
+	var left := Color("101927f2").lerp(Color("152d3b"),t)
+	var right := Color("261e19e8").lerp(Color("764217"),t)
+	b.draw_polygon(rim,PackedColorArray([left,left,right,right,right,left]))
+	rim.append(rim[0])
+	b.draw_polyline(rim,Color("20160d"),6,true)
+	b.draw_polyline(rim,edge,2+t,true)
+	var center := Vector2(98,y)
+	b.draw_arc(center,23,0,TAU,48,edge,2,true)
+	b.draw_circle(center,5+t*3,edge)
+	for half in [0,1]:
+		var angle: float = half * PI + (0.0 if still else _age[i]*1.8)
+		b.draw_arc(center,34,angle,angle+1.85,28,Color(edge,t),3,true)
+	var text_pos := Vector2(173+motion*13,y+15)
+	b.draw_string(_caption,text_pos,["PLAY","UNLOCKS","OPTIONS","QUIT"][i],HORIZONTAL_ALIGNMENT_LEFT,-1,46,Color("fff0cd"))
+	var x := end - 72 + motion * 6 * sin(_time*4)
+	for k in 2:
+		var p := Vector2(x-19*k,y)
+		b.draw_polyline(PackedVector2Array([p-Vector2(14,15),p,p+Vector2(-14,15)]),Color(edge,1.0 if k==0 else t*0.6),3,true)
+	if not still and _age[i] < 0.68:
+		var progress: float = _age[i]/0.68
+		var tip := lerpf(65,end-65,progress)
+		var shine := Color(1,0.94,0.71,sin(progress*PI)*t)
+		for h in [-47,47]:
+			b.draw_line(Vector2(tip-35,y+h),Vector2(tip+35,y+h),shine,4,true)
+		b.draw_colored_polygon(PackedVector2Array([Vector2(tip-52,y+46),Vector2(tip-10,y-46),
+			Vector2(tip+26,y-46),Vector2(tip-16,y+46)]),Color(shine,shine.a*0.13))
 
 
 func _process(delta: float) -> void:
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	for i in _buttons.size():
+		var b := _buttons[i]
+		var target := 1.0 if b.has_focus() else 0.0
+		_age[i] += delta
+		_strength[i] = target if reduced else move_toward(_strength[i],target,delta*5.5)
+		b.queue_redraw()
 	$Background.material.set_shader_parameter("motion", not reduced)
 	if _brand.visible and not reduced:
 		_time += delta
@@ -251,12 +232,6 @@ func _paint_brand() -> void:
 	_brand.draw_string(_wordmark,pos + Vector2(1,3),title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("231910b0"))
 	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("fff0c4"))
 	_brand.draw_line(pos + Vector2(0,28),pos + Vector2(660,28),Color("ffe399"),3,true)
-	for button in _buttons:
-		if button.has_focus() and not GameSettings.preferences.get("reduced",false):
-			var rect := button.get_global_rect()
-			var shine := fmod(_time,3.0)/3.0
-			var point := rect.position + Vector2(rect.size.x * (0.14 + 0.72 * shine), 10)
-			_brand.draw_line(point - Vector2(14,0), point + Vector2(14,0), Color(UI.GOLD,sin(PI*shine)),3,true)
 	var version: String = ProjectSettings.get_setting("application/config/version","")
 	_brand.draw_string(UI.BOLD,Vector2(70,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,24,Color("fff0ce"))
 	if GameSettings.preferences.get("reduced",false):

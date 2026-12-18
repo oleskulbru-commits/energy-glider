@@ -1,50 +1,14 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
 [ext_resource type="Shader" path="res://shaders/black_key.gdshader" id="2_key"]
-[ext_resource type="Shader" path="res://shaders/hover_glow.gdshader" id="2_hover"]
 [ext_resource type="Texture2D" path="res://assets/ui/main_menu/background.jpg" id="3_bg"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/play.png" id="4_play"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/unlocks.png" id="5_unlocks"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/options.png" id="5_options"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/quit.png" id="6_quit"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/hover_glow.png" id="7_glow"]
-[ext_resource type="Texture2D" path="res://assets/ui/main_menu/hover_glow_small.png" id="7_glow_small"]
 [ext_resource type="Texture2D" path="res://assets/ui/main_menu/vestiges.jpg" id="8_vestiges"]
 [ext_resource type="FontFile" path="res://assets/fonts/Rajdhani-Bold.ttf" id="9_font"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/main_menu_theme.mp3" id="10_theme"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_key"]
 shader = ExtResource("2_key")
-
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_hover"]
-shader = ExtResource("2_hover")
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_btn"]
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_play"]
-atlas = ExtResource("4_play")
-region = Rect2(17, 82, 989, 176)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_unlocks"]
-atlas = ExtResource("5_unlocks")
-region = Rect2(8, 84, 1008, 168)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_options"]
-atlas = ExtResource("5_options")
-region = Rect2(26, 85, 973, 160)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_quit"]
-atlas = ExtResource("6_quit")
-region = Rect2(8, 78, 1008, 184)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_glow"]
-atlas = ExtResource("7_glow")
-region = Rect2(8, 48, 1008, 230)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_glow_small"]
-atlas = ExtResource("7_glow_small")
-region = Rect2(8, 60, 1008, 216)
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_vestiges"]
 atlas = ExtResource("8_vestiges")
@@ -58,8 +22,6 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_menu")
-play_hover_texture = SubResource("AtlasTexture_glow")
-small_hover_texture = SubResource("AtlasTexture_glow_small")
 
 [node name="Background" type="TextureRect" parent="."]
 layout_mode = 1
@@ -72,17 +34,6 @@ mouse_filter = 2
 texture = ExtResource("3_bg")
 expand_mode = 1
 stretch_mode = 6
-
-[node name="HoverGlow" type="TextureRect" parent="."]
-unique_name_in_owner = true
-visible = false
-z_index = 1
-layout_mode = 0
-mouse_filter = 2
-material = SubResource("ShaderMaterial_hover")
-texture = SubResource("AtlasTexture_glow")
-expand_mode = 1
-stretch_mode = 0
 
 [node name="Buttons" type="VBoxContainer" parent="."]
 unique_name_in_owner = true
@@ -98,78 +49,43 @@ alignment = 1
 
 [node name="PlayButton" type="TextureButton" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(760, 135)
+custom_minimum_size = Vector2(760, 126)
 layout_mode = 2
 focus_neighbor_top = NodePath("../QuitButton")
 focus_neighbor_bottom = NodePath("../UnlocksButton")
 focus_next = NodePath("../UnlocksButton")
 focus_previous = NodePath("../QuitButton")
 mouse_default_cursor_shape = 2
-texture_normal = SubResource("AtlasTexture_play")
-ignore_texture_size = true
-stretch_mode = 5
-theme_override_styles/normal = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/hover = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_btn")
 
 [node name="UnlocksButton" type="TextureButton" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(760, 127)
+custom_minimum_size = Vector2(760, 126)
 layout_mode = 2
 focus_neighbor_top = NodePath("../PlayButton")
 focus_neighbor_bottom = NodePath("../OptionsButton")
 focus_next = NodePath("../OptionsButton")
 focus_previous = NodePath("../PlayButton")
 mouse_default_cursor_shape = 2
-texture_normal = SubResource("AtlasTexture_unlocks")
-ignore_texture_size = true
-stretch_mode = 5
-material = SubResource("ShaderMaterial_key")
-theme_override_styles/normal = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/hover = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_btn")
 
 [node name="OptionsButton" type="TextureButton" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(690, 110)
+custom_minimum_size = Vector2(760, 126)
 layout_mode = 2
-size_flags_horizontal = 4
 focus_neighbor_top = NodePath("../UnlocksButton")
 focus_neighbor_bottom = NodePath("../QuitButton")
 focus_next = NodePath("../QuitButton")
 focus_previous = NodePath("../UnlocksButton")
 mouse_default_cursor_shape = 2
-texture_normal = SubResource("AtlasTexture_options")
-ignore_texture_size = true
-stretch_mode = 5
-theme_override_styles/normal = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/hover = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_btn")
 
 [node name="QuitButton" type="TextureButton" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(760, 139)
+custom_minimum_size = Vector2(760, 126)
 layout_mode = 2
 focus_neighbor_top = NodePath("../OptionsButton")
 focus_neighbor_bottom = NodePath("../PlayButton")
 focus_next = NodePath("../PlayButton")
 focus_previous = NodePath("../OptionsButton")
 mouse_default_cursor_shape = 2
-texture_normal = SubResource("AtlasTexture_quit")
-ignore_texture_size = true
-stretch_mode = 5
-material = SubResource("ShaderMaterial_key")
-theme_override_styles/normal = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/hover = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_btn")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_btn")
 
 [node name="Vestiges" type="HBoxContainer" parent="."]
 unique_name_in_owner = true
