@@ -7,6 +7,8 @@ const GroundReticleScript := preload("res://scripts/enemies/ground_reticle.gd")
 
 const MOVE_SPEED := 8.0
 const PILL_COLOR := Color(0.58, 0.18, 0.92)
+## Set true to show the purple landing mark again.
+const SHOW_LANDING_RETICLE := false
 const RETICLE_COLOR := Color(0.72, 0.28, 0.98, 0.9)
 const LEAP_RANGE_MIN_M := 175.0
 const LEAP_RANGE_M := 200.0
@@ -238,6 +240,8 @@ func _apply_landing_hit() -> void:
 
 func _place_landing_reticle() -> void:
 	_clear_reticle()
+	if not SHOW_LANDING_RETICLE:
+		return
 	var tree := get_tree()
 	if tree == null:
 		return

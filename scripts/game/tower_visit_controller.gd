@@ -4,6 +4,8 @@ extends Node
 ## Opens the upgrade menu the first time a west tower is entered within 20 m this life.
 ## Also heals once per tower per life: tower N restores N * 5 HP (capped at max).
 ## A bonus on level N uses the same heal as westbound tower N.
+## The first E.O.N pickup for this run unlocks towers. Try Again keeps that unlock
+## even while the E.O.N is on the ground again.
 
 const VISIT_RADIUS_M := 20.0
 const VISIT_HEAL_PER_TOWER_INDEX := 5
@@ -33,6 +35,8 @@ func _process(_delta: float) -> void:
 		return
 	if _rig == null or _state == null or _menu == null:
 		return
+	if not can_open_upgrades(_has_collected_eon()):
+		return
 	var glider := _rig.get_glider()
 	if glider == null or glider.is_run_ended():
 		return
@@ -51,6 +55,8 @@ func open_boss_reward(tower: UpgradeTower) -> void:
 		return
 	if _menu.is_open():
 		return
+	if not can_open_upgrades(_has_collected_eon()):
+		return
 	if _rig != null:
 		var glider := _rig.get_glider()
 		if glider != null and glider.is_run_ended():
@@ -60,6 +66,18 @@ func open_boss_reward(tower: UpgradeTower) -> void:
 	_state.mark_visited_this_life(tower.tower_index)
 	_apply_visit_heal(tower)
 	_menu.open_for(tower, _state, _rig)
+
+
+## True after the first E.O.N pickup this run, including after Try Again.
+static func can_open_upgrades(has_collected_eon: bool) -> bool:
+	return has_collected_eon
+
+
+func _has_collected_eon() -> bool:
+	var director := get_tree().get_first_node_in_group("eon_director")
+	if director == null or not director.has_method("has_collected_eon"):
+		return false
+	return bool(director.has_collected_eon())
 
 
 static func visit_heal_amount(tower_index: int) -> int:
