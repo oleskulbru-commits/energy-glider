@@ -6,6 +6,10 @@ extends CanvasLayer
 
 
 func _ready() -> void:
+	var skin := preload("res://scripts/ui/flight_hud_style.gd")
+	var panel := skin.plate(skin.GOLD)
+	panel.border_width_right = 3
+	$Cluster.draw.connect(func(): $Cluster.draw_style_box(panel, Rect2(Vector2.ZERO, $Cluster.size)))
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	call_deferred("_bind_wallet")
 

@@ -47,7 +47,8 @@ const AIM_RETICLE_LIFT_M := 0.5
 
 @onready var _power_label: Label = %PowerLabel
 @onready var _power_percent_label: Label = %PowerPercent
-@onready var _solar_chip: PanelContainer = %SolarChip
+@onready var _boost_chip: PanelContainer = %BoostChip
+@onready var _charging_label: Label = %ChargingLabel
 @onready var _power_bar: ProgressBar = %PowerBar
 @onready var _battery_label: Label = %BatteryLabel
 @onready var _battery_bar: ProgressBar = %BatteryBar
@@ -166,6 +167,7 @@ func apply_preferences() -> void:
 
 func _ready() -> void:
 	add_to_group("preferences_listener")
+	preload("res://scripts/ui/flight_hud_style.gd").apply(self)
 	apply_preferences()
 	_sunset.material = preload("res://themes/dune_sky.tres")
 	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -592,7 +594,9 @@ func _update_power_meter(delta: float) -> void:
 		_power_label.text = "Thruster Charge"
 
 	var solar_active := _player.is_solar_charging()
-	_solar_chip.visible = solar_active
+	_boost_chip.visible = _player.is_boost_active() and not _player.is_run_ended()
+	# Solar energy fills the thruster first, then the battery.
+	_charging_label.visible = solar_active and power_ratio >= 1.0
 	_update_battery_meter()
 
 	if _power_fill == null:
@@ -1052,7 +1056,7 @@ func _update_outpost_board() -> void:
 		hub
 	)
 
-	var lines: PackedStringArray = PackedStringArray(["NEARBY OUTPOSTS"])
+	var lines := PackedStringArray()
 	for i in mini(3, neighbors.size()):
 		var entry: Dictionary = neighbors[i]
 		lines.append("%s  %s" % [
@@ -1271,7 +1275,7 @@ func _make_aim_panel_style() -> StyleBoxFlat:
 	panel.content_margin_top = 10.0
 	panel.content_margin_right = 12.0
 	panel.content_margin_bottom = 10.0
-	panel.bg_color = Color(0.04, 0.04, 0.06, 0.55)
+	panel.bg_color = Color("091427e8")
 	panel.corner_radius_top_left = 8
 	panel.corner_radius_top_right = 8
 	panel.corner_radius_bottom_right = 8

@@ -20,7 +20,7 @@ var _font: Font
 
 
 func _ready() -> void:
-	_font = ThemeDB.fallback_font
+	_font = preload("res://assets/fonts/Rajdhani-Bold.ttf")
 
 
 func set_yaw(radians: float) -> void:
@@ -56,37 +56,46 @@ func _draw() -> void:
 	var center := size * 0.5
 	var px_per_deg := size.x / VISIBLE_DEGREES
 	var center_deg := rad_to_deg(yaw_rad)
+	var gold := Color("ffce76")
+	var w := size.x
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-22, 0), Vector2(w+22, 0), Vector2(w-12, size.y),
+		Vector2(12, size.y)
+	]), Color("071328cf"))
+	draw_line(Vector2(-22, 0), Vector2(w+22, 0), Color(gold, 0.75), 2.0, true)
+	draw_colored_polygon(PackedVector2Array([Vector2(center.x-8, 0),
+		Vector2(center.x+8, 0), Vector2(center.x, 10)]), gold)
 
-	for tick_deg in range(0, 360, int(TICK_STEP_DEG)):
+	for tick_deg in range(0, 360, 5):
 		var delta := wrapf(center_deg - float(tick_deg), -180.0, 180.0)
 		if absf(delta) > VISIBLE_DEGREES * 0.5:
 			continue
 		var x := center.x + delta * px_per_deg
 		var major := int(tick_deg) % 90 == 0
-		var tick_h := 10.0 if major else 6.0
+		var tick_h := 9.0 if tick_deg % int(TICK_STEP_DEG) == 0 else 4.0
 		draw_line(
 			Vector2(x, 4.0),
 			Vector2(x, 4.0 + tick_h),
 			Color(0.92, 0.9, 0.82, 0.9 if major else 0.55),
-			1.0 if major else 1.0
+			2.5 if major else 1.5, true
 		)
 		if major:
 			var label: String = CARDINALS.get(tick_deg, "")
 			if label.is_empty():
 				label = str(tick_deg)
-			var text_size := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
+			var text_size := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 18)
 			draw_string(
 				_font,
 				Vector2(x - text_size.x * 0.5, 28.0),
 				label,
 				HORIZONTAL_ALIGNMENT_LEFT,
 				-1,
-				12,
+				18,
 				Color(0.98, 0.94, 0.82, 0.95)
 			)
 
 	draw_line(
-		Vector2(center.x, 0.0),
+		Vector2(center.x, size.y - 6.0),
 		Vector2(center.x, size.y),
 		Color(1.0, 0.82, 0.28, 0.95),
 		2.0
