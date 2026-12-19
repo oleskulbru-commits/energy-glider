@@ -11,6 +11,7 @@ func _run() -> void:
 	var failed := false
 	failed = _check_pay_reveal_and_gold() or failed
 	failed = _check_wait_keeps_rolls() or failed
+	failed = _check_reward_reels() or failed
 	failed = _check_retry_preserves_rewards() or failed
 	failed = _check_bonus_towers() or failed
 	failed = _check_vestige_reward() or failed
@@ -104,6 +105,47 @@ func _check_pay_reveal_and_gold() -> bool:
 		push_error("tower 40 should not show another reward")
 		return true
 	return false
+
+
+func _check_reward_reels() -> bool:
+	var menu = load("res://scenes/ui/upgrade_tower_menu.tscn").instantiate()
+	var state := RunUpgradeState.new()
+	var tower := UpgradeTower.new()
+	root.add_child(state)
+	root.add_child(menu)
+	state.grant_weapon(UpgradeCatalog.FAMILY_RIFLE)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	GameSettings.preferences["reduced"] = false
+	var failed := false
+	for index in [1, 1002, 2]:
+		tower.tower_index = index
+		tower.is_bonus = index == 1002
+		state._offers[index] = PackedStringArray(["health_common"])
+		menu.open_for(tower, state, null)
+		if menu._rolling_rewards == tower.is_bonus:
+			failed = true
+		menu._on_card_pressed(0)
+		if tower.is_bonus:
+			menu._on_keep_pressed()
+			continue
+		var expected := rewards.preview_id(index, false)
+		menu._process(0.4)
+		if menu._reward_reels.size() != 3 or not menu._wait_button.disabled:
+			failed = true
+		menu._process(1.0)
+		if menu._rolling_rewards or menu._wait_button.disabled or rewards.preview_id(index, false) != expected:
+			failed = true
+		menu._on_wait_pressed()
+		if not rewards.new_row_pending:
+			failed = true
+	GameSettings.preferences["reduced"] = reduced
+	tower.free()
+	menu.free()
+	state.free()
+	if failed:
+		push_error("Fresh reward reels should play once and survive bonus stops after waiting")
+	return failed
 
 
 func _check_wait_keeps_rolls() -> bool:
@@ -312,6 +354,21 @@ func _check_extra_choices() -> bool:
 			failed = true
 		menu._on_card_pressed(0)
 		menu._animate_actions(0.6, false)
+		if tier == 2:
+			menu._tick_reward_roll(0.8, false)
+			for mark in menu._reward_checks:
+				if not mark.visible:
+					failed = true
+			if not menu._keep_button.disabled or not menu._rolling_rewards:
+				failed = true
+			menu._tick_reward_roll(0.6, false)
+			if menu._reward_reels.size() != 3:
+				failed = true
+			menu._tick_reward_roll(1.0, false)
+			if menu._rolling_rewards or menu._preview_slot != 0 or not menu._reward_reels.is_empty():
+				failed = true
+		elif menu._rolling_rewards:
+			failed = true
 		if not menu._actions.visible or not menu._actions.scale.is_equal_approx(Vector2.ONE):
 			push_error("First pick should unfold the actions even with more picks remaining")
 			failed = true

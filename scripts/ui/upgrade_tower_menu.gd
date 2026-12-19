@@ -72,6 +72,10 @@ var _sparks := Control.new()
 var _reroll := Button.new()
 var _reels := {}
 var _spin_time := 0.0
+var _completed_row: Array[Texture2D] = []
+var _reward_reels: Dictionary = {}
+var _reward_time := 0.0
+var _rolling_rewards := false
 
 
 func _ready() -> void:
@@ -138,6 +142,8 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	%TowerLabel.text = "BONUS TOWER" if tower.is_bonus else "UPGRADE TOWER   /   %02d" % tower.tower_index
 	_elapsed = 0.0
 	_paid_slot = -1
+	_completed_row.clear()
+	_rolling_rewards = false
 	_resolve_keep_going_arrival()
 	_reroll.visible = state != null and state.rerolls_left > 0
 	if _reroll.visible:
@@ -311,7 +317,7 @@ func _refresh_cards() -> void:
 	if not _actions.visible and (remaining == 0 or not _selected_slots.is_empty()):
 		_actions.show()
 		_animate_actions(0.0, GameSettings.preferences.get("reduced", false))
-	var can_confirm := _selected_slots.size() == required
+	var can_confirm := _selected_slots.size() == required and not _rolling_rewards
 	_pick_hint.visible = _pick_limit > 1
 	_hint.self_modulate.a = 0.0 if _pick_hint.visible else 1.0
 	_pick_hint.text = "UPGRADES SELECTED    %d / %d" % [_selected_slots.size(), required]
@@ -543,15 +549,58 @@ func _spin_duration(slot: int) -> float:
 	return 0.72 + slot * 0.105
 
 
-func _draw_reel(reel: Control, strip: Array[Texture2D], slot: int) -> void:
-	var t := clampf(_spin_time / _spin_duration(slot), 0.0, 1.0)
+func _draw_reel(reel: Control, strip: Array[Texture2D], slot: int, reward := false) -> void:
+	var clock := _reward_time if reward else _spin_time
+	var t := clampf(clock / _spin_duration(slot), 0.0, 1.0)
 	var progress := (1.0 - pow(1.0 - t, 2.4)) * (strip.size() - 1)
 	var first := floori(progress)
 	reel.draw_rect(Rect2(Vector2.ZERO, reel.size), Color("080d19"))
 	for j in range(first, mini(first + 2, strip.size())):
 		if strip[j] != null:
 			var offset := Vector2.DOWN * (progress - j) * reel.size.y
-			reel.draw_texture_rect(strip[j], Rect2(offset, reel.size), false)
+			var tint: Color = TIERS[slot] if reward and strip[j] is AtlasTexture else Color.WHITE
+			reel.draw_texture_rect(strip[j], Rect2(offset, reel.size), false, tint)
+			if reward and j == 0 and not _completed_row.is_empty():
+				reel.draw_texture_rect(CLAIMED_MARK, Rect2(offset, reel.size), false)
+
+
+func _tick_reward_roll(delta: float, still: bool) -> void:
+	_reward_time += delta
+	if _reward_time < 0.0:
+		return
+	if not still and _reward_reels.is_empty():
+		# Reuse the card reel animation without consuming RNG or changing offers.
+		_refresh_reward_slots()
+		var rewards: KeepGoingRewards = _state.keep_going_rewards
+		var samples := [&"overdrive", &"ironclad", &"vampirism", &"fortune", &"berserker"]
+		for i in _reward_slots.size():
+			var target := _reward_icons[i].texture
+			if target == null and _completed_row.is_empty():
+				continue
+			var strip: Array[Texture2D] = []
+			strip.append(null if _completed_row.is_empty() else _completed_row[i])
+			for j in samples.size():
+				strip.append(rewards.icon_for(samples[(i + j) % samples.size()]))
+			strip.append(target)
+			var reel := Control.new()
+			reel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			reel.clip_contents = true
+			_reward_slots[i].add_child(reel)
+			reel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
+			reel.draw.connect(_draw_reel.bind(reel, strip, i, true))
+			_reward_reels[i] = reel
+	for i in _reward_reels:
+		_reward_reels[i].queue_redraw()
+	if not still and _reward_time < _spin_duration(_reward_slots.size() - 1):
+		return
+	for reel in _reward_reels.values():
+		reel.hide()
+		reel.queue_free()
+	_reward_reels.clear()
+	_completed_row.clear()
+	_rolling_rewards = false
+	_paid_slot = -1
+	_refresh_cards()
 
 
 func _tick_reroll(delta: float) -> void:
@@ -601,7 +650,7 @@ func _on_keep_pressed() -> void:
 
 
 func _confirm_and_close(wait_until_dawn: bool) -> void:
-	if _keep_flash > 0 or not visible or not _reels.is_empty():
+	if _rolling_rewards or _keep_flash > 0 or not visible or not _reels.is_empty():
 		return
 	var took_unlock := false
 	if _state != null and _tower != null:
@@ -626,8 +675,23 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 func _resolve_keep_going_arrival() -> void:
 	if _state == null or _tower == null:
 		return
-	var tier: int = _state.keep_going_rewards.streak()
+	var rewards: KeepGoingRewards = _state.keep_going_rewards
+	var tier := rewards.streak()
+	# Arrival resets a completed streak. Save its artwork before paying gold.
+	if not _tower.is_bonus and tier == KeepGoingRewards.TIER_GOLD:
+		for i in tier:
+			_completed_row.append(rewards.icon_for(rewards.paid_id(_tower.tower_index, i, false)))
 	var paid := _state.pay_keep_going_arrival(_tower.tower_index, _tower.is_bonus)
+	if paid != &"" and tier == KeepGoingRewards.TIER_GOLD:
+		_completed_row.append(rewards.icon_for(paid))
+		_rolling_rewards = _tower.tower_index < KeepGoingRewards.LAST_TOWER
+		_reward_time = -FOLD_TIME - 0.78
+	else:
+		_completed_row.clear()
+		if rewards.new_row_pending and rewards.shown_tier(_tower.tower_index, _tower.is_bonus) == 0:
+			_rolling_rewards = not GameSettings.preferences.get("reduced", false)
+			_reward_time = -0.22
+			rewards.new_row_pending = false
 	if not _tower.is_bonus and not _state.guarantee_summary.is_empty():
 		%TowerLabel.text += "     /     " + _state.guarantee_summary
 	if KeepGoingRewards.PERMANENT.has(paid):
@@ -653,7 +717,7 @@ func _resolve_keep_going_arrival() -> void:
 	if _state.keep_going_rewards.is_extra_upgrade(paid):
 		%TowerLabel.text += "     /     BONUS UPGRADE   •   %s   %s" % [
 			UpgradeCatalog.rarity_display_name(paid), UpgradeCatalog.display_name(paid)]
-	if paid != &"" and tier < KeepGoingRewards.TIER_GOLD:
+	if paid != &"":
 		_paid_slot = tier
 
 
@@ -778,7 +842,7 @@ func _refresh_reward_slots() -> void:
 	if _state != null and _tower != null and _state.keep_going_rewards != null:
 		rewards = _state.keep_going_rewards
 		open_tier = rewards.shown_tier(_tower.tower_index, _tower.is_bonus)
-	_track.visible = open_tier >= 0
+	_track.visible = open_tier >= 0 or not _completed_row.is_empty()
 	_preview_slot = -1
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
@@ -819,6 +883,20 @@ func _refresh_reward_slots() -> void:
 		_reward_icons[i].texture = icon_tex
 		_reward_icons[i].modulate = TIERS[i] if icon_tex is AtlasTexture else Color.WHITE
 		_reward_checks[i].visible = claimed
+		if _rolling_rewards or not _completed_row.is_empty():
+			slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			slot.modulate = Color.WHITE
+			_duration_badges[i].hide()
+			_reward_amounts[i].hide()
+			var completed := not _completed_row.is_empty() and _reward_time < 0.0
+			slot.visible = icon_tex != null or not _completed_row.is_empty()
+			_reward_icons[i].visible = completed
+			_reward_checks[i].visible = completed
+			if completed:
+				_reward_icons[i].texture = _completed_row[i]
+				_reward_icons[i].modulate = TIERS[i] if _completed_row[i] is AtlasTexture else Color.WHITE
+		else:
+			_reward_icons[i].show()
 
 
 func _build_reward_tip() -> void:
@@ -996,6 +1074,8 @@ func _process(delta: float) -> void:
 	%TowerLabel.modulate.a = smoothstep(0.2, 0.4, _elapsed)
 	_hint.modulate.a = smoothstep(0.26, 0.46, _elapsed)
 	_animate_actions(delta, still)
+	if _rolling_rewards and _actions.visible:
+		_tick_reward_roll(delta, still)
 	for i in _card_frames.size():
 		var card := _card_frames[i]
 		if not card.visible:
@@ -1016,7 +1096,7 @@ func _process(delta: float) -> void:
 			_glows[slot].modulate.a = 0.86 + 0.14 * sin(_elapsed * 4.0)
 	for i in _reward_icons.size():
 		var brightness := 1.0
-		if i == _preview_slot:
+		if i == _preview_slot and not _rolling_rewards:
 			brightness += 0.5 * pow(maxf(0, sin(_elapsed * 2.8)), 10)
 		_reward_icons[i].self_modulate = Color(brightness, brightness, brightness)
 		if i != _paid_slot:
@@ -1026,7 +1106,7 @@ func _process(delta: float) -> void:
 
 
 func _draw_reward_fx() -> void:
-	if _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
+	if not _rolling_rewards and _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
 		_draw_preview_lights(_reward_slots[_preview_slot], TIERS[_preview_slot])
 	var gold := Color("ffe7a5")
 	var progress := (_action_time - FOLD_TIME) / 0.62

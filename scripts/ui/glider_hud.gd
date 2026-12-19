@@ -1431,8 +1431,6 @@ func _update_rifle_debug() -> void:
 	var temporary := _update_temporary_rows(state)
 	%TemporaryTitle.visible = temporary
 	_rifle_debug_panel.visible = any or temporary
-	if _rifle_debug_panel.visible:
-		_rifle_debug_panel.reset_size()
 
 
 func _update_temporary_rows(state: RunUpgradeState) -> bool:

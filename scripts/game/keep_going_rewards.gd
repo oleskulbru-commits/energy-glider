@@ -66,6 +66,7 @@ var last_payout_amount := 0
 
 var _streak := TIER_BRONZE
 var _claimed := {}
+var new_row_pending := true
 var _promise_tower := -1
 var _promise_tier := -1
 var _promise_id := StringName()
@@ -296,12 +297,14 @@ func keep_going(tower_index: int, is_bonus: bool) -> void:
 	if tier < 0:
 		return
 	var pay_at := tower_index + 1
+	new_row_pending = false
 	_promise_tower = pay_at
 	_promise_tier = tier
 	_promise_id = _roll(pay_at, tier)
 
 
 func wait_until_dawn() -> void:
+	new_row_pending = true
 	_clear_promise()
 	_claimed.clear()
 	_streak = TIER_BRONZE

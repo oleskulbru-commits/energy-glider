@@ -126,10 +126,17 @@ static func apply(hud: CanvasLayer) -> void:
 	var stats: Control = hud.get_node("%RifleDebugPanel")
 	board.offset_top = 104
 	board.offset_bottom = 104
+	var right_margin := stats.offset_right
 	var position_stats := func():
 		var top := board.offset_bottom + 10 if board.visible else 104.0
+		# Keep the right anchor fixed when a longer bonus row appears or expires.
+		var content := stats.get_combined_minimum_size()
+		stats.offset_left = right_margin - content.x
+		stats.offset_right = right_margin
 		stats.offset_top = top
-		stats.offset_bottom = top
+		stats.offset_bottom = top + content.y
+	stats.minimum_size_changed.connect(position_stats)
+	stats.visibility_changed.connect(position_stats)
 	board.resized.connect(position_stats)
 	board.visibility_changed.connect(position_stats)
 	position_stats.call()
