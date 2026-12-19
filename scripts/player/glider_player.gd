@@ -1579,7 +1579,9 @@ func _update_charge(delta: float) -> void:
 	if _run_ended:
 		return
 	if _is_boost_active():
-		_charge = maxf(_charge - CHARGE_BOOST_DRAIN * delta, 0.0)
+		var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+		var duration := state.combat_bonus.boost_duration_multiplier() if state != null else 1.0
+		_charge = maxf(_charge - CHARGE_BOOST_DRAIN * delta / duration, 0.0)
 		if _charge <= 0.0:
 			_overheat_timer = THRUSTER_OVERHEAT_DURATION
 		return

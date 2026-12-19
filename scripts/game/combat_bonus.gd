@@ -13,6 +13,7 @@ const VALUES := {
 	&"phantom": [15, 25, 35],
 	&"ironclad": [15, 25, 40],
 	&"emergency_protocol": [0.5, 1.0, 1.5],
+	&"overcharged_thrusters": [15, 25, 40],
 }
 const DESCRIPTIONS := {
 	&"overdrive": "Attack %s%% faster.",
@@ -23,6 +24,7 @@ const DESCRIPTIONS := {
 	&"phantom": "%s%% chance to dodge incoming damage.",
 	&"ironclad": "Take %s%% less damage.",
 	&"emergency_protocol": "After taking damage, become\ninvulnerable for %s s.",
+	&"overcharged_thrusters": "Boost %s%% longer on the same charge.",
 }
 
 var powers: Dictionary[StringName, float] = {}
@@ -69,7 +71,13 @@ func hud_text(kind: StringName) -> String:
 	var detail := "%d%%" % int(power)
 	if kind == &"emergency_protocol":
 		detail = "%.1fs" % power
+	elif kind == &"overcharged_thrusters":
+		return "Boost Duration   +" + detail
 	return String(kind).capitalize() + "   " + detail
+
+
+func boost_duration_multiplier() -> float:
+	return 1.0 + powers.get(&"overcharged_thrusters", 0.0) / 100.0
 
 
 func attack_rate() -> float:

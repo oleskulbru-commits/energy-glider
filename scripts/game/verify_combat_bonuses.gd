@@ -13,12 +13,41 @@ func check(ok: bool, message: String) -> void:
 		failed = true
 
 
+func _check_thrusters(state: RunUpgradeState) -> void:
+	var glider := preload("res://scenes/player/glider.tscn").instantiate() as GliderPlayer
+	var controls := GliderInput.new()
+	controls.name = "GliderInput"
+	glider.add_child(controls)
+	root.add_child(glider)
+	glider.set_boost_unlocked(true)
+	Input.action_press("boost")
+	check(glider._is_boost_active(), "Test glider must be boosting")
+	var rewards := KeepGoingRewards.new()
+	state.keep_going_rewards = rewards
+	for tier in 3:
+		rewards.set_pool(tier, PackedStringArray(["overcharged_thrusters"]))
+		rewards.keep_going(tier + 1, false)
+		state.pay_keep_going_arrival(tier + 2, false)
+		var seconds: float = [5.75, 6.25, 7.0][tier]
+		glider._charge = GliderPlayer.CHARGE_MAX
+		glider._update_charge(seconds * 0.5)
+		check(is_equal_approx(glider.get_charge_ratio(), 0.5), "Boost duration tier %d" % tier)
+	for tower in [5, 6, 7]:
+		state.pay_keep_going_arrival(tower, false)
+	glider._charge = GliderPlayer.CHARGE_MAX
+	glider._update_charge(2.5)
+	check(is_equal_approx(glider.get_charge_ratio(), 0.5), "Boost duration after expiry")
+	Input.action_release("boost")
+	glider.free()
+
+
 func _run() -> void:
 	var state := RunUpgradeState.new()
 	var health := PlayerHealth.new()
 	root.add_child(state)
 	root.add_child(health)
 	var bonus := state.combat_bonus
+	_check_thrusters(state)
 	for id in KeepGoingRewards.CombatBonus.VALUES:
 		var rewards := KeepGoingRewards.new()
 		state.keep_going_rewards = rewards

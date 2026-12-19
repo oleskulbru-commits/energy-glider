@@ -91,6 +91,7 @@ func _init() -> void:
 		"phantom", "ironclad", "vampirism", "emergency_protocol", FORTUNE, SECOND_OPINION,
 		"critical_eye", "giant_slayer", "first_strike", "finisher", "field_medic",
 		ETERNAL_SUMMER, SATISFACTION, EXTRA_CHOICES, SOLAR_EXTENSION,
+		"overcharged_thrusters",
 	])
 	for i in combat_ids.size():
 		var icon := AtlasTexture.new()
