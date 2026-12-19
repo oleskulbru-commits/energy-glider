@@ -27,7 +27,7 @@ const IconHostScript := preload("res://scripts/ui/upgrade_icon_host.gd")
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 const ACTION_FONT := preload("res://assets/fonts/Rajdhani-Bold.ttf")
 const MOON := preload("res://assets/ui/upgrade_menu/wait_until_dawn_moon.png")
-const TIERS := [Color("ee9960"), Color("c3d7ef"), Color("ffc653")]
+const TIERS := KeepGoingRewards.TIER_COLORS
 @onready var _track: Control = %RewardTrack
 var _reward_hover := false
 const KEEP_FLASH_SECONDS := 0.5
@@ -64,6 +64,8 @@ var _reward_tip_label: Label
 @onready var _art = $Root/Center/FrameHost/FrameArt
 @onready var _hint: Control = %TowerLabel.get_node("../HintLabel")
 @onready var _actions: Control = %KeepButton.get_parent()
+const FOLD_TIME := 0.48
+var _action_time := 0.0
 var _elapsed := 0.0
 var _paid_slot := -1
 var _sparks := Control.new()
@@ -131,6 +133,8 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	_rig = rig
 	_selected_slots.clear()
 	_pick_limit = 1
+	_actions.hide()
+	_action_time = 0.0
 	%TowerLabel.text = "BONUS TOWER" if tower.is_bonus else "UPGRADE TOWER   /   %02d" % tower.tower_index
 	_elapsed = 0.0
 	_paid_slot = -1
@@ -304,6 +308,9 @@ func _refresh_cards() -> void:
 	if _state != null and _tower != null:
 		remaining = _state.remaining_count(_tower.tower_index)
 	var required := mini(_pick_limit, remaining)
+	if not _actions.visible and (remaining == 0 or not _selected_slots.is_empty()):
+		_actions.show()
+		_animate_actions(0.0, GameSettings.preferences.get("reduced", false))
 	var can_confirm := _selected_slots.size() == required
 	_pick_hint.visible = _pick_limit > 1
 	_hint.self_modulate.a = 0.0 if _pick_hint.visible else 1.0
@@ -636,7 +643,7 @@ func _resolve_keep_going_arrival() -> void:
 	if paid == KeepGoingRewards.FORTUNE and not _state.pending_fortune.is_empty():
 		%TowerLabel.text += "     /     FORTUNE SAVED   +%d LUCK" % KeepGoingRewards.FORTUNE_LUCK[tier]
 	if paid in KeepGoingRewards.CombatBonus.VALUES:
-		%TowerLabel.text += "     /     " + _state.combat_bonus.hud_text().to_upper()
+		%TowerLabel.text += "     /     " + _state.combat_bonus.hud_text(paid).to_upper()
 	if paid in KeepGoingRewards.SHIELD_IDS:
 		%TowerLabel.text += "     /     SHOCKWAVE SHIELD   ×%d" % _state.shield_charges
 	if KeepGoingRewards.WILD_HP.has(paid):
@@ -729,7 +736,7 @@ func _layout_reward_slots() -> void:
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
 		slot.size = Vector2.ONE * side
-		slot.position = Vector2(cell * (i + 0.5), 91) - slot.size * 0.5
+		slot.position = Vector2(cell * (i + 0.5), _track.size.y * 0.5) - slot.size * 0.5
 		_reward_icons[i].position = slot.size * 0.1
 		_reward_icons[i].size = slot.size * 0.8
 	_track.queue_redraw()
@@ -871,7 +878,7 @@ func _show_reward_tip(slot: Control, duration := false) -> void:
 	var box := _reward_tip.get_combined_minimum_size()
 	var origin := slot.global_position - _root.global_position
 	var x := origin.x + slot.size.x * 0.5 - box.x * 0.5
-	var top := origin.y if slot is Button else _track.global_position.y - _root.global_position.y
+	var top := origin.y if slot is Button else _track.global_position.y - _root.global_position.y - 12.0
 	var y := top - box.y - 12.0
 	x = clampf(x, 24.0, maxf(24.0, _root.size.x - box.x - 24.0))
 	if y < 24.0:
@@ -954,6 +961,22 @@ func _clear_enemies_until_dawn_grace() -> void:
 		spawner.reset_after_dawn()
 
 
+func _animate_actions(delta: float, still: bool) -> void:
+	if not _actions.visible or _action_time >= FOLD_TIME + 0.7:
+		return
+	_action_time = FOLD_TIME + 0.7 if still else _action_time + delta
+	var t := minf(_action_time / FOLD_TIME, 1.0)
+	# Rotate down from the top edge, then settle after a small overshoot.
+	var angle := smoothstep(0.0, 0.82, t) * PI * 0.5
+	var drop := sin(angle) + 0.045 * sin(PI * smoothstep(0.56, 1.0, t))
+	_actions.pivot_offset = Vector2(_actions.size.x * 0.5, 0)
+	_actions.scale = Vector2(0.96 + 0.04 * drop, maxf(0.01, drop))
+	var light := lerpf(0.48, 1.0, smoothstep(0.0, 0.84, t))
+	_actions.modulate = Color(light, light, light, smoothstep(0.0, 0.26, t))
+	if _paid_slot >= 0:
+		_reward_checks[_paid_slot].modulate.a = smoothstep(FOLD_TIME, FOLD_TIME + 0.2, _action_time)
+
+
 func _process(delta: float) -> void:
 	if not _reels.is_empty():
 		_tick_reroll(delta)
@@ -969,7 +992,7 @@ func _process(delta: float) -> void:
 	_art.modulate.a = smoothstep(0.08, 0.3, _elapsed)
 	%TowerLabel.modulate.a = smoothstep(0.2, 0.4, _elapsed)
 	_hint.modulate.a = smoothstep(0.26, 0.46, _elapsed)
-	_actions.modulate.a = smoothstep(0.55, 0.85, _elapsed)
+	_animate_actions(delta, still)
 	for i in _card_frames.size():
 		var card := _card_frames[i]
 		if not card.visible:
@@ -993,17 +1016,17 @@ func _process(delta: float) -> void:
 		if i == _preview_slot:
 			brightness += 0.5 * pow(maxf(0, sin(_elapsed * 2.8)), 10)
 		_reward_icons[i].self_modulate = Color(brightness, brightness, brightness)
-		_reward_checks[i].modulate.a = smoothstep(0.92, 1.16, _elapsed) if i == _paid_slot else 1.0
+		if i != _paid_slot:
+			_reward_checks[i].modulate.a = 1.0
 	_keep_button.queue_redraw()
 	_sparks.queue_redraw()
 
 
 func _draw_reward_fx() -> void:
 	if _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
-		if _keep_flash > 0 or (not _keep_button.disabled and (_keep_button.is_hovered() or _keep_button.has_focus())):
-			_draw_preview_lights(_reward_slots[_preview_slot])
+		_draw_preview_lights(_reward_slots[_preview_slot], TIERS[_preview_slot])
 	var gold := Color("ffe7a5")
-	var progress := (_elapsed - 0.73) / 0.62
+	var progress := (_action_time - FOLD_TIME) / 0.62
 	if _paid_slot < 0 or progress < 0 or progress >= 1:
 		return
 	var slot := _reward_slots[_paid_slot]
@@ -1015,7 +1038,8 @@ func _draw_reward_fx() -> void:
 		_sparks.draw_line(point, point + axis * 9, Color(gold, 1 - progress), 3, true)
 
 
-func _draw_preview_lights(slot: Control) -> void:
+func _draw_preview_lights(slot: Control, tint: Color) -> void:
+	var core := tint.lightened(0.65)
 	var strength := 0.48
 	if _keep_flash > 0:
 		strength = 0.75 + 0.25 * sin(PI * _keep_flash / KEEP_FLASH_SECONDS)
@@ -1032,10 +1056,10 @@ func _draw_preview_lights(slot: Control) -> void:
 			var base := edge.clampf(-inner, inner)
 			var point := center + base + (edge - base).normalized() * 9.0
 			var alpha := strength * (1.0 - j / 7.0)
-			_sparks.draw_circle(point, 7.0, Color(1, 0.62, 0.16, alpha * 0.08), true, -1, true)
-			_sparks.draw_circle(point, 2.7, Color(1, 0.84, 0.46, alpha * 0.7), true, -1, true)
+			_sparks.draw_circle(point, 7.0, Color(tint, alpha * 0.08), true, -1, true)
+			_sparks.draw_circle(point, 2.7, Color(tint, alpha * 0.7), true, -1, true)
 			if j == 0:
-				_sparks.draw_circle(point, 1.8, Color(1, 0.98, 0.86, alpha), true, -1, true)
+				_sparks.draw_circle(point, 1.8, Color(core, alpha), true, -1, true)
 
 
 func _draw_action(button: Button) -> void:
@@ -1072,8 +1096,16 @@ func _draw_action(button: Button) -> void:
 
 func _draw_track() -> void:
 	var w := _track.size.x
-	_track.draw_string(ACTION_FONT,Vector2(0,25),"REWARDS",HORIZONTAL_ALIGNMENT_CENTER,int(w),24,Color("ffdc9a"))
-	_track.draw_line(Vector2(0,91),Vector2(w,91),Color("946e43"),2,true)
+	_track.draw_string(ACTION_FONT,Vector2(0,13),"REWARDS",HORIZONTAL_ALIGNMENT_CENTER,int(w),24,Color("ffdc9a"))
+	# Connect the button tip to each slot centre, behind the opaque frames.
+	var start := _keep_button.position - _track.position + Vector2(_keep_button.size.x - 3, _keep_button.size.y * 0.5)
+	for i in _reward_slots.size():
+		var target := _reward_slots[i].get_rect().get_center()
+		var metal: Color = TIERS[i]
+		_track.draw_line(start, target, Color(metal, 0.16), 11, true)
+		_track.draw_line(start, target, metal, 4, true)
+		_track.draw_line(start, target, metal.lightened(0.45), 1, true)
+		start = target
 	for i in _reward_slots.size():
 		var slot := _reward_slots[i]
 		var tint: Color = TIERS[mini(i, TIERS.size()-1)]

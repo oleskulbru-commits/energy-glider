@@ -29,14 +29,15 @@ static func lettering(label: Label, px: int, color: Color) -> void:
 
 
 static func draw_rule(label: Label) -> void:
+	var accent := label.get_theme_color("font_color")
 	var font := label.get_theme_font("font")
 	var width := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x
 	var end := Vector2(label.size.x - 6, label.size.y * 0.5)
 	if end.x < width + 26:
 		return
-	label.draw_line(Vector2(width + 12, end.y), end, Color(GOLD, 0.65), 1.5, true)
+	label.draw_line(Vector2(width + 12, end.y), end, Color(accent, 0.65), 1.5, true)
 	label.draw_polyline(PackedVector2Array([end + Vector2.LEFT * 5, end + Vector2.UP * 5,
-		end + Vector2.RIGHT * 5, end + Vector2.DOWN * 5, end + Vector2.LEFT * 5]), GOLD, 2, true)
+		end + Vector2.RIGHT * 5, end + Vector2.DOWN * 5, end + Vector2.LEFT * 5]), accent, 2, true)
 
 
 static func apply(hud: CanvasLayer) -> void:
@@ -63,14 +64,17 @@ static func apply(hud: CanvasLayer) -> void:
 		if hud.get_node("StoppedOverlay").is_ancestor_of(label):
 			continue
 		match String(label.name):
+			"PermanentTitle", "TemporaryTitle":
+				lettering(label, 15, ICE if label.name == &"PermanentTitle" else GOLD)
+				label.draw.connect(draw_rule.bind(label))
 			"ObjectiveTitle", "OutpostTitle":
 				lettering(label, 18, GOLD)
 				label.draw.connect(draw_rule.bind(label))
-			"ChargingLabel", "WildRegenLabel":
+			"ChargingLabel":
 				lettering(label, 18, Color("80fba5"))
-			"BoostLabel", "Level", "CombatBonusLabel", "RunBonusLabel":
+			"BoostLabel", "Level", "RunBonusLabel":
 				lettering(label, 16, GOLD)
-			"BonusObjectiveTitle", "AimLabel", "PowerPercent", "SailLabel", "ShieldLabel":
+			"BonusObjectiveTitle", "AimLabel", "PowerPercent", "SailLabel":
 				lettering(label, 18, ICE)
 			"ObjectiveLabel", "EonTrackerLabel", "StopLabel", "BossHealthLabel":
 				lettering(label, 21, WHITE)

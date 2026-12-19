@@ -226,6 +226,10 @@ func _check_shield() -> bool:
 	rewards.keep_going(4, false)
 	state.pay_keep_going_arrival(5, false)
 	state.pay_keep_going_arrival(6, false)
+	state.pay_keep_going_arrival(7, false)
+	if state.shield_charges != 1:
+		failed = true
+	state.pay_keep_going_arrival(8, false)
 	health.take_damage(100)
 	if state.shield_charges != 0 or not health._death_triggered:
 		failed = true
@@ -258,12 +262,16 @@ func _check_wild_regeneration() -> bool:
 			failed = true
 		health._process(1.0)
 	state.pay_keep_going_arrival(5, false)
+	state.pay_keep_going_arrival(6, false)
+	if state.wild_regen_hp != 10 or state.duration_text(&"wild") != "1 level":
+		failed = true
+	state.pay_keep_going_arrival(7, false)
 	var before := health.current
 	health._process(6.0)
 	if health.current != before or state.wild_regen_hp != 0:
 		failed = true
-	rewards.keep_going(5, false)
-	state.pay_keep_going_arrival(6, false)
+	rewards.keep_going(7, false)
+	state.pay_keep_going_arrival(8, false)
 	state._on_player_died(Vector3.ZERO)
 	if state.wild_regen_hp != 0:
 		failed = true
@@ -298,6 +306,14 @@ func _check_extra_choices() -> bool:
 		state._offers[count] = PackedStringArray([UpgradeCatalog.ID_UNLOCK_LASER,
 			"health_common", "damage_common", "glide_common", "crit_common"])
 		menu.open_for(tower, state, null)
+		if menu._actions.visible:
+			push_error("Actions should stay hidden until the first pick")
+			failed = true
+		menu._on_card_pressed(0)
+		menu._animate_actions(0.6, false)
+		if not menu._actions.visible or not menu._actions.scale.is_equal_approx(Vector2.ONE):
+			push_error("First pick should unfold the actions even with more picks remaining")
+			failed = true
 		if tier < 2:
 			menu._show_reward_tip(menu._reward_slots[tier])
 			if not menu._claimed_panel.visible or not menu._reward_tip_label.text.begins_with("Extra Upgrade\nChoose %d" % count):
@@ -305,7 +321,7 @@ func _check_extra_choices() -> bool:
 			menu._show_reward_tip(menu._reward_slots[tier + 1])
 			if menu._claimed_panel.visible:
 				failed = true
-		for i in count:
+		for i in range(1, count):
 			menu._on_card_pressed(i)
 		menu._on_card_pressed(1)
 		menu._on_keep_pressed()
@@ -318,7 +334,7 @@ func _check_extra_choices() -> bool:
 		if menu.visible:
 			menu._close()
 		menu.open_for(tower, state, null)
-		if menu._pick_limit != 1:
+		if menu._pick_limit != 1 or menu._actions.visible:
 			failed = true
 		menu._close()
 		if tier == 2:
@@ -331,6 +347,13 @@ func _check_extra_choices() -> bool:
 			menu.open_for(tower, state, null)
 			menu._on_card_pressed(2)
 			if menu._keep_button.disabled or state.remaining_count(tower.tower_index) != 1:
+				failed = true
+			menu._close()
+			state._offers[tower.tower_index] = PackedStringArray([UpgradeCatalog.EMPTY_OFFER])
+			menu.open_for(tower, state, null)
+			menu._animate_actions(0.0, true)
+			if not menu._actions.visible or menu._actions.scale != Vector2.ONE or menu._keep_button.disabled:
+				push_error("An empty shop must allow leaving without a pick")
 				failed = true
 			menu._close()
 		state.free()

@@ -27,8 +27,7 @@ const DESCRIPTIONS := {
 	&"emergency_protocol": "After taking damage, become\ninvulnerable for %s s.",
 }
 
-var kind := StringName()
-var power := 0.0
+var powers: Dictionary[StringName, float] = {}
 var immunity := 0.0
 var kills := 0
 var _blocked_fraction := 0
@@ -45,8 +44,7 @@ static func describe(id: StringName, tier: int) -> String:
 
 
 func clear() -> void:
-	kind = &""
-	power = 0.0
+	powers.clear()
 	immunity = 0.0
 	kills = 0
 	_blocked_fraction = 0
@@ -54,17 +52,25 @@ func clear() -> void:
 	_explosions.clear()
 
 
+func expire(id: StringName) -> void:
+	powers.erase(id)
+	match id:
+		&"emergency_protocol": immunity = 0.0
+		&"vampirism": kills = 0
+		&"ironclad": _blocked_fraction = 0
+		&"chain_reaction": _blast_percent = 0
+
+
 func activate(id: StringName, tier: int) -> void:
-	clear()
-	kind = id
-	power = VALUES[id][tier]
+	powers[id] = maxf(powers.get(id, 0.0), VALUES[id][tier])
 	if id == &"chain_reaction":
-		_blast_percent = BLAST_PERCENT[tier]
+		_blast_percent = maxi(_blast_percent, BLAST_PERCENT[tier])
 
 
-func hud_text() -> String:
-	if kind == &"":
+func hud_text(kind: StringName) -> String:
+	if not powers.has(kind):
 		return ""
+	var power := powers[kind]
 	var detail := "%d%%" % int(power)
 	if kind == &"vampirism":
 		detail = "+%d HP  (%d/10)" % [int(power), kills]
@@ -74,35 +80,35 @@ func hud_text() -> String:
 
 
 func attack_rate() -> float:
-	return 1.0 + power / 100.0 if kind == &"overdrive" else 1.0
+	return 1.0 + powers.get(&"overdrive", 0.0) / 100.0
 
 
 func extra_attack() -> bool:
-	return kind == &"double_trouble" and randi_range(1, 100) <= power
+	return powers.has(&"double_trouble") and randi_range(1, 100) <= powers[&"double_trouble"]
 
 
 func incoming(amount: int) -> int:
-	if immunity > 0.0 or (kind == &"phantom" and randi_range(1, 100) <= power):
+	if immunity > 0.0 or (powers.has(&"phantom") and randi_range(1, 100) <= powers[&"phantom"]):
 		return 0
-	if kind == &"emergency_protocol":
-		immunity = power
-	if kind == &"ironclad":
+	if powers.has(&"ironclad"):
 		# Carry fractional prevention across hits so even 1 HP hits count.
-		_blocked_fraction += amount * int(power)
+		_blocked_fraction += amount * int(powers[&"ironclad"])
 		amount -= floori(_blocked_fraction / 100.0)
 		_blocked_fraction %= 100
+	if amount > 0 and powers.has(&"emergency_protocol"):
+		immunity = powers[&"emergency_protocol"]
 	return amount
 
 
 func outgoing(tree: SceneTree, amount: int, hp: int, cap: int, is_boss := false) -> int:
-	if kind == &"executioner" and not is_boss and (hp - amount) * 100 < cap * power:
-		return maxi(hp, amount)
-	if kind == &"berserker":
+	if powers.has(&"berserker"):
 		var health := tree.get_first_node_in_group("player_health") as PlayerHealth
 		if health != null:
 			var maximum := health.get_max()
 			var steps := floori(10.0 * (maximum - health.current) / maximum)
-			return roundi(amount * (1.0 + steps * power / 100.0))
+			amount = roundi(amount * (1.0 + steps * powers[&"berserker"] / 100.0))
+	if powers.has(&"executioner") and not is_boss and (hp - amount) * 100 < cap * powers[&"executioner"]:
+		return maxi(hp, amount)
 	return amount
 
 
@@ -111,14 +117,14 @@ func blast_damage(max_hp: int) -> int:
 
 
 func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) -> void:
-	if kind == &"vampirism":
+	if powers.has(&"vampirism"):
 		kills += 1
 		if kills == 10:
 			kills = 0
 			var health := tree.get_first_node_in_group("player_health") as PlayerHealth
 			if health != null and health.current > 0:
-				health.heal(int(power))
-	if kind != &"chain_reaction" or randi_range(1, 100) > power:
+				health.heal(int(powers[&"vampirism"]))
+	if not powers.has(&"chain_reaction") or randi_range(1, 100) > powers[&"chain_reaction"]:
 		return
 	# Secondary kills append to the same work list instead of recursing.
 	_explosions.append({"center": origin, "damage": blast_damage(max_hp)})

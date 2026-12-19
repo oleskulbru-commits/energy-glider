@@ -42,6 +42,8 @@ const SHIELD_ICONS := [
 	preload("res://assets/ui/upgrade_menu/shield_gold.png"),
 ]
 const SHIELD_HP := 25
+const TEMPORARY_LEVELS := 3
+const TIER_COLORS := [Color("ee9960"), Color("c3d7ef"), Color("ffc653")]
 const WILD_IDS := [&"wild_bronze", &"wild_silver", &"wild_gold"]
 const WILD_HP := {&"wild_bronze": 6, &"wild_silver": 8, &"wild_gold": 10}
 const WILD_ICONS := [
@@ -110,7 +112,7 @@ func register_icon(id: StringName, texture: Texture2D, display_name := "") -> vo
 
 
 func offer_tip(id: StringName, amount: int, steps := 1, tier := -1) -> String:
-	var when_text := "At the next tower" if steps == 1 else "Keep going for %d towers" % steps
+	var when_text := 'Choose "Keep going" and reach the next tower to get:' if steps == 1 else "Choose Keep Going for %d towers in a row." % steps
 	return when_text + "\n" + _reward_description(id, amount, tier if tier >= 0 else _streak + steps - 1)
 
 
@@ -131,13 +133,13 @@ func _reward_description(id: StringName, amount: int, tier: int) -> String:
 			"1 reroll" if count == 1 else "%d rerolls" % count)
 	if CombatBonus.VALUES.has(id):
 		var effect := CombatBonus.describe(id, tier)
-		return "%s\n%s\nExpires at the next westbound tower." % [String(id).capitalize(), effect]
+		return "%s\n%s\nLasts %d levels." % [String(id).capitalize(), effect, TEMPORARY_LEVELS]
 	var charges := SHIELD_IDS.find(id) + 1
 	if charges > 0:
-		return "Shockwave Shield   /   %s\nSurvive a lethal hit with %d HP and\nblast enemies away with a shockwave.\nExpires at the next westbound tower." % [
-			"1 charge" if charges == 1 else "%d charges" % charges, SHIELD_HP]
+		return "Shockwave Shield   /   %s\nSurvive a lethal hit with %d HP and\nblast enemies away with a shockwave.\nLasts %d levels or until depleted." % [
+			"1 charge" if charges == 1 else "%d charges" % charges, SHIELD_HP, TEMPORARY_LEVELS]
 	if WILD_HP.has(id):
-		return "Wild Regeneration\nRestore %d HP every 3 seconds until\nthe next westbound tower.\nPersists through damage." % WILD_HP[id]
+		return "Wild Regeneration\nRestore %d HP every 3 seconds.\nPersists through damage.\nLasts %d levels." % [WILD_HP[id], TEMPORARY_LEVELS]
 	if is_extra_upgrade(id):
 		return "Bonus Upgrade   /   %s\n%s" % [
 			UpgradeCatalog.rarity_display_name(id), UpgradeCatalog.display_name(id)]

@@ -382,12 +382,23 @@ size_flags_vertical = 3
 size_flags_stretch_ratio = 2.0
 mouse_filter = 2
 
-[node name="Actions" type="HBoxContainer" parent="Root/Center/FrameHost/Panel/VBox"]
+[node name="ActionSpace" type="Control" parent="Root/Center/FrameHost/Panel/VBox"]
+custom_minimum_size = Vector2(1448, 148)
 layout_mode = 2
+mouse_filter = 2
+
+[node name="Actions" type="HBoxContainer" parent="Root/Center/FrameHost/Panel/VBox/ActionSpace"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 theme_override_constants/separation = 36
 alignment = 1
 
-[node name="WaitButton" type="Button" parent="Root/Center/FrameHost/Panel/VBox/Actions"]
+[node name="WaitButton" type="Button" parent="Root/Center/FrameHost/Panel/VBox/ActionSpace/Actions"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(484, 110)
 layout_mode = 2
@@ -396,7 +407,7 @@ disabled = true
 mouse_default_cursor_shape = 2
 tooltip_text = "Wait until dawn"
 
-[node name="KeepButton" type="Button" parent="Root/Center/FrameHost/Panel/VBox/Actions"]
+[node name="KeepButton" type="Button" parent="Root/Center/FrameHost/Panel/VBox/ActionSpace/Actions"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(484, 110)
 layout_mode = 2
@@ -405,7 +416,7 @@ disabled = true
 mouse_default_cursor_shape = 2
 tooltip_text = "Keep going"
 
-[node name="RewardTrack" type="Control" parent="Root/Center/FrameHost/Panel/VBox/Actions"]
+[node name="RewardTrack" type="Control" parent="Root/Center/FrameHost/Panel/VBox/ActionSpace/Actions"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(408, 148)
 layout_mode = 2

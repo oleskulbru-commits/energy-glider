@@ -29,9 +29,27 @@ func _run() -> void:
 			rewards.keep_going(tier + 1, false)
 			state.pay_keep_going_arrival(tier + 2, false)
 			state.pay_keep_going_arrival(1002, true)
-			check(bonus.kind == id and bonus.power == bonus.VALUES[id][tier], "Incorrect tier")
+			check(bonus.powers.get(id) == bonus.VALUES[id][tier], "Incorrect tier")
+			check(state.duration_text(id) == "3 levels", "Repeat must refresh duration")
 		state.pay_keep_going_arrival(5, false)
-		check(bonus.kind == &"", "Bonus did not expire")
+		state.pay_keep_going_arrival(5, false)
+		check(state.duration_text(id) == "2 levels", "Reopening should not consume a level")
+		state.pay_keep_going_arrival(6, false)
+		check(state.duration_text(id) == "1 level", "Last level missing")
+		state.pay_keep_going_arrival(7, false)
+		check(bonus.powers.is_empty(), "Bonus did not expire")
+
+	var row := KeepGoingRewards.new()
+	state.keep_going_rewards = row
+	var effects := [&"overdrive", &"ironclad", &"executioner"]
+	for i in 3:
+		row.set_pool(i, PackedStringArray([effects[i]]))
+		row.keep_going(i + 1, false)
+		state.pay_keep_going_arrival(i + 2, false)
+	check(bonus.attack_rate() == 1.25 and bonus.incoming(100) == 75 and bonus.outgoing(self, 1, 20, 100) == 20, "Concurrent effects")
+	for i in 3:
+		state.pay_keep_going_arrival(i + 5, false)
+		check(not bonus.powers.has(effects[i]) and bonus.powers.size() == 2 - i, "Independent expiry")
 
 	bonus.activate(&"overdrive", 2)
 	check(is_equal_approx(bonus.attack_rate(), 1.6), "Overdrive")
@@ -69,16 +87,18 @@ func _run() -> void:
 	check(health.current == 12 and bonus.kills == 0, "Vampirism")
 	seed(841)
 	for id in [&"double_trouble", &"phantom"]:
+		bonus.clear()
 		for tier in 3:
 			bonus.activate(id, tier)
 			var hits := 0
 			for i in 10000:
 				if bonus.extra_attack() or bonus.incoming(10) == 0:
 					hits += 1
-			check(absf(hits / 100.0 - bonus.power) < 2.0, String(id))
+			check(absf(hits / 100.0 - bonus.powers[id]) < 2.0, String(id))
+	bonus.clear()
 	for tier in 3:
 		bonus.activate(&"chain_reaction", tier)
-		check(bonus.power == [30, 60, 100][tier], "Chain Reaction chance")
+		check(bonus.powers[&"chain_reaction"] == [30, 60, 100][tier], "Chain Reaction chance")
 		check(bonus.blast_damage(200) == [60, 100, 140][tier], "Chain Reaction damage")
 	var enemies: Array[SwarmPill] = []
 	for x in [0, 7, 14, 30]:
@@ -92,7 +112,7 @@ func _run() -> void:
 	check(not enemies[1].is_alive() and enemies[2].get_health() == 72, "Secondary blast uses 40 max HP")
 	check(enemies[3].get_health() == 100, "Chain Reaction range")
 	state._on_player_died(Vector3.ZERO)
-	check(bonus.kind == &"", "Death did not clear bonus")
+	check(bonus.powers.is_empty(), "Death did not clear bonus")
 	if not failed:
 		print("Combat bonus verification passed")
 	quit(1 if failed else 0)

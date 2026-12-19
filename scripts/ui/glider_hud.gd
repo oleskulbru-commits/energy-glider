@@ -98,9 +98,8 @@ const AIM_RETICLE_LIFT_M := 0.5
 @onready var _glide_label: Label = %GlideLabel
 @onready var _steering_label: Label = %SteeringLabel
 @onready var _hp_regen_label: Label = %HpRegenLabel
-@onready var _wild_regen_label: Label = %WildRegenLabel
-@onready var _shield_label: Label = %ShieldLabel
-@onready var _combat_label: Label = %CombatBonusLabel
+@onready var _temporary_rows: VBoxContainer = %TemporaryRows
+const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 @onready var _run_bonus_label: Label = %RunBonusLabel
 @onready var _health_label: Label = %HealthLabel
 @onready var _luck_label: Label = %LuckLabel
@@ -171,7 +170,7 @@ func apply_preferences() -> void:
 
 func _ready() -> void:
 	add_to_group("preferences_listener")
-	preload("res://scripts/ui/flight_hud_style.gd").apply(self)
+	HUD_STYLE.apply(self)
 	apply_preferences()
 	_sunset.material = preload("res://themes/dune_sky.tres")
 	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1383,14 +1382,8 @@ func _update_rifle_debug() -> void:
 		"Steering %d%%" % int(roundf(steering_bonus * 100.0)),
 		steering_bonus > 0.0
 	) or any
-	var wild := state.wild_regen_hp if state != null else 0
-	var combat := state.combat_bonus.hud_text() if state != null else ""
 	var permanent := state.permanent_summary if state != null else ""
 	any = _show_upgrade_line(_run_bonus_label, permanent, not permanent.is_empty()) or any
-	any = _show_upgrade_line(_combat_label, combat, not combat.is_empty()) or any
-	var charges := state.shield_charges if state != null else 0
-	any = _show_upgrade_line(_shield_label, "Shockwave Shield   ×%d" % charges, charges > 0) or any
-	any = _show_upgrade_line(_wild_regen_label, "Wild Regen +%d HP/3s" % wild, wild > 0) or any
 	any = _show_upgrade_line(
 		_hp_regen_label,
 		"HP Regen %s" % UpgradeCatalog.hp_regen_period_text(
@@ -1434,9 +1427,72 @@ func _update_rifle_debug() -> void:
 		"Range %d%%" % int(roundf(range_bonus * 100.0)),
 		range_bonus > 0.0
 	) or any
-	_rifle_debug_panel.visible = any
-	if any:
+	%PermanentTitle.visible = any
+	var temporary := _update_temporary_rows(state)
+	%TemporaryTitle.visible = temporary
+	_rifle_debug_panel.visible = any or temporary
+	if _rifle_debug_panel.visible:
 		_rifle_debug_panel.reset_size()
+
+
+func _update_temporary_rows(state: RunUpgradeState) -> bool:
+	var count := 0
+	if state != null:
+		for id in state.temporary_tiers:
+			if id == &"shield" and state.shield_charges == 0:
+				continue
+			_set_temporary_row(count, state, id)
+			count += 1
+	for i in range(count, _temporary_rows.get_child_count()):
+		_temporary_rows.get_child(i).hide()
+	_temporary_rows.visible = count > 0
+	return count > 0
+
+
+func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
+	# Reuse the controls as effects expire or move up a row.
+	if index == _temporary_rows.get_child_count():
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 8)
+		var image := TextureRect.new()
+		image.custom_minimum_size = Vector2(26, 26)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(image)
+		var caption := Label.new()
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		HUD_STYLE.lettering(caption, 16, HUD_STYLE.GOLD)
+		row.add_child(caption)
+		_temporary_rows.add_child(row)
+	var line := _temporary_rows.get_child(index) as HBoxContainer
+	var icon := line.get_child(0) as TextureRect
+	var label := line.get_child(1) as Label
+	var tier := state.temporary_tiers[id]
+	var reward := id
+	var text: String
+	var color := HUD_STYLE.GOLD
+	match id:
+		&"shield":
+			reward = KeepGoingRewards.SHIELD_IDS[tier]
+			text = "Shockwave Shield   ×%d" % state.shield_charges
+			color = HUD_STYLE.ICE
+		&"wild":
+			reward = KeepGoingRewards.WILD_IDS[tier]
+			text = "Wild Regen +%d HP/3s" % state.wild_regen_hp
+			color = Color("80fba5")
+		_:
+			text = state.combat_bonus.hud_text(id)
+	if line.get_meta("reward", &"") != reward or line.get_meta("tier", -1) != tier:
+		line.set_meta("reward", reward)
+		line.set_meta("tier", tier)
+		icon.texture = state.keep_going_rewards.icon_for(reward)
+		icon.modulate = KeepGoingRewards.TIER_COLORS[tier] if icon.texture is AtlasTexture else Color.WHITE
+		label.add_theme_color_override("font_color", color)
+	label.text = "%s   ·   %s" % [text, state.duration_text(id)]
+	line.show()
 
 
 func _show_upgrade_line(label: Label, text: String, active: bool) -> bool:

@@ -579,6 +579,11 @@ theme_type_variation = &"HudPanel"
 [node name="RifleDebugVBox" type="VBoxContainer" parent="RifleDebugPanel"]
 theme_override_constants/separation = 4
 
+[node name="PermanentTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+text = "PERMANENT"
+
 [node name="RifleCooldownLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
 unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
@@ -622,21 +627,6 @@ text = "Steering 0%"
 horizontal_alignment = 2
 
 [node name="RunBonusLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-visible = false
-horizontal_alignment = 2
-
-[node name="CombatBonusLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-visible = false
-horizontal_alignment = 2
-
-[node name="ShieldLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-visible = false
-horizontal_alignment = 2
-
-[node name="WildRegenLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
 unique_name_in_owner = true
 visible = false
 horizontal_alignment = 2
@@ -694,6 +684,17 @@ unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
 text = "Range 0%"
 horizontal_alignment = 2
+
+[node name="TemporaryTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+text = "TEMPORARY"
+
+[node name="TemporaryRows" type="VBoxContainer" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+mouse_filter = 2
+theme_override_constants/separation = 3
 
 [node name="StopChip" type="PanelContainer" parent="."]
 unique_name_in_owner = true

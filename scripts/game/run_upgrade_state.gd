@@ -27,6 +27,8 @@ var permanent_bonuses: Dictionary[StringName, int] = {}
 var permanent_summary := ""
 var _damage_remainder := 50
 var _temporary_reward_tower := -1
+var _levels_left: Dictionary[StringName, int] = {}
+var temporary_tiers: Dictionary[StringName, int] = {}
 var _wild_elapsed := 0.0
 var max_health_bonus := 0
 var luck_bonus := 0
@@ -123,7 +125,37 @@ func _clear_temporary_rewards() -> void:
 	wild_regen_hp = 0
 	shield_charges = 0
 	_temporary_reward_tower = -1
+	_levels_left.clear()
+	temporary_tiers.clear()
 	_wild_elapsed = 0.0
+
+
+func _advance_temporary_rewards(tower_index: int) -> void:
+	if tower_index == _temporary_reward_tower:
+		return
+	_temporary_reward_tower = tower_index
+	for id in _levels_left.keys():
+		_levels_left[id] -= 1
+		if _levels_left[id] > 0:
+			continue
+		_levels_left.erase(id)
+		temporary_tiers.erase(id)
+		match id:
+			&"shield": shield_charges = 0
+			&"wild":
+				wild_regen_hp = 0
+				_wild_elapsed = 0.0
+			_: combat_bonus.expire(id)
+
+
+func duration_text(id: StringName) -> String:
+	var levels: int = _levels_left.get(id, 0)
+	return "1 level" if levels == 1 else "%d levels" % levels
+
+
+func _refresh_temporary(id: StringName, tier: int) -> void:
+	_levels_left[id] = KeepGoingRewardsScript.TEMPORARY_LEVELS
+	temporary_tiers[id] = maxi(temporary_tiers.get(id, tier), tier)
 
 
 func tick_wild_regen(delta: float) -> int:
@@ -141,8 +173,8 @@ func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 		end_rerolls()
 	if keep_going_rewards == null:
 		return &""
-	if not is_bonus and _temporary_reward_tower >= 0 and tower_index != _temporary_reward_tower:
-		_clear_temporary_rewards()
+	if not is_bonus:
+		_advance_temporary_rewards(tower_index)
 	var tier: int = keep_going_rewards.streak()
 	var id: StringName = keep_going_rewards.arrive(tower_index, is_bonus)
 	if KeepGoingRewardsScript.PERMANENT.has(id):
@@ -178,17 +210,20 @@ func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 	if KeepGoingRewardsScript.PERMANENT.has(id) or id in [KeepGoingRewardsScript.FORTUNE, KeepGoingRewardsScript.SECOND_OPINION]:
 		return id
 	if KeepGoingRewardsScript.CombatBonus.VALUES.has(id):
-		_temporary_reward_tower = tower_index
+		_refresh_temporary(id, tier)
 		combat_bonus.activate(id, tier)
 		return id
 	var charges := KeepGoingRewardsScript.SHIELD_IDS.find(id) + 1
 	if charges > 0:
-		_temporary_reward_tower = tower_index
-		shield_charges = charges
+		# Spending a charge doesn't change the icon. A new shield can replace it.
+		if charges >= shield_charges:
+			temporary_tiers.erase(&"shield")
+		_refresh_temporary(&"shield", charges - 1)
+		shield_charges = maxi(shield_charges, charges)
 		return id
 	if KeepGoingRewardsScript.WILD_HP.has(id):
-		_temporary_reward_tower = tower_index
-		wild_regen_hp = KeepGoingRewardsScript.WILD_HP[id]
+		_refresh_temporary(&"wild", KeepGoingRewardsScript.WILD_IDS.find(id))
+		wild_regen_hp = maxi(wild_regen_hp, KeepGoingRewardsScript.WILD_HP[id])
 		return id
 	if keep_going_rewards.is_extra_upgrade(id):
 		_apply_upgrade(id)
