@@ -146,6 +146,7 @@ func _cache_cards() -> void:
 
 func _paint_card(inner: Control, slot: int) -> void:
 	if _card_buttons[slot].disabled:
+		_paint_empty_card(inner)
 		return
 	var rarity := inner.get_node("RarityLabel") as Label
 	var tint := rarity.get_theme_color("font_color")
@@ -168,6 +169,45 @@ func _paint_card(inner: Control, slot: int) -> void:
 			var f := fmod(_elapsed * 0.34 + i * 0.37, 1.0)
 			var pos := Vector2(-6 if i % 2 == 0 else w + 6, h * (1.0 - f))
 			inner.draw_circle(pos, 2.5, Color("ffe79c", sin(f * PI)))
+
+
+func _paint_empty_card(canvas: Control) -> void:
+	var w := canvas.size.x
+	var h := canvas.size.y
+	var brass := Color("bf9965")
+	var muted := Color("806548")
+	var center := Vector2(w * 0.5, h * 0.45)
+	var sky := Color("1c2330")
+	var sand := Color("161925")
+	var outline := PackedVector2Array([
+		Vector2(12,-8), Vector2(w-12,-8), Vector2(w+14,18), Vector2(w+14,h-6),
+		Vector2(w-12,h+20), Vector2(12,h+20), Vector2(-14,h-6), Vector2(-14,18)
+	])
+	canvas.draw_polygon(outline, PackedColorArray([sky,sky,sky,sand,sand,sand,sand,sky]))
+	outline.append(outline[0])
+	canvas.draw_polyline(outline, Color(muted, 0.65), 1.5, true)
+	# A setting sun echoes the tower crest without a selectable rarity glow.
+	for i in 2:
+		canvas.draw_arc(center, 52 + 5 * i, PI, TAU, 48, muted, 1.5, true)
+	for i in 13:
+		var ray := Vector2.LEFT.rotated(PI * i / 12.0)
+		canvas.draw_line(center + ray * 59, center + ray * (67 if i % 3 == 0 else 62), brass, 1.5, true)
+	for i in 8:
+		var y := 4.0 + i * 4.0
+		var half_width := sqrt(34.0 * 34.0 - y * y)
+		canvas.draw_line(center + Vector2(-half_width, -y), center + Vector2(half_width, -y),
+			Color(brass, 0.38 + i * 0.08), 1.5 + i * 0.23, true)
+	for i in 4:
+		var span := [79, 47, 28, 13][i] as int
+		canvas.draw_line(center + Vector2(-span, i * 6), center + Vector2(span, i * 6), brass, 1.6, true)
+	canvas.draw_string(ACTION_FONT, Vector2(0, center.y + 63), "EMPTY",
+		HORIZONTAL_ALIGNMENT_CENTER, int(w), 26, Color("dcc49c"))
+	for y in [16.0, h - 5.0]:
+		var p := Vector2(center.x, y)
+		var direction := Vector2.DOWN if y < center.y else Vector2.UP
+		canvas.draw_line(p, p + direction * 36, muted, 1.5, true)
+		canvas.draw_colored_polygon(PackedVector2Array([p + Vector2.UP * 8, p + Vector2.RIGHT * 5,
+			p + Vector2.DOWN * 8, p + Vector2.LEFT * 5]), brass)
 
 
 func _highlight_card(slot: int) -> void:
@@ -242,8 +282,8 @@ func _apply_empty_card(button: Button, wrapper: Node) -> void:
 	button.disabled = true
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	button.icon = null
-	button.text = "Empty"
-	button.tooltip_text = "Empty"
+	button.text = ""
+	button.tooltip_text = ""
 	button.modulate = EMPTY_MODULATE
 	_apply_icon(button, UpgradeCatalog.EMPTY_OFFER)
 	var slot := _card_buttons.find(button)
@@ -443,8 +483,15 @@ func _resolve_keep_going_arrival() -> void:
 	if _state == null or _tower == null:
 		return
 	var tier: int = _state.keep_going_rewards.streak()
-	_state.pay_keep_going_arrival(_tower.tower_index, _tower.is_bonus)
-	if _state.keep_going_rewards.last_payout_amount > 0:
+	var paid := _state.pay_keep_going_arrival(_tower.tower_index, _tower.is_bonus)
+	if paid in KeepGoingRewards.SHIELD_IDS:
+		%TowerLabel.text += "     /     SHOCKWAVE SHIELD   ×%d" % _state.shield_charges
+	if KeepGoingRewards.WILD_HP.has(paid):
+		%TowerLabel.text += "     /     WILD REGENERATION   +%d HP / 3s" % _state.wild_regen_hp
+	if _state.keep_going_rewards.is_extra_upgrade(paid):
+		%TowerLabel.text += "     /     EXTRA UPGRADE   •   %s   %s" % [
+			UpgradeCatalog.rarity_display_name(paid), UpgradeCatalog.display_name(paid)]
+	if paid != &"" and tier < KeepGoingRewards.TIER_GOLD:
 		_paid_slot = tier
 
 
@@ -472,7 +519,7 @@ func _build_reward_slots() -> void:
 		slot.visible = false
 		slot.mouse_entered.connect(_on_reward_slot_mouse_entered.bind(slot))
 		slot.mouse_exited.connect(_on_reward_slot_mouse_exited)
-		slot.gui_input.connect(_on_reward_slot_input)
+		slot.gui_input.connect(_on_reward_slot_input.bind(i))
 		var icon := TextureRect.new()
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -528,7 +575,7 @@ func _layout_reward_slots() -> void:
 
 func _set_action_tips(restored_hp: int) -> void:
 	var wait_tip := "Skip to dawn to avoid the dangers of the night."
-	var keep_tip := "Keep travelling without skipping ahead.\nBeware of the dangers of the night."
+	var keep_tip := "Keep travelling and don't skip the night.\nBeware of the dangers of the night."
 	if _preview_slot >= 0:
 		wait_tip += "\nYour reward streak resets to bronze."
 		keep_tip += "\n\nReach the next tower to the west to claim"
@@ -562,18 +609,22 @@ func _refresh_reward_slots() -> void:
 				claimed = icon_tex != null
 				if claimed:
 					tip = CLAIMED_TIP
-			elif i == open_tier:
-				var id: StringName = rewards.preview_id(_tower.tower_index, _tower.is_bonus)
+			else:
+				var steps := i - open_tier + 1
+				var id: StringName = rewards.preview_id(_tower.tower_index, _tower.is_bonus, steps)
 				icon_tex = rewards.icon_for(id)
 				if icon_tex != null:
-					_preview_slot = i
-					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus)
-					tip = rewards.offer_tip(id, quantity)
+					if i == open_tier:
+						_preview_slot = i
+					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus, steps)
+					tip = rewards.offer_tip(id, quantity, steps)
 		_reward_amounts[i].text = "+%d" % quantity if quantity > 0 else ""
 		_reward_amounts[i].visible = quantity > 0
 		_reward_amounts[i].set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 		var show := icon_tex != null
 		slot.visible = show
+		slot.modulate.a = 0.68 if i > open_tier else 1.0
+		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if i == open_tier else Control.CURSOR_ARROW
 		slot.set_meta("reward_tip", tip)
 		slot.tooltip_text = ""
 		slot.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE
@@ -638,7 +689,7 @@ func _hide_reward_tip() -> void:
 func _on_reward_slot_mouse_entered(slot: Control) -> void:
 	if _keep_flash > 0:
 		return
-	_reward_hover = true
+	_reward_hover = _preview_slot >= 0 and slot == _reward_slots[_preview_slot]
 	_show_reward_tip(slot)
 
 
@@ -647,8 +698,8 @@ func _on_reward_slot_mouse_exited() -> void:
 	_hide_reward_tip()
 
 
-func _on_reward_slot_input(event: InputEvent) -> void:
-	if _keep_button == null or _keep_button.disabled:
+func _on_reward_slot_input(event: InputEvent, index: int) -> void:
+	if index != _preview_slot or _keep_button == null or _keep_button.disabled:
 		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
@@ -731,7 +782,7 @@ func _process(delta: float) -> void:
 		_glow.modulate.a = 0.86 + 0.14 * sin(_elapsed * 4.0)
 	for i in _reward_icons.size():
 		var brightness := 1.0
-		if not _reward_checks[i].visible:
+		if i == _preview_slot:
 			brightness += 0.5 * pow(maxf(0, sin(_elapsed * 2.8)), 10)
 		_reward_icons[i].self_modulate = Color(brightness, brightness, brightness)
 		_reward_checks[i].modulate.a = smoothstep(0.92, 1.16, _elapsed) if i == _paid_slot else 1.0

@@ -82,6 +82,12 @@ func _ensure_pill_visual() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		_clear_reticle()
+		motion_mode = MOTION_MODE_GROUNDED
+		leap_state = LeapState.RECOVER
+		_recover_left = RECOVER_SEC
+		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return

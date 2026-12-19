@@ -167,6 +167,8 @@ func _is_spawn_active() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		return
 	if _target == null or not is_instance_valid(_target):
 		_retarget_player()
 	if _target == null or not is_instance_valid(_target):

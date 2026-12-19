@@ -76,6 +76,9 @@ var chase_speed_mult := 1.0
 var _max_health := MAX_HEALTH
 var _hp := MAX_HEALTH
 var _hit_velocity := Vector3.ZERO
+var _shield_velocity := Vector3.ZERO
+const SHIELD_PUSH_SPEED := 85.0
+const SHIELD_PUSH_SEC := 0.56
 var _anim: CrawlerAnimController
 var _sand_footsteps: CrawlerSandFootstepsScript
 var _collision_bottom_y := 0.0
@@ -371,7 +374,33 @@ func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
 	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_HEIGHT_M, is_crit)
 
 
+func repel_from_shield(origin: Vector3) -> void:
+	var away := (global_position - origin).slide(Vector3.UP)
+	if away.is_zero_approx():
+		away = Vector3.RIGHT.rotated(Vector3.UP, float(get_instance_id() % 360) * PI / 180.0)
+	_shield_velocity = away.normalized() * SHIELD_PUSH_SPEED
+	_hit_velocity = Vector3.ZERO
+
+
+func _shield_motion(delta: float) -> Vector3:
+	var start := _shield_velocity
+	_shield_velocity = start.move_toward(Vector3.ZERO, SHIELD_PUSH_SPEED * delta / SHIELD_PUSH_SEC)
+	return (start + _shield_velocity) * 0.5 * delta
+
+
+func _tick_shield_push(delta: float, grounded := true) -> bool:
+	if _shield_velocity.is_zero_approx():
+		return false
+	velocity = Vector3.ZERO
+	move_and_collide(_shield_motion(delta))
+	if grounded:
+		_snap_to_terrain()
+	return true
+
+
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return

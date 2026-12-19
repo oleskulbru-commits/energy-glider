@@ -20,6 +20,10 @@ var glider_speed_bonus := 0.0
 var glide_bonus := 0.0
 var steering_bonus := 0.0
 var health_regen_per_sec := 0.0
+var wild_regen_hp := 0
+var shield_charges := 0
+var _temporary_reward_tower := -1
+var _wild_elapsed := 0.0
 var max_health_bonus := 0
 var luck_bonus := 0
 var momentum_retention := 0.0
@@ -77,7 +81,14 @@ class WeaponBundle:
 
 func _ready() -> void:
 	add_to_group("run_upgrade_state")
+	weapons_changed.connect(_sync_reward_families)
+	_sync_reward_families()
 	call_deferred("_connect_director")
+
+
+func _sync_reward_families() -> void:
+	keep_going_rewards.set_upgrade_families(UpgradeCatalog.eligible_shop_families(
+		has_rifle, has_laser, has_tesla, has_rocket, has_shotgun))
 
 
 func _connect_director() -> void:
@@ -89,24 +100,57 @@ func _connect_director() -> void:
 
 
 func _on_player_died(_position: Vector3) -> void:
+	_clear_temporary_rewards()
 	clear_visited_this_life()
 	if keep_going_rewards != null:
 		keep_going_rewards.note_death()
 
 
-func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> void:
+func _clear_temporary_rewards() -> void:
+	wild_regen_hp = 0
+	shield_charges = 0
+	_temporary_reward_tower = -1
+	_wild_elapsed = 0.0
+
+
+func tick_wild_regen(delta: float) -> int:
+	if wild_regen_hp == 0:
+		return 0
+	_wild_elapsed += delta
+	var ticks := floori(_wild_elapsed / 3.0)
+	_wild_elapsed -= ticks * 3.0
+	return ticks * wild_regen_hp
+
+
+func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 	if keep_going_rewards == null:
-		return
+		return &""
+	if not is_bonus and _temporary_reward_tower >= 0 and tower_index != _temporary_reward_tower:
+		_clear_temporary_rewards()
 	var id: StringName = keep_going_rewards.arrive(tower_index, is_bonus)
+	var charges := KeepGoingRewardsScript.SHIELD_IDS.find(id) + 1
+	if charges > 0:
+		_temporary_reward_tower = tower_index
+		shield_charges = charges
+		return id
+	if KeepGoingRewardsScript.WILD_HP.has(id):
+		_temporary_reward_tower = tower_index
+		wild_regen_hp = KeepGoingRewardsScript.WILD_HP[id]
+		return id
+	if keep_going_rewards.is_extra_upgrade(id):
+		_apply_upgrade(id)
+		return id
 	var amount: int = keep_going_rewards.last_payout_amount
-	if id == &"" or amount <= 0:
-		return
+	if id != KeepGoingRewardsScript.VESTIGE or amount <= 0:
+		return &""
 	var wallet = VestigeWalletScript.find(get_tree())
 	if wallet != null and wallet.has_method("add"):
 		wallet.add(amount)
+	return id
 
 
 func reset_run() -> void:
+	_clear_temporary_rewards()
 	extra_projectiles = 0
 	attack_speed_reduction = 0.0
 	damage_bonus = 0.0

@@ -114,6 +114,9 @@ func _ensure_box_hitbox() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta, false):
+		_snap_to_cruise_height(false, delta)
+		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return

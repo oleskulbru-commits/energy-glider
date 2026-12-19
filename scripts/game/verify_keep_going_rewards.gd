@@ -11,9 +11,13 @@ func _run() -> void:
 	var failed := false
 	failed = _check_pay_reveal_and_gold() or failed
 	failed = _check_wait_keeps_rolls() or failed
-	failed = _check_death_seals_until_next_run() or failed
+	failed = _check_retry_preserves_rewards() or failed
 	failed = _check_bonus_towers() or failed
 	failed = _check_vestige_reward() or failed
+	failed = _check_extra_upgrade() or failed
+	failed = _check_future_rewards() or failed
+	failed = _check_wild_regeneration() or failed
+	failed = _check_shield() or failed
 	failed = _check_icons_only_when_registered() or failed
 	if failed:
 		push_error("Keep Going reward verification failed")
@@ -126,35 +130,32 @@ func _check_wait_keeps_rolls() -> bool:
 	return false
 
 
-func _check_death_seals_until_next_run() -> bool:
+func _check_retry_preserves_rewards() -> bool:
 	var rewards := _fresh()
-	rewards.keep_going(1, false)
-	var before := rewards.preview_id(1, false)
+	rewards.set_pool(1, PackedStringArray([KeepGoingRewards.VESTIGE]))
+	rewards.keep_going(7, false)
+	var bronze := rewards.arrive(8, false)
+	var silver := rewards.preview_amount(8, false)
+	var gold := rewards.preview_id(8, false, 2)
+	rewards.keep_going(8, false)
 	rewards.note_death()
-	if not rewards.is_sealed():
-		push_error("death should seal the chain for this trip")
+	rewards.arrive(1004, true)
+	if rewards.arrive(1, false) != &"" or rewards.paid_id(1, 0, false) != bronze:
+		push_error("Retry should show claimed bronze without paying it again")
 		return true
-	if rewards.promise_tower() != -1 or rewards.streak() != KeepGoingRewards.TIER_BRONZE:
-		push_error("death should clear the promise and the streak")
-		return true
-	if rewards.peek_roll(2, KeepGoingRewards.TIER_BRONZE) != &"":
-		push_error("death should wipe every roll")
-		return true
-	if rewards.preview_id(1, false) != &"" or rewards.shown_tier(1, false) != -1:
-		push_error("a sealed trip should not roll again")
+	if rewards.preview_amount(1, false) != silver or rewards.preview_id(1, false, 2) != gold:
+		push_error("Retry changed the upcoming rewards")
 		return true
 	rewards.keep_going(1, false)
-	if rewards.promise_tower() != -1 or rewards.arrive(2, false) != &"":
-		push_error("a sealed trip should not promise or pay")
+	if rewards.arrive(2, false) != KeepGoingRewards.VESTIGE or rewards.last_payout_amount != silver:
+		push_error("Silver should pay at the next tower after retry")
 		return true
-	var next_run: KeepGoingRewards = KeepGoingRewardsScript.new()
-	next_run.roll_salt = 17
-	next_run.set_pool(KeepGoingRewards.TIER_BRONZE, PackedStringArray([&"bronze_a", &"bronze_b"]))
-	var rolled := next_run.preview_id(1, false)
-	if rolled == &"" or rolled != before:
-		push_error("a new run should roll again")
+	rewards.keep_going(2, false)
+	rewards.note_death()
+	if rewards.arrive(3, false) != gold or rewards.arrive(3, false) != &"":
+		push_error("Returning directly to the promised tower should pay exactly once")
 		return true
-	return false
+	return rewards.applied.size() != 3 or rewards.streak() != KeepGoingRewards.TIER_BRONZE
 
 
 func _check_bonus_towers() -> bool:
@@ -179,10 +180,165 @@ func _check_bonus_towers() -> bool:
 	return false
 
 
+func _check_shield() -> bool:
+	var state := RunUpgradeState.new()
+	var health := PlayerHealth.new()
+	var world := Node3D.new()
+	root.add_child(world)
+	world.add_child(state)
+	world.add_child(health)
+	var enemies: Array[SwarmPill] = []
+	for side in [-1, 1]:
+		var enemy := SwarmPill.new()
+		world.add_child(enemy)
+		enemy.position.x = side * 2.0
+		enemies.append(enemy)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var failed := false
+	for tier in 3:
+		var id: StringName = KeepGoingRewards.SHIELD_IDS[tier]
+		rewards.set_pool(tier, PackedStringArray([id]))
+		rewards.keep_going(tier + 1, false)
+		state.pay_keep_going_arrival(tier + 2, false)
+		state.pay_keep_going_arrival(1004, true)
+		health.current = 10
+		health.take_damage(1)
+		if state.shield_charges != tier + 1 or health.current != 9 or rewards.icon_for(id) == null:
+			failed = true
+		for hit in tier + 1:
+			health.take_damage(9 if hit == 0 else 500)
+			if health.current != 25 or state.shield_charges != tier - hit or health._death_triggered:
+				failed = true
+		for enemy in enemies:
+			enemy._physics_process(0.1)
+			if absf(enemy.position.x) < 8.0:
+				failed = true
+	if health.get_child_count() != 6:
+		failed = true
+	rewards.keep_going(4, false)
+	state.pay_keep_going_arrival(5, false)
+	state.pay_keep_going_arrival(6, false)
+	health.take_damage(100)
+	if state.shield_charges != 0 or not health._death_triggered:
+		failed = true
+	world.free()
+	if failed:
+		push_error("Shockwave Shield failed its charges, rescue, shockwave or expiry check")
+	return failed
+
+
+func _check_wild_regeneration() -> bool:
+	var state := RunUpgradeState.new()
+	var health := PlayerHealth.new()
+	root.add_child(state)
+	root.add_child(health)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var failed := false
+	for tier in 3:
+		var id: StringName = KeepGoingRewards.WILD_IDS[tier]
+		rewards.set_pool(tier, PackedStringArray([id]))
+		if rewards.icon_for(id) == null or not "Persists through damage" in rewards.offer_tip(id, 0):
+			failed = true
+		rewards.keep_going(tier + 1, false)
+		state.pay_keep_going_arrival(tier + 2, false)
+		health.current = 25
+		health._process(2.5)
+		health.take_damage(5)
+		state.pay_keep_going_arrival(1004, true)
+		health._process(0.5)
+		if health.current != 20 + [6, 8, 10][tier]:
+			failed = true
+		health._process(1.0)
+	state.pay_keep_going_arrival(5, false)
+	var before := health.current
+	health._process(6.0)
+	if health.current != before or state.wild_regen_hp != 0:
+		failed = true
+	rewards.keep_going(5, false)
+	state.pay_keep_going_arrival(6, false)
+	state._on_player_died(Vector3.ZERO)
+	if state.wild_regen_hp != 0:
+		failed = true
+	root.remove_child(state)
+	root.remove_child(health)
+	state.free()
+	health.free()
+	if failed:
+		push_error("Wild Regeneration failed its icon, damage, timing or expiry check")
+	return failed
+
+
+func _check_future_rewards() -> bool:
+	var rewards := KeepGoingRewards.new()
+	rewards.set_pool(1, PackedStringArray([KeepGoingRewards.VESTIGE]))
+	rewards.set_pool(2, PackedStringArray([KeepGoingRewards.EXTRA_UPGRADE]))
+	var silver := rewards.preview_amount(1, false, 2)
+	var gold := rewards.preview_id(1, false, 3)
+	if silver < 4 or not rewards.is_extra_upgrade(gold) or rewards.promise_tower() != -1:
+		return true
+	if rewards.preview_id(39, false, 2) != &"" or rewards.preview_id(1, true, 3) != &"":
+		return true
+	rewards.keep_going(1, false)
+	rewards.arrive(2, false)
+	if rewards.preview_amount(2, false) != silver or rewards.preview_id(2, false, 2) != gold:
+		return true
+	rewards.keep_going(2, false)
+	rewards.arrive(3, false)
+	return rewards.last_payout_amount != silver or rewards.preview_id(3, false) != gold
+
+
+func _check_extra_upgrade() -> bool:
+	var allowed := [[&"uncommon", &"rare"], [&"epic"], [&"epic", &"legendary"]]
+	var counts := [0, 0, 0]
+	for seed_value in 512:
+		var rewards := KeepGoingRewards.new()
+		rewards.set_upgrade_families(UpgradeCatalog.eligible_shop_families(true, true, true, true, true))
+		rewards.roll_salt = seed_value
+		for tier in 3:
+			rewards.set_pool(tier, PackedStringArray([KeepGoingRewards.EXTRA_UPGRADE]))
+			var tower := tier + 1
+			var id := rewards.preview_id(tower, false)
+			var rarity := UpgradeCatalog.rarity_of(id)
+			if rarity not in allowed[tier] or not rewards.is_extra_upgrade(id):
+				push_error("Invalid extra upgrade %s at tier %d" % [id, tier])
+				return true
+			if rarity == allowed[tier][0]:
+				counts[tier] += 1
+			if not ResourceLoader.exists(UpgradeCatalog.icon_path_for(id)):
+				push_error("Missing rarity icon for %s" % id)
+				return true
+			rewards.keep_going(tower, false)
+			if rewards.arrive(tower + 1, false) != id:
+				push_error("Extra upgrade changed on arrival")
+				return true
+	for tier in [0, 2]:
+		if counts[tier] < 205 or counts[tier] > 307:
+			push_error("Expected an even rarity split, got %s" % str(counts))
+			return true
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	var roller: KeepGoingRewards = state.keep_going_rewards
+	roller.set_pool(0, PackedStringArray([KeepGoingRewards.EXTRA_UPGRADE]))
+	roller.set_upgrade_families([UpgradeCatalog.FAMILY_DAMAGE])
+	var preview := roller.preview_id(1, false)
+	var offers := state.get_offers(2).duplicate()
+	roller.keep_going(1, false)
+	state.pay_keep_going_arrival(2, false)
+	state.pay_keep_going_arrival(2, false)
+	var expected := UpgradeCatalog.damage_percent(UpgradeCatalog.rarity_of(preview))
+	var ok := is_equal_approx(state.damage_bonus, expected) and state.get_offers(2) == offers
+	root.remove_child(state)
+	state.free()
+	if not ok:
+		push_error("Expected one automatic damage bonus and unchanged tower offers")
+	return not ok
+
+
 func _check_vestige_reward() -> bool:
 	var rewards: KeepGoingRewards = KeepGoingRewardsScript.new()
+	rewards.set_pool(0, PackedStringArray([KeepGoingRewards.VESTIGE]))
 	if rewards.preview_id(1, false) != KeepGoingRewards.VESTIGE:
-		push_error("a fresh roller should show the vestige reward")
+		push_error("a vestige-only pool should show the vestige reward")
 		return true
 	if rewards.icon_for(KeepGoingRewards.VESTIGE) == null:
 		push_error("the vestige reward should have its crystal icon")
