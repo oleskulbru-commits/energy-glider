@@ -26,6 +26,7 @@ var combat_bonus := KeepGoingRewardsScript.CombatBonus.new()
 var permanent_bonuses: Dictionary[StringName, int] = {}
 var permanent_summary := ""
 var _damage_remainder := 50
+var _vampirism_remainder := 0
 var _temporary_reward_tower := -1
 var _levels_left: Dictionary[StringName, int] = {}
 var temporary_tiers: Dictionary[StringName, int] = {}
@@ -177,6 +178,11 @@ func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 		_advance_temporary_rewards(tower_index)
 	var tier: int = keep_going_rewards.streak()
 	var id: StringName = keep_going_rewards.arrive(tower_index, is_bonus)
+	if id == KeepGoingRewardsScript.SOLAR_EXTENSION:
+		var cycle := get_tree().get_first_node_in_group("day_night_cycle") as DayNightCycle
+		if cycle != null:
+			cycle.extend_daylight(KeepGoingRewardsScript.SOLAR_SECONDS[tier])
+		return id
 	if KeepGoingRewardsScript.PERMANENT.has(id):
 		var points: int = KeepGoingRewardsScript.PERMANENT[id][tier]
 		permanent_bonuses[id] = permanent_bonuses.get(id, 0) + points
@@ -264,6 +270,21 @@ func _apply_guarantee(tower_index: int) -> void:
 		guarantee_summary += "   %d %s SAVED" % [saved.count, String(saved.rarity).to_upper()]
 
 
+func apply_vampirism(dealt: int) -> void:
+	var percent: int = permanent_bonuses.get(&"vampirism", 0)
+	if percent <= 0 or dealt <= 0:
+		return
+	# Accumulate hundredths of HP across weapons and targets.
+	_vampirism_remainder += dealt * percent
+	if _vampirism_remainder < 100:
+		return
+	var healing := floori(_vampirism_remainder / 100.0)
+	_vampirism_remainder %= 100
+	var health := get_tree().get_first_node_in_group("player_health") as PlayerHealth
+	if health != null and health.current > 0:
+		health.heal(healing)
+
+
 func permanent_damage(amount: int, hp: int, cap: int, boss: bool) -> int:
 	var percent: int = permanent_bonuses.get(&"giant_slayer", 0) if boss else 0
 	if hp == cap:
@@ -284,12 +305,17 @@ func tower_healing(base: int, tower_index: int, is_bonus: bool) -> int:
 
 
 func reset_run() -> void:
+	if is_inside_tree():
+		var cycle := get_tree().get_first_node_in_group("day_night_cycle") as DayNightCycle
+		if cycle != null:
+			cycle.reset_daylight_rewards()
 	_pending_guarantees.clear()
 	_guarantee_tower = -1
 	guarantee_summary = ""
 	permanent_bonuses.clear()
 	permanent_summary = ""
 	_damage_remainder = 50
+	_vampirism_remainder = 0
 	pending_fortune.clear()
 	fortune_used = 0
 	_clear_temporary_rewards()

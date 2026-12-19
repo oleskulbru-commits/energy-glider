@@ -81,10 +81,35 @@ func _run() -> void:
 	health._process(0.2)
 	health.take_damage(1)
 	check(health.current == 6, "Emergency Protocol expiry")
-	bonus.activate(&"vampirism", 2)
-	for i in 10:
-		bonus.on_kill(self, Vector3.ZERO, &"rifle", 100)
-	check(health.current == 12 and bonus.kills == 0, "Vampirism")
+	bonus.clear()
+	var lifesteal := KeepGoingRewards.new()
+	state.keep_going_rewards = lifesteal
+	var target := SwarmPill.new()
+	root.add_child(target)
+	target._max_health = 300
+	target._hp = 300
+	for tier in 3:
+		lifesteal.set_pool(tier, PackedStringArray([&"vampirism"]))
+		lifesteal.keep_going(tier + 1, false)
+		state.pay_keep_going_arrival(tier + 2, false)
+		var before := health.current
+		var total: int = [1, 4, 9][tier]
+		target.take_damage(99, Vector3.ZERO, false, 0, &"laser")
+		check(health.current == before + total - 1, "Vampirism fractional healing")
+		target.take_damage(1 if tier < 2 else 500, Vector3.ZERO, true, 0, &"rifle")
+		check(health.current == before + total, "Vampirism stacking and overkill")
+	state.pay_keep_going_arrival(5, false)
+	state.pay_keep_going_arrival(6, false)
+	state.pay_keep_going_arrival(7, false)
+	var second_boss := preload("res://scenes/enemies/sun_eater.tscn").instantiate() as SunEater
+	root.add_child(second_boss)
+	second_boss.configure_encounter(5, 1000)
+	second_boss._hp = 500
+	var before_boss := health.current
+	second_boss.take_damage(50, Vector3.ZERO, false, 0, &"rifle")
+	second_boss.apply_finger_hit(50, Vector3.ZERO, true, &"tesla")
+	check(health.current == before_boss + 9, "Vampirism on boss and redirected hits")
+	second_boss.free()
 	seed(841)
 	for id in [&"double_trouble", &"phantom"]:
 		bonus.clear()
@@ -108,11 +133,16 @@ func _run() -> void:
 		enemy._max_health = 40 if x == 7 else 100
 		enemy._hp = 15 if x == 0 else enemy._max_health
 		enemies.append(enemy)
+	var before_chain := health.current
 	enemies[0].take_damage(15, Vector3.ZERO, false, 0, &"rifle")
+	check(health.current == before_chain + 7, "Vampirism on 83 damage including secondary blasts")
 	check(not enemies[1].is_alive() and enemies[2].get_health() == 72, "Secondary blast uses 40 max HP")
 	check(enemies[3].get_health() == 100, "Chain Reaction range")
 	state._on_player_died(Vector3.ZERO)
 	check(bonus.powers.is_empty(), "Death did not clear bonus")
+	check(state.permanent_bonuses.get(&"vampirism") == 9, "Death removed permanent Vampirism")
+	state.reset_run()
+	check(state._vampirism_remainder == 0, "New run kept fractional healing")
 	if not failed:
 		print("Combat bonus verification passed")
 	quit(1 if failed else 0)

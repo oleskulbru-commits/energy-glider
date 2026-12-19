@@ -18,20 +18,27 @@ const FORTUNE := &"fortune"
 const SECOND_OPINION := &"second_opinion"
 const SATISFACTION := &"satisfaction_guaranteed"
 const EXTRA_CHOICES := &"extra_choices"
+const SOLAR_EXTENSION := &"solar_extension"
+const SOLAR_SECONDS := [30, 60]
+const ETERNAL_SUMMER := &"eternal_summer"
 const GUARANTEED_RARITIES := [UpgradeCatalog.RARITY_RARE, UpgradeCatalog.RARITY_EPIC, UpgradeCatalog.RARITY_LEGENDARY]
 const PERMANENT := {
+	&"vampirism": [1, 3, 5],
 	&"critical_eye": [1, 2, 3],
 	&"giant_slayer": [5, 10, 15],
 	&"first_strike": [5, 10, 20],
 	&"finisher": [5, 10, 15],
 	&"field_medic": [10, 20, 30],
+	ETERNAL_SUMMER: [5, 10, 15],
 }
 const PERMANENT_TEXT := {
+	&"vampirism": "Heal for %d%% of all damage dealt.\nStacks with other Vampirism rewards.",
 	&"critical_eye": "Gain +%d%% critical hit chance.",
 	&"giant_slayer": "Deal %d%% more damage to bosses.",
 	&"first_strike": "Deal %d%% more damage to enemies at full HP.",
 	&"finisher": "Deal %d%% more damage to enemies below 25%% HP.",
 	&"field_medic": "Restore %d%% more HP at towers.",
+	ETERNAL_SUMMER: "Starting next dawn, each day lasts %d%% longer.",
 }
 const FORTUNE_LUCK := [5, 10, 20]
 const CombatBonus := preload("res://scripts/game/combat_bonus.gd")
@@ -78,12 +85,13 @@ var _retry_pending := false
 
 func _init() -> void:
 	roll_salt = randi()
-	var combat_ids := PackedStringArray(CombatBonus.VALUES.keys())
-	combat_ids.append(FORTUNE)
-	combat_ids.append(SECOND_OPINION)
-	combat_ids.append_array(PackedStringArray(PERMANENT.keys()))
-	combat_ids.append(SATISFACTION)
-	combat_ids.append(EXTRA_CHOICES)
+	# Keep the SVG column order independent of reward duration.
+	var combat_ids := PackedStringArray([
+		"overdrive", "double_trouble", "executioner", "chain_reaction", "berserker",
+		"phantom", "ironclad", "vampirism", "emergency_protocol", FORTUNE, SECOND_OPINION,
+		"critical_eye", "giant_slayer", "first_strike", "finisher", "field_medic",
+		ETERNAL_SUMMER, SATISFACTION, EXTRA_CHOICES, SOLAR_EXTENSION,
+	])
 	for i in combat_ids.size():
 		var icon := AtlasTexture.new()
 		icon.atlas = CombatBonus.ATLAS
@@ -91,7 +99,10 @@ func _init() -> void:
 		icon.filter_clip = true
 		register_icon(combat_ids[i], icon)
 	for tier in TIER_COUNT:
-		set_pool(tier, PackedStringArray([VESTIGE, EXTRA_UPGRADE, WILD_IDS[tier], SHIELD_IDS[tier]]) + combat_ids)
+		var pool := PackedStringArray([VESTIGE, EXTRA_UPGRADE, WILD_IDS[tier], SHIELD_IDS[tier]]) + combat_ids
+		if tier == TIER_GOLD:
+			pool.erase(SOLAR_EXTENSION)
+		set_pool(tier, pool)
 		register_icon(SHIELD_IDS[tier], SHIELD_ICONS[tier])
 		register_icon(WILD_IDS[tier], WILD_ICONS[tier])
 	register_icon(VESTIGE, VESTIGE_ICON)
@@ -117,6 +128,8 @@ func offer_tip(id: StringName, amount: int, steps := 1, tier := -1) -> String:
 
 
 func _reward_description(id: StringName, amount: int, tier: int) -> String:
+	if id == SOLAR_EXTENSION:
+		return "Solar Extension\nGain %d extra seconds of daylight.\nAt night, applies to the next day." % SOLAR_SECONDS[tier]
 	if id == EXTRA_CHOICES:
 		return "Extra Upgrade\nChoose %d upgrades instead of one." % amount
 	if id == SATISFACTION:

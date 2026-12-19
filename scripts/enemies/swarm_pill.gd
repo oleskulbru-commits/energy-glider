@@ -347,6 +347,8 @@ func take_damage(
 		if stats != null:
 			stats.record(weapon_family, dealt)
 	_hp = maxi(_hp - amount, 0)
+	if state != null:
+		state.apply_vampirism(dealt)
 	# Show rolled hit damage (incl. crit / overkill), not HP remaining.
 	_spawn_damage_float(amount, is_crit)
 	if garrisoned:

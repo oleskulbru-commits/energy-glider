@@ -636,6 +636,8 @@ func _resolve_keep_going_arrival() -> void:
 	if paid == KeepGoingRewards.EXTRA_CHOICES:
 		_pick_limit = _state.keep_going_rewards.last_payout_amount
 		%TowerLabel.text += "     /     EXTRA UPGRADE"
+	if paid == KeepGoingRewards.SOLAR_EXTENSION:
+		%TowerLabel.text += "     /     SOLAR EXTENSION   +%ds DAYLIGHT" % KeepGoingRewards.SOLAR_SECONDS[tier]
 	if paid == KeepGoingRewards.SECOND_OPINION:
 		%TowerLabel.text += "     /     SECOND OPINION"
 	if _state.fortune_used > 0:
@@ -744,9 +746,10 @@ func _layout_reward_slots() -> void:
 
 func _set_action_tips(restored_hp: int) -> void:
 	var wait_tip := "Skip to dawn to avoid the dangers of the night."
-	var keep_tip := "Keep travelling and don't skip the night.\nBeware of the dangers of the night."
+	var keep_tip := "Keep travelling without resting through the night.\nYou don't want to stay out during the night. Nobody survives."
 	if _preview_slot >= 0:
 		wait_tip += "\nYour reward streak resets to bronze."
+		wait_tip += "\nThe next tower offers a new set of rewards."
 		keep_tip += "\n\nReach the next tower to the west to claim"
 		if _preview_slot == KeepGoingRewards.TIER_GOLD:
 			keep_tip += "\nthe gold reward. The next tier is bronze."

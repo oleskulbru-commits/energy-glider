@@ -3,7 +3,7 @@ extends RefCounted
 const ATLAS := preload("res://assets/ui/upgrade_menu/combat_bonuses.svg")
 const BLAST_RADIUS := 8.0
 const BLAST_PERCENT := [30, 50, 70]
-# Values are percentages except healing (HP) and protection (seconds).
+# Values are percentages except protection (seconds).
 const VALUES := {
 	&"overdrive": [25, 40, 60],
 	&"double_trouble": [15, 30, 50],
@@ -12,7 +12,6 @@ const VALUES := {
 	&"berserker": [5, 8, 12],
 	&"phantom": [15, 25, 35],
 	&"ironclad": [15, 25, 40],
-	&"vampirism": [2, 4, 6],
 	&"emergency_protocol": [0.5, 1.0, 1.5],
 }
 const DESCRIPTIONS := {
@@ -23,13 +22,11 @@ const DESCRIPTIONS := {
 	&"berserker": "Deal %s%% more damage for every\n10%% of your missing health.",
 	&"phantom": "%s%% chance to dodge incoming damage.",
 	&"ironclad": "Take %s%% less damage.",
-	&"vampirism": "Recover %s HP every 10 kills.",
 	&"emergency_protocol": "After taking damage, become\ninvulnerable for %s s.",
 }
 
 var powers: Dictionary[StringName, float] = {}
 var immunity := 0.0
-var kills := 0
 var _blocked_fraction := 0
 var _blast_percent := 0
 var _explosions: Array[Dictionary] = []
@@ -46,7 +43,6 @@ static func describe(id: StringName, tier: int) -> String:
 func clear() -> void:
 	powers.clear()
 	immunity = 0.0
-	kills = 0
 	_blocked_fraction = 0
 	_blast_percent = 0
 	_explosions.clear()
@@ -56,7 +52,6 @@ func expire(id: StringName) -> void:
 	powers.erase(id)
 	match id:
 		&"emergency_protocol": immunity = 0.0
-		&"vampirism": kills = 0
 		&"ironclad": _blocked_fraction = 0
 		&"chain_reaction": _blast_percent = 0
 
@@ -72,9 +67,7 @@ func hud_text(kind: StringName) -> String:
 		return ""
 	var power := powers[kind]
 	var detail := "%d%%" % int(power)
-	if kind == &"vampirism":
-		detail = "+%d HP  (%d/10)" % [int(power), kills]
-	elif kind == &"emergency_protocol":
+	if kind == &"emergency_protocol":
 		detail = "%.1fs" % power
 	return String(kind).capitalize() + "   " + detail
 
@@ -117,13 +110,6 @@ func blast_damage(max_hp: int) -> int:
 
 
 func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) -> void:
-	if powers.has(&"vampirism"):
-		kills += 1
-		if kills == 10:
-			kills = 0
-			var health := tree.get_first_node_in_group("player_health") as PlayerHealth
-			if health != null and health.current > 0:
-				health.heal(int(powers[&"vampirism"]))
 	if not powers.has(&"chain_reaction") or randi_range(1, 100) > powers[&"chain_reaction"]:
 		return
 	# Secondary kills append to the same work list instead of recursing.

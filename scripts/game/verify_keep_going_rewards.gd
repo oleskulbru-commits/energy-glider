@@ -20,6 +20,7 @@ func _run() -> void:
 	failed = _check_fortune() or failed
 	failed = _check_second_opinion() or failed
 	failed = _check_permanent_rewards() or failed
+	failed = _check_daylight_rewards() or failed
 	failed = _check_satisfaction() or failed
 	failed = _check_wild_regeneration() or failed
 	failed = _check_shield() or failed
@@ -418,6 +419,75 @@ func _check_satisfaction() -> bool:
 	state.free()
 	if failed:
 		push_error("Guaranteed rarity, count, unlock or overflow mismatch")
+	return failed
+
+
+func _check_daylight_rewards() -> bool:
+	var state := RunUpgradeState.new()
+	var cycle := DayNightCycle.new()
+	root.add_child(state)
+	root.add_child(cycle)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var failed := false
+	for tier in 3:
+		var pool: PackedStringArray = rewards._pools[tier]
+		if (KeepGoingRewards.SOLAR_EXTENSION in pool) != (tier < 2) or KeepGoingRewards.ETERNAL_SUMMER not in pool:
+			failed = true
+		var id := KeepGoingRewards.SOLAR_EXTENSION if tier < 2 else KeepGoingRewards.ETERNAL_SUMMER
+		rewards.set_pool(tier, PackedStringArray([id]))
+		if rewards.icon_for(id) == null:
+			failed = true
+	# One second of normal daylight left. Bronze must add exactly 30 seconds.
+	cycle._process(219.0)
+	var sun := cycle.time_normalized
+	rewards.keep_going(1, false)
+	state.pay_keep_going_arrival(2, false)
+	state.pay_keep_going_arrival(2, false)
+	if cycle.time_normalized != sun:
+		failed = true
+	cycle._process(30.5)
+	if cycle.is_night():
+		failed = true
+	cycle._process(1.0)
+	if not cycle.is_night():
+		failed = true
+	# Silver at night and permanent gold should yield 240 * 1.15 + 60.
+	for tower in [2, 3]:
+		rewards.keep_going(tower, false)
+		state.pay_keep_going_arrival(tower + 1, false)
+	cycle._process(239.0)
+	if not cycle.is_night():
+		failed = true
+	cycle._process(1.0)
+	if cycle.is_night():
+		failed = true
+	cycle._process(335.0)
+	if cycle.is_night():
+		failed = true
+	cycle._process(1.0)
+	if not cycle.is_night():
+		failed = true
+	cycle.apply_difficulty_bonus(0.25)
+	cycle.extend_daylight(30)
+	cycle.skip_to_dawn()
+	cycle.extend_daylight(60)
+	# The 20-second spawn offset leaves 160 * 1.15 + 90 seconds.
+	cycle._process(273.5)
+	if cycle.is_night():
+		failed = true
+	cycle._process(1.0)
+	if not cycle.is_night():
+		failed = true
+	cycle.extend_daylight(60)
+	state.reset_run()
+	cycle.skip_to_dawn()
+	cycle._process(160.5)
+	if not cycle.is_night():
+		failed = true
+	cycle.free()
+	state.free()
+	if failed:
+		push_error("Daylight reward pools, timing, stacking or reset failed")
 	return failed
 
 
