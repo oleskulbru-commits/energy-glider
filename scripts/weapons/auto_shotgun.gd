@@ -276,6 +276,8 @@ static func collect_candidates(
 		var xz := AutoRifle.xz_distance(origin, pos)
 		if xz > BELOW_XZ_EPS_M and not AutoRifle.is_in_front(origin, facing, pos):
 			continue
+		if not WeaponTargeting.has_line_of_sight(origin, pill):
+			continue
 		found.append(pill)
 	return found
 
@@ -366,7 +368,7 @@ static func pills_in_cone(
 		if dist < 0.0001:
 			hit.append(pill)
 			continue
-		if to.dot(fwd) / dist >= min_dot:
+		if to.dot(fwd) / dist >= min_dot and WeaponTargeting.has_line_of_sight(origin, pill):
 			hit.append(pill)
 	return hit
 

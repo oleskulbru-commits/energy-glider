@@ -234,6 +234,8 @@ static func collect_candidates(
 			continue
 		if not WeaponTargeting.is_lock_in_front(origin, facing, pill):
 			continue
+		if not WeaponTargeting.has_line_of_sight(origin, pill):
+			continue
 		found.append(pill)
 	return found
 

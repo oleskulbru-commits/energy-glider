@@ -30,6 +30,7 @@ const GROUND_CLEARANCE_M := 0.02
 const TERRAIN_NORMAL_EPSILON := 2.0
 const TERRAIN_ALIGN_BLEND := 0.25
 const BEHIND_MARGIN_M := 50.0
+const MAX_DESPAWN_DISTANCE_M := 1000.0
 const KNOCKBACK_SPEED := 10.0
 const KNOCKBACK_UP_SPEED := 1.5
 const DAMAGE_INTERVAL_SEC := 0.5
@@ -421,8 +422,7 @@ func _physics_process(delta: float) -> void:
 
 	_hit_fragment_cooldown_left = maxf(_hit_fragment_cooldown_left - delta, 0.0)
 
-	# Fallen behind the player's facing past margin — despawn.
-	if not _blocks_behind_despawn() and is_behind_facing(
+	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
 	):
 		queue_free()
@@ -1001,6 +1001,14 @@ static func spawn_offset_xz(
 	var ahead := rng.randf_range(ahead_min_m, ahead_max_m)
 	var z_off := rng.randf_range(-spread_m, spread_m)
 	return Vector2(-ahead, z_off)
+
+
+## Turning alone must never clear enemies ahead on the westbound route.
+static func should_despawn_enemy(origin: Vector3, facing_xz: Vector3, pos: Vector3) -> bool:
+	var offset := Vector2(pos.x - origin.x, pos.z - origin.z)
+	if offset.length_squared() > MAX_DESPAWN_DISTANCE_M * MAX_DESPAWN_DISTANCE_M:
+		return true
+	return offset.x > BEHIND_MARGIN_M and is_behind_facing(origin, facing_xz, pos)
 
 
 ## True when `pos` is more than `margin_m` behind `origin` along facing.
