@@ -155,6 +155,9 @@ func _check_retry_preserves_rewards() -> bool:
 	if rewards.arrive(2, false) != KeepGoingRewards.VESTIGE or rewards.last_payout_amount != silver:
 		push_error("Silver should pay at the next tower after retry")
 		return true
+	if not rewards.claimed_tip(1).begins_with("%d " % silver):
+		push_error("Claimed silver should show the actual Vestige payout")
+		return true
 	rewards.keep_going(2, false)
 	rewards.note_death()
 	if rewards.arrive(3, false) != gold or rewards.arrive(3, false) != &"":
@@ -295,6 +298,13 @@ func _check_extra_choices() -> bool:
 		state._offers[count] = PackedStringArray([UpgradeCatalog.ID_UNLOCK_LASER,
 			"health_common", "damage_common", "glide_common", "crit_common"])
 		menu.open_for(tower, state, null)
+		if tier < 2:
+			menu._show_reward_tip(menu._reward_slots[tier])
+			if not menu._claimed_panel.visible or not menu._reward_tip_label.text.begins_with("Extra Upgrade\nChoose %d" % count):
+				failed = true
+			menu._show_reward_tip(menu._reward_slots[tier + 1])
+			if menu._claimed_panel.visible:
+				failed = true
 		for i in count:
 			menu._on_card_pressed(i)
 		menu._on_card_pressed(1)

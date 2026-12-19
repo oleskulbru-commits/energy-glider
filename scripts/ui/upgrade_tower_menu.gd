@@ -56,7 +56,8 @@ var _reward_amounts: Array[Label] = []
 var _reward_icons: Array[TextureRect] = []
 var _reward_checks: Array[TextureRect] = []
 var _duration_badges: Array[Control] = []
-var _reward_tip: PanelContainer
+var _reward_tip: VBoxContainer
+var _claimed_panel: PanelContainer
 var _reward_tip_label: Label
 
 
@@ -782,7 +783,7 @@ func _refresh_reward_slots() -> void:
 				icon_tex = rewards.icon_for(id)
 				claimed = icon_tex != null
 				if claimed:
-					tip = CLAIMED_TIP
+					tip = rewards.claimed_tip(i)
 			else:
 				var steps := i - open_tier + 1
 				id = rewards.preview_id(_tower.tower_index, _tower.is_bonus, steps)
@@ -802,6 +803,7 @@ func _refresh_reward_slots() -> void:
 		slot.modulate.a = 0.68 if i > open_tier else 1.0
 		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if i == open_tier else Control.CURSOR_ARROW
 		slot.set_meta("reward_tip", tip)
+		slot.set_meta("claimed", claimed)
 		slot.tooltip_text = ""
 		slot.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE
 		_reward_icons[i].texture = icon_tex
@@ -816,17 +818,32 @@ func _build_reward_tip() -> void:
 	style.set_border_width_all(3)
 	style.set_content_margin_all(28)
 	style.set_corner_radius_all(4)
-	_reward_tip = PanelContainer.new()
+	_reward_tip = VBoxContainer.new()
+	_reward_tip.add_theme_constant_override("separation", 10)
 	_reward_tip.name = "RewardTip"
 	_reward_tip.visible = false
 	_reward_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_reward_tip.z_index = 20
-	_reward_tip.add_theme_stylebox_override("panel", style)
+	var details := PanelContainer.new()
+	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	details.add_theme_stylebox_override("panel", style)
+	_reward_tip.add_child(details)
 	_reward_tip_label = Label.new()
 	_reward_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_reward_tip_label.add_theme_font_size_override("font_size", 36)
 	_reward_tip_label.add_theme_color_override("font_color", Color(0.97, 0.92, 0.78, 1.0))
-	_reward_tip.add_child(_reward_tip_label)
+	details.add_child(_reward_tip_label)
+	_claimed_panel = PanelContainer.new()
+	_claimed_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_claimed_panel.add_theme_stylebox_override("panel", style)
+	var status := Label.new()
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status.text = CLAIMED_TIP
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.add_theme_font_size_override("font_size", 36)
+	status.add_theme_color_override("font_color", Color("ffdf9f"))
+	_claimed_panel.add_child(status)
+	_reward_tip.add_child(_claimed_panel)
 	_root.add_child(_reward_tip)
 
 
@@ -849,6 +866,7 @@ func _show_reward_tip(slot: Control, duration := false) -> void:
 		_reward_tip_label.add_theme_font_size_override("font_size", 36)
 		_reward_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_reward_tip_label.text = text
+	_claimed_panel.visible = not duration and slot.get_meta("claimed", false)
 	_reward_tip.visible = true
 	var box := _reward_tip.get_combined_minimum_size()
 	var origin := slot.global_position - _root.global_position

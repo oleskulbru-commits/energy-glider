@@ -111,39 +111,39 @@ func register_icon(id: StringName, texture: Texture2D, display_name := "") -> vo
 
 func offer_tip(id: StringName, amount: int, steps := 1, tier := -1) -> String:
 	var when_text := "At the next tower" if steps == 1 else "Keep going for %d towers" % steps
+	return when_text + "\n" + _reward_description(id, amount, tier if tier >= 0 else _streak + steps - 1)
+
+
+func _reward_description(id: StringName, amount: int, tier: int) -> String:
 	if id == EXTRA_CHOICES:
-		return "%s\nExtra Upgrade\nChoose %d upgrades instead of one." % [when_text, amount]
+		return "Extra Upgrade\nChoose %d upgrades instead of one." % amount
 	if id == SATISFACTION:
-		var rank := tier if tier >= 0 else _streak + steps - 1
-		return "%s\nSatisfaction Guaranteed\n%d guaranteed %s upgrades.\nOther cards roll normally." % [
-			when_text, amount, String(GUARANTEED_RARITIES[rank]).capitalize()]
+		return "Satisfaction Guaranteed\n%d guaranteed %s upgrades.\nOther cards roll normally." % [
+			amount, String(GUARANTEED_RARITIES[tier]).capitalize()]
 	if PERMANENT.has(id):
-		var rank := tier if tier >= 0 else _streak + steps - 1
-		var effect: String = PERMANENT_TEXT[id] % PERMANENT[id][rank]
-		return "%s\n%s\n%s\nLasts entire run" % [when_text, String(id).capitalize(), effect]
+		var effect: String = PERMANENT_TEXT[id] % PERMANENT[id][tier]
+		return "%s\n%s\nLasts entire run" % [String(id).capitalize(), effect]
 	if id == FORTUNE:
-		var fortune_tier := tier if tier >= 0 else _streak + steps - 1
-		return "%s\nFortune   /   +%d Luck\nApplies once to the next new set of cards\nat a non-boss westbound tower." % [when_text, FORTUNE_LUCK[fortune_tier]]
+		return "Fortune   /   +%d Luck\nApplies once to the next new set of cards\nat a non-boss westbound tower." % FORTUNE_LUCK[tier]
 	if id == SECOND_OPINION:
-		var count := tier + 1 if tier >= 0 else _streak + steps
-		return "%s\nSecond Opinion   /   %s\nReroll all upgrades at this tower.\nEach card keeps its rarity.\nWeapon unlocks stay in place." % [
-			when_text, "1 reroll" if count == 1 else "%d rerolls" % count]
+		var count := tier + 1
+		return "Second Opinion   /   %s\nReroll all upgrades at this tower.\nEach card keeps its rarity.\nWeapon unlocks stay in place." % (
+			"1 reroll" if count == 1 else "%d rerolls" % count)
 	if CombatBonus.VALUES.has(id):
-		var index := tier if tier >= 0 else _streak + steps - 1
-		var effect := CombatBonus.describe(id, index)
-		return "%s\n%s\n%s\nExpires at the next westbound tower." % [when_text, String(id).capitalize(), effect]
+		var effect := CombatBonus.describe(id, tier)
+		return "%s\n%s\nExpires at the next westbound tower." % [String(id).capitalize(), effect]
 	var charges := SHIELD_IDS.find(id) + 1
 	if charges > 0:
-		return "%s\nShockwave Shield   /   %s\nSurvive a lethal hit with %d HP and\nblast enemies away with a shockwave.\nExpires at the next westbound tower." % [
-			when_text, "1 charge" if charges == 1 else "%d charges" % charges, SHIELD_HP]
+		return "Shockwave Shield   /   %s\nSurvive a lethal hit with %d HP and\nblast enemies away with a shockwave.\nExpires at the next westbound tower." % [
+			"1 charge" if charges == 1 else "%d charges" % charges, SHIELD_HP]
 	if WILD_HP.has(id):
-		return "%s\nWild Regeneration\nRestore %d HP every 3 seconds until\nthe next westbound tower.\nPersists through damage." % [when_text, WILD_HP[id]]
+		return "Wild Regeneration\nRestore %d HP every 3 seconds until\nthe next westbound tower.\nPersists through damage." % WILD_HP[id]
 	if is_extra_upgrade(id):
-		return "%s\nBonus Upgrade   /   %s\n%s" % [
-			when_text, UpgradeCatalog.rarity_display_name(id), UpgradeCatalog.display_name(id)]
+		return "Bonus Upgrade   /   %s\n%s" % [
+			UpgradeCatalog.rarity_display_name(id), UpgradeCatalog.display_name(id)]
 	var title: String = _reward_names.get(id, String(id).capitalize())
 	var prefix := "%d " % amount if amount > 0 else ""
-	return when_text + "\n" + prefix + title
+	return prefix + title
 
 
 func icon_for(id: StringName) -> Texture2D:
@@ -228,7 +228,7 @@ func arrive(tower_index: int, is_bonus: bool) -> StringName:
 	var paid_tier := _promise_tier
 	_clear_promise()
 	apply(paid, paid_tier, tower_index)
-	_claimed[paid_tier] = paid
+	_claimed[paid_tier] = {"id": paid, "amount": last_payout_amount}
 	if paid_tier >= TIER_GOLD:
 		_claimed.clear()
 		_streak = TIER_BRONZE
@@ -257,7 +257,14 @@ func paid_id(tower_index: int, tier: int, is_bonus: bool) -> StringName:
 	if tier < 0 or tier >= _streak:
 		return &""
 	# After a retry the current tower no longer tells us where we earned it.
-	return _claimed.get(tier, &"")
+	return _claimed[tier].id if _claimed.has(tier) else &""
+
+
+func claimed_tip(tier: int) -> String:
+	if not _claimed.has(tier):
+		return ""
+	var reward: Dictionary = _claimed[tier]
+	return _reward_description(reward.id, reward.amount, tier)
 
 
 func shown_tier(tower_index: int, is_bonus: bool) -> int:
