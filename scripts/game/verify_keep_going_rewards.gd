@@ -15,7 +15,12 @@ func _run() -> void:
 	failed = _check_bonus_towers() or failed
 	failed = _check_vestige_reward() or failed
 	failed = _check_extra_upgrade() or failed
+	failed = _check_extra_choices() or failed
 	failed = _check_future_rewards() or failed
+	failed = _check_fortune() or failed
+	failed = _check_second_opinion() or failed
+	failed = _check_permanent_rewards() or failed
+	failed = _check_satisfaction() or failed
 	failed = _check_wild_regeneration() or failed
 	failed = _check_shield() or failed
 	failed = _check_icons_only_when_registered() or failed
@@ -265,6 +270,236 @@ func _check_wild_regeneration() -> bool:
 	health.free()
 	if failed:
 		push_error("Wild Regeneration failed its icon, damage, timing or expiry check")
+	return failed
+
+
+func _check_extra_choices() -> bool:
+	var menu = load("res://scenes/ui/upgrade_tower_menu.tscn").instantiate()
+	root.add_child(menu)
+	var tower := UpgradeTower.new()
+	var failed := false
+	for tier in 3:
+		var state := RunUpgradeState.new()
+		root.add_child(state)
+		state.grant_weapon(UpgradeCatalog.FAMILY_RIFLE)
+		var rewards: KeepGoingRewards = state.keep_going_rewards
+		var count := tier + 2
+		tower.tower_index = count
+		for i in tier + 1:
+			rewards.set_pool(i, PackedStringArray([KeepGoingRewards.EXTRA_CHOICES]))
+			if rewards.preview_amount(i + 1, false) != i + 2:
+				failed = true
+			rewards.keep_going(i + 1, false)
+			if i < tier:
+				rewards.arrive(i + 2, false)
+		state._offers[count] = PackedStringArray([UpgradeCatalog.ID_UNLOCK_LASER,
+			"health_common", "damage_common", "glide_common", "crit_common"])
+		menu.open_for(tower, state, null)
+		for i in count:
+			menu._on_card_pressed(i)
+		menu._on_card_pressed(1)
+		menu._on_keep_pressed()
+		if not menu._keep_button.disabled or not menu._wait_button.disabled or state.remaining_count(count) != 5:
+			failed = true
+		menu._on_card_pressed(1)
+		menu._on_keep_pressed()
+		if state.remaining_count(count) != 5 - count or state.unlock_pity_steps != 0:
+			failed = true
+		if menu.visible:
+			menu._close()
+		menu.open_for(tower, state, null)
+		if menu._pick_limit != 1:
+			failed = true
+		menu._close()
+		if tier == 2:
+			state.grant_weapon(&"tesla")
+			state.grant_weapon(&"rocket")
+			tower.tower_index += 1
+			state._offers[tower.tower_index] = PackedStringArray([
+				UpgradeCatalog.EMPTY_OFFER, UpgradeCatalog.ID_UNLOCK_SHOTGUN, "health_common"])
+			rewards.keep_going(count, false)
+			menu.open_for(tower, state, null)
+			menu._on_card_pressed(2)
+			if menu._keep_button.disabled or state.remaining_count(tower.tower_index) != 1:
+				failed = true
+			menu._close()
+		state.free()
+	tower.free()
+	menu.free()
+	return failed
+
+
+func _check_satisfaction() -> bool:
+	var counts := [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+	var expected := [&"rare", &"epic", &"legendary"]
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	state.grant_weapon(UpgradeCatalog.FAMILY_RIFLE)
+	var failed := false
+	for sample in 600:
+		var rewards := KeepGoingRewards.new()
+		state.keep_going_rewards = rewards
+		rewards.roll_salt = sample
+		for tier in 3:
+			rewards.set_pool(tier, PackedStringArray([KeepGoingRewards.SATISFACTION]))
+			var tower := tier + 2
+			var count := rewards.preview_amount(tower - 1, false)
+			if count < 2 or count > 4:
+				state.free()
+				return true
+			counts[tier][count - 2] += 1
+			rewards.keep_going(tower - 1, false)
+			var original := PackedStringArray(["damage_common", "health_common", "glide_common",
+				UpgradeCatalog.encode_weapon_offer(&"rifle_common", &"damage_common", &"crit_common"),
+				UpgradeCatalog.ID_UNLOCK_LASER])
+			state._offers[tower] = original
+			state.pay_keep_going_arrival(tower, false)
+			var cards := state.get_offers(tower)
+			var changed := 0
+			for i in cards.size():
+				if cards[i] == original[i]:
+					continue
+				changed += 1
+				if UpgradeCatalog.rarity_of(cards[i]) != expected[tier]:
+					failed = true
+				for part in UpgradeCatalog.weapon_parts(cards[i]):
+					if UpgradeCatalog.rarity_of(part) != expected[tier]:
+						failed = true
+			if changed != count or cards[4] != original[4] or rewards.last_payout_amount != count:
+				failed = true
+	for row in counts:
+		for frequency in row:
+			if frequency < 150 or frequency > 250:
+				failed = true
+	print("Satisfaction Guaranteed counts for 2/3/4 cards: ", counts)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	rewards.keep_going(6, false)
+	var promised := rewards.preview_amount(6, false)
+	state._offers[7] = PackedStringArray(["", "", "", "", "health_common"])
+	state.pay_keep_going_arrival(7, false)
+	state.pay_keep_going_arrival(1001, true)
+	state._offers[8] = PackedStringArray(["damage_common", "glide_common", "crit_common", "health_common"])
+	state.pay_keep_going_arrival(8, false)
+	if state.remaining_count(7) != 1 or not state.guarantee_summary.begins_with("%d RARE" % (promised - 1)):
+		failed = true
+	state.free()
+	if failed:
+		push_error("Guaranteed rarity, count, unlock or overflow mismatch")
+	return failed
+
+
+func _check_permanent_rewards() -> bool:
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var failed := false
+	var tower := 1
+	for id in KeepGoingRewards.PERMANENT:
+		if not rewards.lasts_entire_run(id) or rewards.icon_for(id) == null:
+			failed = true
+		var total := 0
+		for tier in 3:
+			rewards.set_pool(tier, PackedStringArray([id]))
+			rewards.keep_going(tower, false)
+			tower += 1
+			total += KeepGoingRewards.PERMANENT[id][tier]
+			if id == &"field_medic" and state.tower_healing(100, tower, false) != 100 + total:
+				failed = true
+			if state.pay_keep_going_arrival(tower, false) != id:
+				failed = true
+			state.pay_keep_going_arrival(tower, false)
+			if state.permanent_bonuses.get(id, 0) != total:
+				failed = true
+	state._on_player_died(Vector3.ZERO)
+	if not is_equal_approx(state.crit_chance_for(&"rifle"), 0.06) or state.tower_healing(100, 1002, true) != 160:
+		failed = true
+	if state.permanent_damage(100, 100, 100, true) != 165 or state.permanent_damage(100, 100, 100, false) != 135:
+		failed = true
+	if state.permanent_damage(100, 25, 100, false) != 100 or state.permanent_damage(100, 24, 100, true) != 160:
+		failed = true
+	state.reset_run()
+	if not state.permanent_bonuses.is_empty() or state.crit_chance != 0.0 or state.tower_healing(100, 1, false) != 100:
+		failed = true
+	state.free()
+	if failed:
+		push_error("Permanent reward stacking, payout, damage thresholds or lifetime failed")
+	return failed
+
+
+func _check_second_opinion() -> bool:
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	state.grant_weapon(UpgradeCatalog.FAMILY_RIFLE)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	rewards.roll_salt = 123
+	var failed := false
+	for tier in 3:
+		var tower := tier + 2
+		rewards.set_pool(tier, PackedStringArray([KeepGoingRewards.SECOND_OPINION]))
+		rewards.keep_going(tower - 1, false)
+		state.pay_keep_going_arrival(tower, false)
+		if state.rerolls_left != tier + 1 or state.reroll_tower(tower + 1):
+			failed = true
+		state._offers[tower] = PackedStringArray(["damage_common", "health_uncommon",
+			"glide_rare", "crit_epic", "steering_legendary", ""])
+		for attempt in tier + 1:
+			var before := state.get_offers(tower).duplicate()
+			if not state.reroll_tower(tower):
+				failed = true
+			var after := state.get_offers(tower)
+			for i in 5:
+				var rarity := UpgradeCatalog.rarity_of(before[i])
+				if UpgradeCatalog.rarity_of(after[i]) != rarity or UpgradeCatalog.family_of(before[i]) == UpgradeCatalog.family_of(after[i]):
+					failed = true
+				for part in UpgradeCatalog.weapon_parts(after[i]):
+					if UpgradeCatalog.rarity_of(part) != rarity:
+						failed = true
+			if after[5] != "":
+				failed = true
+		if state.reroll_tower(tower) or state.rerolls_left != 0:
+			failed = true
+	var locked := PackedStringArray(["", UpgradeCatalog.ID_UNLOCK_LASER])
+	var families := UpgradeCatalog.eligible_shop_families(true, false)
+	if UpgradeCatalog.reroll_shop(locked, families, RandomNumberGenerator.new()) != locked:
+		failed = true
+	state.free()
+	if failed:
+		push_error("Second Opinion changed rarity, locked slots or reroll limits")
+	return failed
+
+
+func _check_fortune() -> bool:
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	var failed := false
+	state.luck_bonus = 2
+	var world := LevelRun.world_seed()
+	if world < 0:
+		world = 42
+	for tier in 3:
+		var amount: int = [5, 10, 20][tier]
+		rewards.set_pool(tier, PackedStringArray([KeepGoingRewards.FORTUNE]))
+		rewards.keep_going(tier + 1, false)
+		state.pay_keep_going_arrival(tier + 2, false)
+		if state.fortune_used != amount or state.luck_bonus != 2:
+			failed = true
+		if state.get_offers(tier + 2) != UpgradeCatalog.roll_shop(world, tier + 2, 2 + amount):
+			failed = true
+	if state.get_offers(5) != UpgradeCatalog.roll_shop(world, 5, 2):
+		failed = true
+	rewards.keep_going(7, false)
+	state.pay_keep_going_arrival(8, false)
+	state.pay_keep_going_arrival(1004, true)
+	state.pay_keep_going_arrival(5, false)
+	if state.pending_fortune.size() != 1 or state.fortune_used != 0:
+		failed = true
+	state.pay_keep_going_arrival(10, false)
+	if state.fortune_used != 5 or not state.pending_fortune.is_empty():
+		failed = true
+	state.free()
+	if failed:
+		push_error("Fortune should boost one fresh regular shop without changing permanent Luck")
 	return failed
 
 

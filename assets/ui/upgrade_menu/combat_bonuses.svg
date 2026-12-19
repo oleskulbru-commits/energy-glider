@@ -1,0 +1,63 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="2304" height="128" viewBox="0 0 2304 128">
+ <defs>
+  <linearGradient id="metal" x2="0" y2="1">
+   <stop stop-color="#fff"/><stop offset=".5" stop-color="#c6d8ec"/><stop offset="1" stop-color="#849abd"/>
+  </linearGradient>
+  <g id="badge" fill="none" stroke="#b9c6dc" stroke-width="2">
+   <path d="M64 4 109 23 123 67 102 104 64 124 26 104 5 67 19 23Z" opacity=".45"/>
+   <path d="M13 51 23 27 51 15M77 15 105 27 115 51M28 97 64 116 100 97" stroke-width="4"/>
+   <path d="M64 104 70 110 64 116 58 110Z" fill="white"/>
+  </g>
+ </defs>
+ <g fill="url(#metal)" stroke="white" stroke-width="2" stroke-linejoin="round">
+  <g><use xlink:href="#badge"/><path d="M73 18 32 70H58L46 104 96 48H68Z"/></g>
+  <g transform="translate(128)"><use xlink:href="#badge"/><path d="M35 32 64 62 35 94 29 75 42 62 29 49ZM70 32 100 62 70 94 64 75 77 62 64 49Z"/></g>
+  <g transform="translate(256)"><use xlink:href="#badge"/><path fill-rule="evenodd" d="M33 65Q21 23 64 23T95 65L84 74V92H75V80H68V95H60V80H53V92H44V74ZM39 48 58 56 54 66 41 62ZM89 48 70 56 74 66 87 62Z"/></g>
+  <g transform="translate(384)"><use xlink:href="#badge"/><path d="M64 21 71 49 96 32 80 57 108 63 80 70 96 94 71 78 64 104 56 78 31 94 47 70 20 63 47 57 31 32 56 49Z"/><circle cx="64" cy="63" r="12" fill="#24354b"/></g>
+  <g transform="translate(512)"><use xlink:href="#badge"/><path d="M21 36 49 53 64 34 79 53 107 36 94 66 85 64 78 92 64 103 50 92 43 64 34 66Z"/><path fill="#132235" stroke="none" d="M42 60 61 68V77L48 72ZM86 60 67 68V77L80 72Z"/></g>
+  <g transform="translate(640)"><use xlink:href="#badge"/><path fill-rule="evenodd" d="M26 95 35 50C40 19 88 19 93 50L102 95 82 82 72 98 60 82 44 96 39 81ZM44 50 61 57 55 67 45 62ZM84 50 67 57 73 67 83 62Z"/></g>
+  <g transform="translate(768)"><use xlink:href="#badge"/><path d="M64 22 97 36V58Q95 82 64 101 33 82 31 58V36Z"/><path fill="#24354b" d="M64 34 86 43V57Q84 74 64 88Z"/></g>
+  <g transform="translate(896)"><use xlink:href="#badge"/><path d="M20 39 49 46 64 32 79 46 108 39 95 64 85 51 78 88 69 61H59L50 88 43 51 33 64Z"/><path d="M64 73Q42 102 64 102T64 73Z"/></g>
+  <g transform="translate(1024)"><use xlink:href="#badge"/><circle cx="64" cy="62" r="34" fill="none" stroke-width="5"/><path d="M56 39H72V54H87V70H72V85H56V70H41V54H56Z"/></g>
+  <g transform="translate(1152)"><use xlink:href="#badge"/>
+   <path id="leaf" d="M64 58 Q31 30 51 24 Q59 22 64 30 Q69 22 77 24 Q97 30 64 58Z"/>
+   <use xlink:href="#leaf" transform="rotate(90 64 62)"/>
+   <use xlink:href="#leaf" transform="rotate(180 64 62)"/>
+   <use xlink:href="#leaf" transform="rotate(270 64 62)"/>
+  </g>
+  <g transform="translate(1280)"><use xlink:href="#badge"/>
+   <path d="M29 58A36 36 0 0 1 90 36L99 27V56H70L81 45A24 24 0 0 0 41 58Z"/>
+   <path d="M99 68A36 36 0 0 1 38 90L29 99V70H58L47 81A24 24 0 0 0 87 68Z"/>
+   <path d="M64 50 75 63 64 76 53 63Z"/>
+  </g>
+  <g transform="translate(1408)"><use xlink:href="#badge"/>
+   <path d="M19 63Q64 9 109 63Q64 117 19 63Z" fill="none" stroke-width="5"/>
+   <circle cx="64" cy="63" r="19"/><path d="M64 43 69 58 84 63 69 68 64 83 59 68 44 63 59 58Z" fill="#142139" stroke="none"/>
+  </g>
+  <g transform="translate(1536)"><use xlink:href="#badge"/>
+   <path d="M25 51 30 29 48 49 64 26 80 49 98 29 103 51 91 76H37Z"/>
+   <path d="M40 82H88L82 91H46Z"/><path d="M64 45 74 60 64 73 54 60Z" fill="#15213c"/>
+  </g>
+  <g transform="translate(1664)"><use xlink:href="#badge"/>
+   <path d="M31 88 78 34 98 28 92 49 40 97Z"/><path d="M27 64 65 98 54 99 26 75Z"/>
+   <path d="M29 45H56L48 54H25ZM46 29H69L61 38H38Z"/>
+  </g>
+  <g transform="translate(1792)"><use xlink:href="#badge"/>
+   <path d="M54 24H74V48H97L64 84 31 48H54Z"/><path d="M38 85 64 95 90 85 64 104Z"/>
+  </g>
+  <g transform="translate(1920)"><use xlink:href="#badge"/>
+   <path d="M56 27H72V42H87V58H72V73H56V58H41V42H56Z"/>
+   <path d="M25 64 50 71 64 89 78 71 103 64 90 81 64 101 38 81Z"/>
+  </g>
+  <g transform="translate(2048)"><use xlink:href="#badge"/>
+   <path d="M39 39 23 46 38 91 45 88ZM89 39 105 46 90 91 83 88Z"/>
+   <rect x="42" y="27" width="44" height="66" rx="6"/>
+   <path d="M48 58 60 69 80 44" fill="none" stroke="#172337" stroke-width="7"/>
+  </g>
+  <g transform="translate(2176)"><use xlink:href="#badge"/>
+   <path d="M36 40 23 44 37 96 47 93M92 40 105 44 91 96 81 93"/>
+   <rect x="43" y="31" width="42" height="64" rx="5"/>
+   <path d="M51 63H77M64 50V76" fill="none" stroke="#172337" stroke-width="7"/>
+  </g>
+ </g>
+</svg>

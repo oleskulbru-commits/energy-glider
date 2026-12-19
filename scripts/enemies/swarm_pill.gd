@@ -332,6 +332,14 @@ func take_damage(
 ) -> bool:
 	if amount <= 0 or _hp <= 0:
 		return false
+	var state: RunUpgradeState
+	if weapon_family != &"" and is_inside_tree():
+		state = get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+		if state != null:
+			var boss := is_in_group("boss")
+			if not state.permanent_bonuses.is_empty():
+				amount = state.permanent_damage(amount, _hp, get_max_health(), boss)
+			amount = state.combat_bonus.outgoing(get_tree(), amount, _hp, get_max_health(), boss)
 	var dealt := mini(amount, _hp)
 	var stats: RunDamageStatsScript = null
 	if weapon_family != StringName():
@@ -353,7 +361,11 @@ func take_damage(
 		var from_pos := global_position
 		if hit_dir.length_squared() > 0.0001:
 			from_pos = global_position - hit_dir.normalized()
+		var center := hit_center()
+		var max_hp := get_max_health()
 		_die(from_pos, weapon_family)
+		if state != null:
+			state.combat_bonus.on_kill(state.get_tree(), center, weapon_family, max_hp)
 		return true
 	if hit_dir.length_squared() > 0.0001:
 		_hit_velocity = hit_knockback_velocity_for(hit_dir, knockback_speed)

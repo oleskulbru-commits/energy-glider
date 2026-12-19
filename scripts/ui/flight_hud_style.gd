@@ -68,7 +68,7 @@ static func apply(hud: CanvasLayer) -> void:
 				label.draw.connect(draw_rule.bind(label))
 			"ChargingLabel", "WildRegenLabel":
 				lettering(label, 18, Color("80fba5"))
-			"BoostLabel", "Level":
+			"BoostLabel", "Level", "CombatBonusLabel", "RunBonusLabel":
 				lettering(label, 16, GOLD)
 			"BonusObjectiveTitle", "AimLabel", "PowerPercent", "SailLabel", "ShieldLabel":
 				lettering(label, 18, ICE)

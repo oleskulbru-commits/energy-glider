@@ -1,0 +1,140 @@
+extends RefCounted
+
+const ATLAS := preload("res://assets/ui/upgrade_menu/combat_bonuses.svg")
+const BLAST_RADIUS := 8.0
+const BLAST_PERCENT := [30, 50, 70]
+# Values are percentages except healing (HP) and protection (seconds).
+const VALUES := {
+	&"overdrive": [25, 40, 60],
+	&"double_trouble": [15, 30, 50],
+	&"executioner": [10, 15, 25],
+	&"chain_reaction": [30, 60, 100],
+	&"berserker": [5, 8, 12],
+	&"phantom": [15, 25, 35],
+	&"ironclad": [15, 25, 40],
+	&"vampirism": [2, 4, 6],
+	&"emergency_protocol": [0.5, 1.0, 1.5],
+}
+const DESCRIPTIONS := {
+	&"overdrive": "Attack %s%% faster.",
+	&"double_trouble": "%s%% chance to fire an extra attack.",
+	&"executioner": "Finish enemies below %s%% HP on hit.\nBosses are immune to Executioner.",
+	&"chain_reaction": "%s%% chance for slain enemies to explode,\ndealing %d%% of their max HP as damage\nto enemies within %d m.",
+	&"berserker": "Deal %s%% more damage for every\n10%% of your missing health.",
+	&"phantom": "%s%% chance to dodge incoming damage.",
+	&"ironclad": "Take %s%% less damage.",
+	&"vampirism": "Recover %s HP every 10 kills.",
+	&"emergency_protocol": "After taking damage, become\ninvulnerable for %s s.",
+}
+
+var kind := StringName()
+var power := 0.0
+var immunity := 0.0
+var kills := 0
+var _blocked_fraction := 0
+var _blast_percent := 0
+var _explosions: Array[Dictionary] = []
+var _resolving := false
+
+
+static func describe(id: StringName, tier: int) -> String:
+	var value := str(VALUES[id][tier])
+	if id == &"chain_reaction":
+		return DESCRIPTIONS[id] % [value, BLAST_PERCENT[tier], int(BLAST_RADIUS)]
+	return DESCRIPTIONS[id] % value
+
+
+func clear() -> void:
+	kind = &""
+	power = 0.0
+	immunity = 0.0
+	kills = 0
+	_blocked_fraction = 0
+	_blast_percent = 0
+	_explosions.clear()
+
+
+func activate(id: StringName, tier: int) -> void:
+	clear()
+	kind = id
+	power = VALUES[id][tier]
+	if id == &"chain_reaction":
+		_blast_percent = BLAST_PERCENT[tier]
+
+
+func hud_text() -> String:
+	if kind == &"":
+		return ""
+	var detail := "%d%%" % int(power)
+	if kind == &"vampirism":
+		detail = "+%d HP  (%d/10)" % [int(power), kills]
+	elif kind == &"emergency_protocol":
+		detail = "%.1fs" % power
+	return String(kind).capitalize() + "   " + detail
+
+
+func attack_rate() -> float:
+	return 1.0 + power / 100.0 if kind == &"overdrive" else 1.0
+
+
+func extra_attack() -> bool:
+	return kind == &"double_trouble" and randi_range(1, 100) <= power
+
+
+func incoming(amount: int) -> int:
+	if immunity > 0.0 or (kind == &"phantom" and randi_range(1, 100) <= power):
+		return 0
+	if kind == &"emergency_protocol":
+		immunity = power
+	if kind == &"ironclad":
+		# Carry fractional prevention across hits so even 1 HP hits count.
+		_blocked_fraction += amount * int(power)
+		amount -= floori(_blocked_fraction / 100.0)
+		_blocked_fraction %= 100
+	return amount
+
+
+func outgoing(tree: SceneTree, amount: int, hp: int, cap: int, is_boss := false) -> int:
+	if kind == &"executioner" and not is_boss and (hp - amount) * 100 < cap * power:
+		return maxi(hp, amount)
+	if kind == &"berserker":
+		var health := tree.get_first_node_in_group("player_health") as PlayerHealth
+		if health != null:
+			var maximum := health.get_max()
+			var steps := floori(10.0 * (maximum - health.current) / maximum)
+			return roundi(amount * (1.0 + steps * power / 100.0))
+	return amount
+
+
+func blast_damage(max_hp: int) -> int:
+	return maxi(1, roundi(max_hp * _blast_percent / 100.0))
+
+
+func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) -> void:
+	if kind == &"vampirism":
+		kills += 1
+		if kills == 10:
+			kills = 0
+			var health := tree.get_first_node_in_group("player_health") as PlayerHealth
+			if health != null and health.current > 0:
+				health.heal(int(power))
+	if kind != &"chain_reaction" or randi_range(1, 100) > power:
+		return
+	# Secondary kills append to the same work list instead of recursing.
+	_explosions.append({"center": origin, "damage": blast_damage(max_hp)})
+	if _resolving:
+		return
+	_resolving = true
+	var targets := tree.get_nodes_in_group("swarm_pill")
+	while not _explosions.is_empty():
+		var blast: Dictionary = _explosions.pop_back()
+		var center: Vector3 = blast.center
+		AerialExplosionVfx.spawn(tree, center, null, 0.55)
+		for enemy in targets:
+			if not is_instance_valid(enemy) or not enemy is SwarmPill or enemy.is_queued_for_deletion():
+				continue
+			if not enemy.is_alive() or enemy is SunEaterFinger:
+				continue
+			if enemy.distance_to_hitbox(center) <= BLAST_RADIUS:
+				enemy.take_damage(blast.damage, Vector3.ZERO, false, 0.0, weapon)
+	_resolving = false

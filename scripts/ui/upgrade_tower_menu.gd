@@ -44,15 +44,18 @@ const CLAIMED_MARK := preload("res://assets/ui/upgrade_menu/reward_claimed.png")
 var _tower: UpgradeTower
 var _state: RunUpgradeState
 var _rig: PlayerRig
-var _selected_slot := -1
+var _selected_slots: Array[int] = []
+var _pick_limit := 1
+var _pick_hint := Label.new()
 var _card_buttons: Array[Button] = []
 var _card_frames: Array[Control] = []
 var _button_style := StyleBoxEmpty.new()
-var _glow: TextureRect
+var _glows: Array[TextureRect] = []
 var _reward_slots: Array[Control] = []
 var _reward_amounts: Array[Label] = []
 var _reward_icons: Array[TextureRect] = []
 var _reward_checks: Array[TextureRect] = []
+var _duration_badges: Array[Control] = []
 var _reward_tip: PanelContainer
 var _reward_tip_label: Label
 
@@ -63,6 +66,9 @@ var _reward_tip_label: Label
 var _elapsed := 0.0
 var _paid_slot := -1
 var _sparks := Control.new()
+var _reroll := Button.new()
+var _reels := {}
+var _spin_time := 0.0
 
 
 func _ready() -> void:
@@ -77,16 +83,39 @@ func _ready() -> void:
 	_root.visible = false
 	_wait_button.pressed.connect(_on_wait_pressed)
 	_keep_button.pressed.connect(_on_keep_pressed)
+	_reroll.name = "SecondOpinion"
+	_hint.add_child(_reroll)
+	_reroll.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_reroll.offset_left = 28
+	_reroll.offset_right = 330
+	_reroll.offset_top = -31
+	_reroll.offset_bottom = 31
+	preload("res://scripts/ui/menu_style.gd").style(_reroll, true)
+	_reroll.expand_icon = true
+	_reroll.add_theme_constant_override("icon_max_width", 40)
+	_reroll.pressed.connect(_on_reroll)
+	_reroll.mouse_entered.connect(_show_reward_tip.bind(_reroll))
+	_reroll.mouse_exited.connect(_hide_reward_tip)
 	_cache_cards()
-	_glow = TextureRect.new()
-	_glow.name = "SelectionGlow"
-	_glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_glow.texture = SELECT_GLOW
-	_glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_glow.stretch_mode = TextureRect.STRETCH_SCALE
-	_glow.visible = false
-	_glow.z_index = 1
-	_root.add_child(_glow)
+	_hint.add_child(_pick_hint)
+	_pick_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pick_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pick_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pick_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_pick_hint.add_theme_font_override("font", ACTION_FONT)
+	_pick_hint.add_theme_font_size_override("font_size", 46)
+	_pick_hint.add_theme_color_override("font_color", Color("ffdf9f"))
+	for i in _card_frames.size():
+		var glow := TextureRect.new()
+		glow.name = "SelectionGlow"
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glow.texture = SELECT_GLOW
+		glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		glow.stretch_mode = TextureRect.STRETCH_SCALE
+		glow.visible = false
+		glow.z_index = 1
+		_root.add_child(glow)
+		_glows.append(glow)
 	_root.resized.connect(_place_selection_glow)
 	_build_reward_slots()
 
@@ -99,11 +128,18 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	_tower = tower
 	_state = state
 	_rig = rig
-	_selected_slot = -1
+	_selected_slots.clear()
+	_pick_limit = 1
 	%TowerLabel.text = "BONUS TOWER" if tower.is_bonus else "UPGRADE TOWER   /   %02d" % tower.tower_index
 	_elapsed = 0.0
 	_paid_slot = -1
 	_resolve_keep_going_arrival()
+	_reroll.visible = state != null and state.rerolls_left > 0
+	if _reroll.visible:
+		_reroll.icon = state.keep_going_rewards.icon_for(KeepGoingRewards.SECOND_OPINION)
+		_reroll.add_theme_color_override("icon_normal_color", Color("152234"))
+		_reroll.add_theme_color_override("icon_hover_color", Color("152234"))
+		_reroll.set_meta("reward_tip", "Second Opinion\nChange all upgrades and keep each rarity.\nWeapon unlocks and empty slots stay in place.")
 	_refresh_cards()
 	_set_action_tips(restored_hp)
 	visible = true
@@ -150,7 +186,7 @@ func _paint_card(inner: Control, slot: int) -> void:
 		return
 	var rarity := inner.get_node("RarityLabel") as Label
 	var tint := rarity.get_theme_color("font_color")
-	var accent := Color("ffc661") if slot == _selected_slot else tint
+	var accent := Color("ffc661") if slot in _selected_slots else tint
 	var w := inner.size.x
 	var h := inner.size.y
 	var points := PackedVector2Array([
@@ -214,7 +250,7 @@ func _highlight_card(slot: int) -> void:
 	var button := _card_buttons[slot]
 	if button.disabled:
 		return
-	var active := button.is_hovered() or button.has_focus() or slot == _selected_slot
+	var active := button.is_hovered() or button.has_focus() or slot in _selected_slots
 	var brightness := 1.22 if active else 1.0
 	_card_frames[slot].modulate = Color(brightness, brightness, brightness, _card_frames[slot].modulate.a)
 
@@ -241,7 +277,7 @@ func _refresh_cards() -> void:
 		wrapper.visible = true
 		button.visible = true
 		var id := StringName(offers[i])
-		var empty := UpgradeCatalog.is_empty_offer(id)
+		var empty := not _state.can_pick_offer(id)
 		button.set_meta("legendary", not empty and UpgradeCatalog.rarity_of(id) == UpgradeCatalog.RARITY_LEGENDARY)
 		if empty:
 			_apply_empty_card(button, wrapper)
@@ -254,7 +290,7 @@ func _refresh_cards() -> void:
 		button.tooltip_text = _card_tooltip(id)
 		button.modulate = SELECTED_MODULATE
 		_apply_icon(button, id)
-		_apply_selection_frame(i, i == _selected_slot, false, _border_for(id))
+		_apply_selection_frame(i, i in _selected_slots, false, _border_for(id))
 		var rarity_label := wrapper.get_node_or_null("RarityLabel") as Label
 		if rarity_label != null:
 			rarity_label.text = UpgradeCatalog.rarity_display_name(id)
@@ -266,7 +302,11 @@ func _refresh_cards() -> void:
 	var remaining := 0
 	if _state != null and _tower != null:
 		remaining = _state.remaining_count(_tower.tower_index)
-	var can_confirm := remaining == 0 or _selected_slot >= 0
+	var required := mini(_pick_limit, remaining)
+	var can_confirm := _selected_slots.size() == required
+	_pick_hint.visible = _pick_limit > 1
+	_hint.self_modulate.a = 0.0 if _pick_hint.visible else 1.0
+	_pick_hint.text = "UPGRADES SELECTED    %d / %d" % [_selected_slots.size(), required]
 	var bonus_stop := _tower != null and _tower.is_bonus
 	if _wait_button != null:
 		_wait_button.visible = not bonus_stop
@@ -274,6 +314,8 @@ func _refresh_cards() -> void:
 		_wait_button.modulate = EMPTY_MODULATE if _wait_button.disabled else Color.WHITE
 	_keep_button.disabled = not can_confirm
 	_keep_button.modulate = EMPTY_MODULATE if _keep_button.disabled else Color.WHITE
+	if _reroll.visible:
+		_update_reroll_button(offers)
 	_refresh_reward_slots()
 	call_deferred("_place_selection_glow")
 
@@ -392,14 +434,16 @@ func _apply_selection_frame(slot: int, _selected: bool, empty: bool, border: Tex
 
 
 func _place_selection_glow() -> void:
-	if _glow == null:
-		return
-	if _selected_slot < 0 or _selected_slot >= _card_frames.size():
-		_glow.visible = false
-		return
-	var card := _card_frames[_selected_slot]
+	for i in _glows.size():
+		if i in _selected_slots:
+			_place_glow_for(_card_frames[i], _glows[i])
+		else:
+			_glows[i].hide()
+
+
+func _place_glow_for(card: Control, glow: TextureRect) -> void:
 	if card == null or not card.visible:
-		_glow.visible = false
+		glow.visible = false
 		return
 	var card_rect := card.get_global_rect()
 	var to_local := _root.get_global_transform_with_canvas().affine_inverse()
@@ -408,9 +452,9 @@ func _place_selection_glow() -> void:
 	var inner_w := 1.0 - GLOW_INSET_L - GLOW_INSET_R
 	var inner_h := 1.0 - GLOW_INSET_T - GLOW_INSET_B
 	var glow_size := Vector2(card_size.x / inner_w, card_size.y / inner_h)
-	_glow.position = origin - Vector2(glow_size.x * GLOW_INSET_L, glow_size.y * GLOW_INSET_T)
-	_glow.size = glow_size
-	_glow.visible = true
+	glow.position = origin - Vector2(glow_size.x * GLOW_INSET_L, glow_size.y * GLOW_INSET_T)
+	glow.size = glow_size
+	glow.visible = true
 
 
 func _apply_bonus_label(wrapper: Node, id: StringName) -> void:
@@ -433,18 +477,108 @@ func _card_tooltip(id: StringName) -> String:
 	return tip
 
 
+func _update_reroll_button(offers: PackedStringArray) -> void:
+	var available := false
+	for id in offers:
+		if UpgradeCatalog.can_reroll(StringName(id)):
+			available = true
+			break
+	_reroll.disabled = not available or _state.rerolls_left == 0 or not _reels.is_empty()
+	_reroll.text = "REROLL ALL   ×%d" % _state.rerolls_left
+	if not _reels.is_empty():
+		_reroll.text = "ROLLING..."
+	elif not available:
+		_reroll.text = "NO UPGRADES"
+	elif _state.rerolls_left == 0:
+		_reroll.text = "NO REROLLS LEFT"
+
+
+func _on_reroll() -> void:
+	if not visible or not _reroll.visible or _keep_flash > 0 or not _reels.is_empty() or _reroll.disabled:
+		return
+	var previous := _state.get_offers(_tower.tower_index).duplicate()
+	if not _state.reroll_tower(_tower.tower_index):
+		return
+	_hide_reward_tip()
+	_selected_slots.clear()
+	_place_selection_glow()
+	_elapsed = maxf(_elapsed, 0.9)
+	_refresh_cards()
+	if GameSettings.preferences.get("reduced", false):
+		return
+	_spin_time = 0.0
+	var offers := _state.get_offers(_tower.tower_index)
+	for i in offers.size():
+		if offers[i] == previous[i]:
+			continue
+		var button := _card_buttons[i]
+		var icon := button.get_node("IconHost/Icon") as TextureRect
+		var reel := Control.new()
+		reel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.add_child(reel)
+		reel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var rarity := UpgradeCatalog.rarity_of(StringName(offers[i]))
+		var strip: Array[Texture2D] = [UpgradeCatalog.icon_for(StringName(previous[i]))]
+		for family in [UpgradeCatalog.FAMILY_CRIT, UpgradeCatalog.FAMILY_DAMAGE,
+				UpgradeCatalog.FAMILY_GLIDE, UpgradeCatalog.FAMILY_HEALTH, UpgradeCatalog.FAMILY_PROJECTILE]:
+			strip.append(UpgradeCatalog.icon_for(UpgradeCatalog.make_id(family, rarity)))
+		strip.append(icon.texture)
+		reel.draw.connect(_draw_reel.bind(reel, strip, i))
+		_reels[i] = reel
+		button.tooltip_text = ""
+		button.get_node("../NameLabel").modulate.a = 0.0
+		button.get_node("../BonusLabel").modulate.a = 0.0
+	_update_reroll_button(offers)
+
+
+func _spin_duration(slot: int) -> float:
+	return 0.72 + slot * 0.105
+
+
+func _draw_reel(reel: Control, strip: Array[Texture2D], slot: int) -> void:
+	var t := clampf(_spin_time / _spin_duration(slot), 0.0, 1.0)
+	var progress := (1.0 - pow(1.0 - t, 2.4)) * (strip.size() - 1)
+	var first := floori(progress)
+	reel.draw_rect(Rect2(Vector2.ZERO, reel.size), Color("080d19"))
+	for j in range(first, mini(first + 2, strip.size())):
+		if strip[j] != null:
+			var offset := Vector2.DOWN * (progress - j) * reel.size.y
+			reel.draw_texture_rect(strip[j], Rect2(offset, reel.size), false)
+
+
+func _tick_reroll(delta: float) -> void:
+	_spin_time += delta
+	for i in _reels.keys():
+		var reel: Control = _reels[i]
+		if _spin_time < _spin_duration(i):
+			reel.queue_redraw()
+			continue
+		reel.hide()
+		reel.queue_free()
+		_reels.erase(i)
+		_card_buttons[i].get_node("../NameLabel").modulate.a = 1.0
+		_card_buttons[i].get_node("../BonusLabel").modulate.a = 1.0
+	if _reels.is_empty():
+		_refresh_cards()
+
+
 func _on_card_pressed(slot: int) -> void:
-	if _keep_flash > 0:
+	if _keep_flash > 0 or not _reels.is_empty():
 		return
 	var offers := PackedStringArray()
 	if _state != null and _tower != null:
 		offers = _state.get_offers(_tower.tower_index)
 	if slot < 0 or slot >= offers.size():
 		return
-	if UpgradeCatalog.is_empty_offer(StringName(offers[slot])):
+	if not _state.can_pick_offer(StringName(offers[slot])):
 		return
 	_elapsed = maxf(_elapsed, 0.9)
-	_selected_slot = slot
+	if _pick_limit > 1 and slot in _selected_slots:
+		_selected_slots.erase(slot)
+	else:
+		if _selected_slots.size() == _pick_limit:
+			_selected_slots.pop_front()
+		_selected_slots.append(slot)
 	_refresh_cards()
 
 
@@ -459,15 +593,17 @@ func _on_keep_pressed() -> void:
 
 
 func _confirm_and_close(wait_until_dawn: bool) -> void:
-	if _keep_flash > 0 or not visible:
+	if _keep_flash > 0 or not visible or not _reels.is_empty():
 		return
 	var took_unlock := false
 	if _state != null and _tower != null:
-		if _state.remaining_count(_tower.tower_index) > 0:
-			if _selected_slot < 0:
-				return
-			var picked := _state.pick_offer(_tower.tower_index, _selected_slot)
-			took_unlock = UpgradeCatalog.is_weapon_unlock(picked)
+		var required := mini(_pick_limit, _state.remaining_count(_tower.tower_index))
+		if _selected_slots.size() != required:
+			return
+		for slot in _selected_slots:
+			var picked := _state.pick_offer(_tower.tower_index, slot)
+			if UpgradeCatalog.is_weapon_unlock(picked):
+				took_unlock = true
 		_state.note_visit_outcome(took_unlock)
 		_commit_keep_going(wait_until_dawn)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
@@ -484,12 +620,28 @@ func _resolve_keep_going_arrival() -> void:
 		return
 	var tier: int = _state.keep_going_rewards.streak()
 	var paid := _state.pay_keep_going_arrival(_tower.tower_index, _tower.is_bonus)
+	if not _tower.is_bonus and not _state.guarantee_summary.is_empty():
+		%TowerLabel.text += "     /     " + _state.guarantee_summary
+	if KeepGoingRewards.PERMANENT.has(paid):
+		%TowerLabel.text += "     /     %s   +%d%%" % [
+			String(paid).capitalize().to_upper(), KeepGoingRewards.PERMANENT[paid][tier]]
+	if paid == KeepGoingRewards.EXTRA_CHOICES:
+		_pick_limit = _state.keep_going_rewards.last_payout_amount
+		%TowerLabel.text += "     /     EXTRA UPGRADE"
+	if paid == KeepGoingRewards.SECOND_OPINION:
+		%TowerLabel.text += "     /     SECOND OPINION"
+	if _state.fortune_used > 0:
+		%TowerLabel.text += "     /     FORTUNE   +%d LUCK" % _state.fortune_used
+	if paid == KeepGoingRewards.FORTUNE and not _state.pending_fortune.is_empty():
+		%TowerLabel.text += "     /     FORTUNE SAVED   +%d LUCK" % KeepGoingRewards.FORTUNE_LUCK[tier]
+	if paid in KeepGoingRewards.CombatBonus.VALUES:
+		%TowerLabel.text += "     /     " + _state.combat_bonus.hud_text().to_upper()
 	if paid in KeepGoingRewards.SHIELD_IDS:
 		%TowerLabel.text += "     /     SHOCKWAVE SHIELD   ×%d" % _state.shield_charges
 	if KeepGoingRewards.WILD_HP.has(paid):
 		%TowerLabel.text += "     /     WILD REGENERATION   +%d HP / 3s" % _state.wild_regen_hp
 	if _state.keep_going_rewards.is_extra_upgrade(paid):
-		%TowerLabel.text += "     /     EXTRA UPGRADE   •   %s   %s" % [
+		%TowerLabel.text += "     /     BONUS UPGRADE   •   %s   %s" % [
 			UpgradeCatalog.rarity_display_name(paid), UpgradeCatalog.display_name(paid)]
 	if paid != &"" and tier < KeepGoingRewards.TIER_GOLD:
 		_paid_slot = tier
@@ -551,6 +703,15 @@ func _build_reward_slots() -> void:
 		amount.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		amount.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		_reward_amounts.append(amount)
+		var duration := Control.new()
+		duration.name = "RunDuration"
+		duration.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		duration.z_index = 4
+		duration.size = Vector2(38, 28)
+		duration.position = Vector2(3, 3)
+		duration.draw.connect(_draw_duration_badge.bind(duration))
+		slot.add_child(duration)
+		_duration_badges.append(duration)
 		_track.add_child(slot)
 		_reward_slots.append(slot)
 		_reward_icons.append(icon)
@@ -588,6 +749,17 @@ func _set_action_tips(restored_hp: int) -> void:
 	_keep_button.set_meta("reward_tip", keep_tip + "\n\nEnemies remain active." + healing)
 
 
+func _draw_duration_badge(badge: Control) -> void:
+	var gold := Color("ffdc90")
+	var box := preload("res://scripts/ui/menu_style.gd").box(Color("0a1020"), gold)
+	badge.draw_style_box(box, Rect2(Vector2.ZERO, badge.size))
+	var points := PackedVector2Array()
+	for i in 49:
+		var t := TAU * i / 48.0
+		points.append(badge.size * 0.5 + Vector2(12 * sin(t), 6 * sin(2 * t)))
+	badge.draw_polyline(points, gold, 3, true)
+
+
 func _refresh_reward_slots() -> void:
 	_layout_reward_slots()
 	var rewards = null
@@ -603,25 +775,29 @@ func _refresh_reward_slots() -> void:
 		var claimed := false
 		var tip := ""
 		var quantity := 0
+		var id := StringName()
 		if rewards != null and open_tier >= 0:
 			if i < open_tier:
-				icon_tex = rewards.icon_for(rewards.paid_id(_tower.tower_index, i, _tower.is_bonus))
+				id = rewards.paid_id(_tower.tower_index, i, _tower.is_bonus)
+				icon_tex = rewards.icon_for(id)
 				claimed = icon_tex != null
 				if claimed:
 					tip = CLAIMED_TIP
 			else:
 				var steps := i - open_tier + 1
-				var id: StringName = rewards.preview_id(_tower.tower_index, _tower.is_bonus, steps)
+				id = rewards.preview_id(_tower.tower_index, _tower.is_bonus, steps)
 				icon_tex = rewards.icon_for(id)
 				if icon_tex != null:
 					if i == open_tier:
 						_preview_slot = i
 					quantity = rewards.preview_amount(_tower.tower_index, _tower.is_bonus, steps)
-					tip = rewards.offer_tip(id, quantity, steps)
-		_reward_amounts[i].text = "+%d" % quantity if quantity > 0 else ""
+					tip = rewards.offer_tip(id, quantity, steps, i)
+		var format := "×%d" if id in [KeepGoingRewards.SATISFACTION, KeepGoingRewards.EXTRA_CHOICES] else "+%d"
+		_reward_amounts[i].text = format % quantity if quantity > 0 else ""
 		_reward_amounts[i].visible = quantity > 0
 		_reward_amounts[i].set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 		var show := icon_tex != null
+		_duration_badges[i].visible = show and rewards.lasts_entire_run(id)
 		slot.visible = show
 		slot.modulate.a = 0.68 if i > open_tier else 1.0
 		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if i == open_tier else Control.CURSOR_ARROW
@@ -629,6 +805,7 @@ func _refresh_reward_slots() -> void:
 		slot.tooltip_text = ""
 		slot.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE
 		_reward_icons[i].texture = icon_tex
+		_reward_icons[i].modulate = TIERS[i] if icon_tex is AtlasTexture else Color.WHITE
 		_reward_checks[i].visible = claimed
 
 
@@ -653,10 +830,13 @@ func _build_reward_tip() -> void:
 	_root.add_child(_reward_tip)
 
 
-func _show_reward_tip(slot: Control) -> void:
+func _show_reward_tip(slot: Control, duration := false) -> void:
 	if _reward_tip == null or _keep_flash > 0:
 		return
-	var text := str(slot.get_meta("reward_tip", ""))
+	var text := "Lasts entire run" if duration else str(slot.get_meta("reward_tip", ""))
+	if _reward_tip.visible and _reward_tip_label.text == text and _reward_tip.get_meta("anchor", null) == slot:
+		return
+	_reward_tip.set_meta("anchor", slot)
 	if text.is_empty():
 		_hide_reward_tip()
 		return
@@ -673,7 +853,8 @@ func _show_reward_tip(slot: Control) -> void:
 	var box := _reward_tip.get_combined_minimum_size()
 	var origin := slot.global_position - _root.global_position
 	var x := origin.x + slot.size.x * 0.5 - box.x * 0.5
-	var y := origin.y - box.y - 18.0
+	var top := origin.y if slot is Button else _track.global_position.y - _root.global_position.y
+	var y := top - box.y - 12.0
 	x = clampf(x, 24.0, maxf(24.0, _root.size.x - box.x - 24.0))
 	if y < 24.0:
 		y = origin.y + slot.size.y + 18.0
@@ -699,6 +880,10 @@ func _on_reward_slot_mouse_exited() -> void:
 
 
 func _on_reward_slot_input(event: InputEvent, index: int) -> void:
+	if event is InputEventMouseMotion:
+		var badge := _duration_badges[index]
+		_show_reward_tip(_reward_slots[index], badge.visible and badge.get_rect().has_point(event.position))
+		return
 	if index != _preview_slot or _keep_button == null or _keep_button.disabled:
 		return
 	if event is InputEventMouseButton:
@@ -721,14 +906,16 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
+	if _state != null:
+		_state.end_rerolls()
 	_keep_flash = 0.0
 	_reward_hover = false
 	set_process(false)
 	_hide_reward_tip()
 	visible = false
 	_root.visible = false
-	if _glow != null:
-		_glow.visible = false
+	_selected_slots.clear()
+	_place_selection_glow()
 	get_tree().paused = false
 	_set_glide_audible_while_paused(false)
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):
@@ -750,6 +937,8 @@ func _clear_enemies_until_dawn_grace() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _reels.is_empty():
+		_tick_reroll(delta)
 	if _keep_flash > 0:
 		_keep_flash -= delta
 		if _keep_flash <= 0:
@@ -777,9 +966,10 @@ func _process(delta: float) -> void:
 			card.position.y = lerpf(card.position.y, lift, 1.0 - exp(-delta * 22.0))
 		if button.get_meta("legendary", false):
 			(button.get_parent() as Control).queue_redraw()
-	if _selected_slot >= 0:
+	if not _selected_slots.is_empty():
 		_place_selection_glow()
-		_glow.modulate.a = 0.86 + 0.14 * sin(_elapsed * 4.0)
+		for slot in _selected_slots:
+			_glows[slot].modulate.a = 0.86 + 0.14 * sin(_elapsed * 4.0)
 	for i in _reward_icons.size():
 		var brightness := 1.0
 		if i == _preview_slot:

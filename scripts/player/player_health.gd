@@ -79,6 +79,8 @@ func _process(delta: float) -> void:
 		return
 	# Wild Regeneration keeps its own cadence during the normal damage lockout.
 	var state := _upgrade_state()
+	if state != null and state.combat_bonus.immunity > 0.0:
+		state.combat_bonus.immunity = maxf(0.0, state.combat_bonus.immunity - delta)
 	if state != null and state.wild_regen_hp > 0:
 		heal(state.tick_wild_regen(delta))
 	var cap := get_max()
@@ -124,9 +126,13 @@ func take_damage(amount: int) -> void:
 		return
 	if _is_run_ended():
 		return
+	var state := _upgrade_state()
+	if state != null:
+		amount = state.combat_bonus.incoming(amount)
+		if amount <= 0:
+			return
 	var next := maxi(current - amount, 0)
 	if next == 0 and current > 0:
-		var state := _upgrade_state()
 		if state != null and state.shield_charges > 0:
 			state.shield_charges -= 1
 			current = KeepGoingRewards.SHIELD_HP

@@ -86,6 +86,8 @@ static func visit_heal_amount(tower_index: int) -> int:
 
 func _apply_visit_heal(tower: UpgradeTower) -> int:
 	var amount := visit_heal_amount(tower.visit_heal_level())
+	if _state != null:
+		amount = _state.tower_healing(amount, tower.tower_index, tower.is_bonus)
 	if amount <= 0:
 		return 0
 	var health := _rig.get_node_or_null("PlayerHealth") as PlayerHealth if _rig != null else null

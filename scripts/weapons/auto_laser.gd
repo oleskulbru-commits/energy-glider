@@ -31,6 +31,7 @@ func _physics_process(delta: float) -> void:
 		_abort()
 		return
 	_tick_beams(delta)
+	delta *= _upgrade_state().combat_bonus.attack_rate()
 	_prune_finished()
 	_tick_stagger(delta)
 	if _in_volley:
@@ -47,6 +48,9 @@ func _physics_process(delta: float) -> void:
 func _try_start_volley() -> bool:
 	if not _spawn_beam():
 		return false
+	var upgrades := _upgrade_state()
+	if upgrades != null and upgrades.combat_bonus.extra_attack():
+		_spawn_beam(true)
 	_in_volley = true
 	_pending = AutoRifle.projectile_count_for(_extra_projectiles()) - 1
 	_stagger = AutoRifle.BURST_GAP_SEC if _pending > 0 else 0.0
@@ -67,7 +71,7 @@ func _tick_stagger(delta: float) -> void:
 		_stagger = AutoRifle.BURST_GAP_SEC
 
 
-func _spawn_beam() -> bool:
+func _spawn_beam(allow_repeat := false) -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var range_m := _current_range()
@@ -76,7 +80,7 @@ func _spawn_beam() -> bool:
 		origin,
 		facing,
 		range_m,
-		_claimed_lock_ids(),
+		{} if allow_repeat else _claimed_lock_ids(),
 		_rng,
 		_is_aiming()
 	)

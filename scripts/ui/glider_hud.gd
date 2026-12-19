@@ -100,6 +100,8 @@ const AIM_RETICLE_LIFT_M := 0.5
 @onready var _hp_regen_label: Label = %HpRegenLabel
 @onready var _wild_regen_label: Label = %WildRegenLabel
 @onready var _shield_label: Label = %ShieldLabel
+@onready var _combat_label: Label = %CombatBonusLabel
+@onready var _run_bonus_label: Label = %RunBonusLabel
 @onready var _health_label: Label = %HealthLabel
 @onready var _luck_label: Label = %LuckLabel
 @onready var _momentum_retention_label: Label = %MomentumRetentionLabel
@@ -1382,6 +1384,10 @@ func _update_rifle_debug() -> void:
 		steering_bonus > 0.0
 	) or any
 	var wild := state.wild_regen_hp if state != null else 0
+	var combat := state.combat_bonus.hud_text() if state != null else ""
+	var permanent := state.permanent_summary if state != null else ""
+	any = _show_upgrade_line(_run_bonus_label, permanent, not permanent.is_empty()) or any
+	any = _show_upgrade_line(_combat_label, combat, not combat.is_empty()) or any
 	var charges := state.shield_charges if state != null else 0
 	any = _show_upgrade_line(_shield_label, "Shockwave Shield   ×%d" % charges, charges > 0) or any
 	any = _show_upgrade_line(_wild_regen_label, "Wild Regen +%d HP/3s" % wild, wild > 0) or any

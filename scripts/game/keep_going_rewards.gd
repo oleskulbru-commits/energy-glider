@@ -14,6 +14,27 @@ const FIRST_TOWER := 1
 const LAST_TOWER := 40
 const VESTIGE := &"vestige"
 const EXTRA_UPGRADE := &"extra_upgrade"
+const FORTUNE := &"fortune"
+const SECOND_OPINION := &"second_opinion"
+const SATISFACTION := &"satisfaction_guaranteed"
+const EXTRA_CHOICES := &"extra_choices"
+const GUARANTEED_RARITIES := [UpgradeCatalog.RARITY_RARE, UpgradeCatalog.RARITY_EPIC, UpgradeCatalog.RARITY_LEGENDARY]
+const PERMANENT := {
+	&"critical_eye": [1, 2, 3],
+	&"giant_slayer": [5, 10, 15],
+	&"first_strike": [5, 10, 20],
+	&"finisher": [5, 10, 15],
+	&"field_medic": [10, 20, 30],
+}
+const PERMANENT_TEXT := {
+	&"critical_eye": "Gain +%d%% critical hit chance.",
+	&"giant_slayer": "Deal %d%% more damage to bosses.",
+	&"first_strike": "Deal %d%% more damage to enemies at full HP.",
+	&"finisher": "Deal %d%% more damage to enemies below 25%% HP.",
+	&"field_medic": "Restore %d%% more HP at towers.",
+}
+const FORTUNE_LUCK := [5, 10, 20]
+const CombatBonus := preload("res://scripts/game/combat_bonus.gd")
 const SHIELD_IDS := [&"shield_bronze", &"shield_silver", &"shield_gold"]
 const SHIELD_ICONS := [
 	preload("res://assets/ui/upgrade_menu/shield_bronze.png"),
@@ -55,8 +76,20 @@ var _retry_pending := false
 
 func _init() -> void:
 	roll_salt = randi()
+	var combat_ids := PackedStringArray(CombatBonus.VALUES.keys())
+	combat_ids.append(FORTUNE)
+	combat_ids.append(SECOND_OPINION)
+	combat_ids.append_array(PackedStringArray(PERMANENT.keys()))
+	combat_ids.append(SATISFACTION)
+	combat_ids.append(EXTRA_CHOICES)
+	for i in combat_ids.size():
+		var icon := AtlasTexture.new()
+		icon.atlas = CombatBonus.ATLAS
+		icon.region = Rect2(i * 128, 0, 128, 128)
+		icon.filter_clip = true
+		register_icon(combat_ids[i], icon)
 	for tier in TIER_COUNT:
-		set_pool(tier, PackedStringArray([VESTIGE, EXTRA_UPGRADE, WILD_IDS[tier], SHIELD_IDS[tier]]))
+		set_pool(tier, PackedStringArray([VESTIGE, EXTRA_UPGRADE, WILD_IDS[tier], SHIELD_IDS[tier]]) + combat_ids)
 		register_icon(SHIELD_IDS[tier], SHIELD_ICONS[tier])
 		register_icon(WILD_IDS[tier], WILD_ICONS[tier])
 	register_icon(VESTIGE, VESTIGE_ICON)
@@ -76,8 +109,29 @@ func register_icon(id: StringName, texture: Texture2D, display_name := "") -> vo
 		_reward_names[id] = display_name
 
 
-func offer_tip(id: StringName, amount: int, steps := 1) -> String:
+func offer_tip(id: StringName, amount: int, steps := 1, tier := -1) -> String:
 	var when_text := "At the next tower" if steps == 1 else "Keep going for %d towers" % steps
+	if id == EXTRA_CHOICES:
+		return "%s\nExtra Upgrade\nChoose %d upgrades instead of one." % [when_text, amount]
+	if id == SATISFACTION:
+		var rank := tier if tier >= 0 else _streak + steps - 1
+		return "%s\nSatisfaction Guaranteed\n%d guaranteed %s upgrades.\nOther cards roll normally." % [
+			when_text, amount, String(GUARANTEED_RARITIES[rank]).capitalize()]
+	if PERMANENT.has(id):
+		var rank := tier if tier >= 0 else _streak + steps - 1
+		var effect: String = PERMANENT_TEXT[id] % PERMANENT[id][rank]
+		return "%s\n%s\n%s\nLasts entire run" % [when_text, String(id).capitalize(), effect]
+	if id == FORTUNE:
+		var fortune_tier := tier if tier >= 0 else _streak + steps - 1
+		return "%s\nFortune   /   +%d Luck\nApplies once to the next new set of cards\nat a non-boss westbound tower." % [when_text, FORTUNE_LUCK[fortune_tier]]
+	if id == SECOND_OPINION:
+		var count := tier + 1 if tier >= 0 else _streak + steps
+		return "%s\nSecond Opinion   /   %s\nReroll all upgrades at this tower.\nEach card keeps its rarity.\nWeapon unlocks stay in place." % [
+			when_text, "1 reroll" if count == 1 else "%d rerolls" % count]
+	if CombatBonus.VALUES.has(id):
+		var index := tier if tier >= 0 else _streak + steps - 1
+		var effect := CombatBonus.describe(id, index)
+		return "%s\n%s\n%s\nExpires at the next westbound tower." % [when_text, String(id).capitalize(), effect]
 	var charges := SHIELD_IDS.find(id) + 1
 	if charges > 0:
 		return "%s\nShockwave Shield   /   %s\nSurvive a lethal hit with %d HP and\nblast enemies away with a shockwave.\nExpires at the next westbound tower." % [
@@ -85,7 +139,7 @@ func offer_tip(id: StringName, amount: int, steps := 1) -> String:
 	if WILD_HP.has(id):
 		return "%s\nWild Regeneration\nRestore %d HP every 3 seconds until\nthe next westbound tower.\nPersists through damage." % [when_text, WILD_HP[id]]
 	if is_extra_upgrade(id):
-		return "%s\nExtra Upgrade   /   %s\n%s" % [
+		return "%s\nBonus Upgrade   /   %s\n%s" % [
 			when_text, UpgradeCatalog.rarity_display_name(id), UpgradeCatalog.display_name(id)]
 	var title: String = _reward_names.get(id, String(id).capitalize())
 	var prefix := "%d " % amount if amount > 0 else ""
@@ -96,6 +150,10 @@ func icon_for(id: StringName) -> Texture2D:
 	if is_extra_upgrade(id):
 		return UpgradeCatalog.icon_for(id)
 	return _icons.get(id) as Texture2D
+
+
+func lasts_entire_run(id: StringName) -> bool:
+	return PERMANENT.has(id) or is_extra_upgrade(id)
 
 
 func is_extra_upgrade(id: StringName) -> bool:
@@ -145,6 +203,13 @@ func _resume_row(tower_index: int) -> void:
 
 func streak() -> int:
 	return _streak
+
+
+func incoming_field_medic(tower_index: int, is_bonus: bool) -> int:
+	# Visit healing is resolved immediately before the menu pays the reward.
+	if not is_bonus and _promise_tower == tower_index and _promise_id == &"field_medic":
+		return PERMANENT[&"field_medic"][_promise_tier]
+	return 0
 
 
 func promise_tower() -> int:
@@ -235,6 +300,10 @@ func apply(id: StringName, tier: int = -1, pay_tower: int = -1) -> void:
 
 
 func amount_for(id: StringName, tier: int, rng: RandomNumberGenerator = null) -> int:
+	if id == EXTRA_CHOICES:
+		return tier + 2
+	if id == SATISFACTION:
+		return rng.randi_range(2, 4) if rng != null else randi_range(2, 4)
 	if id != VESTIGE:
 		return 0
 	if tier == TIER_GOLD:
@@ -275,6 +344,8 @@ func _roll(pay_tower: int, tier: int) -> StringName:
 		id = pool[rng.randi_range(0, pool.size() - 1)]
 		if id == EXTRA_UPGRADE:
 			id = _roll_upgrade(tier, rng)
+		elif id == SATISFACTION:
+			_amounts[key] = amount_for(id, tier, rng)
 	_rolls[key] = id
 	if id != &"" and not _amounts.has(key):
 		_amounts[key] = amount_for(id, tier)
