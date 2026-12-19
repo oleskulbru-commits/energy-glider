@@ -83,6 +83,11 @@ const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "s
 		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game"]
 
 
+static func always_show_reticle() -> bool:
+	# Existing camera-aim players previously saw the markers automatically.
+	return preferences.get("always_show_reticle", preferences.get("camera_aim", false))
+
+
 static func remember(key: String, value: Variant) -> void:
 	preferences[key] = value
 	var cfg := _load()

@@ -29,6 +29,15 @@ func _run() -> void:
 	options.show_tab("Gameplay")
 	var slider := options._page.get_child(1).get_child(1) as HSlider
 	slider.value = 137
+	var camera := options._page.get_child(4).get_child(1) as Button
+	var reticle := options._page.get_child(6).get_child(1) as Button
+	_check(not reticle.button_pressed, "Reticle should start off")
+	camera.button_pressed = true
+	_check(reticle.button_pressed and Settings.always_show_reticle(), "Camera aim should enable markers")
+	camera.button_pressed = false
+	_check(Settings.always_show_reticle(), "Markers can stay on without camera aim")
+	camera.button_pressed = true
+	reticle.button_pressed = false
 	options.show_tab("Controls")
 	options._capture_next("boost")
 	var key := InputEventKey.new()
@@ -41,6 +50,7 @@ func _run() -> void:
 	options._volume(43,"Master")
 	Settings.load_preferences()
 	_check(Settings.preferences.get("sensitivity") == 137,"Sensitivity did not persist")
+	_check(Settings.preferences.get("camera_aim") and not Settings.always_show_reticle(), "Independent reticle override did not persist")
 	_check(Settings.preferences.get("shake") == false,"Shake did not persist")
 	_check(is_equal_approx(Settings.volume("Master"),0.43),"Master did not persist")
 	_check(InputMap.event_is_action(key,"boost"),"Boost binding did not persist")

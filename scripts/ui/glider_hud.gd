@@ -1113,7 +1113,7 @@ func _update_aim_chip() -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
 	if _aim_panel != null:
 		_apply_aim_border(aiming)
-	_update_aim_lock_reticles(aiming)
+	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle())
 
 
 func _setup_aim_reticle() -> void:
@@ -1129,8 +1129,8 @@ func _setup_aim_reticle() -> void:
 		_aim_reticle_template.visible = false
 
 
-func _update_aim_lock_reticles(aiming: bool) -> void:
-	if not aiming:
+func _update_aim_lock_reticles(show_reticle: bool) -> void:
+	if not show_reticle:
 		_hide_aim_reticle_pool()
 		return
 	_ensure_camera()

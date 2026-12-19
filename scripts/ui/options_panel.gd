@@ -83,8 +83,18 @@ func show_tab(tab: String) -> void:
 			_slider("Mouse sensitivity", 20, 250, Settings.preferences.get("sensitivity", 100), "%", _save_option.bind("sensitivity"))
 			_slider("Camera field of view", 60, 105, Settings.preferences.get("fov", 78), "°", _save_option.bind("fov"))
 			_toggle("Invert vertical look", "inverted", false)
-			_toggle("Always aim with camera", "camera_aim", false)
+			var camera := _switch("Always aim with camera", Settings.preferences.get("camera_aim", false))
 			UI.label(_page, "When off, hold Aim to direct weapons with the camera.", 23, UI.ICE)
+			var reticle := _switch("Always show player reticle", Settings.always_show_reticle())
+			reticle.toggled.connect(_save_option.bind("always_show_reticle"))
+			camera.toggled.connect(func(active: bool):
+				if not Settings.preferences.has("always_show_reticle") and not active:
+					_save_option(reticle.button_pressed, "always_show_reticle")
+				_save_option(active, "camera_aim")
+				if active:
+					reticle.button_pressed = true
+			)
+			UI.label(_page, "Show target markers even when Aim is released.", 23, UI.ICE)
 		"Controls":
 			_hint.text = "Select a binding, then press a key, mouse or controller button. Esc cancels."
 			for action in Settings.ACTIONS:

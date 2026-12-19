@@ -186,11 +186,19 @@ func get_follow_camera() -> GliderCamera:
 
 
 func is_weapon_aiming() -> bool:
+	return _can_aim() and (GameSettings.preferences.get("camera_aim", false) or Input.is_action_pressed("aim"))
+
+
+func should_show_player_reticle() -> bool:
+	return _can_aim() and (GameSettings.always_show_reticle() or Input.is_action_pressed("aim"))
+
+
+func _can_aim() -> bool:
 	if not _look_input_enabled or not _should_enable_look_input():
 		return false
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return false
-	return GameSettings.preferences.get("camera_aim",false) or Input.is_action_pressed("aim")
+	return true
 
 
 func weapon_facing_xz() -> Vector3:
