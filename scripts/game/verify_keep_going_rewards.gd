@@ -12,6 +12,7 @@ func _run() -> void:
 	failed = _check_pay_reveal_and_gold() or failed
 	failed = _check_wait_keeps_rolls() or failed
 	failed = _check_reward_reels() or failed
+	failed = _check_reduced_gold_and_reset() or failed
 	failed = _check_retry_preserves_rewards() or failed
 	failed = _check_bonus_towers() or failed
 	failed = _check_vestige_reward() or failed
@@ -105,6 +106,42 @@ func _check_pay_reveal_and_gold() -> bool:
 		push_error("tower 40 should not show another reward")
 		return true
 	return false
+
+
+func _check_reduced_gold_and_reset() -> bool:
+	var menu = load("res://scenes/ui/upgrade_tower_menu.tscn").instantiate()
+	var state := RunUpgradeState.new()
+	var tower := UpgradeTower.new()
+	root.add_child(state)
+	root.add_child(menu)
+	var rewards: KeepGoingRewards = state.keep_going_rewards
+	for tier in 3:
+		rewards.set_pool(tier, PackedStringArray(["ironclad"]))
+		rewards.keep_going(tier + 1, false)
+		if tier < 2:
+			state.pay_keep_going_arrival(tier + 2, false)
+	var previous: bool = GameSettings.preferences.get("reduced", false)
+	GameSettings.preferences["reduced"] = true
+	tower.tower_index = 4
+	state._offers[4] = PackedStringArray(["health_common"])
+	menu.open_for(tower, state, null)
+	menu._on_card_pressed(0)
+	var failed: bool = menu._rolling_rewards or not menu._completed_row.is_empty() or menu._wait_button.disabled
+	failed = failed or rewards.applied.size() != 3 or rewards.streak() != 0
+	menu._on_keep_pressed()
+	GameSettings.preferences["reduced"] = previous
+	rewards.arrive(5, false)
+	rewards.keep_going(5, false)
+	state.reset_run()
+	var fresh: KeepGoingRewards = state.keep_going_rewards
+	failed = failed or fresh.streak() != 0 or fresh.promise_tower() != -1 or not fresh.applied.is_empty()
+	failed = failed or fresh.peek_roll(6, 1) != &"" or not fresh.new_row_pending
+	menu.free()
+	state.free()
+	tower.free()
+	if failed:
+		push_error("Reduced motion gold should allow instant confirmation and a new run must clear rewards")
+	return failed
 
 
 func _check_reward_reels() -> bool:

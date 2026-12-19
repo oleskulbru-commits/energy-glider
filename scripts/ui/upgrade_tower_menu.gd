@@ -685,7 +685,11 @@ func _resolve_keep_going_arrival() -> void:
 	if paid != &"" and tier == KeepGoingRewards.TIER_GOLD:
 		_completed_row.append(rewards.icon_for(paid))
 		_rolling_rewards = _tower.tower_index < KeepGoingRewards.LAST_TOWER
-		_reward_time = -FOLD_TIME - 0.78
+		if _rolling_rewards and GameSettings.preferences.get("reduced", false):
+			_completed_row.clear()
+			_rolling_rewards = false
+		elif _rolling_rewards:
+			_reward_time = -FOLD_TIME - 0.78
 	else:
 		_completed_row.clear()
 		if rewards.new_row_pending and rewards.shown_tier(_tower.tower_index, _tower.is_bonus) == 0:
@@ -717,7 +721,7 @@ func _resolve_keep_going_arrival() -> void:
 	if _state.keep_going_rewards.is_extra_upgrade(paid):
 		%TowerLabel.text += "     /     BONUS UPGRADE   •   %s   %s" % [
 			UpgradeCatalog.rarity_display_name(paid), UpgradeCatalog.display_name(paid)]
-	if paid != &"":
+	if paid != &"" and not GameSettings.preferences.get("reduced", false):
 		_paid_slot = tier
 
 

@@ -305,6 +305,7 @@ func tower_healing(base: int, tower_index: int, is_bonus: bool) -> int:
 
 
 func reset_run() -> void:
+	keep_going_rewards = KeepGoingRewardsScript.new()
 	if is_inside_tree():
 		var cycle := get_tree().get_first_node_in_group("day_night_cycle") as DayNightCycle
 		if cycle != null:

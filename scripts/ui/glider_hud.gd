@@ -1113,7 +1113,7 @@ func _update_aim_chip() -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
 	if _aim_panel != null:
 		_apply_aim_border(aiming)
-	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle())
+	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming)
 
 
 func _setup_aim_reticle() -> void:
@@ -1129,12 +1129,12 @@ func _setup_aim_reticle() -> void:
 		_aim_reticle_template.visible = false
 
 
-func _update_aim_lock_reticles(show_reticle: bool) -> void:
+func _update_aim_lock_reticles(show_reticle: bool, aiming: bool) -> void:
 	if not show_reticle:
 		_hide_aim_reticle_pool()
 		return
 	_ensure_camera()
-	var locks := _collect_aim_lock_targets()
+	var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
 	_ensure_aim_reticle_pool(locks.size())
 	var muzzle := _aim_muzzle_origin()
 	var shown := 0
@@ -1148,6 +1148,23 @@ func _update_aim_lock_reticles(show_reticle: bool) -> void:
 		shown += 1
 	for i in range(shown, _aim_reticle_pool.size()):
 		_aim_reticle_pool[i].visible = false
+
+
+func _collect_fired_targets() -> Array[Node3D]:
+	var targets: Array[Node3D] = []
+	var shots: Array[Node3D] = []
+	for source in get_tree().get_nodes_in_group(WeaponTargeting.RETICLE_SOURCES):
+		if source.is_queued_for_deletion():
+			continue
+		source.call("append_reticle_targets", shots)
+	for target in shots:
+		if not is_instance_valid(target) or target.is_queued_for_deletion():
+			continue
+		if target is SwarmPill and not target.is_alive():
+			continue
+		if not targets.has(target):
+			targets.append(target)
+	return targets
 
 
 func _collect_aim_lock_targets() -> Array[Node3D]:

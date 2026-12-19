@@ -24,6 +24,7 @@ const BELOW_XZ_EPS_M := 0.05
 
 
 var _rig: PlayerRig
+var _recent_shots := WeaponTargeting.RecentShots.new()
 var _cooldown := 0.0
 var _burst_gap := 0.0
 var _burst_remaining := 0
@@ -31,11 +32,17 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
 	_rng.randomize()
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	_recent_shots.append_to(targets)
+
+
 func _physics_process(delta: float) -> void:
+	_recent_shots.advance(delta)
 	var upgrades := _upgrade_state()
 	if upgrades != null:
 		delta *= upgrades.combat_bonus.attack_rate()
@@ -170,6 +177,7 @@ func _fire_volley() -> bool:
 	var target := pick_target(pills, origin, facing, range_m, _rng, _is_aiming())
 	if target == null:
 		return false
+	_recent_shots.record(target)
 	var aim := aim_vector(origin, WeaponTargeting.lock_point(target, origin), facing)
 	var amount := damage_for(_damage_bonus())
 	var knock := knockback_speed_for(_pushback_bonus())

@@ -20,6 +20,7 @@ func _run() -> void:
 	_verify_dead_hop_does_not_freeze()
 	_verify_bounce_crits_are_independent()
 	_verify_unique_primary_locks()
+	_verify_shared_primary()
 	_verify_idle_beam_follows_active_targets()
 	_verify_chamber_semantics()
 	print("Laser verification passed.")
@@ -298,6 +299,27 @@ func _verify_idle_beam_follows_active_targets() -> void:
 	passed.free()
 	ahead.free()
 	closer.free()
+
+
+func _verify_shared_primary() -> void:
+	var laser := AutoLaserScript.new()
+	var target := SwarmPillScript.new()
+	var first := LaserBeamScript.new()
+	var second := LaserBeamScript.new()
+	laser._beams.assign([first, second])
+	first._target = target
+	second._target = target
+	var id := target.get_instance_id()
+	_fail_unless(laser._claimed_lock_ids().has(id), "Shared primary should be reserved")
+	second.finished = true
+	laser._prune_finished()
+	_fail_unless(laser._claimed_lock_ids().has(id), "First beam should retain its reservation")
+	first.finished = true
+	_fail_unless(laser._claimed_lock_ids().is_empty(), "Last beam should release its reservation")
+	first.free()
+	second.free()
+	target.free()
+	laser.free()
 
 
 func _verify_unique_primary_locks() -> void:

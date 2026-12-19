@@ -4,9 +4,32 @@ extends RefCounted
 ## Living magnets steal every weapon lock while in range. The Finger beats the boss; the boss beats the red drone.
 
 const LASER_DRONE_GROUP := "laser_drone"
+const RETICLE_SOURCES := &"player_reticle_sources"
+const INSTANT_MARKER_SEC := 0.35
 const BOSS_GROUP := "boss"
 const FINGER_GROUP := "sun_eater_finger"
 const MAGNET_GROUPS: Array[StringName] = [FINGER_GROUP, BOSS_GROUP, LASER_DRONE_GROUP]
+
+
+class RecentShots:
+	var _remaining: Dictionary[int, float] = {}
+
+	func record(target: Node3D) -> void:
+		_remaining[target.get_instance_id()] = INSTANT_MARKER_SEC
+
+	func advance(delta: float) -> void:
+		if _remaining.is_empty():
+			return
+		for id in _remaining.keys():
+			if not is_instance_id_valid(id) or _remaining[id] <= delta:
+				_remaining.erase(id)
+			else:
+				_remaining[id] -= delta
+
+	func append_to(targets: Array[Node3D]) -> void:
+		for id in _remaining:
+			if is_instance_id_valid(id):
+				targets.append(instance_from_id(id) as Node3D)
 
 
 static func lock_point(target: Node3D, from: Vector3) -> Vector3:
