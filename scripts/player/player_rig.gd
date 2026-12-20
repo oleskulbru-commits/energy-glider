@@ -36,6 +36,8 @@ func _ready() -> void:
 	if terrain_manager_path != NodePath():
 		_terrain_manager = get_node_or_null(terrain_manager_path) as TerrainManager
 
+	add_to_group("preferences_listener")
+	apply_preferences()
 	_update_terrain_track_node()
 	call_deferred("_setup_west_start_pose")
 
@@ -152,7 +154,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and _look_input_enabled and _camera != null:
 		var motion := event as InputEventMouseMotion
-		_camera.apply_look_input(motion.relative.x, motion.relative.y)
+		var sensitivity := float(GameSettings.preferences.get("sensitivity",100)) / 100.0
+		var vertical := -1.0 if GameSettings.preferences.get("inverted",false) else 1.0
+		_camera.apply_look_input(motion.relative.x * sensitivity, motion.relative.y * sensitivity * vertical)
 
 
 func get_glider() -> GliderPlayer:
@@ -182,11 +186,19 @@ func get_follow_camera() -> GliderCamera:
 
 
 func is_weapon_aiming() -> bool:
+	return _can_aim() and (GameSettings.preferences.get("camera_aim", false) or Input.is_action_pressed("aim"))
+
+
+func should_show_player_reticle() -> bool:
+	return _can_aim() and (GameSettings.always_show_reticle() or Input.is_action_pressed("aim"))
+
+
+func _can_aim() -> bool:
 	if not _look_input_enabled or not _should_enable_look_input():
 		return false
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return false
-	return Input.is_action_pressed("aim")
+	return true
 
 
 func weapon_facing_xz() -> Vector3:
@@ -291,3 +303,13 @@ func _update_terrain_track_node() -> void:
 	if terrain == null or _glider == null:
 		return
 	terrain.set_track_node(_glider)
+
+
+func apply_preferences() -> void:
+	if _camera == null:
+		return
+	if GameSettings.preferences.has("shake"):
+		_camera.speed_shake_enabled = GameSettings.preferences.shake
+		_camera.impact_shake_enabled = GameSettings.preferences.shake
+	if GameSettings.preferences.has("fov"):
+		_camera.camera_fov = GameSettings.preferences.fov

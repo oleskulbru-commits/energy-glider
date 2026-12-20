@@ -109,6 +109,19 @@ func _process(_delta: float) -> void:
 	_finalize_collisions()
 
 
+func spawn_progress() -> float:
+	if not stream_chunks:
+		return 1.0
+	var center := _world_to_chunk(_get_track_position())
+	var complete := 0
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			var chunk := _active_chunks.get(center + Vector2i(x, z)) as Node3D
+			if chunk != null and not chunk.get_meta("collision_pending", true):
+				complete += 1
+	return complete / 9.0
+
+
 func _get_track_position() -> Vector3:
 	if _track_node != null:
 		return _track_node.global_position

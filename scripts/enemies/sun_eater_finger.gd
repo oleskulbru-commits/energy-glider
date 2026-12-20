@@ -158,6 +158,13 @@ func take_damage(
 
 
 func _physics_process(delta: float) -> void:
+	if not _shield_velocity.is_zero_approx():
+		var offset := _shield_motion(delta)
+		_homing = false
+		_slam_from += offset
+		_slam_to += offset
+		_impact += offset
+		global_position += offset
 	if _slamming:
 		_tick_slam(delta)
 		return

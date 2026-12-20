@@ -67,7 +67,8 @@ func _initialize() -> void:
 	_check(not paused and not danger.stream_paused, "Leaving the upgrade menu should keep the score playing")
 	music.stop_run_music()
 	world.queue_free()
-	await create_timer(0.25).timeout
+	await process_frame
+	await create_timer(0.5).timeout
 	if not _failed:
 		print("Glide music verification passed")
 	quit(int(_failed))

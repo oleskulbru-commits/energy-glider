@@ -141,6 +141,11 @@ func reset_for_next_hop(run_lead_m: float = 50.0) -> void:
 func _physics_process(delta: float) -> void:
 	_tick_hit_fragment_cooldown(delta)
 	_stun_left = maxf(_stun_left - delta, 0.0)
+	if _tick_shield_push(delta):
+		motion_mode = MOTION_MODE_GROUNDED
+		leap_state = LeapState.RECOVER
+		_recover_left = RECOVER_SEC
+		return
 	if _target == null or not is_instance_valid(_target):
 		if practice_lane:
 			return
@@ -150,7 +155,7 @@ func _physics_process(delta: float) -> void:
 	if (
 		not practice_lane
 		and not _blocks_behind_despawn()
-		and is_behind_facing(_target.global_position, _target_facing_xz(), global_position)
+		and should_despawn_enemy(_target.global_position, _target_facing_xz(), global_position)
 	):
 		queue_free()
 		return

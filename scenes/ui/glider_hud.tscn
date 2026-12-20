@@ -124,7 +124,7 @@ value = 100.0
 
 [node name="KillTestButton" type="Button" parent="TopLeft/TopLeftVBox"]
 unique_name_in_owner = true
-text = "Kill button - press k"
+text = "K    /    KILL TEST"
 
 [node name="BottomLeft" type="MarginContainer" parent="."]
 anchors_preset = 2
@@ -268,14 +268,12 @@ unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
 text = "Thruster Charge"
 
-[node name="SolarChip" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
+[node name="BoostChip" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
 unique_name_in_owner = true
 visible = false
-theme_type_variation = &"HudSolarChip"
 
-[node name="SolarLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header/SolarChip"]
-theme_type_variation = &"HudSolarLabel"
-text = "SOLAR"
+[node name="BoostLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header/BoostChip"]
+text = "Boosting"
 
 [node name="Spacer" type="Control" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
 size_flags_horizontal = 3
@@ -293,10 +291,18 @@ max_value = 100.0
 show_percentage = false
 value = 100.0
 
-[node name="BatteryLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
+[node name="BatteryHeader" type="HBoxContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
+theme_override_constants/separation = 12
+
+[node name="BatteryLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/BatteryHeader"]
 unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
 text = "Battery"
+
+[node name="ChargingLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/BatteryHeader"]
+unique_name_in_owner = true
+visible = false
+text = "Charging"
 
 [node name="BatteryBar" type="ProgressBar" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
 unique_name_in_owner = true
@@ -513,10 +519,10 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = -56.0
-offset_top = -40.0
-offset_right = 56.0
-offset_bottom = -8.0
+offset_left = -248.0
+offset_top = -64.0
+offset_right = -112.0
+offset_bottom = -28.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
@@ -543,10 +549,16 @@ offset_bottom = 140.0
 grow_horizontal = 0
 theme_type_variation = &"HudPanel"
 
-[node name="OutpostBoardLabel" type="Label" parent="OutpostBoard"]
+[node name="Rows" type="VBoxContainer" parent="OutpostBoard"]
+mouse_filter = 2
+
+[node name="OutpostTitle" type="Label" parent="OutpostBoard/Rows"]
+text = "NEARBY OUTPOSTS"
+
+[node name="OutpostBoardLabel" type="Label" parent="OutpostBoard/Rows"]
 unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
-text = "OUTPOSTS"
+text = ""
 horizontal_alignment = 0
 autowrap_mode = 2
 
@@ -566,6 +578,11 @@ theme_type_variation = &"HudPanel"
 
 [node name="RifleDebugVBox" type="VBoxContainer" parent="RifleDebugPanel"]
 theme_override_constants/separation = 4
+
+[node name="PermanentTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+text = "PERMANENT"
 
 [node name="RifleCooldownLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
 unique_name_in_owner = true
@@ -607,6 +624,11 @@ horizontal_alignment = 2
 unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
 text = "Steering 0%"
+horizontal_alignment = 2
+
+[node name="RunBonusLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
 horizontal_alignment = 2
 
 [node name="HpRegenLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
@@ -663,6 +685,17 @@ theme_type_variation = &"HudLabel"
 text = "Range 0%"
 horizontal_alignment = 2
 
+[node name="TemporaryTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+text = "TEMPORARY"
+
+[node name="TemporaryRows" type="VBoxContainer" parent="RifleDebugPanel/RifleDebugVBox"]
+unique_name_in_owner = true
+visible = false
+mouse_filter = 2
+theme_override_constants/separation = 3
+
 [node name="StopChip" type="PanelContainer" parent="."]
 unique_name_in_owner = true
 visible = false
@@ -718,10 +751,10 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = 24.0
-offset_top = -56.0
-offset_right = 160.0
-offset_bottom = -24.0
+offset_left = 112.0
+offset_top = -64.0
+offset_right = 248.0
+offset_bottom = -28.0
 grow_horizontal = 2
 grow_vertical = 0
 theme_type_variation = &"HudValue"

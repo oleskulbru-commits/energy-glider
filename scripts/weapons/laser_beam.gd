@@ -31,6 +31,11 @@ var _hop_glow_ribbons: Array[_BeamRibbon] = []
 var _hop_core_ribbons: Array[_BeamRibbon] = []
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	if not finished and is_instance_valid(_target):
+		targets.append(_target)
+
+
 func begin(
 	fire_time: float,
 	target: Node3D,
@@ -45,6 +50,7 @@ func begin(
 	_fire_left = maxf(fire_time, 0.0)
 	_next_tick = AutoLaser.TICK_SEC
 	_target = target
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_bounce_count = maxi(bounce_count, 0)
 	_bounce_range = maxf(bounce_range, 0.0)
 	_acquire_range = maxf(acquire_range, 0.0)
@@ -112,12 +118,7 @@ func _follow_aim_lock(
 	)
 	if next == _target:
 		return
-	var owner := get_parent() as AutoLaser
-	if owner != null:
-		owner._release_primary(self)
 	_target = next
-	if owner != null and next != null:
-		owner._claim_primary(self, next)
 	_rebuild_hops(pills, rng)
 
 
@@ -135,11 +136,7 @@ func _follow_active_targets(
 	var next := AutoLaser.pick_active_target(pills, origin, facing, _acquire_range, exclude)
 	if next == _target:
 		return
-	if owner != null:
-		owner._release_primary(self)
 	_target = next
-	if owner != null and next != null:
-		owner._claim_primary(self, next)
 	_rebuild_hops(pills, rng)
 
 
@@ -159,9 +156,6 @@ func _aim_point() -> Vector3:
 
 func _finish() -> void:
 	finished = true
-	var owner := get_parent() as AutoLaser
-	if owner != null:
-		owner._release_primary(self)
 	_hide_beam()
 	queue_free()
 

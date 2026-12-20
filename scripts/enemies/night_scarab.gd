@@ -170,6 +170,8 @@ func _is_spawn_active() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		return
 	if _target == null or not is_instance_valid(_target):
 		_retarget_player()
 	if _target == null or not is_instance_valid(_target):
@@ -177,7 +179,7 @@ func _physics_process(delta: float) -> void:
 		_update_chase(delta)
 		_after_move(delta)
 		return
-	if not _blocks_behind_despawn() and is_behind_facing(
+	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
 	):
 		queue_free()

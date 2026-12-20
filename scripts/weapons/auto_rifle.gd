@@ -32,6 +32,9 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var upgrades := _upgrade_state()
+	if upgrades != null:
+		delta *= upgrades.combat_bonus.attack_rate()
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_burst_gap = maxf(_burst_gap - delta, 0.0)
 	if not _can_fire():
@@ -131,6 +134,9 @@ func _upgrade_state() -> RunUpgradeState:
 func _try_start_burst() -> bool:
 	if not _fire_at_current_target():
 		return false
+	var upgrades := _upgrade_state()
+	if upgrades != null and upgrades.combat_bonus.extra_attack():
+		_fire_at_current_target()
 	var remaining := get_projectile_count() - 1
 	if remaining > 0:
 		_burst_remaining = remaining
@@ -246,6 +252,8 @@ static func collect_candidates(
 		if not WeaponTargeting.in_xz_range(origin, pill, range_m):
 			continue
 		if not WeaponTargeting.is_lock_in_front(origin, facing, pill):
+			continue
+		if not WeaponTargeting.has_line_of_sight(origin, pill):
 			continue
 		found.append(pill)
 	return found

@@ -22,7 +22,8 @@ func _run() -> void:
 	if _master_bus >= 0:
 		AudioServer.set_bus_volume_db(_master_bus, _master_db)
 	# Let the audio thread release playlist playback before the test exits.
-	await create_timer(0.2).timeout
+	await process_frame
+	await create_timer(0.5).timeout
 	if _failed:
 		push_error("Pause fade verification failed")
 		quit(1)

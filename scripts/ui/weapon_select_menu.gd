@@ -1,10 +1,21 @@
 class_name WeaponSelectMenu
 extends CanvasLayer
 
+signal launch_requested
+signal back_requested
+var staging := false
+
 ## Paused start / Try Again pick: one of the available weapons.
 
-const SELECTED_MODULATE := Color(1.0, 0.95, 0.75, 1.0)
-const IDLE_MODULATE := Color(0.92, 0.88, 0.8, 1.0)
+const BOLD := preload("res://assets/fonts/Rajdhani-Bold.ttf")
+const MEDIUM := preload("res://assets/fonts/Rajdhani-Medium.ttf")
+const GOLD := Color("ffcf78")
+const FAMILIES := [UpgradeCatalog.FAMILY_RIFLE, UpgradeCatalog.FAMILY_LASER,
+	UpgradeCatalog.FAMILY_TESLA, UpgradeCatalog.FAMILY_ROCKET, UpgradeCatalog.FAMILY_SHOTGUN]
+const DAMAGE := [AutoRifle.DAMAGE, AutoLaser.DAMAGE, AutoTesla.DAMAGE, AutoRocket.DAMAGE, AutoShotgun.DAMAGE]
+const RANGE_M := [AutoRifle.RANGE_M, AutoLaser.RANGE_M, AutoTesla.RANGE_M, AutoRocket.RANGE_M, AutoShotgun.RANGE_M]
+const ACCENTS := [Color("75d9ff"), Color("ff8399"), Color("c6a0ff"), Color("ffad70"), Color("72e6c7")]
+const TRAITS := ["Guided rounds", "Continuous beam", "Stuns for 1 s", "Homing missiles", "Wide spread"]
 const VOICE_DELAY_SEC := 1.0
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 
@@ -25,6 +36,9 @@ const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 @onready var _choose_voice: AudioStreamPlayer = %ChooseWeaponVoice
 @onready var _eon_voice: AudioStreamPlayer = %GetTheEonVoice
 
+@onready var _buttons: Array[Button] = [_rifle_button, _laser_button, _tesla_button, _rocket_button, _shotgun_button]
+var _elapsed := 0.0
+var _icons: Array[Texture2D] = []
 var _state: RunUpgradeState
 var _rig: PlayerRig
 var _selected: StringName = &""
@@ -38,11 +52,18 @@ func _ready() -> void:
 	layer = 21
 	visible = false
 	_root.visible = false
-	_rifle_button.pressed.connect(_on_weapon_pressed.bind(UpgradeCatalog.FAMILY_RIFLE))
-	_laser_button.pressed.connect(_on_weapon_pressed.bind(UpgradeCatalog.FAMILY_LASER))
-	_tesla_button.pressed.connect(_on_weapon_pressed.bind(UpgradeCatalog.FAMILY_TESLA))
-	_rocket_button.pressed.connect(_on_weapon_pressed.bind(UpgradeCatalog.FAMILY_ROCKET))
-	_shotgun_button.pressed.connect(_on_weapon_pressed.bind(UpgradeCatalog.FAMILY_SHOTGUN))
+	set_process(false)
+	for i in _buttons.size():
+		var button := _buttons[i]
+		button.pressed.connect(_on_weapon_pressed.bind(FAMILIES[i]))
+		button.draw.connect(_draw_card.bind(button, i))
+		for key in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
+			button.add_theme_stylebox_override(key, StyleBoxEmpty.new())
+		for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+			button.add_theme_color_override(key, Color.TRANSPARENT)
+	_style_start()
+	preload("res://scripts/ui/menu_style.gd").style(%BackButton)
+	%BackButton.pressed.connect(_go_back)
 	_start_button.pressed.connect(_on_start_pressed)
 	if show_god_mode:
 		_god_mode_button.pressed.connect(_on_god_mode_pressed)
@@ -53,15 +74,51 @@ func _ready() -> void:
 		_god_mode_button.visible = false
 		if _god_mode_menu != null:
 			_god_mode_menu.visible = false
-	_rifle_button.icon = UpgradeCatalog.icon_for(UpgradeCatalog.ID_UNLOCK_RIFLE)
-	_laser_button.icon = UpgradeCatalog.icon_for(UpgradeCatalog.ID_UNLOCK_LASER)
-	_tesla_button.icon = UpgradeCatalog.icon_for(UpgradeCatalog.ID_UNLOCK_TESLA)
-	_rocket_button.icon = UpgradeCatalog.icon_for(UpgradeCatalog.ID_UNLOCK_ROCKET)
-	_shotgun_button.icon = UpgradeCatalog.icon_for(UpgradeCatalog.ID_UNLOCK_SHOTGUN)
-	call_deferred("_bind_and_open")
+	for id in [UpgradeCatalog.ID_UNLOCK_RIFLE, UpgradeCatalog.ID_UNLOCK_LASER,
+			UpgradeCatalog.ID_UNLOCK_TESLA, UpgradeCatalog.ID_UNLOCK_ROCKET, UpgradeCatalog.ID_UNLOCK_SHOTGUN]:
+		_icons.append(UpgradeCatalog.icon_for(id))
+	if staging:
+		_god_mode_menu.wait_for_world = true
+		_god_mode_menu.start_requested.connect(launch_requested.emit)
+	else:
+		call_deferred("_bind_and_open")
+
+
+func _input(event: InputEvent) -> void:
+	if visible and layer == 21 and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		if _god_mode_menu.visible:
+			_god_mode_menu._on_back_pressed()
+		else:
+			_go_back()
+
+
+func _go_back() -> void:
+	if staging:
+		back_requested.emit()
+		return
+	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
+	if director:
+		director.request_main_menu()
+
+
+func warm_up() -> void:
+	# Render once behind the opaque main menu to prepare UI pipelines.
+	layer = -1
+	_root.show()
+	show()
+	await RenderingServer.frame_post_draw
+	if layer == -1:
+		hide()
+		_root.hide()
 
 
 func _bind_and_open() -> void:
+	bind_world()
+	open()
+
+
+func bind_world() -> void:
 	_state = get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 	var health := get_tree().get_first_node_in_group("player_health") as PlayerHealth
 	if health != null:
@@ -72,7 +129,16 @@ func _bind_and_open() -> void:
 	if director != null and director.has_signal("attempt_started"):
 		if not director.attempt_started.is_connected(_on_attempt_started):
 			director.attempt_started.connect(_on_attempt_started)
-	open()
+
+
+func launch() -> void:
+	set_process_input(true)
+	staging = false
+	_god_mode_menu.wait_for_world = false
+	if _god_mode_menu.visible:
+		_god_mode_menu._on_start_pressed()
+	else:
+		_on_start_pressed()
 
 
 func _on_attempt_started() -> void:
@@ -84,11 +150,15 @@ func is_open() -> bool:
 
 
 func open() -> void:
+	layer = 21
 	if _state != null and (
 		_state.has_rifle or _state.has_laser or _state.has_tesla or _state.has_rocket or _state.has_shotgun
 	):
 		return
 	var already_open := visible
+	_elapsed = 0.0
+	set_process(true)
+	_process(0.0)
 	_selected = &""
 	_refresh()
 	visible = true
@@ -106,21 +176,22 @@ func open() -> void:
 
 
 func _refresh() -> void:
-	_rifle_button.modulate = SELECTED_MODULATE if _selected == UpgradeCatalog.FAMILY_RIFLE else IDLE_MODULATE
-	_laser_button.modulate = SELECTED_MODULATE if _selected == UpgradeCatalog.FAMILY_LASER else IDLE_MODULATE
-	_tesla_button.modulate = SELECTED_MODULATE if _selected == UpgradeCatalog.FAMILY_TESLA else IDLE_MODULATE
-	_rocket_button.modulate = SELECTED_MODULATE if _selected == UpgradeCatalog.FAMILY_ROCKET else IDLE_MODULATE
-	_shotgun_button.modulate = SELECTED_MODULATE if _selected == UpgradeCatalog.FAMILY_SHOTGUN else IDLE_MODULATE
+	for button in _buttons:
+		button.queue_redraw()
 	_start_button.disabled = _selected == &""
 
 
 func _on_weapon_pressed(family: StringName) -> void:
+	_elapsed = maxf(_elapsed, 0.8)
 	_selected = family
 	_refresh()
 
 
 func _on_start_pressed() -> void:
 	if _selected == &"":
+		return
+	if staging:
+		launch_requested.emit()
 		return
 	if _state != null:
 		_state.grant_starter(_selected)
@@ -146,6 +217,7 @@ func _on_god_mode_started() -> void:
 
 
 func _close() -> void:
+	set_process(false)
 	_cancel_choose_voice()
 	_set_weapon_overlay_input_blocked(false)
 	if _god_mode_menu != null:
@@ -209,3 +281,62 @@ func _play_eon_later(token: int) -> void:
 	if _eon_voice == null:
 		return
 	# Muted for filming — restore _eon_voice.play() when done.
+
+
+func _style_start() -> void:
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color("192435") if state == "disabled" else GOLD
+		box.border_color = Color("576379") if state == "disabled" else Color("fff2bd")
+		box.set_border_width_all(2)
+		box.set_corner_radius_all(10)
+		if state == "hover" or state == "focus":
+			box.bg_color = Color("ffe5a7")
+		_start_button.add_theme_stylebox_override(state, box)
+	for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		_start_button.add_theme_color_override(key, Color("191525"))
+	_start_button.add_theme_color_override("font_disabled_color", Color("96a7bf"))
+	_start_button.add_theme_font_override("font", BOLD)
+
+
+func _process(delta: float) -> void:
+	var still: bool = GameSettings.preferences.get("reduced",false)
+	_elapsed = 1.0 if still else _elapsed + delta
+	if not _main_panel.visible:
+		return
+	%FrameArt.animate(_elapsed)
+	for i in _buttons.size():
+		var button := _buttons[i]
+		var intro := smoothstep(0.0, 0.24, _elapsed - i * 0.06)
+		button.modulate.a = intro
+		var lift := -9.0 if not still and (button.is_hovered() or button.has_focus()) else 0.0
+		button.position.y = lerpf(button.position.y, lift, 1.0 - exp(-22 * delta)) if intro >= 1 else (1 - intro) * 20
+		if _selected == FAMILIES[i]:
+			button.queue_redraw()
+
+
+func _draw_card(button: Button, i: int) -> void:
+	var chosen: bool = _selected == FAMILIES[i]
+	var active := button.has_focus() or button.is_hovered()
+	var accent: Color = GOLD if chosen else ACCENTS[i]
+	var edge := PackedVector2Array([Vector2(26,2), Vector2(244,2), Vector2(268,26),
+		Vector2(268,388), Vector2(244,412), Vector2(26,412), Vector2(2,388), Vector2(2,26)])
+	var base := Color("101a2d")
+	var top := base.lerp(accent, 0.30 if active or chosen else 0.15)
+	button.draw_polygon(edge, PackedColorArray([top,top,top,base,base,base,base,top]))
+	edge.append(edge[0])
+	if chosen:
+		button.draw_polyline(edge, Color(GOLD, 0.18 + 0.09 * sin(_elapsed * 4)), 12, true)
+	button.draw_polyline(edge, Color(accent, 1.0 if active or chosen else 0.62), 4 if chosen else 2, true)
+	button.draw_string(BOLD, Vector2(0,44), button.text, HORIZONTAL_ALIGNMENT_CENTER, 270, 30, Color.WHITE)
+	button.draw_texture_rect(_icons[i], Rect2(43,61,184,184), false, Color.WHITE.lerp(accent, 0.48))
+	button.draw_string(MEDIUM, Vector2(0,282), TRAITS[i], HORIZONTAL_ALIGNMENT_CENTER, 270, 25, accent)
+	button.draw_line(Vector2(22,302), Vector2(248,302), Color(accent, 0.45), 1.5)
+	var stats := ["%d" % DAMAGE[i], "%d m" % RANGE_M[i]]
+	var labels := ["DMG / TICK" if i == 1 else "DAMAGE", "RANGE"]
+	for j in 2:
+		var x := 5 + 130 * j
+		button.draw_string(MEDIUM, Vector2(x,337), labels[j], HORIZONTAL_ALIGNMENT_CENTER, 130, 20, Color("afc1d7"))
+		button.draw_string(BOLD, Vector2(x,377), stats[j], HORIZONTAL_ALIGNMENT_CENTER, 130, 34, Color.WHITE)
+	if chosen:
+		button.draw_colored_polygon(PackedVector2Array([Vector2(119,400),Vector2(151,400),Vector2(135,416)]), GOLD)

@@ -907,6 +907,13 @@ func _clear_night_claws() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if not _shield_velocity.is_zero_approx():
+		var offset := _shield_motion(delta)
+		global_position += offset
+		if _terrain != null:
+			var height := _terrain.sample_height(global_position.x, global_position.z)
+			global_position.y += height - _ground_y
+			_ground_y = height
 	velocity = Vector3.ZERO
 	_hit_velocity = Vector3.ZERO
 	_advance_child_fades(delta)

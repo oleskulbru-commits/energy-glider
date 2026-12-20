@@ -22,6 +22,7 @@ func _run() -> void:
 	_verify_preview_primary_locks()
 	_verify_aimed_fire_matches_reticle()
 	_verify_aim_lock_reticles_hud()
+	await _verify_terrain_cover()
 	print("Weapon aim verification passed.")
 	quit(0)
 
@@ -172,7 +173,73 @@ func _verify_aim_lock_reticles_hud() -> void:
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 2, "Each lock should show one world aim reticle")
 	hud.set_aim_lock_reticles_for_test([])
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Clearing locks should hide aim reticles")
+	var near := _make_pill(Vector3.LEFT * 10)
+	var far := _make_pill(Vector3.LEFT * 25)
+	var missile := AutoRocketScript.RocketMissileScene.instantiate() as RocketMissile
+	var bullet := AutoRifleScript.RifleBulletScene.instantiate() as RifleBullet
+	root.add_child(missile)
+	root.add_child(bullet)
+	_fail_unless(hud._collect_fired_targets().is_empty(), "Idle weapons should not predict a target")
+	missile.launch(Vector3.ZERO, far)
+	bullet.launch(Vector3.ZERO, far, Vector3.LEFT)
+	_fail_unless(hud._collect_fired_targets() == [far], "Mark the actual shared target only once")
+	missile._target = near
+	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
+	far.free()
+	_fail_unless(hud._collect_fired_targets() == [near], "Drop freed targets")
+	missile.free()
+	bullet.free()
+	for weapon in [AutoShotgunScript.new(), AutoTeslaScript.new()]:
+		root.add_child(weapon)
+		var second := _make_pill(Vector3.LEFT * 18)
+		weapon._recent_shots.record(near)
+		weapon._recent_shots.record(second)
+		_fail_unless(hud._collect_fired_targets().size() == 2, "Both Double Trouble shots need markers")
+		weapon._recent_shots.advance(0.2)
+		weapon._recent_shots.record(second)
+		weapon._recent_shots.advance(0.2)
+		_fail_unless(hud._collect_fired_targets() == [second], "Only refreshed marker should remain")
+		second.free()
+		weapon._recent_shots.advance(0.01)
+		_fail_unless(hud._collect_fired_targets().is_empty(), "Freed marker should disappear")
+		weapon.free()
+	near.free()
 	hud.queue_free()
+
+
+func _verify_terrain_cover() -> void:
+	var ridge := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2, 6, 3)
+	collider.shape = box
+	ridge.add_child(collider)
+	root.add_child(ridge)
+	ridge.position = Vector3(-10, 0, 0)
+	var hidden := _make_pill(Vector3(-20, 1, 0))
+	var visible := _make_pill(Vector3(-22, 1, 6))
+	hidden.set_physics_process(false)
+	visible.set_physics_process(false)
+	var origin := Vector3.UP
+	await physics_frame
+	await physics_frame
+	_fail_unless(not WeaponTargeting.has_line_of_sight(origin, hidden), "Ridge should block a normal enemy")
+	var hits := AutoShotgunScript.pills_in_cone(origin, Vector3.LEFT, 40.0, 0.5, [hidden, visible])
+	_fail_unless(hits == [visible], "Shotgun spread should only damage exposed enemies")
+	hidden.add_to_group("laser_drone")
+	for weapon in [AutoRifleScript, AutoShotgunScript, AutoLaserScript, AutoTeslaScript, AutoRocketScript]:
+		_fail_unless(
+			weapon.preview_primary_target([hidden], origin, Vector3.LEFT, 40.0) == null,
+			"Covered priority target should not trigger fire: %s" % weapon
+		)
+		_fail_unless(
+			weapon.preview_primary_target([hidden, visible], origin, Vector3.LEFT, 40.0) == visible,
+			"Prefer exposed target over covered priority target: %s" % weapon
+		)
+	_fail_unless(WeaponTargeting.has_line_of_sight(Vector3.UP * 10, hidden), "Clear shot above ridge")
+	ridge.free()
+	hidden.free()
+	visible.free()
 
 
 func _make_pill(pos: Vector3) -> SwarmPill:

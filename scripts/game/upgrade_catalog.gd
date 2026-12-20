@@ -1043,6 +1043,66 @@ static func roll_shop(
 	return slots
 
 
+## Start from the normal shop, preserving unlocks, spent slots and all unselected cards.
+static func guarantee_rarity(offers: PackedStringArray, count: int, rarity: StringName,
+		families: Array[StringName], rng: RandomNumberGenerator) -> PackedStringArray:
+	var result := offers.duplicate()
+	var candidates: Array[int] = []
+	var used := {}
+	for i in offers.size():
+		var id := StringName(offers[i])
+		if can_reroll(id):
+			candidates.append(i)
+			if rarity_of(id) == rarity:
+				used[family_of(id)] = true
+	for _n in mini(count, candidates.size()):
+		var index: int = candidates.pop_at(rng.randi_range(0, candidates.size() - 1))
+		var old := StringName(offers[index])
+		if rarity_of(old) == rarity:
+			continue
+		var family := family_of(old)
+		if used.has(family):
+			var choices := families.filter(func(f): return not used.has(f))
+			family = choices[rng.randi_range(0, choices.size() - 1)]
+		used[family] = true
+		var base := make_id(family, rarity)
+		if is_weapon_family(family):
+			var parts := roll_weapon_parts(family, rarity, rng)
+			result[index] = encode_weapon_offer(base, StringName(parts[0]), StringName(parts[1]))
+		else:
+			result[index] = String(base)
+	return result
+
+
+static func can_reroll(id: StringName) -> bool:
+	return not is_empty_offer(id) and not is_weapon_unlock(id)
+
+
+static func reroll_shop(offers: PackedStringArray, families: Array[StringName], rng: RandomNumberGenerator) -> PackedStringArray:
+	var result := offers.duplicate()
+	var used := {}
+	for i in offers.size():
+		var old := StringName(offers[i])
+		if not can_reroll(old):
+			continue
+		var rarity := rarity_of(old)
+		var choices: Array[StringName] = []
+		for family in families:
+			if family != family_of(old) and not used.has(make_id(family, rarity)):
+				choices.append(family)
+		if choices.is_empty():
+			return offers
+		var chosen := choices[rng.randi_range(0, choices.size() - 1)]
+		var base := make_id(chosen, rarity)
+		used[base] = true
+		if is_weapon_family(chosen):
+			var parts := roll_weapon_parts(chosen, rarity, rng)
+			result[i] = encode_weapon_offer(base, StringName(parts[0]), StringName(parts[1]))
+		else:
+			result[i] = String(base)
+	return result
+
+
 static func _roll_unique_id(
 	rng: RandomNumberGenerator,
 	used: Dictionary,

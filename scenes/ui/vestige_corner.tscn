@@ -1,7 +1,7 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/vestige_corner.gd" id="1_corner"]
-[ext_resource type="FontFile" path="res://assets/fonts/bungee/Bungee-Regular.ttf" id="2_font"]
+[ext_resource type="FontFile" path="res://assets/fonts/Rajdhani-Bold.ttf" id="2_font"]
 [ext_resource type="Texture2D" path="res://assets/ui/vestige_icon.png" id="3_icon"]
 
 [node name="VestigeCorner" type="CanvasLayer"]
@@ -13,14 +13,21 @@ script = ExtResource("1_corner")
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -320.0
+offset_left = -280.0
 offset_top = 24.0
-offset_right = -28.0
-offset_bottom = 116.0
+offset_right = -24.0
+offset_bottom = 94.0
 grow_horizontal = 0
 mouse_filter = 2
 theme_override_constants/separation = 10
-alignment = 2
+alignment = 1
+
+[node name="Title" type="Label" parent="Cluster"]
+mouse_filter = 2
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(1, 0.81, 0.5, 1)
+text = "VESTIGE"
 
 [node name="Count" type="Label" parent="Cluster"]
 unique_name_in_owner = true
@@ -28,14 +35,15 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.97, 0.94, 0.86, 1)
 theme_override_colors/font_outline_color = Color(0.1, 0.06, 0.03, 0.92)
-theme_override_constants/outline_size = 10
+theme_override_constants/outline_size = 0
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 36
 text = "0"
 vertical_alignment = 1
 
 [node name="Icon" type="TextureRect" parent="Cluster"]
-custom_minimum_size = Vector2(88, 88)
+custom_minimum_size = Vector2(62, 58)
+size_flags_vertical = 4
 layout_mode = 2
 mouse_filter = 2
 texture = ExtResource("3_icon")
