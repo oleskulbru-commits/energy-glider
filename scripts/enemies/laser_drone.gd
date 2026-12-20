@@ -349,6 +349,8 @@ func _fire_blast_at(aim: Node3D) -> bool:
 	_active_blast = DroneLaserBlastScript.fire(
 		tree, global_position, aim, _terrain, BLAST_DAMAGE
 	)
+	if is_instance_valid(_guarded_eon) and is_instance_valid(_active_blast):
+		_active_blast.add_to_group("rescue_projectile")
 	return true
 
 

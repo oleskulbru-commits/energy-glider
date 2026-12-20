@@ -110,6 +110,8 @@ func _fire_next_rocket() -> void:
 	var parent := SceneUtilScript.world_parent(get_tree(), self)
 	var rocket = DroneRocketScript.new()
 	parent.add_child(rocket)
+	if is_instance_valid(_guarded_eon):
+		rocket.add_to_group("rescue_projectile")
 	var slot_index := _hail_rockets_fired % SPAWN_SLOT_COUNT
 	var spawn_transform := _get_spawn_slot_transform(slot_index)
 	_hail_rockets_fired += 1
@@ -142,6 +144,8 @@ func _fire_next_rocket() -> void:
 			ground.y = _terrain.sample_height(impact.x, impact.z)
 		var reticle = GroundReticleScript.new()
 		parent.add_child(reticle)
+		if is_instance_valid(_guarded_eon):
+			reticle.add_to_group("rescue_projectile")
 		reticle.place(ground, FALL_TELEGRAPH_SEC, _terrain)
 		rocket.launch_from_drone(
 			spawn_transform.origin,
