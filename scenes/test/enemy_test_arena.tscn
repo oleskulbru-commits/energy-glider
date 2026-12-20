@@ -10,7 +10,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="8_pause_menu"]
 [ext_resource type="Script" uid="uid://dmcb4pm1f6xqy" path="res://scripts/game/run_upgrade_state.gd" id="9_upgrades"]
 [ext_resource type="PackedScene" path="res://scenes/ui/weapon_select_menu.tscn" id="10_weapon_select"]
-[ext_resource type="Script" uid="uid://b533kjlr4u4hc" path="res://scripts/enemies/drone_test_spawner.gd" id="11_drone_spawner"]
+[ext_resource type="Script" uid="uid://c28aa41amk3mh" path="res://scripts/enemies/leaper_test_spawner.gd" id="12_leaper_spawner"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_present"]
 shader = ExtResource("2_present_shader")
@@ -62,12 +62,10 @@ player_rig_path = NodePath("../PlayerRig")
 terrain_manager_path = NodePath("../TerrainManager")
 spawn_distance_m = 100.0
 
-[node name="DroneTestSpawner" type="Node3D" parent="SubViewport/EnemyTestArena" unique_id=574029878]
-script = ExtResource("11_drone_spawner")
+[node name="LeaperTestSpawner" type="Node3D" parent="SubViewport/EnemyTestArena" unique_id=2075158830]
+script = ExtResource("12_leaper_spawner")
 player_rig_path = NodePath("../PlayerRig")
 terrain_manager_path = NodePath("../TerrainManager")
-spawn_mg = false
-spawn_missile = false
 
 [node name="RunUpgradeState" type="Node" parent="SubViewport/EnemyTestArena" unique_id=1260987770]
 script = ExtResource("9_upgrades")

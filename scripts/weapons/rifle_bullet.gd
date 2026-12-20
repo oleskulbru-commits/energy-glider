@@ -3,6 +3,8 @@ extends Area3D
 
 ## Visible tracer; no gun mesh. Homes on the lock's hitbox center.
 
+signal impacted(point: Vector3, is_crit: bool, bounced: bool)
+
 const SwarmPillScript := preload("res://scripts/enemies/swarm_pill.gd")
 
 const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
@@ -192,7 +194,9 @@ func _on_body_entered(body: Node) -> void:
 			)
 		else:
 			KillSparks.spawn(get_tree(), pill.global_position)
-	if _try_bounce(WeaponTargeting.lock_point(pill, global_position)):
+	var bounced := _try_bounce(WeaponTargeting.lock_point(pill, global_position))
+	impacted.emit(global_position, hit.is_crit, bounced)
+	if bounced:
 		return
 	_spent = true
 	queue_free()

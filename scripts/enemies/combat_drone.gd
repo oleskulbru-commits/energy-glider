@@ -67,6 +67,7 @@ func configure(terrain: TerrainManager, target: Node3D, speed: float = BASE_MOVE
 	move_speed = speed
 	_snap_to_cruise_height(true, 0.0)
 	_init_flight_heading_from_transform()
+	EnemyAudio.follow(self, &"drone_engine")
 
 
 func bind_garrison(anchor: Vector3, tower_index: int = -1, shield: Node3D = null) -> void:
@@ -516,7 +517,10 @@ func take_damage(
 ) -> bool:
 	if invulnerable:
 		return false
+	var previous_hp := _hp
 	var died := super.take_damage(amount, hit_dir, is_crit, knockback_speed, weapon_family)
+	if not died and _hp < previous_hp:
+		EnemyAudio.play(self, &"drone_hit", global_position)
 	if not died and _hp < _max_health:
 		_ensure_damage_sparks()
 	return died
@@ -524,6 +528,7 @@ func take_damage(
 
 func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 	_try_spawn_hit_fragments(from_pos.direction_to(global_position), false, _weapon_family, true)
+	EnemyAudio.play(self, &"drone_death", global_position)
 	_clear_damage_sparks()
 	set_physics_process(false)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D

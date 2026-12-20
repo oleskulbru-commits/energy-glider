@@ -2,6 +2,7 @@ class_name UpgradeTowerMenu
 extends CanvasLayer
 
 signal closed
+signal visit_finished(tower_index: int, is_bonus: bool, picked: StringName)
 
 const SELECTED_MODULATE := Color(1.0, 1.0, 1.0, 1.0)
 const EMPTY_MODULATE := Color(0.72, 0.72, 0.72, 1.0)
@@ -165,7 +166,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	_root.visible = true
 	set_process(true)
 	_process(0.0)
-	_set_glide_audible_while_paused(true)
+	get_tree().call_group("gameplay_music", "set_audible_while_paused", true)
 	get_tree().paused = true
 	var viewport := get_viewport()
 	if viewport != null:
@@ -685,16 +686,26 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 	if _rolling_rewards or _keep_flash > 0 or not visible or not _reels.is_empty():
 		return
 	var took_unlock := false
+	var picked: StringName = &""
 	if _state != null and _tower != null:
 		var required := mini(_pick_limit, _state.remaining_count(_tower.tower_index))
 		if _selected_slots.size() != required:
 			return
 		for slot in _selected_slots:
-			var picked := _state.pick_offer(_tower.tower_index, slot)
-			if UpgradeCatalog.is_weapon_unlock(picked):
+			var upgrade := _state.pick_offer(_tower.tower_index, slot)
+			if UpgradeCatalog.is_weapon_unlock(upgrade):
 				took_unlock = true
+			# One reaction per visit, favoring rare upgrades when several are picked.
+			if picked == &"" or UpgradeCatalog.rarity_of(upgrade) in [
+				UpgradeCatalog.RARITY_RARE, UpgradeCatalog.RARITY_EPIC, UpgradeCatalog.RARITY_LEGENDARY,
+			]:
+				picked = upgrade
 		_state.note_visit_outcome(took_unlock)
 		_commit_keep_going(wait_until_dawn)
+		# Keep Going can defer the close until its reward animation has finished.
+		var index := _tower.tower_index
+		var bonus := _tower.is_bonus
+		closed.connect(func(): visit_finished.emit(index, bonus, picked), CONNECT_ONE_SHOT)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
 		var director := _rescue_director()
 		if director != null:
@@ -1076,17 +1087,11 @@ func _close() -> void:
 	_selected_slots.clear()
 	_place_selection_glow()
 	get_tree().paused = false
-	_set_glide_audible_while_paused(false)
+	get_tree().call_group("gameplay_music", "set_audible_while_paused", false)
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):
 		_rig.capture_look_mouse()
 	_tower = null
 	closed.emit()
-
-
-func _set_glide_audible_while_paused(audible: bool) -> void:
-	var music := get_tree().get_first_node_in_group("glide_music")
-	if music != null and music.has_method("set_audible_while_paused"):
-		music.set_audible_while_paused(audible)
 
 
 func _clear_enemies_until_dawn_grace() -> void:

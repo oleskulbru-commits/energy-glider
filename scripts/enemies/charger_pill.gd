@@ -26,6 +26,8 @@ var _charge_dust_timer := 0.0
 func _ready() -> void:
 	super._ready()
 	add_to_group("charger_pill")
+	_insect_loop = &"charger_run"
+	_contact_sound = &"charger_hit"
 	contact_damage = CHARGER_CONTACT_DAMAGE
 	_max_health = CHARGER_MAX_HEALTH
 	_hp = get_max_health()
@@ -84,6 +86,8 @@ func _update_chase(delta: float) -> void:
 		dist = Vector2(delta_pos.x, delta_pos.z).length()
 
 	if dist <= AGGRO_RANGE_M:
+		if not _aggro_latched:
+			EnemyAudio.play(self, &"charger_charge", global_position)
 		_aggro_latched = true
 		_aggro_linger_left = AGGRO_LINGER_SEC
 		_speed_mult = AGGRO_SPEED_MULT

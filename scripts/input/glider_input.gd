@@ -41,6 +41,10 @@ func set_locomotion_enabled(enabled: bool) -> void:
 		set_sail_deployed(false)
 
 
+func is_locomotion_enabled() -> bool:
+	return _locomotion_enabled
+
+
 func set_boost_input_enabled(enabled: bool) -> void:
 	_boost_input_enabled = enabled
 

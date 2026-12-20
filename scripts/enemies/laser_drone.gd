@@ -27,6 +27,7 @@ enum AttackPhase { CHARGE, RELOAD }
 var _attack_phase := AttackPhase.CHARGE
 var _telegraph_armed := false
 var _telegraph_elapsed := 0.0
+var _telegraph_cue: StringName = &""
 var _reload_left := 0.0
 var _has_fired_blast := false
 var _ground_reticle_active := false
@@ -170,9 +171,8 @@ func _steer(delta: float) -> void:
 
 
 func _update_weapons(delta: float) -> void:
-	if _target == null or not is_instance_valid(_target):
-		return
-	if _stun_left > 0.0:
+	if _target == null or not is_instance_valid(_target) or _stun_left > 0.0:
+		_set_telegraph_cue(&"")
 		return
 	if garrisoned and not _garrison_aggroed:
 		_tick_shield_siege(delta)
@@ -217,6 +217,16 @@ func _tick_reload(delta: float) -> void:
 	_telegraph_elapsed = 0.0
 
 
+func _set_telegraph_cue(cue: StringName, offset_sec := 0.0) -> void:
+	if _telegraph_cue == cue:
+		return
+	if _telegraph_cue != &"":
+		EnemyAudio.stop(self, _telegraph_cue)
+	_telegraph_cue = cue
+	if cue != &"":
+		EnemyAudio.follow(self, cue, offset_sec)
+
+
 func _tick_charge(delta: float) -> void:
 	if _reticle_power_off_left > 0.0:
 		_tick_reticle_power_off(delta)
@@ -236,8 +246,14 @@ func _tick_charge(delta: float) -> void:
 	_telegraph_elapsed += delta
 	_update_reticle(delta)
 	_update_flare()
-	if _telegraph_elapsed < TELEGRAPH_TOTAL_SEC:
+	# A stun freezes the countdown. Resume at the current point of the reticle animation.
+	if _telegraph_elapsed < LaserDroneTelegraphScript.SHRINK_SEC:
+		_set_telegraph_cue(&"laser_charge", _telegraph_elapsed)
 		return
+	if _telegraph_elapsed < TELEGRAPH_TOTAL_SEC:
+		_set_telegraph_cue(&"laser_warning", _telegraph_elapsed - LaserDroneTelegraphScript.SHRINK_SEC)
+		return
+	_set_telegraph_cue(&"")
 	if _fire_blast():
 		_has_fired_blast = true
 		_begin_reticle_power_off()
@@ -351,6 +367,7 @@ func _fire_blast_at(aim: Node3D) -> bool:
 	)
 	if is_instance_valid(_guarded_eon) and is_instance_valid(_active_blast):
 		_active_blast.add_to_group("rescue_projectile")
+	EnemyAudio.play(self, &"laser_fire", global_position)
 	return true
 
 
@@ -361,10 +378,12 @@ func _fire_blast_at_point(impact: Vector3) -> bool:
 	if _active_blast != null and is_instance_valid(_active_blast):
 		_active_blast.queue_free()
 	_active_blast = DroneLaserBlastScript.fire_at_point(tree, global_position, impact, BLAST_DAMAGE)
+	EnemyAudio.play(self, &"laser_fire", global_position)
 	return true
 
 
 func _clear_reticle() -> void:
+	_set_telegraph_cue(&"")
 	if _ground_reticle != null and is_instance_valid(_ground_reticle):
 		_ground_reticle.queue_free()
 	_ground_reticle = null

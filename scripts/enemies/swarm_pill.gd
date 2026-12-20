@@ -99,6 +99,9 @@ var _garrison_shield: Node3D
 var _lock_dot: Sprite3D
 var _hit_fragment_cooldown_left := 0.0
 var _sand_marker_base_positions: Dictionary = {}
+# Drones and boss parts also use SwarmPill's damage model. Only insects opt in.
+var _insect_loop: StringName
+var _contact_sound := &"crawler_bite"
 
 
 func _ready() -> void:
@@ -110,8 +113,10 @@ func _ready() -> void:
 	_collision_bottom_y = _compute_collision_bottom_y()
 	_anim = _find_anim_controller()
 	_sand_footsteps = _find_sand_footsteps()
-	if _anim != null and not _anim.spawn_finished.is_connected(_on_spawn_finished):
-		_anim.spawn_finished.connect(_on_spawn_finished)
+	if _anim != null:
+		_insect_loop = &"crawler_scuttle"
+		if not _anim.spawn_finished.is_connected(_on_spawn_finished):
+			_anim.spawn_finished.connect(_on_spawn_finished)
 	_rng.randomize()
 
 
@@ -126,6 +131,8 @@ func configure(terrain: TerrainManager, target: Node3D, speed: float = DEFAULT_S
 	move_speed = speed
 	_configure_sand_vfx()
 	_snap_to_terrain()
+	if _is_spawn_active():
+		EnemyAudio.play(self, &"crawler_spawn", global_position)
 
 
 func _configure_sand_vfx() -> void:
@@ -385,6 +392,8 @@ func take_damage(
 	if garrisoned:
 		_alert_garrison_pack()
 	var is_lethal := _hp <= 0
+	if _insect_loop != &"":
+		EnemyAudio.play(self, &"bug_death" if is_lethal else &"bug_hit", global_position)
 	if not is_lethal:
 		_try_spawn_hit_fragments(hit_dir, is_crit, weapon_family, false)
 	_try_spawn_hit_sparks(hit_dir, is_crit, weapon_family, is_lethal)
@@ -419,6 +428,10 @@ func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
 	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_HEIGHT_M, is_crit)
 
 
+func _tick_hit_fragment_cooldown(delta: float) -> void:
+	_hit_fragment_cooldown_left = maxf(_hit_fragment_cooldown_left - delta, 0.0)
+
+
 func repel_from_shield(origin: Vector3) -> void:
 	var away := (global_position - origin).slide(Vector3.UP)
 	if away.is_zero_approx():
@@ -450,7 +463,7 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 
-	_hit_fragment_cooldown_left = maxf(_hit_fragment_cooldown_left - delta, 0.0)
+	_tick_hit_fragment_cooldown(delta)
 
 	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
@@ -601,6 +614,10 @@ func _try_spawn_hit_sparks(
 	pass
 
 
+func spawns_climb_dust() -> bool:
+	return true
+
+
 func get_climb_dust_preset() -> SandParticleVfx.BurstPreset:
 	return SandParticleVfx.BurstPreset.CLIMB
 
@@ -695,6 +712,7 @@ func _find_sand_footsteps() -> CrawlerSandFootstepsScript:
 
 func _on_spawn_finished() -> void:
 	_sync_anim_speed()
+	EnemyAudio.follow(self, _insect_loop)
 
 
 func _sync_anim_speed() -> void:
@@ -966,6 +984,7 @@ static func is_vertical_contact(player_y: float, pill_y: float, max_above_m: flo
 
 
 func _tick_contact() -> void:
+	EnemyAudio.play(self, _contact_sound, global_position)
 	_apply_knockback()
 	_apply_contact_damage()
 

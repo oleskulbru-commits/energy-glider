@@ -2,7 +2,7 @@ class_name PauseMenu
 extends CanvasLayer
 
 const UI := preload("res://scripts/ui/menu_style.gd")
-var _options := preload("res://scripts/ui/options_panel.gd").new()
+@onready var _options := preload("res://scripts/ui/options_panel.gd").new()
 var _report: VBoxContainer
 var _layout: PanelContainer
 var _restart: Button
@@ -177,9 +177,7 @@ func _hold_music(hold: bool) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	var glide := tree.get_first_node_in_group("glide_music")
-	if glide != null and glide.has_method("set_audible_while_paused"):
-		glide.set_audible_while_paused(hold)
+	tree.call_group("gameplay_music", "set_audible_while_paused", hold)
 	var boss := tree.get_first_node_in_group("boss_director")
 	if boss != null and boss.has_method("set_audible_while_paused"):
 		boss.set_audible_while_paused(hold)

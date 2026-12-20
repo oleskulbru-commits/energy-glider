@@ -185,6 +185,9 @@ func configure(boss: SunEater, player: Node3D, terrain: TerrainManager, rng: Ran
 		slot.ground_normal = normal
 		_slots.append(slot)
 	_spawn_reticles()
+	var nearest := _nearest_claw()
+	if nearest != null:
+		EnemyAudio.follow(nearest.reticle, &"claw_warning")
 	_phase = Phase.TELEGRAPH
 	_phase_t = 0.0
 	set_physics_process(true)
@@ -263,9 +266,26 @@ func _clear_reticles() -> void:
 		slot.reticle = null
 
 
+# One sound per volley. The nearest spike can change while the glider moves.
+func _nearest_claw() -> ClawSlot:
+	var player := _player_body()
+	var pos := player.global_position if player != null else _anchor
+	var nearest: ClawSlot
+	var best := INF
+	for slot in _slots:
+		var distance := slot.xz.distance_squared_to(pos)
+		if distance < best:
+			best = distance
+			nearest = slot
+	return nearest
+
+
 func _begin_strike() -> void:
 	_clear_reticles()
 	_spawn_pills()
+	var nearest := _nearest_claw()
+	if nearest != null:
+		EnemyAudio.play(self, &"claw_strike", nearest.xz)
 	_phase = Phase.STRIKE
 	_phase_t = 0.0
 	for slot in _slots:

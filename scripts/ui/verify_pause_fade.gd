@@ -1,7 +1,6 @@
 extends SceneTree
 
 const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
-const GlideMusicScript := preload("res://scripts/game/glide_music.gd")
 
 var _failed := false
 var _master_bus := -1
@@ -22,6 +21,9 @@ func _run() -> void:
 	_verify_music_fades_through_the_pause()
 	if _master_bus >= 0:
 		AudioServer.set_bus_volume_db(_master_bus, _master_db)
+	# Let the audio thread release playlist playback before the test exits.
+	await process_frame
+	await create_timer(0.5).timeout
 	if _failed:
 		push_error("Pause fade verification failed")
 		quit(1)
@@ -81,11 +83,18 @@ func _verify_escape_reverses_the_fade() -> void:
 
 
 func _verify_music_fades_through_the_pause() -> void:
-	var music := GlideMusicScript.new()
-	root.add_child(music)
-	var player := music.get_node("GlideTheme") as AudioStreamPlayer
-	music.call("_on_eon_collected")
-	music.call("_tick", GlideMusicScript.ENTRANCE_FADE_SEC)
+	var world := Node.new()
+	var eon := EonDirector.new()
+	eon.name = "EonDirector"
+	world.add_child(eon)
+	var boss := BossDirector.new()
+	boss.name = "BossDirector"
+	world.add_child(boss)
+	var music := GameplayMusic.new()
+	world.add_child(music)
+	root.add_child(world)
+	music.start_run_music()
+	var player := music.get_node("Peaceful") as AudioStreamPlayer
 	var menu := _make_menu()
 	menu.open(null)
 	_fail_unless(paused, "The game should pause before the music fade finishes")
@@ -102,7 +111,8 @@ func _verify_music_fades_through_the_pause() -> void:
 	menu._process(PauseMenu.FADE_SEC)
 	_fail_unless(not player.stream_paused, "Glide music should be playing again after resume")
 	menu.free()
-	music.free()
+	music.stop_run_music()
+	world.free()
 	paused = false
 
 

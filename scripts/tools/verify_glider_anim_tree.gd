@@ -40,5 +40,59 @@ func _initialize() -> void:
 		quit(1)
 		return
 
+	var controller := skin.get_node("GliderAnimController") as GliderAnimController
+	var hero := skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
+	var error := _verify_body_poses(tree, controller, hero)
+	Input.action_release("move_forward")
+	if not error.is_empty():
+		push_error(error)
+		quit(1)
+		return
+
 	print("verify_glider_anim_tree: OK")
 	quit(0)
+
+
+func _verify_body_poses(tree: AnimationTree, controller: GliderAnimController, hero: Skeleton3D) -> String:
+	var body := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
+	var loco := tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
+	var arm := hero.find_bone("mixamorig_LeftArm")
+	if arm < 0:
+		return "Missing hero left arm"
+	var rest := hero.get_bone_rest(arm).basis.get_rotation_quaternion()
+	var previous := hero.get_bone_pose_rotation(arm)
+
+	# Step animation alone at 60 Hz so coasting physics cannot change the stop time.
+	# Resume forward partway through the fade to idle.
+	Input.action_press("move_forward")
+	var restart := -1
+	for frame in 240:
+		if frame == 80:
+			Input.action_release("move_forward")
+		if frame == restart:
+			Input.action_press("move_forward")
+		controller._process(1.0 / 60.0)
+		var pose := hero.get_bone_pose_rotation(arm)
+		if pose.angle_to(rest) < deg_to_rad(10.0) or pose.angle_to(previous) > deg_to_rad(30.0):
+			return "Hero pose discontinuity at frame %d (body=%s loco=%s)" % [
+				frame, body.get_current_node(), loco.get_current_node()
+			]
+		previous = pose
+		if frame > 80 and restart < 0 and body.get_current_node() == &"grounded":
+			restart = frame + 10
+		if restart >= 0 and frame == restart + 10:
+			if body.get_current_node() != &"locomotion" or loco.get_current_node() != &"enter":
+				return "Restarting forward during idle fade should play the enter clip"
+			break
+	if restart < 0 or restart + 10 >= 240:
+		return "Did not complete stop and restart"
+
+	# A root reset can also occur during an interrupted boost or brake.
+	for state in [&"locomotion", &"boost", &"brake"]:
+		var child := tree.get("parameters/body/%s/playback" % state) as AnimationNodeStateMachinePlayback
+		body.start(state)
+		child.start(&"Start")
+		tree.advance(1.0 / 60.0)
+		if hero.get_bone_pose_rotation(arm).angle_to(rest) < deg_to_rad(10.0):
+			return "Hero returned to the rest pose on %s entry" % state
+	return ""
