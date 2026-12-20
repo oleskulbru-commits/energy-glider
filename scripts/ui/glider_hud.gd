@@ -118,6 +118,10 @@ const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 
 var _rig: PlayerRig
 var _player: GliderPlayer
+var _rescue_marker_active := false
+var _rescue_scale := 1.0
+var _rescue_phase := 0.0
+var _rescue_arrow := Vector2.ZERO
 var _camera: GliderCamera
 var _input: GliderInputScript
 var _run_score: RunScore
@@ -278,6 +282,7 @@ func _ready() -> void:
 	if _sail_chip != null:
 		_sail_chip.visible = false
 	_lock_eon_tracker_layout()
+	_eon_tracker.draw.connect(_draw_rescue_marker)
 
 
 func _connect_weapon_tray() -> void:
@@ -392,7 +397,7 @@ func _process(delta: float) -> void:
 	_update_bonus_radar(delta)
 	_update_safe_chip(delta)
 	_update_integrity_bar()
-	_update_eon_tracker()
+	_update_eon_tracker(delta)
 	_update_speedometer()
 	_update_rifle_debug()
 
@@ -464,18 +469,26 @@ func _update_integrity_bar(value: int = -1) -> void:
 		value = _director.integrity
 	if value < 0:
 		value = 100
-	_integrity_bar.value = float(value)
+	var rescue := _director != null and _director.is_rescuing_eon()
+	var remaining := _director.remaining_integrity() if rescue else float(value)
+	_integrity_bar.value = remaining
 	if _integrity_label != null:
-		_integrity_label.text = "E.O.N Integrity  %d%%" % value
+		var percent := _director.integrity_text() if rescue else "%d%%" % value
+		_integrity_label.text = "E.O.N Integrity  " + percent
 	_update_integrity_panel_visibility()
 
 
-func _update_eon_tracker() -> void:
+func _update_eon_tracker(delta := 0.0) -> void:
 	if _eon_tracker == null or _eon_tracker_label == null or _director == null:
 		return
 	var track_pos := _tracking_position()
 	var should_show_tracker := _director.should_show_eon_tracker(track_pos)
-	if should_show_tracker and not _eon_tracker.visible:
+	var camera := get_viewport().get_camera_3d()
+	var rescue := should_show_tracker and _director.is_rescuing_eon() and camera != null
+	if rescue != _rescue_marker_active:
+		_rescue_marker_active = rescue
+		_eon_tracker.queue_redraw()
+	if should_show_tracker and not rescue and not _eon_tracker.visible:
 		_lock_eon_tracker_layout()
 	_eon_tracker.visible = should_show_tracker
 	if not should_show_tracker:
@@ -484,6 +497,72 @@ func _update_eon_tracker() -> void:
 		return
 	var eon_dist := _director.get_eon_distance(track_pos)
 	_eon_tracker_label.text = "E.O.N  %s" % MathUtil.format_distance_m(eon_dist)
+	if rescue:
+		_rescue_scale = lerpf(0.52, 1.0, smoothstep(12.0, 300.0, eon_dist))
+		_rescue_phase = fmod(_rescue_phase + delta * TAU / 5.0, TAU)
+		_place_rescue_marker(camera, _director.get_eon_position() + Vector3.UP * 0.45)
+
+
+const RESCUE_LABEL_OFFSET := 40.0
+
+
+func _place_rescue_marker(camera: Camera3D, target: Vector3) -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var half_width := _eon_tracker.size.x * 0.5
+	var margin := half_width + 16.0
+	var arrow := Vector2.ZERO
+	var point: Vector2
+	if camera.is_position_behind(target):
+		# A projection behind the camera would reverse the turn direction.
+		arrow = Vector2.LEFT if camera.to_local(target).x < 0.0 else Vector2.RIGHT
+		point = screen * 0.5 + arrow * (screen.x * 0.5 - margin)
+	else:
+		var projected := camera.unproject_position(target)
+		var bottom := screen.y - _eon_tracker.size.y - RESCUE_LABEL_OFFSET - 24.0
+		point = projected.clamp(Vector2(margin, 100.0), Vector2(screen.x - margin, bottom))
+		arrow = (projected - point).normalized()
+	_eon_tracker.position = point + Vector2(-half_width, RESCUE_LABEL_OFFSET)
+	_rescue_arrow = arrow
+	_eon_tracker.queue_redraw()
+
+
+func _draw_rescue_marker() -> void:
+	if not _rescue_marker_active:
+		return
+	var panel := _eon_tracker
+	var center := Vector2(panel.size.x * 0.5, -RESCUE_LABEL_OFFSET)
+	var tilt := deg_to_rad(14.0) * sin(_rescue_phase)
+	var shadow := Color("1a102edb")
+	var highlight := Color("fff1ff")
+	panel.draw_set_transform(center, 0.0, Vector2.ONE * _rescue_scale)
+	# A recessed inner rim leaves the pickup visible through the center.
+	panel.draw_circle(Vector2.ZERO, 21.0, Color("25123947"), true, -1.0, true)
+	panel.draw_arc(Vector2.ZERO, 18.0, 0, TAU, 64, shadow, 2.5, true)
+	panel.draw_arc(Vector2.ZERO, 18.0, 0, TAU, 64, Color("efcaff"), 1.0, true)
+	for i in range(4):
+		var axis := i * PI * 0.5
+		var a := axis + tilt + 0.24
+		var b := axis + tilt + PI * 0.5 - 0.24
+		# Layer a soft violet halo, dark housing and bright beveled edge.
+		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, Color("c456ff42"), 11, true)
+		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, shadow, 7, true)
+		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, Color("ba54fc"), 4, true)
+		panel.draw_arc(Vector2.ZERO, 25, a, b, 16, Color("ffbcff"), 1.7, true)
+		panel.draw_arc(Vector2.ZERO, 24, a, a + 0.13, 5, highlight, 3, true)
+		# Counter-moving outer indicators.
+		var radial := Vector2.from_angle(axis - tilt * 0.55)
+		var side := radial.orthogonal() * 4.5
+		var notch := PackedVector2Array([radial * 31 + side, radial * 27, radial * 31 - side])
+		panel.draw_polyline(notch, shadow, 5, true)
+		panel.draw_polyline(notch, highlight, 2.2, true)
+	panel.draw_set_transform(Vector2.ZERO)
+	if _rescue_arrow != Vector2.ZERO:
+		var side := _rescue_arrow.orthogonal() * 7.0
+		var tip := center + _rescue_arrow * 8.0
+		var base := center - _rescue_arrow * 4.0
+		var arrow := PackedVector2Array([base + side, tip, base - side])
+		panel.draw_polyline(arrow, shadow, 5, true)
+		panel.draw_polyline(arrow, highlight, 2.5, true)
 
 
 func _update_death_overlay() -> void:

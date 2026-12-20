@@ -82,6 +82,8 @@ func _ensure_pill_visual() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _hold_perimeter():
+		return
 	if _tick_shield_push(delta):
 		_clear_reticle()
 		motion_mode = MOTION_MODE_GROUNDED
@@ -262,6 +264,10 @@ func _place_landing_reticle() -> void:
 	_reticle = reticle
 
 
+func _exit_tree() -> void:
+	_clear_reticle()
+
+
 func _clear_reticle() -> void:
 	if _reticle != null and is_instance_valid(_reticle):
 		_reticle.queue_free()
@@ -338,7 +344,7 @@ func _distance_to_target() -> float:
 
 
 func _blocks_behind_despawn() -> bool:
-	return leap_state == LeapState.CHARGE or leap_state == LeapState.LEAP
+	return super._blocks_behind_despawn() or leap_state == LeapState.CHARGE or leap_state == LeapState.LEAP
 
 
 func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:

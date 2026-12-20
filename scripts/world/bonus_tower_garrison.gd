@@ -51,6 +51,8 @@ func _bind_director() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _director != null and _director.is_rescuing_eon():
+		return
 	var player := _player_body()
 	if player == null:
 		return

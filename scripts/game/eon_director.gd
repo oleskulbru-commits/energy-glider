@@ -9,8 +9,12 @@ signal player_died(position: Vector3)
 signal objective_changed(text: String)
 signal attempt_started
 
-enum Phase { AWAITING_EON, RUNNING }
+enum Phase { AWAITING_EON, RUNNING, RESCUE }
 
+const RescueHorde := preload("res://scripts/game/rescue_horde.gd")
+const WAIT_DAMAGE := 35
+const DAY_DAMAGE_PER_SEC := 4.0 / 60.0
+const NIGHT_DAMAGE_PER_SEC := 7.0 / 60.0
 const INTEGRITY_START := 100
 const INTEGRITY_LOSS_PER_DEATH := 34
 const DIFFICULTY_FIRST_BONUS := 0.10
@@ -43,6 +47,9 @@ var next_upgrade_tower_label := "1"
 
 var phase: Phase = Phase.AWAITING_EON
 var integrity: int = INTEGRITY_START
+var _pending_damage := 0.0
+var _horde := RescueHorde.new()
+var _observe_in := 0.0
 var previous_integrity := INTEGRITY_START
 var startup_complete := false
 var personal_best := false
@@ -52,6 +59,8 @@ var awaiting_death_choice := false
 var death_fade_active := false
 ## Soft retries committed this world (New Game reloads and clears).
 var retry_count := 0
+## Last defeated boss in this world. Null uses the original spawn.
+var checkpoint_tower: UpgradeTower
 
 var _rig: PlayerRig
 var _terrain: TerrainManager
@@ -85,6 +94,8 @@ func _ready() -> void:
 		_day_night = get_node_or_null(day_night_path) as DayNightCycle
 	if _day_night == null:
 		_day_night = get_tree().get_first_node_in_group("day_night_cycle") as DayNightCycle
+	if _day_night != null:
+		_day_night.phase_elapsed.connect(_on_phase_elapsed)
 	_head_west_voice = AudioStreamPlayer.new()
 	_head_west_voice.stream = HeadWestVoice
 	_head_west_voice.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -118,10 +129,15 @@ func _boot() -> void:
 	objective_changed.emit(get_objective_text())
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if phase == Phase.RUNNING and _rig != null:
+		_observe_in -= delta
+		if _observe_in <= 0.0:
+			_horde.observe(get_tree(), _rig.get_tracking_position())
+			_observe_in = 0.1
 	if _rig != null and _terrain != null and not awaiting_death_choice:
 		furthest_west = maxf(furthest_west, _terrain.run_origin.x - _rig.get_tracking_position().x)
-	if _eon == null or phase != Phase.AWAITING_EON or _rig == null:
+	if _eon == null or not is_awaiting_eon() or _rig == null:
 		return
 	var glider := _get_glider()
 	var run_ended := glider != null and glider.is_run_ended()
@@ -130,6 +146,9 @@ func _process(_delta: float) -> void:
 	var body := _rig.get_active_body()
 	if body != null and _eon.try_collect(body):
 		_on_eon_collected()
+	elif is_rescuing_eon() and not _horde.deployed and body != null:
+		if get_eon_distance(body.global_position) <= RescueHorde.SPAWN_RANGE:
+			_horde.deploy(self, _terrain, body, _eon)
 
 
 func _connect_player() -> void:
@@ -181,7 +200,11 @@ func _get_glider() -> GliderPlayer:
 
 
 func is_awaiting_eon() -> bool:
-	return phase == Phase.AWAITING_EON
+	return phase == Phase.AWAITING_EON or is_rescuing_eon()
+
+
+func is_rescuing_eon() -> bool:
+	return phase == Phase.RESCUE
 
 
 func is_run_active() -> bool:
@@ -220,6 +243,8 @@ func has_collected_eon() -> bool:
 
 
 func get_objective_text() -> String:
+	if is_rescuing_eon():
+		return "Race back to recover the E.O.N"
 	if phase == Phase.AWAITING_EON:
 		return OBJECTIVE_RETRIEVE
 	return "Travel west and get to upgrade tower %s" % next_upgrade_tower_label
@@ -240,7 +265,7 @@ func get_eon_distance(from: Vector3) -> float:
 
 func should_show_eon_tracker(_from: Vector3) -> bool:
 	return should_show_eon_tracker_for(
-		phase == Phase.AWAITING_EON,
+		is_awaiting_eon(),
 		get_eon_position() != Vector3.ZERO
 	)
 
@@ -313,7 +338,60 @@ func kill_player_for_debug() -> void:
 		glider.end_run("death")
 
 
+func _on_phase_elapsed(seconds: float, night: bool) -> void:
+	if is_rescuing_eon():
+		_damage_eon(seconds * _horde.strength() * (NIGHT_DAMAGE_PER_SEC if night else DAY_DAMAGE_PER_SEC))
+
+
+func remaining_integrity() -> float:
+	return maxf(0.0, integrity - _pending_damage)
+
+
+func integrity_at_dawn() -> float:
+	return maxf(0.0, remaining_integrity() - WAIT_DAMAGE)
+
+
+func integrity_text(at_dawn := false) -> String:
+	var amount := integrity_at_dawn() if at_dawn else remaining_integrity()
+	return "%.1f%%" % (ceilf(maxf(0.0, amount * 10.0 - 0.00001)) / 10.0)
+
+
+func wait_under_attack() -> void:
+	if is_rescuing_eon():
+		_damage_eon(WAIT_DAMAGE)
+
+
+func _damage_eon(amount: float) -> void:
+	_pending_damage += amount
+	var loss := floori(_pending_damage + 0.000001)
+	if loss <= 0 or integrity <= 0:
+		return
+	_pending_damage = maxf(0.0, _pending_damage - loss)
+	integrity = maxi(0, integrity - loss)
+	integrity_changed.emit(integrity)
+	if integrity == 0:
+		_pending_damage = 0.0
+		var glider := _get_glider()
+		if glider != null:
+			glider.end_run("death")
+
+
+func _clear_rescue() -> void:
+	_horde.clear()
+	for projectile in get_tree().get_nodes_in_group("rescue_projectile"):
+		projectile.process_mode = Node.PROCESS_MODE_DISABLED
+		projectile.queue_free()
+
+
 func _on_eon_collected() -> void:
+	if is_rescuing_eon():
+		var burst := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
+		burst.spawn(get_tree(), get_eon_position() + Vector3.UP, null, 3.0, _terrain)
+		# A single blast replaces dozens of simultaneous death effects.
+		for enemy in get_tree().get_nodes_in_group("swarm_pill"):
+			if RescueHorde.kind_of(enemy) >= 0:
+				enemy.queue_free()
+		_clear_rescue()
 	_despawn_eon()
 	phase = Phase.RUNNING
 	eon_collected.emit()
@@ -377,11 +455,16 @@ func _on_player_run_ended() -> void:
 		return
 	if awaiting_death_choice:
 		return
+	_clear_rescue()
 	_clear_vestige_spheres()
 	death_position = _rig.get_tracking_position() if _rig != null else Vector3.ZERO
 	# Only re-drop at death if the E.O.N was collected this attempt (despawned).
 	# If it is already on the ground awaiting pickup, leave it where it is.
 	# Integrity still deteriorates after the first-ever pickup for this run.
+	if phase == Phase.RUNNING:
+		_horde.observe(get_tree(), death_position)
+		var origin_x := _terrain.run_origin.x if _terrain != null else 0.0
+		_horde.level = LevelLayoutScript.level_at_world_x(death_position.x, origin_x)
 	_respawn_eon_at_death = should_respawn_eon_at_death(phase == Phase.RUNNING)
 	phase = Phase.AWAITING_EON
 	previous_integrity = integrity
@@ -461,9 +544,9 @@ func _soft_retry() -> void:
 	if damage_stats != null:
 		damage_stats.reset()
 	# Teleport first while the run is still ended so proximity pickup cannot fire
-	# against a death-spot E.O.N before the player is back at start.
+	# against a death-spot E.O.N before the player is back at the checkpoint.
 	if _rig != null:
-		_rig.reset_to_spawn()
+		_rig.reset_to_spawn(checkpoint_tower)
 	if _run_score != null:
 		_run_score.reset_after_death()
 	if _respawn_eon_at_death:
@@ -480,7 +563,7 @@ func _soft_retry() -> void:
 	if _day_night != null:
 		_day_night.apply_difficulty_bonus(difficulty_bonus())
 		_day_night.skip_to_dawn()
-	phase = Phase.AWAITING_EON
+	phase = Phase.RESCUE
 	objective_changed.emit(get_objective_text())
 	attempt_started.emit()
 

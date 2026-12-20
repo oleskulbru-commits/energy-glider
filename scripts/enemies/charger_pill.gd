@@ -71,6 +71,12 @@ func get_charge_dust_shake_radius_m() -> float:
 	return 16.0
 
 
+func _physics_process(delta: float) -> void:
+	if _hold_perimeter():
+		return
+	super._physics_process(delta)
+
+
 func _update_chase(delta: float) -> void:
 	var dist := INF
 	if _target != null and is_instance_valid(_target):

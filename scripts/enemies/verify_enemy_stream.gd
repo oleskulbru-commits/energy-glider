@@ -964,8 +964,8 @@ func _verify_spawn_after_try_again() -> void:
 		"Enemies should stop while the death screen is up"
 	)
 	_fail_unless(
-		EnemyStreamSpawnerScript.should_spawn_stream(false, true, false),
-		"Try Again should spawn enemies even before picking up the E.O.N. again"
+		not EnemyStreamSpawnerScript.should_spawn_stream(false, true, false),
+		"Try Again should suspend enemies until E.O.N. recovery"
 	)
 
 

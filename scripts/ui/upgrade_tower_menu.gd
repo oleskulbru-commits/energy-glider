@@ -59,6 +59,7 @@ var _duration_badges: Array[Control] = []
 var _reward_tip: VBoxContainer
 var _claimed_panel: PanelContainer
 var _reward_tip_label: Label
+var _wait_confirmation := ConfirmationDialog.new()
 
 
 @onready var _art = $Root/Center/FrameHost/FrameArt
@@ -89,6 +90,13 @@ func _ready() -> void:
 	visible = false
 	_root.visible = false
 	_wait_button.pressed.connect(_on_wait_pressed)
+	_wait_confirmation.title = "Wait until dawn?"
+	_wait_confirmation.exclusive = true
+	_wait_confirmation.get_label().add_theme_font_size_override("font_size", 22)
+	_wait_confirmation.get_label().add_theme_color_override("font_color", Color("ff7777"))
+	_wait_confirmation.get_cancel_button().text = "Go back"
+	_wait_confirmation.confirmed.connect(_confirm_and_close.bind(true))
+	add_child(_wait_confirmation)
 	_keep_button.pressed.connect(_on_keep_pressed)
 	_reroll.name = "SecondOpinion"
 	_hint.add_child(_reroll)
@@ -639,8 +647,32 @@ func _on_card_pressed(slot: int) -> void:
 	_refresh_cards()
 
 
+func _rescue_director() -> EonDirector:
+	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
+	return director if director != null and director.is_rescuing_eon() else null
+
+
+func _wait_warning(director: EonDirector) -> String:
+	var remaining := director.integrity_at_dawn()
+	var damage := "E.O.N integrity will fall from %s to %s." % [director.integrity_text(), director.integrity_text(true)]
+	if remaining <= 0.000001:
+		return damage + "\nWaiting will destroy the E.O.N and end this run."
+	return "Waiting costs %d integrity points.\n" % EonDirector.WAIT_DAMAGE + damage
+
+
 func _on_wait_pressed() -> void:
 	if _tower != null and _tower.is_bonus:
+		return
+	var director := _rescue_director()
+	if director != null:
+		if _wait_button.disabled or _wait_confirmation.visible:
+			return
+		_hide_reward_tip()
+		_wait_confirmation.dialog_text = _wait_warning(director)
+		_wait_confirmation.ok_button_text = "End run" if director.integrity_at_dawn() <= 0.000001 else "Wait until dawn"
+		_wait_confirmation.reset_size()
+		_wait_confirmation.popup_centered()
+		_wait_confirmation.get_cancel_button().grab_focus()
 		return
 	_confirm_and_close(true)
 
@@ -664,6 +696,12 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 		_state.note_visit_outcome(took_unlock)
 		_commit_keep_going(wait_until_dawn)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
+		var director := _rescue_director()
+		if director != null:
+			director.wait_under_attack()
+			if director.integrity == 0:
+				_close()
+				return
 		_wait_until_dawn()
 	if not wait_until_dawn and _preview_slot >= 0 and not GameSettings.preferences.get("reduced", false):
 		_hide_reward_tip()
@@ -815,6 +853,10 @@ func _layout_reward_slots() -> void:
 func _set_action_tips(restored_hp: int) -> void:
 	var wait_tip := "Skip to dawn to avoid the dangers of the night."
 	var keep_tip := "Keep travelling without resting through the night.\nYou don't want to stay out during the night. Nobody survives."
+	var director := _rescue_director()
+	if director != null:
+		wait_tip = _wait_warning(director)
+		keep_tip = "Keep racing toward the E.O.N.\nThe horde attacks faster after sunset."
 	if _preview_slot >= 0:
 		wait_tip += "\nYour reward streak resets to bronze."
 		wait_tip += "\nThe next tower offers a new set of rewards."
@@ -824,6 +866,10 @@ func _set_action_tips(restored_hp: int) -> void:
 		else:
 			keep_tip += "\nthe highlighted reward and advance to the next tier."
 	var healing := "\nYou recovered %d HP on arrival." % restored_hp
+	if director != null:
+		_wait_button.set_meta("reward_tip", wait_tip + healing)
+		_keep_button.set_meta("reward_tip", keep_tip + healing)
+		return
 	_wait_button.set_meta("reward_tip", wait_tip + "\n\nEnemies despawn." + healing)
 	_keep_button.set_meta("reward_tip", keep_tip + "\n\nEnemies remain active." + healing)
 
@@ -957,6 +1003,8 @@ func _show_reward_tip(slot: Control, duration := false) -> void:
 		_reward_tip_label.remove_theme_font_override("font")
 		_reward_tip_label.add_theme_font_size_override("font_size", 36)
 		_reward_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var warning := slot == _wait_button and _rescue_director() != null
+	_reward_tip_label.add_theme_color_override("font_color", Color("ff6868") if warning else Color(0.97, 0.92, 0.78))
 	_reward_tip_label.text = text
 	_claimed_panel.visible = not duration and slot.get_meta("claimed", false)
 	_reward_tip.visible = true
@@ -1016,6 +1064,7 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
+	_wait_confirmation.hide()
 	if _state != null:
 		_state.end_rerolls()
 	_keep_flash = 0.0

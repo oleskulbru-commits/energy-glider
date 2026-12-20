@@ -1,7 +1,7 @@
 class_name BossDirector
 extends Node3D
 
-## Westbound bosses at towers 8, 9, 17, 25, and 33.
+## Westbound bosses at towers 8, 16, 24, 32, and 40.
 ## Level 1 keeps the regular enemy stream. One living encounter at a time.
 
 signal boss_spawned(boss: Node)
@@ -17,7 +17,7 @@ const SUN_EATER_THEMES: Array[AudioStream] = [
 	preload("res://assets/audio/music/the_sun_eater_3.mp3"),
 ]
 
-const BOSS_TOWER_INDEXES: Array[int] = [8, 9, 17, 25, 33]
+const BOSS_TOWER_INDEXES: Array[int] = [8, 16, 24, 32, 40]
 const BOSS_INTERVAL := 8
 const HP_PER_ORDINAL := 5000
 const HP_BONUS := 2000
@@ -158,6 +158,8 @@ func reset_living_boss() -> void:
 
 
 func _try_spawn() -> void:
+	if _eon != null and _eon.is_rescuing_eon():
+		return
 	if has_living_boss():
 		return
 	var player := _player_body()
@@ -218,6 +220,8 @@ func _on_boss_died() -> void:
 	boss_despawned.emit()
 	_fade_theme()
 	var tower := _tower_by_index(index)
+	if tower != null and _eon != null:
+		_eon.checkpoint_tower = tower
 	if tower == null or _visit == null:
 		return
 	_visit.call_deferred("open_boss_reward", tower)

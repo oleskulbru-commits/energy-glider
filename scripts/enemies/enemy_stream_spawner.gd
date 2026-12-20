@@ -2,8 +2,7 @@ class_name EnemyStreamSpawner
 extends Node3D
 
 ## Spawns crawlers, chargers, leapers, and (from level 5) flying combat drones ahead of the glider.
-## New game waits for the first E.O.N. pickup. Try Again keeps spawning even
-## before the E.O.N. is collected again.
+## Both initial pickup and rescue must finish before the stream starts.
 
 const SwarmPillScene := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const ChargerPillScene := preload("res://scenes/enemies/crawler/charger_pill.tscn")
@@ -101,6 +100,8 @@ func _on_run_ended() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _director != null and _director.is_rescuing_eon():
+		return
 	_cull_active()
 	_spawn_cooldown = maxf(_spawn_cooldown - delta, 0.0)
 	if _grace_left > 0.0:
@@ -374,7 +375,7 @@ static func should_spawn_stream(
 ) -> bool:
 	if run_ended or boss_blocks_stream:
 		return false
-	return run_active or run_bootstrapped
+	return run_active and run_bootstrapped
 
 
 func _current_level() -> int:

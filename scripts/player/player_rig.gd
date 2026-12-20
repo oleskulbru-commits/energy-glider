@@ -93,23 +93,26 @@ func get_spawn_yaw() -> float:
 	return _spawn_yaw
 
 
-func reset_to_spawn() -> void:
+func reset_to_spawn(checkpoint: UpgradeTower = null) -> void:
 	if _glider == null:
 		return
 	if not _spawn_pose_ready:
 		_capture_spawn_pose()
 
-	if _terrain_manager != null:
-		_terrain_manager.ensure_loaded_at(_spawn_position)
-	_glider.teleport_to(_spawn_position, _spawn_yaw)
-	_glider.velocity = Vector3.ZERO
+	if is_instance_valid(checkpoint):
+		teleport_in_front_of(checkpoint.global_position)
+	else:
+		if _terrain_manager != null:
+			_terrain_manager.ensure_loaded_at(_spawn_position)
+		_glider.teleport_to(_spawn_position, _spawn_yaw)
+		_glider.velocity = Vector3.ZERO
+		if _camera != null:
+			_camera.reset_follow_state()
+			_camera.snap_follow_yaw(_spawn_yaw)
+			snap_camera_now()
 	var health := get_node_or_null("PlayerHealth")
 	if health != null and health.has_method("reset_full"):
 		health.reset_full()
-	if _camera != null:
-		_camera.reset_follow_state()
-		_camera.snap_follow_yaw(_spawn_yaw)
-		snap_camera_now()
 	capture_look_mouse()
 
 

@@ -199,7 +199,7 @@ func _begin_exit() -> void:
 
 func _update_weapons(delta: float) -> void:
 	_mg_cooldown = maxf(_mg_cooldown - delta, 0.0)
-	if _phase != FlyPhase.CHARGE:
+	if _phase != FlyPhase.CHARGE and not is_instance_valid(_guarded_eon):
 		_stop_muzzle_flash()
 		return
 	if _stun_left > 0.0:
@@ -207,13 +207,17 @@ func _update_weapons(delta: float) -> void:
 		return
 	if _mg_cooldown > 0.0:
 		return
+	if is_instance_valid(_guarded_eon) and player_in_pass_hitbox(global_position, _target.global_position):
+		_deal_pass_damage()
 	_fire_mg_round()
 	_mg_cooldown = MG_FIRE_INTERVAL_SEC
 
 
 func _fire_mg_round() -> void:
 	var aim_dir := straight_fire_direction(_charge_heading, MG_AIM_PITCH_DEG)
-	DroneMgRoundScript.fire(
+	if is_instance_valid(_guarded_eon):
+		aim_dir = global_position.direction_to(_target.global_position)
+	var tracer := DroneMgRoundScript.fire(
 		get_tree(),
 		aim_dir,
 		_terrain,
@@ -221,8 +225,14 @@ func _fire_mg_round() -> void:
 		_gun_barrel,
 		_tracer_size_ref
 	)
+	if is_instance_valid(_guarded_eon) and tracer != null:
+		tracer.add_to_group("rescue_projectile")
 	if _muzzle_flash != null:
 		_muzzle_flash.flash()
+
+
+func reset_garrison_weapons() -> void:
+	_stop_muzzle_flash()
 
 
 func _stop_muzzle_flash() -> void:

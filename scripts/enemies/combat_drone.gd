@@ -120,6 +120,9 @@ func _physics_process(delta: float) -> void:
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return
+	if is_instance_valid(_guarded_eon):
+		_orbit_eon(delta)
+		return
 	if can_despawn_when_behind() and not never_despawn and not garrisoned and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
 	):
@@ -149,6 +152,28 @@ func _physics_process(delta: float) -> void:
 	else:
 		_face_heading(delta)
 	_update_weapons(delta)
+
+
+func _orbit_eon(delta: float) -> void:
+	_stun_left = maxf(0.0, _stun_left - delta)
+	if _stun_left > 0.0:
+		return
+	var distance := _rescue_distance()
+	_attack_offset = _attack_offset.rotated(Vector3.UP, delta * 0.35)
+	var next := _guarded_eon.global_position + _attack_offset
+	next.y = global_position.y
+	global_position = next
+	_snap_to_cruise_height(false, delta)
+	if distance <= 250.0:
+		_face_target()
+	else:
+		_look_at_point(next + Vector3.UP.cross(_attack_offset))
+	if distance <= 150.0:
+		_tick_air_targeting(delta)
+		_update_weapons(delta)
+	elif _intercepting:
+		reset_garrison_weapons()
+	_intercepting = distance <= 150.0
 
 
 func _update_fly_state() -> void:
@@ -328,6 +353,8 @@ func can_fire_weapons() -> bool:
 		return false
 	if garrisoned and not _garrison_aggroed:
 		return false
+	if is_instance_valid(_guarded_eon):
+		return _rescue_distance() <= 150.0
 	return xz_distance_to_target() <= WEAPON_RANGE_M
 
 
@@ -359,6 +386,10 @@ func xz_distance_to_target() -> float:
 	if _target == null or not is_instance_valid(_target):
 		return INF
 	return AutoRifleScript.xz_distance(global_position, _target.global_position)
+
+
+func get_hit_fragment_count(_is_crit: bool, _weapon_family: StringName = &"", is_lethal := false) -> int:
+	return 4 if is_lethal else 1
 
 
 func get_hit_fragment_kit() -> PackedScene:
@@ -492,6 +523,7 @@ func take_damage(
 
 
 func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
+	_try_spawn_hit_fragments(from_pos.direction_to(global_position), false, _weapon_family, true)
 	_clear_damage_sparks()
 	set_physics_process(false)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D

@@ -85,6 +85,10 @@ var _sand_footsteps: CrawlerSandFootstepsScript
 var _collision_bottom_y := 0.0
 var _rng := RandomNumberGenerator.new()
 var _stun_left := 0.0
+var _guarded_eon: Node3D
+var _intercepting := false
+var _attack_offset := Vector3.ZERO
+var _strike_phase := 0.0
 var garrisoned := false
 var garrison_anchor := Vector3.ZERO
 var garrison_home := Vector3.ZERO
@@ -128,6 +132,28 @@ func _configure_sand_vfx() -> void:
 		_anim.configure_sand(_terrain, self)
 	if _sand_footsteps != null:
 		_sand_footsteps.configure(_terrain, self)
+
+
+func guard_eon(eon: Node3D, offset: Vector3, phase: float) -> void:
+	_guarded_eon = eon
+	_attack_offset = offset
+	_strike_phase = phase
+
+
+func _rescue_distance() -> float:
+	return MathUtil.horizontal_distance(_target.global_position, _guarded_eon.global_position)
+
+
+func _hold_perimeter() -> bool:
+	if not is_instance_valid(_guarded_eon) or _intercepting:
+		return false
+	if not is_instance_valid(_target):
+		return false
+	if _rescue_distance() <= 75.0:
+		_intercepting = true
+		return false
+	_align_to_terrain(_attack_offset.normalized())
+	return true
 
 
 func set_target(target: Node3D) -> void:
@@ -428,6 +454,8 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 
+	if is_instance_valid(_guarded_eon) and not _intercepting and _rescue_distance() <= 25.0:
+		_intercepting = true
 	_update_chase(delta)
 	var to_target := _seek_offset_xz()
 	to_target.y = 0.0
@@ -456,7 +484,13 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var seek := Vector3(to_target.x, 0.0, to_target.z)
-	if seek.length_squared() > 0.01:
+	if is_instance_valid(_guarded_eon) and not _intercepting:
+		# Lunge inward in staggered waves and remain dangerous to passing players.
+		_strike_phase += delta * 3.5
+		var goal := _guarded_eon.global_position + _attack_offset * (0.81 + 0.19 * cos(_strike_phase))
+		velocity = ((goal - global_position) * 6.0).limit_length(move_speed)
+		velocity.y = 0.0
+	elif seek.length_squared() > 0.01:
 		_last_seek_dir = seek.normalized()
 		velocity = _last_seek_dir * _get_move_speed()
 	elif _last_seek_dir.length_squared() > 0.01:
@@ -472,7 +506,7 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_snap_to_terrain()
-	_align_to_terrain(_flat_velocity_dir())
+	_align_to_terrain(-_attack_offset.normalized() if is_instance_valid(_guarded_eon) and not _intercepting else _flat_velocity_dir())
 	_sync_anim_speed()
 	_update_contact(delta)
 	_after_move(delta)
@@ -883,7 +917,7 @@ func _update_chase(_delta: float) -> void:
 
 ## Garrisoned units and sphere-bound scarabs should not cull when the player faces away.
 func _blocks_behind_despawn() -> bool:
-	return garrisoned
+	return garrisoned or is_instance_valid(_guarded_eon)
 
 
 ## Subclasses clamp or leash after the shared move/snap step.

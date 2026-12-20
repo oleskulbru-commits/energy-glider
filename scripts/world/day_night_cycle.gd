@@ -1,6 +1,7 @@
 class_name DayNightCycle
 extends Node
 
+signal phase_elapsed(seconds: float, night: bool)
 signal dawn
 signal dusk
 signal natural_dawn
@@ -94,6 +95,7 @@ func _process(delta: float) -> void:
 		var boundary := 1.0 if night else day_end
 		var scale := cycle if night else cycle * _day_stretch
 		var remaining := (boundary - start) * scale
+		phase_elapsed.emit(minf(delta, remaining), night)
 		if delta < remaining and start + delta / scale < boundary:
 			time_normalized += delta / scale
 			break

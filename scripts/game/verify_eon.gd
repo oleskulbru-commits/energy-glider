@@ -1,7 +1,12 @@
 extends SceneTree
 
+signal cancel_processed
+
 const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
+
+
+var _failed := false
 
 
 func _init() -> void:
@@ -11,7 +16,7 @@ func _init() -> void:
 func _fail_unless(condition: bool, message: String) -> void:
 	if not condition:
 		push_error(message)
-		quit(1)
+		_failed = true
 
 
 func _run_tests() -> void:
@@ -26,6 +31,10 @@ func _run_tests() -> void:
 	_verify_sticky_integrity_after_first_collect()
 	_verify_eon_tracker_always_while_awaiting()
 	_verify_retry_pickup_heal()
+	await _verify_rescue()
+	if _failed:
+		quit(1)
+		return
 	print("E.O.N verification passed.")
 	quit(0)
 
@@ -225,3 +234,171 @@ func _verify_retry_pickup_heal() -> void:
 		EonDirectorScript.should_heal_on_eon_pickup(true),
 		"E.O.N re-pickup after Try Again should apply the retry heal"
 	)
+
+
+func _verify_rescue() -> void:
+	var clock := DayNightCycle.new()
+	root.add_child(clock)
+	var rig := preload("res://scenes/player/player_rig.tscn").instantiate() as PlayerRig
+	root.add_child(rig)
+	var director := EonDirectorScript.new()
+	root.add_child(director)
+	director._rig = rig
+	var bosses := BossDirector.new()
+	root.add_child(bosses)
+	bosses._eon = director
+	var tower := UpgradeTower.new()
+	tower.tower_index = 8
+	root.add_child(tower)
+	tower.global_position = Vector3(-14000, 0, 10)
+	var start := rig.get_spawn_position()
+	director._run_bootstrapped = true
+	director._respawn_eon_at_death = true
+	director.death_position = Vector3(-18000, 0, 25)
+	director.awaiting_death_choice = true
+	director.request_try_again()
+	_fail_unless(rig.get_tracking_position().x == start.x, "Unbeaten boss must not unlock a checkpoint")
+	_fail_unless(director.is_rescuing_eon(), "Try Again should enter rescue")
+	director.integrity = 66
+	clock.time_normalized = clock.get_day_fraction()
+	_fail_unless(is_equal_approx(director.integrity_at_dawn(), 31.0), "Waiting costs 35 points at sunset")
+	clock.skip_to_dawn()
+	clock._process(60.0)
+	_fail_unless(director.integrity == 62, "Daylight should cost four points per minute")
+	var menu := preload("res://scenes/ui/upgrade_tower_menu.tscn").instantiate() as UpgradeTowerMenu
+	root.add_child(menu)
+	paused = true
+	menu._tower = tower
+	menu.visible = true
+	menu._wait_button.disabled = false
+	menu._set_action_tips(0)
+	menu._show_reward_tip(menu._wait_button)
+	_fail_unless(menu._reward_tip_label.text.contains("27.0%"), "Hover should forecast remaining integrity")
+	menu._on_wait_pressed()
+	_fail_unless(menu._wait_confirmation.visible and director.integrity == 62, "Wait must require confirmation")
+	menu._wait_confirmation.get_cancel_button().pressed.emit()
+	cancel_processed.emit.call_deferred()
+	await cancel_processed
+	_fail_unless(menu.visible and not menu._wait_confirmation.visible and director.integrity == 62, "Backing out keeps the tower choice open")
+	menu._on_wait_pressed()
+	menu._wait_confirmation.get_ok_button().pressed.emit()
+	_fail_unless(not menu.visible and director.integrity_text() == "27.0%", "Confirmed wait should charge exactly the forecast")
+	_fail_unless(menu._wait_warning(director).contains("end this run"), "Warn when waiting is fatal")
+	clock.time_normalized = 0.75
+	director.integrity = 62
+	director.wait_under_attack()
+	_fail_unless(director.integrity == 27, "Waiting mid-night still costs 35 points")
+	clock._process(60.0)
+	_fail_unless(director.integrity_text() == "20.0%" and director.integrity_text(true) == "0.0%", "Natural night costs seven per minute and another wait is fatal")
+	menu.free()
+	var dropped := director.get_eon_position()
+	_fail_unless(dropped.x == -18000 and director.should_show_eon_tracker(start), "Track the dropped E.O.N")
+	var hud := rig.get_node("GliderHUD") as GliderHUD
+	hud._director = director
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.make_current()
+	camera.global_position = dropped + Vector3(0, 0.45, 18000)
+	hud._update_eon_tracker()
+	_fail_unless(hud._rescue_marker_active and hud._eon_tracker.visible, "Show rescue marker")
+	_fail_unless(hud._rescue_scale == 1.0, "Keep the distant marker full size")
+	var panel := hud._eon_tracker
+	var center := panel.position + Vector2(panel.size.x * 0.5, -hud.RESCUE_LABEL_OFFSET)
+	_fail_unless(center.is_equal_approx(root.get_visible_rect().size * 0.5), "Center on distant E.O.N")
+	_fail_unless(hud._eon_tracker_label.text.begins_with("E.O.N  ") and hud._eon_tracker_label.text.ends_with(" km"), "Show kilometers")
+	camera.global_position = dropped + Vector3(100, 0, -20)
+	hud._update_eon_tracker()
+	_fail_unless(hud._rescue_arrow == Vector2.LEFT and panel.position.x >= 0, "Guide turns behind the camera")
+	rig.get_glider().global_position = dropped + Vector3.RIGHT * 50
+	hud._update_eon_tracker(0.25)
+	_fail_unless(hud._rescue_scale > 0.52 and hud._rescue_scale < 0.6, "Shrink on approach")
+	_fail_unless(hud._rescue_phase > 0.0, "Animate while tracking")
+	_fail_unless(hud._eon_tracker_label.text == "E.O.N  50 m", "Refresh distance in meters")
+	director._process(0.0)
+	_fail_unless(director._horde.units.size() == 14, "Spawn attackers on approach")
+	for i in 7:
+		director._horde.units[i].queue_free()
+	_fail_unless(director._horde.strength() == 0.5, "Fewer attackers should reduce damage")
+	director.integrity = 55
+	director.wait_under_attack()
+	_fail_unless(director.integrity == 20, "A smaller horde must not discount waiting")
+	rig.get_glider().global_position = dropped
+	director._process(0.0)
+	_fail_unless(director.is_run_active(), "Immediate pickup should resume the run")
+	clock._process(12.0)
+	_fail_unless(director._horde.units.is_empty() and director.integrity_text() == "20.0%", "Pickup stops all attacks")
+	hud._update_eon_tracker()
+	_fail_unless(not panel.visible, "Hide the marker after pickup")
+	camera.free()
+	bosses._living_tower_index = 8
+	bosses._on_boss_died()
+	director._respawn_eon_at_death = true
+	director.awaiting_death_choice = true
+	director.request_try_again()
+	var expected := PlayerRig.in_front_xz(tower.global_position)
+	var actual := rig.get_tracking_position()
+	_fail_unless(Vector2(actual.x, actual.z) == expected, "Respawn at the defeated boss tower")
+	director.awaiting_death_choice = true
+	director.death_position = actual
+	director.request_try_again()
+	_fail_unless(director.get_eon_position() == dropped, "A failed rescue must preserve the drop")
+	_verify_late_horde(director, rig.get_glider(), dropped)
+	rig.get_glider().global_position = dropped
+	director._process(0.0)
+	_fail_unless(director.is_run_active() and director._horde.units.is_empty(), "Recover through a full horde")
+	for projectile in get_nodes_in_group("rescue_projectile"):
+		_fail_unless(projectile.is_queued_for_deletion(), "Recovery clears incoming fire")
+	director._respawn_eon_at_death = true
+	director.awaiting_death_choice = true
+	director.request_try_again()
+	director._connect_player()
+	director.wait_under_attack()
+	_fail_unless(rig.get_glider().is_run_ended() and not director.can_try_again(), "Fatal wait must end the run")
+	clock.free()
+	tower.free()
+	bosses.free()
+	director.free()
+	rig.free()
+
+
+func _verify_late_horde(director: EonDirector, player: GliderPlayer, dropped: Vector3) -> void:
+	const Horde := preload("res://scripts/game/rescue_horde.gd")
+	var horde := director._horde
+	var boss := SunEater.new()
+	_fail_unless(Horde.kind_of(boss) == -1, "Bosses cannot join the rescue horde")
+	boss.free()
+	var scarab := NightScarab.new()
+	_fail_unless(Horde.kind_of(scarab) == -1, "Boss scarabs cannot join the rescue horde")
+	scarab.free()
+	for scene in Horde.SCENES:
+		var enemy := scene.instantiate() as SwarmPill
+		root.add_child(enemy)
+		enemy.global_position = player.global_position + Vector3.RIGHT * 30
+		horde.observe(self, player.global_position)
+		enemy.free()
+	_fail_unless(horde.encountered.size() == 6, "Record all six enemy types")
+	for level in range(1, 41):
+		horde.level = level
+		var total := 0
+		for count in horde.composition():
+			_fail_unless(count > 0, "Every encountered type must appear")
+			total += count
+		_fail_unless(total == 12 + level * 2, "Scale horde with drop level")
+	player.global_position = dropped + Vector3.RIGHT * 501
+	director._process(0.0)
+	_fail_unless(not horde.deployed, "Keep distant hordes simulated")
+	player.global_position = dropped + Vector3.RIGHT * 500
+	director._process(0.0)
+	_fail_unless(horde.units.size() == 92, "Deploy all 92 at level 40")
+	var representatives := {}
+	for unit in horde.units:
+		representatives[Horde.kind_of(unit)] = unit
+	_fail_unless(representatives.size() == 6, "Mixed horde must use the actual enemy scenes")
+	for distance in [500, 250, 150, 75, 25]:
+		player.global_position = dropped + Vector3.RIGHT * distance
+		for kind in representatives:
+			var unit := representatives[kind] as SwarmPill
+			unit._physics_process(0.016)
+			var threshold := 150 if unit is CombatDrone else (25 if kind == Horde.Kind.CRAWLER else 75)
+			_fail_unless(unit._intercepting == (distance <= threshold), "Wrong activation range for enemy %d at %d m" % [kind, distance])
+			_fail_unless(not unit.is_queued_for_deletion(), "Guards must persist on approach")
