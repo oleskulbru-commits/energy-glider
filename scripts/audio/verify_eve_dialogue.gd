@@ -4,6 +4,7 @@ extends SceneTree
 const World := preload("res://scenes/game_world.tscn")
 const Dialogue := preload("res://scripts/audio/eve_dialogue.gd")
 const Playback := preload("res://scripts/audio/eve_playback.gd")
+const Crawler := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const P := Playback.Priority
 const OPENERS := ["eon_1.wav", "eon_4.wav"]
 var failed := false
@@ -42,6 +43,32 @@ func _verify_openers() -> void:
 		voice._last.erase(&"eon")
 	voice.rng.state = state
 	_check(seen.size() == OPENERS.size() and seen.has_all(OPENERS), "Unexpected openers: %s" % seen)
+
+
+func _verify_crawler_encounter(world: Node, eve: Dialogue, origin: Vector3) -> void:
+	var leaper := LeaperPill.new()
+	world.add_child(leaper)
+	leaper.global_position = origin + Vector3.RIGHT * 4.0
+	eve._enemies()
+	_check(voice._pending.is_empty(), "Leaper queued the first crawler line")
+
+	var crawler := Crawler.instantiate() as SwarmPill
+	world.add_child(crawler)
+	crawler.global_position = origin + Vector3.RIGHT * 12.0
+	eve._enemies()
+	_check(voice._pending.size() == 1 and voice._pending[0].cue == &"crawler", "Missing crawler introduction")
+	crawler.global_position += Vector3.RIGHT * 50.0
+	eve._enemies()
+	_check(voice._pending.is_empty() and not eve._crawler_seen, "Leaper kept a stale crawler line alive")
+
+	_after_gap()
+	crawler.global_position = origin + Vector3.RIGHT * 12.0
+	eve._enemies()
+	voice._process(0.02)
+	_check(_hearing("crawler") and eve._crawler_seen, "First real crawler encounter was lost")
+	crawler.free()
+	leaper.free()
+	_after_gap()
 
 
 func _initialize() -> void:
@@ -238,6 +265,7 @@ func _initialize() -> void:
 	eve._daylight()
 	voice._process(0.1)
 	_check(_hearing("sunset"), "Missing sunset line after retry")
+	_verify_crawler_encounter(world, eve, board.global_position)
 	world.queue_free()
 	await create_timer(0.24).timeout
 	_check(is_zero_approx(AudioServer.get_bus_volume_db(music)), "Left score attenuated")

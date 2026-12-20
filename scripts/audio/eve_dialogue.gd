@@ -264,7 +264,7 @@ func _enemies() -> void:
 		elif d < 36.0 * 36.0:
 			if enemy is NightScarab:
 				hunting = true
-			elif not (enemy is SunEater or enemy is SunEaterFinger):
+			elif not (enemy is LeaperPill or enemy is SunEater or enemy is SunEaterFinger):
 				crawlers += 1
 				if d < 7.0 * 7.0:
 					close += 1
