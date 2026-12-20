@@ -1,6 +1,12 @@
 class_name PauseMenu
 extends CanvasLayer
 
+const UI := preload("res://scripts/ui/menu_style.gd")
+var _options := preload("res://scripts/ui/options_panel.gd").new()
+var _report: VBoxContainer
+var _layout: PanelContainer
+var _restart: Button
+var _options_button: Button
 const FADE_SEC := 0.5
 
 @onready var _root: Control = %Root
@@ -26,10 +32,14 @@ func _ready() -> void:
 	_root.visible = false
 	_center.visible = false
 	_dim_color = _dim.color
+	var blur := ShaderMaterial.new()
+	blur.shader = preload("res://shaders/pause_blur.gdshader")
+	_dim.material = blur
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, 0.0)
 	_master_bus = AudioServer.get_bus_index("Master")
 	if _master_bus >= 0:
 		_master_db = AudioServer.get_bus_volume_db(_master_bus)
+	_build_layout()
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_main_menu_button.pressed.connect(_on_main_menu_pressed)
 
@@ -96,10 +106,13 @@ func toggle_for_rig(rig: PlayerRig) -> void:
 func open(rig: PlayerRig) -> void:
 	if rig != null:
 		_rig = rig
+	_restart.text = "RESTART RUN"
+	_populate_report()
 	_fade_dir = 1
 	visible = true
 	_root.visible = true
 	_center.visible = true
+	_resume_button.grab_focus()
 	# Keep the theme audible while the tree is paused so the master fade can finish.
 	_hold_music(true)
 	get_tree().paused = true
@@ -112,6 +125,9 @@ func open(rig: PlayerRig) -> void:
 
 
 func close() -> void:
+	if _options.visible:
+		_options.dismiss()
+		return
 	if _fade_dir < 0:
 		return
 	if not is_open() and _fade_dir == 0 and _amount <= 0.0:
@@ -143,6 +159,7 @@ func _complete_resume() -> void:
 
 func _apply_amount(amount: float) -> void:
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, _dim_color.a * amount)
+	_dim.material.set_shader_parameter("fade",amount)
 	if _master_bus < 0:
 		return
 	if amount <= 0.0:
@@ -169,7 +186,7 @@ func _hold_music(hold: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not _is_pause_key(event):
+	if _options.visible or not _is_pause_key(event):
 		return
 	if is_open() or _fade_dir > 0:
 		close()
@@ -214,3 +231,141 @@ func _on_main_menu_pressed() -> void:
 	var director := tree.get_first_node_in_group("eon_director")
 	if director != null and director.has_method("request_main_menu"):
 		director.request_main_menu()
+
+
+func _build_layout() -> void:
+	var nav := _center.get_node("VBox") as VBoxContainer
+	_layout = UI.panel(_center,Vector2(1490,790))
+	var split := UI.row(_layout,58)
+	nav.reparent(split)
+	nav.custom_minimum_size.x = 370
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	var title := nav.get_node("PauseLabel") as Label
+	title.text = "PAUSED"
+	title.add_theme_font_override("font", UI.TITLE)
+	title.add_theme_font_size_override("font_size", 55)
+	title.add_theme_color_override("font_color", UI.GOLD)
+	_resume_button.size_flags_horizontal = Control.SIZE_FILL
+	_main_menu_button.size_flags_horizontal = Control.SIZE_FILL
+	for b in [_resume_button, _main_menu_button]:
+		b.custom_minimum_size.y = 68
+		UI.style(b, b == _resume_button)
+	_resume_button.text = "RESUME"
+	_main_menu_button.text = "MAIN MENU"
+	_options_button = UI.button(nav,"OPTIONS",_open_options)
+	_restart = UI.button(nav,"RESTART RUN",_restart_run)
+	nav.move_child(_main_menu_button,-1)
+	var details := UI.stack(split,18)
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UI.label(details,"EXPEDITION",38,UI.GOLD)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(scroll)
+	_report = UI.stack(scroll,12)
+	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_center.add_child(_options)
+	_options.dismissed.connect(_return_to_pause)
+	_options.master_changed.connect(_adjust_master)
+
+
+func _adjust_master(linear: float) -> void:
+	_master_db = linear_to_db(maxf(linear,0.0001))
+	_apply_amount(_amount)
+
+
+func _open_options() -> void:
+	_restart.text = "RESTART RUN"
+	_layout.hide()
+	_options.open()
+
+
+func _return_to_pause() -> void:
+	_layout.show()
+	_options_button.grab_focus()
+
+
+func _restart_run() -> void:
+	if _restart.text != "CONFIRM RESTART":
+		_restart.text = "CONFIRM RESTART"
+		return
+	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
+	if director != null:
+		_fade_dir = 0
+		_apply_amount(0.0)
+		_hold_music(false)
+		get_tree().paused = false
+		director.request_restart()
+
+
+func _populate_report() -> void:
+	for child in _report.get_children():
+		_report.remove_child(child)
+		child.queue_free()
+	_report.get_parent().scroll_vertical = 0
+	var tree := get_tree()
+	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
+	var director := tree.get_first_node_in_group("eon_director") as EonDirector
+	var state := tree.get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+	var wallet := tree.get_first_node_in_group("vestige_wallet") as VestigeWallet
+	var health := tree.get_first_node_in_group("player_health") as PlayerHealth
+	var x := _rig.get_tracking_position().x if _rig != null else 0.0
+	var origin := terrain.run_origin.x if terrain != null else 0.0
+	var metrics := UI.row(_report,20)
+	var values := [
+		["WEST",MathUtil.format_distance_m(maxf(0, origin-x))],
+		["STAGE",str(LevelLayout.level_at_world_x(x,origin)) + " / " + str(LevelLayout.segment_count())],
+		["INTEGRITY",str(director.integrity if director else 0) + "%"],
+		["VESTIGE",str(wallet.balance if wallet else 0)]]
+	for item in values:
+		var col := UI.stack(metrics,2)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UI.label(col,item[0],22,UI.ICE)
+		UI.label(col,item[1],34)
+	if health != null:
+		var vital := UI.row(_report)
+		UI.label(vital,"HULL    %d / %d HP" % [health.get_current(),health.get_max()],24,UI.ICE)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.max_value = 1.0
+		bar.value = health.get_ratio()
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("background", UI.box(Color("263753"),Color("263753"),7))
+		bar.add_theme_stylebox_override("fill", UI.box(Color("5cb5de"),UI.ICE,7))
+		vital.add_child(bar)
+	if director != null:
+		UI.label(_report,director.get_objective_text(),25,UI.ICE)
+	UI.label(_report,"WEAPONS",28,UI.GOLD)
+	if state == null or state.owned_weapon_count() == 0:
+		UI.label(_report,"No weapons equipped")
+	else:
+		for id in state.owned_weapon_ids():
+			var family := StringName(id)
+			var level := state.weapon_level(family)
+			var line := UI.row(_report)
+			_add_icon(line,UpgradeCatalog.icon_for_weapon_level(family,level),62)
+			var name_label := UI.label(line,UpgradeCatalog.display_name(UpgradeCatalog.unlock_id_for(family)),28)
+			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			UI.label(line,"LV %d" % level,25,UI.ICE)
+			UI.label(line,"+%d%% damage     %d%% crit" % [roundi(state.damage_bonus_for(family)*100),roundi(minf(1,state.crit_chance_for(family))*100)],24)
+	UI.label(_report,"UPGRADES",28,UI.GOLD)
+	var entries: Array = state.death_upgrade_summary() if state else []
+	if entries.is_empty():
+		UI.label(_report,"No upgrades collected yet.",25,UI.ICE)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",40)
+	_report.add_child(grid)
+	for entry in entries:
+		var line := UI.row(grid)
+		_add_icon(line,entry.icon,42)
+		UI.label(line,entry.label,24)
+
+
+func _add_icon(parent: Control, texture: Texture2D, side: int) -> void:
+	var icon := TextureRect.new()
+	icon.texture = texture
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.custom_minimum_size = Vector2(side,side)
+	parent.add_child(icon)

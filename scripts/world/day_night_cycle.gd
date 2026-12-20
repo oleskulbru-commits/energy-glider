@@ -35,6 +35,33 @@ var _sky_material: ProceduralSkyMaterial
 var _was_night := false
 var _base_day_phase_sec := -1.0
 var _base_night_phase_sec := -1.0
+var _day_stretch := 1.0
+var _queued_daylight := 0.0
+
+
+func extend_daylight(seconds: float) -> void:
+	# Stretch only the remaining daylight. The sun and heat stay at their
+	# current positions, even when several extensions arrive on the same day.
+	var remaining := (get_day_fraction() - time_normalized) * get_full_cycle_sec()
+	if remaining > 0.0:
+		_day_stretch += seconds / remaining
+	else:
+		_queued_daylight += seconds
+
+
+func reset_daylight_rewards() -> void:
+	_day_stretch = 1.0
+	_queued_daylight = 0.0
+
+
+func _begin_daylight() -> void:
+	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+	var percent: int = state.permanent_bonuses.get(KeepGoingRewards.ETERNAL_SUMMER, 0) if state != null else 0
+	_day_stretch = 1.0 + percent / 100.0
+	if _queued_daylight > 0.0:
+		var saved := _queued_daylight
+		_queued_daylight = 0.0
+		extend_daylight(saved)
 
 
 func _ready() -> void:
@@ -59,8 +86,22 @@ func _process(delta: float) -> void:
 	if cycle <= 0.0:
 		return
 	var prev := time_normalized
-	time_normalized = fmod(time_normalized + delta / cycle, 1.0)
-	_emit_phase_transitions(prev, time_normalized)
+	# Split frames at the phase boundary so night always runs at normal speed.
+	var day_end := get_day_fraction()
+	while delta > 0.0:
+		var start := time_normalized
+		var night := start >= day_end
+		var boundary := 1.0 if night else day_end
+		var scale := cycle if night else cycle * _day_stretch
+		var remaining := (boundary - start) * scale
+		if delta < remaining and start + delta / scale < boundary:
+			time_normalized += delta / scale
+			break
+		delta = maxf(0.0, delta - remaining)
+		time_normalized = 0.0 if boundary == 1.0 else boundary
+		if time_normalized == 0.0:
+			_begin_daylight()
+		_emit_phase_transitions(start, time_normalized)
 	_apply_time_visuals()
 	if not is_equal_approx(prev, time_normalized):
 		time_changed.emit(time_normalized)
@@ -91,6 +132,7 @@ func get_day_fraction() -> float:
 func skip_to_dawn() -> void:
 	_ensure_visual_bindings()
 	time_normalized = _boot_time_normalized()
+	_begin_daylight()
 	_was_night = false
 	# Always emit so night survival clears even if phase detection raced.
 	dawn.emit()

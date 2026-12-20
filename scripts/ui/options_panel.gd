@@ -1,0 +1,300 @@
+extends CenterContainer
+
+signal dismissed
+signal master_changed(linear: float)
+const UI := preload("res://scripts/ui/menu_style.gd")
+const Settings := preload("res://scripts/game/game_settings.gd")
+const TABS := ["Gameplay", "Controls", "Audio", "Graphics", "Accessibility"]
+const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440)]
+var _page: VBoxContainer
+var _tabs: VBoxContainer
+var _capture := ""
+var _capture_button: Button
+var _hint: Label
+var _scroll: ScrollContainer
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := UI.panel(self, Vector2(1420, 820))
+	var body := UI.row(panel, 54)
+	_tabs = UI.stack(body, 18)
+	_tabs.custom_minimum_size.x = 332
+	var title := UI.label(_tabs, "OPTIONS", 43, UI.GOLD)
+	title.add_theme_font_override("font", UI.TITLE)
+	for tab in TABS:
+		UI.button(_tabs, tab, show_tab.bind(tab))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tabs.add_child(spacer)
+	UI.button(_tabs, "BACK", dismiss)
+	var right := UI.stack(body)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_scroll)
+	_page = UI.stack(_scroll, 14)
+	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hint = UI.label(right, "", 23, UI.ICE)
+	hide()
+
+
+func open(archive := false) -> void:
+	show()
+	if archive:
+		_archive()
+	else:
+		show_tab("Gameplay")
+		_tabs.get_child(1).grab_focus()
+
+
+func dismiss() -> void:
+	_capture = ""
+	hide()
+	dismissed.emit()
+
+
+func _clear(title: String) -> void:
+	while _tabs.get_child_count() > TABS.size() + 3:
+		var extra := _tabs.get_child(-1)
+		_tabs.remove_child(extra)
+		extra.queue_free()
+	_capture = ""
+	for child in _page.get_children():
+		_page.remove_child(child)
+		child.queue_free()
+	_scroll.scroll_vertical = 0
+	_hint.text = "Changes are saved automatically."
+	UI.label(_page, title.to_upper(), 36, UI.GOLD)
+	_tabs.get_child(0).text = "OPTIONS"
+	for i in TABS.size():
+		var tab := _tabs.get_child(i + 1) as Button
+		tab.show()
+		UI.style(tab, TABS[i] == title)
+
+
+func show_tab(tab: String) -> void:
+	_clear(tab)
+	match tab:
+		"Gameplay":
+			_slider("Mouse sensitivity", 20, 250, Settings.preferences.get("sensitivity", 100), "%", _save_option.bind("sensitivity"))
+			_slider("Camera field of view", 60, 105, Settings.preferences.get("fov", 78), "°", _save_option.bind("fov"))
+			_toggle("Invert vertical look", "inverted", false)
+			var camera := _switch("Always aim with camera", Settings.preferences.get("camera_aim", false))
+			UI.label(_page, "When off, hold Aim to direct weapons with the camera.", 23, UI.ICE)
+			var reticle := _switch("Always show player reticle", Settings.always_show_reticle())
+			reticle.toggled.connect(_save_option.bind("always_show_reticle"))
+			camera.toggled.connect(func(active: bool):
+				if not Settings.preferences.has("always_show_reticle") and not active:
+					_save_option(reticle.button_pressed, "always_show_reticle")
+				_save_option(active, "camera_aim")
+				if active:
+					reticle.button_pressed = true
+			)
+			UI.label(_page, "Show target markers even when Aim is released.", 23, UI.ICE)
+		"Controls":
+			_hint.text = "Select a binding, then press a key, mouse or controller button. Esc cancels."
+			for action in Settings.ACTIONS:
+				var row := _line(String(action).capitalize())
+				var b := UI.button(row, _binding_text(action), _capture_next.bind(action))
+				b.custom_minimum_size = Vector2(502,52)
+				b.clip_text = true
+				b.add_theme_font_size_override("font_size", 23)
+			UI.button(_page, "Restore controls", _reset_controls)
+		"Audio":
+			for bus in ["Master", "Music", "SFX", "UI"]:
+				_slider(bus + " volume", 0, 100, roundi(Settings.volume(bus)*100), "%", _volume.bind(bus))
+			var mute := _switch("Mute all", Settings.is_muted())
+			mute.toggled.connect(Settings.set_muted)
+			UI.button(_page, "Restore audio defaults", _reset_audio)
+		"Graphics":
+			_toggle("Fullscreen", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+			var sizes := RESOLUTIONS.duplicate()
+			var current: Vector2i = Settings.preferences.get("resolution", DisplayServer.window_get_size())
+			if not sizes.has(current):
+				sizes.append(current)
+			var labels := []
+			for size_px in sizes:
+				labels.append("%d × %d" % [size_px.x, size_px.y])
+			var resolution := _pick("Window size", labels, sizes.find(current))
+			resolution.item_selected.connect(func(i: int): _save_option(sizes[i], "resolution"))
+			resolution.disabled = Settings.preferences.get("fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+			_toggle("V-Sync", "vsync", DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED)
+			var fps := [0, 30, 60, 90, 120, 144, 165, 240]
+			var limit := _pick("Frame limit", ["Unlimited","30","60","90","120","144","165","240"], maxi(0,fps.find(Engine.max_fps)))
+			limit.item_selected.connect(func(i: int): _save_option(fps[i], "fps"))
+			var quality := _pick("3D render quality", ["Performance · 60%", "Balanced · 80%", "Native · 100%"], Settings.preferences.get("quality", 2))
+			quality.item_selected.connect(_save_option.bind("quality"))
+		"Accessibility":
+			_toggle("Camera shake", "shake", true)
+			_toggle("Reduce menu motion", "reduced", false)
+			var filter := _pick("Color assistance", ["Off","Red weakness","Green weakness","Blue weakness"], Settings.preferences.get("filter",0))
+			filter.item_selected.connect(_save_option.bind("filter"))
+			_slider("HUD text size", 90, 140, Settings.preferences.get("hud_size",100), "%", _save_option.bind("hud_size"))
+
+
+func _line(caption: String) -> HBoxContainer:
+	var row := UI.row(_page)
+	row.custom_minimum_size.y = 62
+	var label := UI.label(row, caption, 28)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return row
+
+
+func _slider(caption: String, low: int, high: int, current: int, unit: String, changed: Callable) -> void:
+	var row := _line(caption)
+	var slider := HSlider.new()
+	slider.min_value = low
+	slider.max_value = high
+	slider.value = current
+	slider.custom_minimum_size.x = 412
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.add_theme_stylebox_override("slider", UI.box(Color("203653"), Color("354b63"), 6))
+	for key in ["grabber_area","grabber_area_highlight"]:
+		slider.add_theme_stylebox_override(key, UI.box(UI.GOLD,UI.GOLD,6))
+	row.add_child(slider)
+	var value := UI.label(row, str(current) + unit, 28, UI.GOLD)
+	value.custom_minimum_size.x = 86
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	slider.value_changed.connect(func(v: float):
+		value.text = str(int(v)) + unit
+		changed.call(int(v)))
+
+
+func _switch(caption: String, on: bool) -> Button:
+	var b := Button.new()
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.text = "ON" if on else "OFF"
+	b.custom_minimum_size.x = 184
+	UI.style(b)
+	b.toggled.connect(func(active: bool): b.text = "ON" if active else "OFF")
+	_line(caption).add_child(b)
+	return b
+
+
+func _toggle(caption: String, key: String, fallback: bool) -> void:
+	_switch(caption, Settings.preferences.get(key, fallback)).toggled.connect(_save_option.bind(key))
+
+
+func _pick(caption: String, names: Array, index: int) -> OptionButton:
+	var picker := OptionButton.new()
+	for item in names:
+		picker.add_item(item)
+	picker.select(index)
+	picker.custom_minimum_size.x = 360
+	UI.style(picker)
+	picker.get_popup().add_theme_font_size_override("font_size", 22)
+	_line(caption).add_child(picker)
+	return picker
+
+
+func _save_option(value: Variant, key: String) -> void:
+	Settings.remember(key, value)
+	if key in ["fullscreen","resolution","fps","vsync"]:
+		Settings.apply_video()
+		if key == "fullscreen":
+			show_tab.call_deferred("Graphics")
+	get_tree().call_group("preferences_listener", "apply_preferences")
+
+
+func _volume(percent: int, bus: String) -> void:
+	Settings.set_volume(bus, percent / 100.0)
+	if bus == "Master":
+		master_changed.emit(percent / 100.0)
+
+
+func _reset_audio() -> void:
+	Settings.restore_audio_defaults()
+	master_changed.emit(1.0)
+	show_tab("Audio")
+
+
+func _binding_text(action: String) -> String:
+	var names := PackedStringArray()
+	for event in InputMap.action_get_events(action):
+		names.append(event.as_text().replace(" - Physical","").replace(" (Physical)", "").get_slice(" (",0))
+	return "  /  ".join(names) if not names.is_empty() else "Unbound"
+
+
+func _capture_next(action: String) -> void:
+	_capture = action
+	_capture_button = _page.get_child(1 + Settings.ACTIONS.find(action)).get_child(1)
+	_capture_button.text = "Press a button…"
+
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not event.is_pressed() or event.is_echo():
+		return
+	if event.is_action_pressed("ui_cancel") or (_capture.is_empty() and event.is_action_pressed("pause_game")):
+		if _capture.is_empty():
+			dismiss()
+		else:
+			_capture_button.text = _binding_text(_capture)
+			_capture = ""
+		get_viewport().set_input_as_handled()
+		return
+	if _capture.is_empty():
+		return
+	var pair := []
+	if event is InputEventKey:
+		if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+			return
+		pair = ["key",event.physical_keycode]
+	elif event is InputEventJoypadButton:
+		pair = ["pad",event.button_index]
+	elif event is InputEventMouseButton:
+		pair = ["mouse",event.button_index]
+	else:
+		return
+	get_viewport().set_input_as_handled()
+	for other in Settings.ACTIONS + ["kill_player"]:
+		if other != _capture and InputMap.event_is_action(event, other):
+			_hint.text = "Already used by " + String(other).capitalize() + ". Choose another input or press Esc."
+			return
+	var binding := [pair]
+	for old in InputMap.action_get_events(_capture):
+		if old is InputEventJoypadButton and pair[0] != "pad":
+			binding.append(["pad",old.button_index])
+		elif pair[0] == "pad":
+			if old is InputEventKey:
+				binding.append(["key",old.physical_keycode])
+			elif old is InputEventMouseButton:
+				binding.append(["mouse",old.button_index])
+	Settings.bind(_capture, binding)
+	Settings.remember("bind_" + _capture, binding)
+	_capture_button.text = _binding_text(_capture)
+	_capture = ""
+	_hint.text = "Binding saved."
+
+
+func _reset_controls() -> void:
+	for action in Settings.ACTIONS:
+		Settings.bind(action, [])
+		Settings.remember("bind_" + action, [])
+	show_tab("Controls")
+
+
+func _archive() -> void:
+	_clear("Weapon archive")
+	_tabs.get_child(0).text = "UNLOCKS"
+	for i in TABS.size():
+		_tabs.get_child(i+1).hide()
+	_tabs.get_child(-1).grab_focus()
+	UI.label(_tabs, "Best distance west", 25, UI.ICE)
+	UI.label(_tabs, MathUtil.format_distance_m(Settings.preferences.get("best_west",0.0)), 38, UI.GOLD)
+	for family in UpgradeCatalog.god_mode_weapon_families():
+		var row := UI.row(_page)
+		var icon := TextureRect.new()
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.custom_minimum_size = Vector2(96,96)
+		icon.texture = UpgradeCatalog.icon_for(UpgradeCatalog.unlock_id_for(family))
+		row.add_child(icon)
+		var caption := UI.label(row, UpgradeCatalog.display_name(UpgradeCatalog.unlock_id_for(family)), 30)
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var found: bool = Settings.preferences.get("seen_" + family, false)
+		UI.label(row, "Discovered" if found else "Not used yet", 25, UI.GOLD if found else UI.ICE)
+	_hint.text = "Discover weapons by equipping them. All five are available at the start."

@@ -24,6 +24,7 @@ const BELOW_XZ_EPS_M := 0.05
 
 
 var _rig: PlayerRig
+var _recent_shots := WeaponTargeting.RecentShots.new()
 var _cooldown := 0.0
 var _burst_gap := 0.0
 var _burst_remaining := 0
@@ -31,11 +32,20 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
 	_rng.randomize()
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	_recent_shots.append_to(targets)
+
+
 func _physics_process(delta: float) -> void:
+	_recent_shots.advance(delta)
+	var upgrades := _upgrade_state()
+	if upgrades != null:
+		delta *= upgrades.combat_bonus.attack_rate()
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_burst_gap = maxf(_burst_gap - delta, 0.0)
 	if not _can_fire():
@@ -110,6 +120,9 @@ func _upgrade_state() -> RunUpgradeState:
 func _try_start_burst() -> bool:
 	if not _fire_volley():
 		return false
+	var upgrades := _upgrade_state()
+	if upgrades != null and upgrades.combat_bonus.extra_attack():
+		_fire_volley()
 	_burst_remaining = get_projectile_count() - 1
 	if _burst_remaining <= 0:
 		_cooldown = fire_interval_for(_attack_speed_reduction())
@@ -164,6 +177,7 @@ func _fire_volley() -> bool:
 	var target := pick_target(pills, origin, facing, range_m, _rng, _is_aiming())
 	if target == null:
 		return false
+	_recent_shots.record(target)
 	var aim := aim_vector(origin, WeaponTargeting.lock_point(target, origin), facing)
 	var amount := damage_for(_damage_bonus())
 	var knock := knockback_speed_for(_pushback_bonus())
@@ -270,6 +284,8 @@ static func collect_candidates(
 		var xz := AutoRifle.xz_distance(origin, pos)
 		if xz > BELOW_XZ_EPS_M and not AutoRifle.is_in_front(origin, facing, pos):
 			continue
+		if not WeaponTargeting.has_line_of_sight(origin, pill):
+			continue
 		found.append(pill)
 	return found
 
@@ -360,7 +376,7 @@ static func pills_in_cone(
 		if dist < 0.0001:
 			hit.append(pill)
 			continue
-		if to.dot(fwd) / dist >= min_dot:
+		if to.dot(fwd) / dist >= min_dot and WeaponTargeting.has_line_of_sight(origin, pill):
 			hit.append(pill)
 	return hit
 

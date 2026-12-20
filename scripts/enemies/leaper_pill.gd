@@ -7,6 +7,8 @@ const GroundReticleScript := preload("res://scripts/enemies/ground_reticle.gd")
 
 const MOVE_SPEED := 8.0
 const PILL_COLOR := Color(0.58, 0.18, 0.92)
+## Set true to show the purple landing mark again.
+const SHOW_LANDING_RETICLE := false
 const RETICLE_COLOR := Color(0.72, 0.28, 0.98, 0.9)
 const LEAP_RANGE_MIN_M := 175.0
 const LEAP_RANGE_M := 200.0
@@ -80,11 +82,17 @@ func _ensure_pill_visual() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		_clear_reticle()
+		motion_mode = MOTION_MODE_GROUNDED
+		leap_state = LeapState.RECOVER
+		_recover_left = RECOVER_SEC
+		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return
 
-	if not _blocks_behind_despawn() and is_behind_facing(
+	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
 	):
 		queue_free()
@@ -238,6 +246,8 @@ func _apply_landing_hit() -> void:
 
 func _place_landing_reticle() -> void:
 	_clear_reticle()
+	if not SHOW_LANDING_RETICLE:
+		return
 	var tree := get_tree()
 	if tree == null:
 		return

@@ -37,6 +37,11 @@ var _rng := RandomNumberGenerator.new()
 var _smoke_trail: GPUParticles3D
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	if is_instance_valid(_target):
+		targets.append(_target)
+
+
 func _ready() -> void:
 	monitoring = true
 	monitorable = false
@@ -57,6 +62,7 @@ func launch(
 ) -> void:
 	global_position = origin
 	_target = target
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_damage = maxi(amount, 1)
 	_speed = maxf(speed_mps, 0.01)
 	_crit_chance = clampf(crit_chance, 0.0, UpgradeCatalog.CRIT_CAP)

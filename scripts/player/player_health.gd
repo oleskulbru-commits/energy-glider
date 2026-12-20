@@ -75,10 +75,16 @@ func add_bonus_health(amount: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if _is_run_ended():
+	if _is_run_ended() or _death_triggered:
 		return
+	# Wild Regeneration keeps its own cadence during the normal damage lockout.
+	var state := _upgrade_state()
+	if state != null and state.combat_bonus.immunity > 0.0:
+		state.combat_bonus.immunity = maxf(0.0, state.combat_bonus.immunity - delta)
+	if state != null and state.wild_regen_hp > 0:
+		heal(state.tick_wild_regen(delta))
 	var cap := get_max()
-	var rate := 0.0 if current >= cap else _regen_rate()
+	var rate := 0.0 if current >= cap or state == null else state.health_regen_per_sec
 	var stepped := tick_regen(rate, delta, _regen_accum, _regen_lockout)
 	_regen_lockout = float(stepped["lockout"])
 	_regen_accum = float(stepped["accum"])
@@ -120,7 +126,24 @@ func take_damage(amount: int) -> void:
 		return
 	if _is_run_ended():
 		return
+	var state := _upgrade_state()
+	if state != null:
+		amount = state.combat_bonus.incoming(amount)
+		if amount <= 0:
+			return
 	var next := maxi(current - amount, 0)
+	if next == 0 and current > 0:
+		if state != null and state.shield_charges > 0:
+			state.shield_charges -= 1
+			current = KeepGoingRewards.SHIELD_HP
+			_regen_lockout = lockout_on_hit(_regen_lockout)
+			health_changed.emit(current, get_max())
+			var origin := _glider_world_pos()
+			for enemy in get_tree().get_nodes_in_group("swarm_pill"):
+				if enemy is SwarmPill and not enemy.is_queued_for_deletion():
+					enemy.repel_from_shield(origin)
+			preload("res://scripts/player/shield_wave.gd").spawn(self, origin)
+			return
 	var dealt := current - next
 	if dealt <= 0:
 		return
@@ -154,13 +177,6 @@ func _max_health_bonus() -> int:
 	if state == null:
 		return 0
 	return maxi(state.max_health_bonus, 0)
-
-
-func _regen_rate() -> float:
-	var state := _upgrade_state()
-	if state == null:
-		return 0.0
-	return state.health_regen_per_sec
 
 
 func _upgrade_state() -> RunUpgradeState:

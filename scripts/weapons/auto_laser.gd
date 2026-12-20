@@ -17,7 +17,6 @@ var _pending := 0
 var _stagger := 0.0
 var _in_volley := false
 var _beams: Array[LaserBeam] = []
-var _beam_locks: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -31,6 +30,7 @@ func _physics_process(delta: float) -> void:
 		_abort()
 		return
 	_tick_beams(delta)
+	delta *= _upgrade_state().combat_bonus.attack_rate()
 	_prune_finished()
 	_tick_stagger(delta)
 	if _in_volley:
@@ -47,6 +47,9 @@ func _physics_process(delta: float) -> void:
 func _try_start_volley() -> bool:
 	if not _spawn_beam():
 		return false
+	var upgrades := _upgrade_state()
+	if upgrades != null and upgrades.combat_bonus.extra_attack():
+		_spawn_beam(true)
 	_in_volley = true
 	_pending = AutoRifle.projectile_count_for(_extra_projectiles()) - 1
 	_stagger = AutoRifle.BURST_GAP_SEC if _pending > 0 else 0.0
@@ -67,7 +70,7 @@ func _tick_stagger(delta: float) -> void:
 		_stagger = AutoRifle.BURST_GAP_SEC
 
 
-func _spawn_beam() -> bool:
+func _spawn_beam(allow_repeat := false) -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var range_m := _current_range()
@@ -76,7 +79,7 @@ func _spawn_beam() -> bool:
 		origin,
 		facing,
 		range_m,
-		_claimed_lock_ids(),
+		{} if allow_repeat else _claimed_lock_ids(),
 		_rng,
 		_is_aiming()
 	)
@@ -84,7 +87,6 @@ func _spawn_beam() -> bool:
 		return false
 	var beam := LaserBeam.new()
 	add_child(beam)
-	_claim_primary(beam, target)
 	beam.begin(
 		fire_time_for(_duration_bonus()),
 		target,
@@ -102,24 +104,11 @@ func _spawn_beam() -> bool:
 
 func _claimed_lock_ids() -> Dictionary:
 	var exclude: Dictionary = {}
-	for id in _beam_locks:
-		exclude[id] = true
+	# Multiple beams may share a primary during aimed fire or Double Trouble.
+	for beam in _beams:
+		if is_instance_valid(beam) and not beam.finished and beam._is_target_alive():
+			exclude[beam._target.get_instance_id()] = true
 	return exclude
-
-
-func _claim_primary(beam: LaserBeam, target: Node3D) -> void:
-	if target == null:
-		return
-	_beam_locks[target.get_instance_id()] = beam
-
-
-func _release_primary(beam: LaserBeam) -> void:
-	var drop: Array = []
-	for id in _beam_locks:
-		if _beam_locks[id] == beam:
-			drop.append(id)
-	for id in drop:
-		_beam_locks.erase(id)
 
 
 func _tick_beams(delta: float) -> void:
@@ -139,8 +128,6 @@ func _prune_finished() -> void:
 	for beam in _beams:
 		if is_instance_valid(beam) and not beam.finished:
 			keep.append(beam)
-		else:
-			_release_primary(beam)
 	_beams = keep
 
 
@@ -149,7 +136,6 @@ func _abort() -> void:
 		if is_instance_valid(beam):
 			beam.queue_free()
 	_beams.clear()
-	_beam_locks.clear()
 	_pending = 0
 	_stagger = 0.0
 	_in_volley = false

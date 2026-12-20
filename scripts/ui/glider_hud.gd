@@ -47,7 +47,8 @@ const AIM_RETICLE_LIFT_M := 0.5
 
 @onready var _power_label: Label = %PowerLabel
 @onready var _power_percent_label: Label = %PowerPercent
-@onready var _solar_chip: PanelContainer = %SolarChip
+@onready var _boost_chip: PanelContainer = %BoostChip
+@onready var _charging_label: Label = %ChargingLabel
 @onready var _power_bar: ProgressBar = %PowerBar
 @onready var _battery_label: Label = %BatteryLabel
 @onready var _battery_bar: ProgressBar = %BatteryBar
@@ -97,6 +98,9 @@ const AIM_RETICLE_LIFT_M := 0.5
 @onready var _glide_label: Label = %GlideLabel
 @onready var _steering_label: Label = %SteeringLabel
 @onready var _hp_regen_label: Label = %HpRegenLabel
+@onready var _temporary_rows: VBoxContainer = %TemporaryRows
+const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
+@onready var _run_bonus_label: Label = %RunBonusLabel
 @onready var _health_label: Label = %HealthLabel
 @onready var _luck_label: Label = %LuckLabel
 @onready var _momentum_retention_label: Label = %MomentumRetentionLabel
@@ -150,7 +154,40 @@ var _laser_hit_hue_tween: Tween
 var _fail_overlay_style: StyleBoxEmpty
 
 
+const MenuUI := preload("res://scripts/ui/menu_style.gd")
+var _sunset := ColorRect.new()
+
+
+func apply_preferences() -> void:
+	var factor := float(GameSettings.preferences.get("hud_size",100)) / 100.0
+	for label in find_children("*","Label",true,false):
+		if _stopped_overlay.is_ancestor_of(label):
+			continue
+		if not label.has_meta("hud_base_size"):
+			label.set_meta("hud_base_size",label.get_theme_font_size("font_size"))
+		label.add_theme_font_size_override("font_size",roundi(float(label.get_meta("hud_base_size")) * factor))
+
+
 func _ready() -> void:
+	add_to_group("preferences_listener")
+	HUD_STYLE.apply(self)
+	apply_preferences()
+	_sunset.material = preload("res://themes/dune_sky.tres")
+	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sunset.hide()
+	_stopped_overlay.add_child(_sunset)
+	_stopped_overlay.move_child(_sunset,0)
+	var shade := ColorRect.new()
+	shade.color = Color("26050bc4")
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sunset.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.draw.connect(_draw_embers.bind(shade))
+	for b in [_try_again_button,_restart_button,_main_menu_button]:
+		MenuUI.style(b, b == _try_again_button)
+		b.custom_minimum_size = Vector2(342,72)
+	_death_buttons.add_theme_constant_override("separation",22)
+	$StoppedOverlay/Margin.add_theme_constant_override("margin_bottom",64)
 	layer = 10
 	add_to_group("glider_hud")
 	_rig = get_parent() as PlayerRig
@@ -320,6 +357,23 @@ func _lock_eon_tracker_layout() -> void:
 	_eon_tracker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+func _draw_embers(canvas: ColorRect) -> void:
+	var reduced: bool = GameSettings.preferences.get("reduced",false)
+	var clock := 0.0 if reduced else Time.get_ticks_msec() * 0.001
+	for i in 86:
+		var t := fmod(i * 0.618 + clock * (0.05 + i % 4 * 0.01),1.0)
+		var side := 1 if i % 2 == 0 else -1
+		var x := canvas.size.x * 0.5 + side * (620 + i * 67 % 315 + sin(t * 9 + i) * 24)
+		var p := Vector2(x,canvas.size.y * (1 - t))
+		canvas.draw_line(p,p + Vector2(2,5),Color(1.0,0.49,0.16,sin(t*PI)*0.75),2,true)
+	for side in [-1,1]:
+		var corner := Vector2(canvas.size.x * 0.5 + side * 725,canvas.size.y - 100)
+		var bronze := Color("b07152")
+		canvas.draw_polyline(PackedVector2Array([corner - Vector2(124*side,0),corner,
+			corner + Vector2(32*side,-32),corner + Vector2(32*side,-196)]),bronze,3,true)
+		canvas.draw_line(corner + Vector2(32*side,-213),corner + Vector2(32*side,-309),bronze,2,true)
+
+
 func _process(delta: float) -> void:
 	if _player == null and _rig != null:
 		_player = _rig.get_node_or_null("Glider") as GliderPlayer
@@ -440,11 +494,9 @@ func _update_death_overlay() -> void:
 	if _stopped_overlay != null:
 		_stopped_overlay.add_theme_stylebox_override("panel", _fail_overlay_style)
 	var can_retry := _director != null and _director.can_try_again()
-	var flavor := (
-		"You have failed your mission. Fix it."
-		if can_retry
-		else "You have failed your mission. The eternals condemn you for all eternity."
-	)
+	_sunset.show()
+	_sunset.get_child(0).queue_redraw()
+	var flavor := "MISSION FAILED" if can_retry else "MISSION FAILED  /  E.O.N. LOST"
 	if _death_stats_panel != null:
 		_death_stats_panel.set_flavor_text(flavor)
 		if not _death_board_populated:
@@ -453,6 +505,7 @@ func _update_death_overlay() -> void:
 			var damage_stats := get_tree().get_first_node_in_group("run_damage_stats") as RunDamageStatsScript
 			_death_stats_panel.populate(_director, terrain, upgrade_state, damage_stats)
 			_death_board_populated = true
+			$StoppedOverlay/Margin/VBox/Scroll.scroll_vertical = 0
 	if _stopped_distance != null:
 		_stopped_distance.visible = false
 	if _stopped_summary != null:
@@ -544,7 +597,9 @@ func _update_power_meter(delta: float) -> void:
 		_power_label.text = "Thruster Charge"
 
 	var solar_active := _player.is_solar_charging()
-	_solar_chip.visible = solar_active
+	_boost_chip.visible = _player.is_boost_active() and not _player.is_run_ended()
+	# Solar energy fills the thruster first, then the battery.
+	_charging_label.visible = solar_active and power_ratio >= 1.0
 	_update_battery_meter()
 
 	if _power_fill == null:
@@ -885,6 +940,7 @@ func _update_safe_chip(delta: float) -> void:
 
 
 func _update_stopped_overlay() -> void:
+	_sunset.hide()
 	if _stopped_overlay != null:
 		_stopped_overlay.remove_theme_stylebox_override("panel")
 	if _death_stats_panel != null:
@@ -1003,7 +1059,7 @@ func _update_outpost_board() -> void:
 		hub
 	)
 
-	var lines: PackedStringArray = PackedStringArray(["NEARBY OUTPOSTS"])
+	var lines := PackedStringArray()
 	for i in mini(3, neighbors.size()):
 		var entry: Dictionary = neighbors[i]
 		lines.append("%s  %s" % [
@@ -1057,7 +1113,7 @@ func _update_aim_chip() -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
 	if _aim_panel != null:
 		_apply_aim_border(aiming)
-	_update_aim_lock_reticles(aiming)
+	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming)
 
 
 func _setup_aim_reticle() -> void:
@@ -1073,12 +1129,12 @@ func _setup_aim_reticle() -> void:
 		_aim_reticle_template.visible = false
 
 
-func _update_aim_lock_reticles(aiming: bool) -> void:
-	if not aiming:
+func _update_aim_lock_reticles(show_reticle: bool, aiming: bool) -> void:
+	if not show_reticle:
 		_hide_aim_reticle_pool()
 		return
 	_ensure_camera()
-	var locks := _collect_aim_lock_targets()
+	var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
 	_ensure_aim_reticle_pool(locks.size())
 	var muzzle := _aim_muzzle_origin()
 	var shown := 0
@@ -1092,6 +1148,23 @@ func _update_aim_lock_reticles(aiming: bool) -> void:
 		shown += 1
 	for i in range(shown, _aim_reticle_pool.size()):
 		_aim_reticle_pool[i].visible = false
+
+
+func _collect_fired_targets() -> Array[Node3D]:
+	var targets: Array[Node3D] = []
+	var shots: Array[Node3D] = []
+	for source in get_tree().get_nodes_in_group(WeaponTargeting.RETICLE_SOURCES):
+		if source.is_queued_for_deletion():
+			continue
+		source.call("append_reticle_targets", shots)
+	for target in shots:
+		if not is_instance_valid(target) or target.is_queued_for_deletion():
+			continue
+		if target is SwarmPill and not target.is_alive():
+			continue
+		if not targets.has(target):
+			targets.append(target)
+	return targets
 
 
 func _collect_aim_lock_targets() -> Array[Node3D]:
@@ -1222,7 +1295,7 @@ func _make_aim_panel_style() -> StyleBoxFlat:
 	panel.content_margin_top = 10.0
 	panel.content_margin_right = 12.0
 	panel.content_margin_bottom = 10.0
-	panel.bg_color = Color(0.04, 0.04, 0.06, 0.55)
+	panel.bg_color = Color("091427e8")
 	panel.corner_radius_top_left = 8
 	panel.corner_radius_top_right = 8
 	panel.corner_radius_bottom_right = 8
@@ -1326,6 +1399,8 @@ func _update_rifle_debug() -> void:
 		"Steering %d%%" % int(roundf(steering_bonus * 100.0)),
 		steering_bonus > 0.0
 	) or any
+	var permanent := state.permanent_summary if state != null else ""
+	any = _show_upgrade_line(_run_bonus_label, permanent, not permanent.is_empty()) or any
 	any = _show_upgrade_line(
 		_hp_regen_label,
 		"HP Regen %s" % UpgradeCatalog.hp_regen_period_text(
@@ -1369,9 +1444,70 @@ func _update_rifle_debug() -> void:
 		"Range %d%%" % int(roundf(range_bonus * 100.0)),
 		range_bonus > 0.0
 	) or any
-	_rifle_debug_panel.visible = any
-	if any:
-		_rifle_debug_panel.reset_size()
+	%PermanentTitle.visible = any
+	var temporary := _update_temporary_rows(state)
+	%TemporaryTitle.visible = temporary
+	_rifle_debug_panel.visible = any or temporary
+
+
+func _update_temporary_rows(state: RunUpgradeState) -> bool:
+	var count := 0
+	if state != null:
+		for id in state.temporary_tiers:
+			if id == &"shield" and state.shield_charges == 0:
+				continue
+			_set_temporary_row(count, state, id)
+			count += 1
+	for i in range(count, _temporary_rows.get_child_count()):
+		_temporary_rows.get_child(i).hide()
+	_temporary_rows.visible = count > 0
+	return count > 0
+
+
+func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
+	# Reuse the controls as effects expire or move up a row.
+	if index == _temporary_rows.get_child_count():
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 8)
+		var image := TextureRect.new()
+		image.custom_minimum_size = Vector2(26, 26)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(image)
+		var caption := Label.new()
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		HUD_STYLE.lettering(caption, 16, HUD_STYLE.GOLD)
+		row.add_child(caption)
+		_temporary_rows.add_child(row)
+	var line := _temporary_rows.get_child(index) as HBoxContainer
+	var icon := line.get_child(0) as TextureRect
+	var label := line.get_child(1) as Label
+	var tier := state.temporary_tiers[id]
+	var reward := id
+	var text: String
+	var color := HUD_STYLE.GOLD
+	match id:
+		&"shield":
+			reward = KeepGoingRewards.SHIELD_IDS[tier]
+			text = "Shockwave Shield   ×%d" % state.shield_charges
+			color = HUD_STYLE.ICE
+		&"wild":
+			reward = KeepGoingRewards.WILD_IDS[tier]
+			text = "Wild Regen +%d HP/3s" % state.wild_regen_hp
+			color = Color("80fba5")
+		_:
+			text = state.combat_bonus.hud_text(id)
+	if line.get_meta("reward", &"") != reward or line.get_meta("tier", -1) != tier:
+		line.set_meta("reward", reward)
+		line.set_meta("tier", tier)
+		icon.texture = state.keep_going_rewards.icon_for(reward)
+		icon.modulate = KeepGoingRewards.TIER_COLORS[tier] if icon.texture is AtlasTexture else Color.WHITE
+		label.add_theme_color_override("font_color", color)
+	label.text = "%s   ·   %s" % [text, state.duration_text(id)]
+	line.show()
 
 
 func _show_upgrade_line(label: Label, text: String, active: bool) -> bool:

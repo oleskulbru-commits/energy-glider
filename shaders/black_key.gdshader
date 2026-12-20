@@ -7,5 +7,5 @@ void fragment() {
 	vec4 color = texture(TEXTURE, UV);
 	float luma = max(color.r, max(color.g, color.b));
 	float alpha = smoothstep(cutoff, cutoff + softness, luma);
-	COLOR = vec4(color.rgb, color.a * alpha);
+	COLOR.a *= alpha;
 }

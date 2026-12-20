@@ -30,6 +30,7 @@ const GROUND_CLEARANCE_M := 0.02
 const TERRAIN_NORMAL_EPSILON := 2.0
 const TERRAIN_ALIGN_BLEND := 0.25
 const BEHIND_MARGIN_M := 50.0
+const MAX_DESPAWN_DISTANCE_M := 1000.0
 const KNOCKBACK_SPEED := 10.0
 const KNOCKBACK_UP_SPEED := 1.5
 const DAMAGE_INTERVAL_SEC := 0.5
@@ -76,6 +77,9 @@ var chase_speed_mult := 1.0
 var _max_health := MAX_HEALTH
 var _hp := MAX_HEALTH
 var _hit_velocity := Vector3.ZERO
+var _shield_velocity := Vector3.ZERO
+const SHIELD_PUSH_SPEED := 85.0
+const SHIELD_PUSH_SEC := 0.56
 var _anim: CrawlerAnimController
 var _sand_footsteps: CrawlerSandFootstepsScript
 var _collision_bottom_y := 0.0
@@ -329,6 +333,14 @@ func take_damage(
 ) -> bool:
 	if amount <= 0 or _hp <= 0:
 		return false
+	var state: RunUpgradeState
+	if weapon_family != &"" and is_inside_tree():
+		state = get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+		if state != null:
+			var boss := is_in_group("boss")
+			if not state.permanent_bonuses.is_empty():
+				amount = state.permanent_damage(amount, _hp, get_max_health(), boss)
+			amount = state.combat_bonus.outgoing(get_tree(), amount, _hp, get_max_health(), boss)
 	var dealt := mini(amount, _hp)
 	var stats: RunDamageStatsScript = null
 	if weapon_family != StringName():
@@ -336,6 +348,8 @@ func take_damage(
 		if stats != null:
 			stats.record(weapon_family, dealt)
 	_hp = maxi(_hp - amount, 0)
+	if state != null:
+		state.apply_vampirism(dealt)
 	# Show rolled hit damage (incl. crit / overkill), not HP remaining.
 	_spawn_damage_float(amount, is_crit)
 	if garrisoned:
@@ -350,7 +364,11 @@ func take_damage(
 		var from_pos := global_position
 		if hit_dir.length_squared() > 0.0001:
 			from_pos = global_position - hit_dir.normalized()
+		var center := hit_center()
+		var max_hp := get_max_health()
 		_die(from_pos, weapon_family)
+		if state != null:
+			state.combat_bonus.on_kill(state.get_tree(), center, weapon_family, max_hp)
 		return true
 	if hit_dir.length_squared() > 0.0001:
 		_hit_velocity = hit_knockback_velocity_for(hit_dir, knockback_speed)
@@ -371,15 +389,40 @@ func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
 	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_HEIGHT_M, is_crit)
 
 
+func repel_from_shield(origin: Vector3) -> void:
+	var away := (global_position - origin).slide(Vector3.UP)
+	if away.is_zero_approx():
+		away = Vector3.RIGHT.rotated(Vector3.UP, float(get_instance_id() % 360) * PI / 180.0)
+	_shield_velocity = away.normalized() * SHIELD_PUSH_SPEED
+	_hit_velocity = Vector3.ZERO
+
+
+func _shield_motion(delta: float) -> Vector3:
+	var start := _shield_velocity
+	_shield_velocity = start.move_toward(Vector3.ZERO, SHIELD_PUSH_SPEED * delta / SHIELD_PUSH_SEC)
+	return (start + _shield_velocity) * 0.5 * delta
+
+
+func _tick_shield_push(delta: float, grounded := true) -> bool:
+	if _shield_velocity.is_zero_approx():
+		return false
+	velocity = Vector3.ZERO
+	move_and_collide(_shield_motion(delta))
+	if grounded:
+		_snap_to_terrain()
+	return true
+
+
 func _physics_process(delta: float) -> void:
+	if _tick_shield_push(delta):
+		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return
 
 	_hit_fragment_cooldown_left = maxf(_hit_fragment_cooldown_left - delta, 0.0)
 
-	# Fallen behind the player's facing past margin — despawn.
-	if not _blocks_behind_despawn() and is_behind_facing(
+	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
 	):
 		queue_free()
@@ -958,6 +1001,14 @@ static func spawn_offset_xz(
 	var ahead := rng.randf_range(ahead_min_m, ahead_max_m)
 	var z_off := rng.randf_range(-spread_m, spread_m)
 	return Vector2(-ahead, z_off)
+
+
+## Turning alone must never clear enemies ahead on the westbound route.
+static func should_despawn_enemy(origin: Vector3, facing_xz: Vector3, pos: Vector3) -> bool:
+	var offset := Vector2(pos.x - origin.x, pos.z - origin.z)
+	if offset.length_squared() > MAX_DESPAWN_DISTANCE_M * MAX_DESPAWN_DISTANCE_M:
+		return true
+	return offset.x > BEHIND_MARGIN_M and is_behind_facing(origin, facing_xz, pos)
 
 
 ## True when `pos` is more than `margin_m` behind `origin` along facing.

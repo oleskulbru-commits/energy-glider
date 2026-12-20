@@ -1,15 +1,21 @@
 extends Control
 
+const PICKER := preload("res://scenes/ui/weapon_select_menu.tscn")
+var _picker: WeaponSelectMenu
+var _queued := false
+var _loaded := false
+var _bar: ProgressBar
+var _world: Node
+var _loading_time := 0.0
+var _game: SubViewportContainer
+var _reveal: Tween
+
 const GAME_SCENE := "res://scenes/main.tscn"
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
-const GLOW_PAD_SCALE := 0.06
-const GLOW_FADE_TIME := 0.22
 const MENU_THEME_DELAY := 2.0
 const MENU_THEME_FADE_TIME := 1.0
 
-@export var play_hover_texture: Texture2D
-@export var small_hover_texture: Texture2D
 
 var vestiges: int = 0
 
@@ -18,73 +24,67 @@ var vestiges: int = 0
 @onready var _unlocks_button: TextureButton = %UnlocksButton
 @onready var _options_button: TextureButton = %OptionsButton
 @onready var _quit_button: TextureButton = %QuitButton
-@onready var _hover_glow: TextureRect = %HoverGlow
 @onready var _vestiges: HBoxContainer = %Vestiges
 @onready var _vestiges_label: Label = %VestigesLabel
-@onready var _options_menu: Control = %OptionsMenu
-@onready var _audio_menu: Control = %AudioMenu
-@onready var _gameplay_button: TextureButton = %GameplayButton
-@onready var _controls_button: TextureButton = %ControlsButton
-@onready var _audio_button: TextureButton = %AudioButton
-@onready var _graphics_button: TextureButton = %GraphicsButton
-@onready var _accessibility_button: TextureButton = %AccessibilityButton
-@onready var _back_button: TextureButton = %BackButton
 @onready var _menu_theme: AudioStreamPlayer = %MenuTheme
-@onready var _mute_all: TextureButton = %MuteAllToggle
-@onready var _audio_back_button: TextureButton = %AudioBackButton
-@onready var _restore_defaults_button: TextureButton = %RestoreDefaultsButton
-@onready var _master_volume: VolumeSlider = %MasterVolume
-@onready var _music_volume: VolumeSlider = %MusicVolume
-@onready var _sfx_volume: VolumeSlider = %SfxVolume
-@onready var _ui_volume: VolumeSlider = %UiVolume
+const UI := preload("res://scripts/ui/menu_style.gd")
+var _options := preload("res://scripts/ui/options_panel.gd").new()
+var _brand := Control.new()
+var _wordmark := FontVariation.new()
+var _time := 0.0
+var _archive_open := false
 
 var _buttons: Array[TextureButton] = []
-var _hovered_button: TextureButton
-var _glow_tween: Tween
 var _theme_fade_tween: Tween
 var _starting_game := false
-var _options_open := false
-var _audio_open := false
+var _caption := FontVariation.new()
+var _strength := [0.0,0.0,0.0,0.0]
+var _age := [1.0,1.0,1.0,1.0]
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	GameSettingsScript.apply()
 	_cover_window()
 	get_tree().root.size_changed.connect(_cover_window)
-	_buttons = [
-		_play_button,
-		_unlocks_button,
-		_options_button,
-		_quit_button,
-		_gameplay_button,
-		_controls_button,
-		_audio_button,
-		_graphics_button,
-		_accessibility_button,
-		_back_button,
-		_audio_back_button,
-		_restore_defaults_button,
-	]
+	_buttons = [_play_button, _unlocks_button, _options_button, _quit_button]
+	add_child(_brand)
+	_wordmark.base_font = UI.BODY
+	_wordmark.spacing_glyph = 11
+	_brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_brand.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_brand.draw.connect(_paint_brand)
+	add_child(_options)
+	_options.dismissed.connect(_close_options)
+	_vestiges.draw.connect(_paint_balance)
+	$Background.material = ShaderMaterial.new()
+	$Background.material.shader = preload("res://shaders/menu_haze.gdshader")
+	if not GameSettings.preferences.get("reduced",false):
+		_buttons_box.modulate.a = 0.0
+		create_tween().tween_property(_buttons_box,"modulate:a",1.0,0.6)
 	vestiges = VestigeBankScript.get_total()
 	_vestiges_label.text = str(vestiges)
 	_play_button.pressed.connect(_on_play_pressed)
 	_unlocks_button.pressed.connect(_on_unlocks_pressed)
 	_options_button.pressed.connect(_on_options_pressed)
-	_audio_button.pressed.connect(_open_audio)
-	_back_button.pressed.connect(_close_options)
-	_audio_back_button.pressed.connect(_close_audio)
-	_restore_defaults_button.pressed.connect(_on_restore_defaults_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
-	for button in _buttons:
-		button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
-		button.mouse_exited.connect(_on_button_mouse_exited.bind(button))
-	_hover_glow.modulate.a = 0.0
-	_hover_glow.visible = false
-	resized.connect(_place_glow_if_hovered)
-	_sync_mute_all_from_bus()
-	_mute_all.toggled.connect(_on_mute_all_toggled)
+	_caption.base_font = UI.BODY
+	_caption.spacing_glyph = 8
+	for i in _buttons.size():
+		var b := _buttons[i]
+		b.mouse_entered.connect(b.grab_focus)
+		b.mouse_exited.connect(b.release_focus)
+		b.focus_entered.connect(_ignite.bind(i))
+		b.draw.connect(_draw_action.bind(b,i))
 	_play_menu_theme()
 	call_deferred("_focus_play")
+	_picker = PICKER.instantiate()
+	_picker.staging = true
+	_picker.launch_requested.connect(_queue_start)
+	_picker.back_requested.connect(_back_to_main)
+	add_child(_picker)
+	if DisplayServer.get_name() != "headless":
+		_picker.warm_up()
 
 
 func _exit_tree() -> void:
@@ -104,121 +104,222 @@ func _cover_window() -> void:
 
 
 func _on_play_pressed() -> void:
-	if _starting_game:
+	if _starting_game or _options.visible:
 		return
 	_starting_game = true
 	_play_button.disabled = true
 	if _theme_fade_tween != null and _theme_fade_tween.is_valid():
 		_theme_fade_tween.kill()
-	var from_volume := db_to_linear(_menu_theme.volume_db)
-	if not _menu_theme.playing or from_volume <= 0.001:
-		_start_game()
+	if _menu_theme.playing:
+		_theme_fade_tween = create_tween()
+		_theme_fade_tween.tween_method(_set_theme_linear_volume, db_to_linear(_menu_theme.volume_db), 0.0, MENU_THEME_FADE_TIME)
+		_theme_fade_tween.tween_callback(_menu_theme.stop)
+	for b in _buttons:
+		b.disabled = true
+	if _game != null:
+		_game.show()
+		_game.get_node("SubViewport").render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_cover_game()
+	_picker.open()
+	_picker._rifle_button.grab_focus()
+	_picker._root.modulate.a = 0.12
+	if GameSettings.preferences.get("reduced",false):
+		_picker._root.modulate.a = 1.0
+	else:
+		_reveal = create_tween()
+		_reveal.tween_property(_picker._root,"modulate:a",1.0,0.18)
+	if _bar != null:
 		return
+	_bar = ProgressBar.new()
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.show_percentage = false
+	_bar.max_value = 1.0
+	_bar.step = 0.001
+	_bar.add_theme_stylebox_override("background", UI.box(Color("182235"), Color.TRANSPARENT))
+	_bar.add_theme_stylebox_override("fill", UI.box(UI.GOLD, UI.GOLD))
+	_picker._root.add_child(_bar)
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_bar.offset_top = -6
+	_bar.value = 0.02
+	await get_tree().process_frame
+	_load_world()
+
+
+func _back_to_main() -> void:
+	if _queued or not _starting_game:
+		return
+	_starting_game = false
+	if _reveal != null:
+		_reveal.kill()
+	_picker._root.modulate.a = 1.0
+	_picker.hide()
+	_picker.set_process(false)
+	_picker._cancel_choose_voice()
+	if _game != null:
+		_game.hide()
+		if _loaded:
+			_game.get_node("SubViewport").render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_buttons_box.show()
+	_brand.show()
+	_vestiges.show()
+	for b in _buttons:
+		b.disabled = false
+	_play_button.grab_focus()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _theme_fade_tween != null:
+		_theme_fade_tween.kill()
+	if not _menu_theme.playing:
+		_begin_menu_theme()
 	_theme_fade_tween = create_tween()
-	_theme_fade_tween.tween_method(_set_theme_linear_volume, from_volume, 0.0, MENU_THEME_FADE_TIME)
-	_theme_fade_tween.tween_callback(_start_game)
+	_theme_fade_tween.tween_method(_set_theme_linear_volume,db_to_linear(_menu_theme.volume_db),1.0,0.4)
+
+
+func _cover_game() -> void:
+	_buttons_box.hide()
+	_brand.hide()
+	_vestiges.hide()
 
 
 func _set_theme_linear_volume(linear: float) -> void:
 	_menu_theme.volume_db = linear_to_db(maxf(linear, 0.0001))
 
 
-func _start_game() -> void:
-	_menu_theme.stop()
-	get_tree().change_scene_to_file(GAME_SCENE)
+func _load_world() -> void:
+	if ResourceLoader.load_threaded_request(GAME_SCENE,"PackedScene") != OK:
+		_load_failed()
+		return
+	var progress := []
+	while true:
+		await get_tree().process_frame
+		var status := ResourceLoader.load_threaded_get_status(GAME_SCENE,progress)
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			break
+		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_load_failed()
+			return
+		_bar.value = 0.02 + 0.63 * float(progress[0])
+	var packed := ResourceLoader.load_threaded_get(GAME_SCENE) as PackedScene
+	if packed == null:
+		_load_failed()
+		return
+	_bar.value = 0.66
+	await get_tree().process_frame
+	var game := packed.instantiate()
+	if game == null:
+		_load_failed()
+		return
+	_world = game.get_node("SubViewport/GameWorld")
+	# Reuse the live menu, including any unconfirmed God Mode edits.
+	_world.get_node("WeaponSelectMenu").free()
+	_bar.value = 0.74
+	await get_tree().process_frame
+	while _picker._root.modulate.a < 1.0:
+		await get_tree().process_frame
+	_game = game
+	game.staged_behind_menu = true
+	if _starting_game:
+		_cover_game()
+	else:
+		game.hide()
+	var tree := get_tree()
+	tree.root.add_child(game)
+	tree.current_scene = game
+	_picker.bind_world()
+	var pause := PauseMenu.find_menu(tree)
+	if pause:
+		pause.set_process_input(false)
+	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
+	var director := tree.get_first_node_in_group("eon_director") as EonDirector
+	var viewport := game.get_node("SubViewport") as SubViewport
+	viewport.gui_disable_input = true
+	var deadline := Time.get_ticks_msec() + 60000
+	while not director.startup_complete or terrain.spawn_progress() < 1.0:
+		if Time.get_ticks_msec() > deadline:
+			push_error("World startup timed out")
+			tree.paused = false
+			tree.change_scene_to_file(scene_file_path)
+			queue_free()
+			return
+		_bar.value = 0.76 + 0.22 * terrain.spawn_progress()
+		await tree.process_frame
+	_bar.value = 1.0
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	_loaded = true
+	if not _starting_game:
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_bar.hide()
+	if _queued:
+		_finish_launch()
+
+
+func _queue_start() -> void:
+	if _queued:
+		return
+	_queued = true
+	_picker.set_process_input(false)
+	_picker._root.process_mode = Node.PROCESS_MODE_DISABLED
+	_picker._god_mode_menu.process_mode = Node.PROCESS_MODE_DISABLED
+	if _loaded:
+		_finish_launch()
+
+
+func _finish_launch() -> void:
+	await get_tree().process_frame
+	if not GameSettings.preferences.get("reduced",false):
+		await create_tween().tween_property(_picker._root,"modulate:a",0.0,0.25).finished
+	_bar.queue_free()
+	_picker.reparent(_world,false)
+	_picker._root.modulate.a = 1.0
+	_picker._root.process_mode = Node.PROCESS_MODE_INHERIT
+	_picker._god_mode_menu.process_mode = Node.PROCESS_MODE_INHERIT
+	_picker._start_button.text = "START RUN"
+	_picker._god_mode_menu._start_button.text = "START RUN"
+	_picker.get_viewport().gui_disable_input = false
+	var pause := PauseMenu.find_menu(get_tree())
+	if pause:
+		pause.set_process_input(true)
+	_picker.launch()
+	queue_free()
+
+
+func _load_failed() -> void:
+	push_error("Could not load " + GAME_SCENE)
+	get_tree().paused = false
+	get_tree().reload_current_scene()
 
 
 func _on_unlocks_pressed() -> void:
-	pass
+	_open_options(true)
 
 
 func _on_options_pressed() -> void:
-	_open_options()
+	_open_options(false)
 
 
-func _input(event: InputEvent) -> void:
-	if not event.is_action_pressed("ui_cancel"):
+func _open_options(archive: bool) -> void:
+	if _starting_game:
 		return
-	if _audio_open:
-		_close_audio()
-		get_viewport().set_input_as_handled()
-		return
-	if not _options_open:
-		return
-	_close_options()
-	get_viewport().set_input_as_handled()
-
-
-func _open_options() -> void:
-	if _options_open or _starting_game:
-		return
-	_options_open = true
-	_hovered_button = null
-	_fade_glow(0.0)
-	_buttons_box.visible = false
-	_options_menu.visible = true
-	_gameplay_button.grab_focus()
-
-
-func _open_audio() -> void:
-	if not _options_open or _audio_open:
-		return
-	_audio_open = true
-	_hovered_button = null
-	_fade_glow(0.0)
-	_options_menu.visible = false
-	_audio_menu.visible = true
-	var focus_owner := get_viewport().gui_get_focus_owner()
-	if focus_owner != null:
-		focus_owner.release_focus()
-
-
-func _close_audio() -> void:
-	if not _audio_open:
-		return
-	_audio_open = false
-	_hovered_button = null
-	_fade_glow(0.0)
-	_audio_menu.visible = false
-	_options_menu.visible = true
-	_audio_button.grab_focus()
+	_buttons_box.hide()
+	_brand.hide()
+	_vestiges.hide()
+	$Background.material.set_shader_parameter("dimmed",true)
+	_archive_open = archive
+	_options.open(archive)
 
 
 func _close_options() -> void:
-	if not _options_open:
-		return
-	_audio_open = false
-	_audio_menu.visible = false
-	_options_open = false
-	_hovered_button = null
-	_fade_glow(0.0)
-	_options_menu.visible = false
-	_buttons_box.visible = true
-	_options_button.grab_focus()
+	$Background.material.set_shader_parameter("dimmed",false)
+	_buttons_box.show()
+	_brand.show()
+	_vestiges.show()
+	(_unlocks_button if _archive_open else _options_button).grab_focus()
 
 
 func _on_quit_pressed() -> void:
+	if _starting_game:
+		return
 	get_tree().quit()
-
-
-func _sync_mute_all_from_bus() -> void:
-	var muted := GameSettingsScript.is_muted()
-	_mute_all.set_pressed_no_signal(muted)
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_counted(not muted)
-
-
-func _on_mute_all_toggled(muted: bool) -> void:
-	GameSettingsScript.set_muted(muted)
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_counted(not muted)
-
-
-func _on_restore_defaults_pressed() -> void:
-	GameSettingsScript.restore_audio_defaults()
-	for row: VolumeSlider in [_master_volume, _music_volume, _sfx_volume, _ui_volume]:
-		row.set_volume(GameSettingsScript.DEFAULT_VOLUME)
-	_sync_mute_all_from_bus()
 
 
 func _play_menu_theme() -> void:
@@ -242,56 +343,87 @@ func _focus_play() -> void:
 	_play_button.grab_focus()
 
 
-func _on_button_mouse_entered(button: TextureButton) -> void:
-	_hovered_button = button
-	button.grab_focus()
-	_place_glow(button)
-	_fade_glow(1.0)
+func _ignite(i: int) -> void:
+	_age[i] = 0.0
 
 
-func _on_button_mouse_exited(button: TextureButton) -> void:
-	if _hovered_button != button:
+func _draw_action(b: TextureButton, i: int) -> void:
+	var t: float = _strength[i]
+	var still: bool = GameSettings.preferences.get("reduced",false)
+	var motion := 0.0 if still else t
+	var y := b.size.y * 0.5
+	var end := b.size.x - 46 + motion * 38
+	var edge := Color("c29a69").lerp(Color("ffe8a3"),t)
+	var rim := PackedVector2Array([Vector2(8,y),Vector2(57,y-49),Vector2(end-49,y-49),
+		Vector2(end,y),Vector2(end-49,y+49),Vector2(57,y+49)])
+	var left := Color("101927f2").lerp(Color("152d3b"),t)
+	var right := Color("261e19e8").lerp(Color("764217"),t)
+	b.draw_polygon(rim,PackedColorArray([left,left,right,right,right,left]))
+	rim.append(rim[0])
+	b.draw_polyline(rim,Color("20160d"),6,true)
+	b.draw_polyline(rim,edge,2+t,true)
+	var center := Vector2(98,y)
+	b.draw_arc(center,23,0,TAU,48,edge,2,true)
+	b.draw_circle(center,5+t*3,edge)
+	for half in [0,1]:
+		var angle: float = half * PI + (0.0 if still else _age[i]*1.8)
+		b.draw_arc(center,34,angle,angle+1.85,28,Color(edge,t),3,true)
+	var text_pos := Vector2(173+motion*13,y+15)
+	b.draw_string(_caption,text_pos,["PLAY","UNLOCKS","OPTIONS","QUIT"][i],HORIZONTAL_ALIGNMENT_LEFT,-1,46,Color("fff0cd"))
+	var x := end - 72 + motion * 6 * sin(_time*4)
+	for k in 2:
+		var p := Vector2(x-19*k,y)
+		b.draw_polyline(PackedVector2Array([p-Vector2(14,15),p,p+Vector2(-14,15)]),Color(edge,1.0 if k==0 else t*0.6),3,true)
+	if not still and _age[i] < 0.68:
+		var progress: float = _age[i]/0.68
+		var tip := lerpf(65,end-65,progress)
+		var shine := Color(1,0.94,0.71,sin(progress*PI)*t)
+		for h in [-47,47]:
+			b.draw_line(Vector2(tip-35,y+h),Vector2(tip+35,y+h),shine,4,true)
+		b.draw_colored_polygon(PackedVector2Array([Vector2(tip-52,y+46),Vector2(tip-10,y-46),
+			Vector2(tip+26,y-46),Vector2(tip-16,y+46)]),Color(shine,shine.a*0.13))
+
+
+func _process(delta: float) -> void:
+	if _starting_game:
+		if _queued and not _loaded:
+			_loading_time += delta
+			var b := _picker._god_mode_menu._start_button if _picker._god_mode_menu.visible else _picker._start_button
+			b.text = "LOADING" + ".".repeat(1 + int(_loading_time * 3) % 3)
 		return
-	_hovered_button = null
-	call_deferred("_fade_out_if_idle")
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	for i in _buttons.size():
+		var b := _buttons[i]
+		var target := 1.0 if b.has_focus() else 0.0
+		_age[i] += delta
+		_strength[i] = target if reduced else move_toward(_strength[i],target,delta*5.5)
+		b.queue_redraw()
+	$Background.material.set_shader_parameter("motion", not reduced)
+	if _brand.visible and not reduced:
+		_time += delta
+		_brand.queue_redraw()
 
 
-func _fade_out_if_idle() -> void:
-	if _hovered_button != null:
+func _paint_balance() -> void:
+	var width := _vestiges_label.size.x + 165
+	var bounds := Rect2(_vestiges.size.x - width, 0, width, _vestiges.size.y)
+	_vestiges.draw_style_box(UI.box(Color("10192dda"), UI.GOLD), bounds.grow_individual(0, 8, 14, 8))
+
+
+func _paint_brand() -> void:
+	var pos := Vector2(89, _buttons_box.size.y * 0.5 - 354)
+	var title := ProjectSettings.get_setting("application/config/name","Energy Glider") as String
+	title = title.replace("_"," ").to_upper()
+	_brand.draw_string(_wordmark,pos + Vector2(1,3),title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("231910b0"))
+	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("fff0c4"))
+	_brand.draw_line(pos + Vector2(0,28),pos + Vector2(660,28),Color("ffe399"),3,true)
+	var version: String = ProjectSettings.get_setting("application/config/version","")
+	_brand.draw_string(UI.BOLD,Vector2(70,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,24,Color("fff0ce"))
+	if GameSettings.preferences.get("reduced",false):
 		return
-	_fade_glow(0.0)
-
-
-func _place_glow_if_hovered() -> void:
-	if _hovered_button != null:
-		_place_glow(_hovered_button)
-
-
-func _place_glow(button: TextureButton) -> void:
-	var texture := small_hover_texture if button != _play_button else play_hover_texture
-	if texture != null:
-		_hover_glow.texture = texture
-	var rect := button.get_global_rect()
-	var pad := rect.size * GLOW_PAD_SCALE
-	_hover_glow.global_position = rect.position - pad
-	_hover_glow.size = rect.size + pad * 2.0
-
-
-func _fade_glow(target_alpha: float) -> void:
-	if _glow_tween != null and _glow_tween.is_valid():
-		_glow_tween.kill()
-	var current := _hover_glow.modulate.a
-	if is_equal_approx(current, target_alpha):
-		_hover_glow.visible = target_alpha > 0.0
-		return
-	_hover_glow.visible = true
-	var duration := GLOW_FADE_TIME * absf(target_alpha - current)
-	_glow_tween = create_tween()
-	_glow_tween.tween_property(_hover_glow, "modulate:a", target_alpha, duration)
-	if target_alpha <= 0.0:
-		_glow_tween.tween_callback(_hide_glow_if_clear)
-
-
-func _hide_glow_if_clear() -> void:
-	if _hover_glow.modulate.a <= 0.001 and _hovered_button == null:
-		_hover_glow.visible = false
+	var phase := fmod(_time, 5.0) / 5.0
+	_brand.draw_circle(pos + Vector2(660*phase,28),5,Color.WHITE)
+	for i in 75:
+		var t := fmod(_time * (0.04 + i%5 * 0.008) + i*0.618,1.0)
+		var point := Vector2(fmod(i * 419.0 + t * 330, size.x),size.y * (1.0 - 0.55*t))
+		_brand.draw_circle(point,1.2 + i%3,Color(UI.GOLD,0.68*sin(t*PI)))

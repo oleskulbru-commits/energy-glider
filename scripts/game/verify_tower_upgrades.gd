@@ -3559,6 +3559,14 @@ func _verify_dawn_pose() -> void:
 
 func _verify_tower_visit_heal() -> void:
 	_fail_unless(
+		not TowerVisitControllerScript.can_open_upgrades(false),
+		"Towers should stay closed before the first E.O.N pickup"
+	)
+	_fail_unless(
+		TowerVisitControllerScript.can_open_upgrades(true),
+		"Towers should open after the first E.O.N pickup this run"
+	)
+	_fail_unless(
 		TowerVisitControllerScript.visit_heal_amount(1) == 5,
 		"Tower 1 first visit should heal 5 HP"
 	)

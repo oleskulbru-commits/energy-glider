@@ -17,6 +17,21 @@ var _damage_rows_key := "\uffff"
 var _upgrade_rows_key := "\uffff"
 
 
+const UI := preload("res://scripts/ui/menu_style.gd")
+var _count: Tween
+
+
+func _ready() -> void:
+	custom_minimum_size.x = 1040
+	for label in [_west_distance,_tower_reached,_integrity,$DamageSection/DamageHeader,$UpgradesSection/UpgradesHeader]:
+		label.add_theme_font_override("font", UI.BOLD)
+		label.add_theme_font_size_override("font_size", 28)
+		label.add_theme_color_override("font_color", UI.GOLD)
+	_title.add_theme_font_override("font",UI.TITLE)
+	_title.add_theme_font_size_override("font_size",52)
+	_title.add_theme_color_override("font_color",Color("ffaf7a"))
+
+
 func set_flavor_text(text: String) -> void:
 	if _title != null:
 		_title.text = text
@@ -65,6 +80,22 @@ func _populate_summary(director: EonDirector, terrain: TerrainManager) -> void:
 	if _integrity != null:
 		var integrity := director.integrity if director != null else 0
 		_integrity.text = "E.O.N. Integrity  %d%%" % integrity
+		if _count != null:
+			_count.kill()
+		if director != null:
+			var best := director.personal_best
+			var previous := director.previous_integrity
+			var furthest := director.furthest_west
+			var update := func(f: float):
+				_west_distance.text = "Distance west   %s" % MathUtil.format_distance_m(west_m * f)
+				if best:
+					_west_distance.text += "     •     NEW BEST   " + MathUtil.format_distance_m(furthest)
+				_integrity.text = "E.O.N. Integrity   %d%%" % roundi(lerpf(previous,integrity,f))
+			if GameSettings.preferences.get("reduced",false):
+				update.call(1.0)
+			else:
+				_count = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+				_count.tween_method(update,0.0,1.0,0.85).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func _populate_damage_rows(upgrade_state: RunUpgradeState, damage_stats: RunDamageStatsScript) -> void:
@@ -165,7 +196,7 @@ func _make_damage_row(
 	row.custom_minimum_size.y = 28
 
 	var icon := TextureRect.new()
-	icon.custom_minimum_size = Vector2(24, 24)
+	icon.custom_minimum_size = Vector2(48, 48)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var level := maxi(upgrade_state.weapon_level(family), 1)
@@ -175,7 +206,7 @@ func _make_damage_row(
 	var unlock := UpgradeCatalog.unlock_id_for(family)
 	var name_label := Label.new()
 	name_label.text = "%s:" % UpgradeCatalog.display_name(unlock)
-	name_label.custom_minimum_size.x = 132
+	name_label.custom_minimum_size.x = 215
 	name_label.theme_type_variation = &"HudLabel"
 	row.add_child(name_label)
 
@@ -185,6 +216,9 @@ func _make_damage_row(
 	bar.max_value = 1.0
 	bar.value = clampf(ratio, 0.0, 1.0)
 	bar.show_percentage = false
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_theme_stylebox_override("background",UI.box(Color("36232d"),Color("36232d"),8))
+	bar.add_theme_stylebox_override("fill",UI.box(Color("f58c53"),Color("ffc784"),8))
 	row.add_child(bar)
 
 	var separator := Label.new()
@@ -206,6 +240,9 @@ func _make_damage_row(
 	kills_label.custom_minimum_size.x = 80
 	kills_label.theme_type_variation = &"HudLabel"
 	row.add_child(kills_label)
+	for child in row.get_children():
+		if child is Label:
+			child.add_theme_font_size_override("font_size",25)
 	return row
 
 
@@ -215,7 +252,7 @@ func _make_upgrade_row(entry: Dictionary) -> HBoxContainer:
 	row.custom_minimum_size.y = 24
 
 	var icon := TextureRect.new()
-	icon.custom_minimum_size = Vector2(20, 20)
+	icon.custom_minimum_size = Vector2(38, 38)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.texture = entry.get("icon") as Texture2D
@@ -226,6 +263,9 @@ func _make_upgrade_row(entry: Dictionary) -> HBoxContainer:
 	label.theme_type_variation = &"HudLabel"
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
+	for child in row.get_children():
+		if child is Label:
+			child.add_theme_font_size_override("font_size",25)
 	return row
 
 

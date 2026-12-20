@@ -3,7 +3,19 @@ extends Control
 
 signal back_requested
 signal started
+signal start_requested
+var wait_for_world := false
 
+const BOLD := preload("res://assets/fonts/Rajdhani-Bold.ttf")
+const STAT_NAMES := {
+	&"projectile": "Extra projectiles", &"attack_speed": "Attack speed", &"damage": "Damage",
+	&"projectile_speed": "Projectile speed", &"glider_speed": "Glider speed", &"glide": "Glide",
+	&"steering": "Steering", &"hp_regen": "HP regen / 3 s", &"health": "Max HP", &"luck": "Luck",
+	&"momentum_retention": "Momentum retention", &"crit": "Crit chance", &"duration": "Duration",
+	&"pushback": "Pushback", &"bounce": "Bounce", &"range": "Range",
+}
+const SUPPORT := [&"glider_speed", &"glide", &"steering", &"hp_regen", &"health", &"luck", &"momentum_retention", &"duration"]
+var _elapsed := 0.0
 const MAX_WEAPONS := UpgradeCatalog.MAX_OWNED_WEAPONS
 
 @onready var _weapon_rows: VBoxContainer = %WeaponRows
@@ -17,6 +29,8 @@ var _upgrade_rows_by_family: Dictionary = {}
 
 func _ready() -> void:
 	z_index = 10
+	_style_action(_start_button, true)
+	_style_action(%BackButton, false)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	%BackButton.pressed.connect(_on_back_pressed)
 	_start_button.pressed.connect(_on_start_pressed)
@@ -36,7 +50,9 @@ func bind_state(state: RunUpgradeState) -> void:
 
 func open() -> void:
 	_ensure_rows_built()
+	_elapsed = 0.0
 	_reset_defaults()
+	_update_status()
 	visible = true
 	_refresh_weapon_limits()
 	_refresh_start_button()
@@ -60,8 +76,7 @@ func _reset_defaults() -> void:
 			check.button_pressed = false
 			_update_toggle_visual(false, check)
 		if spin != null:
-			spin.value = 0
-			spin.editable = false
+			spin.set_value_no_signal(0)
 
 
 func _build_weapon_rows() -> void:
@@ -70,12 +85,13 @@ func _build_weapon_rows() -> void:
 	for family in UpgradeCatalog.god_mode_weapon_families():
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		row.custom_minimum_size.y = 32
+		row.custom_minimum_size.y = 84
 		var check := _make_toggle_button()
 		check.toggled.connect(_on_weapon_toggled.bind(family))
 		check.toggled.connect(_update_toggle_visual.bind(check))
 		var icon := TextureRect.new()
-		icon.custom_minimum_size = Vector2(24, 24)
+		icon.custom_minimum_size = Vector2(68, 68)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -83,8 +99,10 @@ func _build_weapon_rows() -> void:
 		var label := Label.new()
 		label.text = UpgradeCatalog.display_name(UpgradeCatalog.unlock_id_for(family))
 		label.theme_type_variation = &"HudLabel"
+		label.add_theme_font_size_override("font_size", 23)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.draw.connect(_draw_row.bind(row, check))
 		row.add_child(check)
 		row.add_child(icon)
 		row.add_child(label)
@@ -95,8 +113,10 @@ func _build_weapon_rows() -> void:
 func _make_toggle_button() -> Button:
 	var btn := Button.new()
 	btn.toggle_mode = true
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(28, 28)
+	btn.focus_mode = Control.FOCUS_ALL
+	btn.custom_minimum_size = Vector2(32, 32)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	btn.text = ""
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(0.08, 0.08, 0.1, 0.95)
@@ -120,6 +140,7 @@ func _make_toggle_button() -> Button:
 
 func _update_toggle_visual(pressed: bool, btn: Button) -> void:
 	btn.text = "✓" if pressed else ""
+	btn.get_parent().queue_redraw()
 
 
 func _build_upgrade_rows() -> void:
@@ -129,25 +150,38 @@ func _build_upgrade_rows() -> void:
 		var family: StringName = def.get("family")
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		row.custom_minimum_size.y = 32
+		row.custom_minimum_size.y = 50
 		var check := _make_toggle_button()
-		check.toggled.connect(_on_upgrade_toggled.bind(family))
+		check.toggled.connect(_update_status)
 		check.toggled.connect(_update_toggle_visual.bind(check))
 		var icon := TextureRect.new()
-		icon.custom_minimum_size = Vector2(20, 20)
+		icon.custom_minimum_size = Vector2(36, 36)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.texture = def.get("icon") as Texture2D
 		var label := Label.new()
-		label.text = String(def.get("label", ""))
+		label.text = STAT_NAMES.get(family, def.label)
 		label.theme_type_variation = &"HudLabel"
-		label.custom_minimum_size.x = 160
+		label.add_theme_font_size_override("font_size", 23)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var spin := SpinBox.new()
 		spin.min_value = 0
-		spin.editable = false
-		spin.custom_minimum_size.x = 88
+		spin.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		spin.add_theme_constant_override("buttons_width", 36)
+		spin.add_theme_constant_override("buttons_vertical_separation", 2)
+		for style in ["up_background", "down_background", "up_background_hovered", "down_background_hovered"]:
+			var box := StyleBoxFlat.new()
+			box.bg_color = Color("40637e") if style.ends_with("hovered") else Color("253e59")
+			box.set_corner_radius_all(3)
+			spin.add_theme_stylebox_override(style, box)
+		spin.add_theme_font_size_override("font_size", 23)
+		spin.get_line_edit().add_theme_font_size_override("font_size", 23)
+		spin.gui_input.connect(_on_spin_input.bind(spin, check))
+		spin.get_line_edit().gui_input.connect(_on_spin_key.bind(check))
+		spin.custom_minimum_size.x = 126
 		if def.get("kind") == UpgradeCatalog.GOD_MODE_KIND_PERCENT:
 			spin.suffix = "%"
 			var cap_percent := int(def.get("cap_percent", -1))
@@ -156,20 +190,23 @@ func _build_upgrade_rows() -> void:
 			spin.max_value = 9999
 		spin.value_changed.connect(_on_upgrade_value_changed.bind(family, def))
 		var cap_label := Label.new()
-		cap_label.theme_type_variation = &"HudMuted"
+		cap_label.add_theme_font_size_override("font_size", 19)
+		cap_label.add_theme_color_override("font_color", Color("9ebbd2"))
 		var cap_percent := int(def.get("cap_percent", -1))
 		if cap_percent >= 0:
-			cap_label.text = "Cap at %d%%" % cap_percent
+			cap_label.text = "Max %d%%" % cap_percent
 		else:
 			cap_label.text = ""
 		cap_label.custom_minimum_size.x = 88
 		cap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.draw.connect(_draw_row.bind(row, check))
 		row.add_child(check)
 		row.add_child(icon)
 		row.add_child(label)
 		row.add_child(spin)
 		row.add_child(cap_label)
-		_upgrade_rows.add_child(row)
+		var column: VBoxContainer = %UtilityRows if family in SUPPORT else _upgrade_rows
+		column.add_child(row)
 		_upgrade_rows_by_family[family] = {
 			"check": check,
 			"spin": spin,
@@ -188,6 +225,7 @@ func _selected_weapon_count() -> int:
 
 func _refresh_weapon_limits() -> void:
 	var count := _selected_weapon_count()
+	%WeaponsHeader.text = "WEAPONS    %d / %d" % [count, MAX_WEAPONS]
 	var at_cap := count >= MAX_WEAPONS
 	for family in _weapon_checks.keys():
 		var check: Button = _weapon_checks[family]
@@ -204,11 +242,19 @@ func _on_weapon_toggled(_pressed: bool, _family: StringName) -> void:
 	_refresh_start_button()
 
 
-func _on_upgrade_toggled(pressed: bool, family: StringName) -> void:
-	var row: Dictionary = _upgrade_rows_by_family.get(family, {})
-	var spin: SpinBox = row.get("spin")
-	if spin != null:
-		spin.editable = pressed
+func _update_status(_pressed: bool = false) -> void:
+	%Status.text = "%d / %d upgrades enabled" % [_collect_enabled_stats().size(), _upgrade_rows_by_family.size()]
+
+
+func _on_spin_input(event: InputEvent, spin: SpinBox, check: Button) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if not spin.get_line_edit().get_rect().has_point(event.position):
+			check.button_pressed = true
+
+
+func _on_spin_key(event: InputEvent, check: Button) -> void:
+	if event is InputEventKey and event.pressed and event.keycode in [KEY_UP, KEY_DOWN]:
+		check.button_pressed = true
 
 
 func _on_upgrade_value_changed(_value: float, family: StringName, def: Dictionary) -> void:
@@ -216,6 +262,7 @@ func _on_upgrade_value_changed(_value: float, family: StringName, def: Dictionar
 	var spin: SpinBox = row.get("spin")
 	if spin == null:
 		return
+	row.check.button_pressed = true
 	var clamped := int(spin.value)
 	if def.get("kind") == UpgradeCatalog.GOD_MODE_KIND_PERCENT:
 		clamped = UpgradeCatalog.clamp_god_mode_percent(family, clamped)
@@ -260,7 +307,41 @@ func _on_back_pressed() -> void:
 func _on_start_pressed() -> void:
 	if _selected_weapon_count() <= 0:
 		return
+	if wait_for_world:
+		start_requested.emit()
+		return
 	if _state != null:
 		_state.apply_god_mode_loadout(_collect_weapons(), _collect_enabled_stats())
 	close()
 	started.emit()
+
+
+func _process(delta: float) -> void:
+	if visible:
+		_elapsed += delta
+		%FrameArt.animate(_elapsed)
+
+
+func _draw_row(row: HBoxContainer, check: Button) -> void:
+	var tint := Color("174056") if check.button_pressed else Color("101f35")
+	row.draw_rect(Rect2(Vector2(-8,0), row.size + Vector2(16,0)), tint)
+	if check.button_pressed:
+		row.draw_rect(Rect2(-9, 0, 3, row.size.y), Color("75d9ff"))
+
+
+func _style_action(button: Button, primary: bool) -> void:
+	button.add_theme_font_override("font", BOLD)
+	button.add_theme_font_size_override("font_size", 30)
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var box := StyleBoxFlat.new()
+		var active: bool = state in ["hover", "focus"]
+		box.bg_color = Color("ffe5a7") if active else Color("ffcf78")
+		if not primary or state == "disabled":
+			box.bg_color = Color("203c56") if active else Color("15243b")
+		box.border_color = Color("fedd94") if primary and state != "disabled" else Color("56728e")
+		box.set_border_width_all(2)
+		box.set_corner_radius_all(10)
+		button.add_theme_stylebox_override(state, box)
+	for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		button.add_theme_color_override(key, Color("161525") if primary else Color("b5e3ff"))
+	button.add_theme_color_override("font_disabled_color", Color("899fb8"))

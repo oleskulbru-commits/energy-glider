@@ -73,6 +73,17 @@ func _verify_spawn_offset() -> void:
 
 	var origin := Vector3.ZERO
 	var west := Vector3(-1.0, 0.0, 0.0)
+	for degrees in range(0, 361, 5):
+		var heading := west.rotated(Vector3.UP, deg_to_rad(degrees))
+		_fail_unless(
+			not SwarmPillScript.should_despawn_enemy(origin, heading, west * 120.0),
+			"Turning %d degrees cleared a westbound encounter" % degrees
+		)
+	_fail_unless(SwarmPillScript.should_despawn_enemy(origin, west, -west * 60.0), "Passed enemy should despawn")
+	_fail_unless(not SwarmPillScript.should_despawn_enemy(origin, -west, -west * 60.0), "Keep enemies in view")
+	_fail_unless(not SwarmPillScript.should_despawn_enemy(origin, south, Vector3(40, 0, -90)), "Require east margin")
+	_fail_unless(not SwarmPillScript.should_despawn_enemy(origin, west, west * 1000.0), "Keep enemies at range limit")
+	_fail_unless(SwarmPillScript.should_despawn_enemy(origin, south, south * 1001.0), "Clean up distant enemies")
 	_fail_unless(
 		SwarmPillScript.is_behind_facing(origin, west, Vector3(60.0, 0.0, 0.0)),
 		"East of a westbound player past margin should count as behind"

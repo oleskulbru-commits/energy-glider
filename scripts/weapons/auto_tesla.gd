@@ -11,6 +11,7 @@ const STUN_SEC := 1.0
 
 
 var _rig: PlayerRig
+var _recent_shots := WeaponTargeting.RecentShots.new()
 var _cooldown := 0.0
 var _burst_gap := 0.0
 var _burst_remaining := 0
@@ -19,11 +20,20 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
 	_rng.randomize()
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	_recent_shots.append_to(targets)
+
+
 func _physics_process(delta: float) -> void:
+	_recent_shots.advance(delta)
+	var upgrades := _upgrade_state()
+	if upgrades != null:
+		delta *= upgrades.combat_bonus.attack_rate()
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_burst_gap = maxf(_burst_gap - delta, 0.0)
 	if not _can_fire():
@@ -50,6 +60,12 @@ func _try_start_burst() -> bool:
 	_volley_exclude.clear()
 	if not _fire_one():
 		return false
+	var upgrades := _upgrade_state()
+	if upgrades != null and upgrades.combat_bonus.extra_attack():
+		var first_targets := _volley_exclude.duplicate()
+		_volley_exclude.clear()
+		_fire_one()
+		_volley_exclude.merge(first_targets)
 	_burst_remaining = get_projectile_count() - 1
 	if _burst_remaining <= 0:
 		_cooldown = fire_interval_for(_attack_speed_reduction())
@@ -84,6 +100,7 @@ func _fire_one() -> bool:
 	var bounce_range := AutoRifle.bounce_range_for(range_m)
 	var bonus := _damage_bonus()
 	var crit := _crit_chance()
+	_recent_shots.record(target)
 	_strike_chain(target, pills, bounce_n, bounce_range, bonus, crit, origin)
 	_volley_exclude[target.get_instance_id()] = true
 	return true
