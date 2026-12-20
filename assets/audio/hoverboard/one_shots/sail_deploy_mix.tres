@@ -1,0 +1,11 @@
+[gd_resource type="AudioStreamSynchronized" format=3 uid="uid://b1uvlkuqv6pwb"]
+
+[ext_resource type="AudioStream" uid="uid://eqc7yokdhgx3" path="res://assets/audio/hoverboard/one_shots/sail_mast_deploy.wav" id="2_g0fot"]
+[ext_resource type="AudioStream" uid="uid://b2jo06dkr03xe" path="res://assets/audio/hoverboard/one_shots/sail_solar_deploy.wav" id="3_5pj5l"]
+
+[resource]
+stream_count = 2
+stream_0/stream = ExtResource("2_g0fot")
+stream_0/volume = -6.0
+stream_1/stream = ExtResource("3_5pj5l")
+stream_1/volume = -6.0

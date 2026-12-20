@@ -3,6 +3,10 @@ extends Node
 
 ## Invisible Megabonk-style rifle. Only the tracer is visible.
 
+signal fired(bullet: RifleBullet, speed_mps: float)
+
+enum ShotPhase { SINGLE, FIRST, MIDDLE, LAST }
+
 const RifleBulletScene := preload("res://scenes/weapons/rifle_bullet.tscn")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 
@@ -48,6 +52,19 @@ func _physics_process(delta: float) -> void:
 
 func get_projectile_count() -> int:
 	return projectile_count_for(_extra_projectiles())
+
+
+func get_weapon_level() -> int:
+	var state := _upgrade_state()
+	return state.weapon_level(UpgradeCatalog.FAMILY_RIFLE) if state != null else 0
+
+
+## During fired, the opening shot hasn't scheduled its remaining rounds yet.
+## Follow-up slots count down immediately after the signal, including empty slots.
+func current_shot_phase() -> ShotPhase:
+	if _burst_remaining == 0:
+		return ShotPhase.FIRST if get_projectile_count() > 1 else ShotPhase.SINGLE
+	return ShotPhase.LAST if _burst_remaining == 1 else ShotPhase.MIDDLE
 
 
 func _extra_projectiles() -> int:
@@ -189,17 +206,19 @@ func _fire(origin: Vector3, target: Node3D) -> void:
 	var parent := SceneUtilScript.world_parent(get_tree(), _rig)
 	parent.add_child(bullet)
 	var aim := RifleBullet.aim_point_for(target, origin) - origin
+	var speed := speed_for(_projectile_speed_bonus())
 	bullet.launch(
 		origin,
 		target,
 		aim,
 		damage_for(_damage_bonus()),
-		speed_for(_projectile_speed_bonus()),
+		speed,
 		_crit_chance(),
 		knockback_speed_for(_pushback_bonus()),
 		_bounce_count(),
 		bounce_range_for(_current_range())
 	)
+	fired.emit(bullet, speed)
 
 
 static func xz_distance(a: Vector3, b: Vector3) -> float:

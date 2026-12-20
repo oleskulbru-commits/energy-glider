@@ -7,15 +7,11 @@ extends Node3D
 signal boss_spawned(boss: Node)
 signal boss_health_changed(current: int, max_hp: int)
 signal boss_despawned
-signal theme_fade_finished
+signal theme_playing_changed(playing: bool)
 
 const SunEaterScene := preload("res://scenes/enemies/sun_eater.tscn")
 const EonDirectorScript := preload("res://scripts/game/eon_director.gd")
-const SUN_EATER_THEMES: Array[AudioStream] = [
-	preload("res://assets/audio/music/the_sun_eater_emerges.mp3"),
-	preload("res://assets/audio/music/the_sun_eater_2.mp3"),
-	preload("res://assets/audio/music/the_sun_eater_3.mp3"),
-]
+const SunEaterTheme := preload("res://assets/audio/music/the_sun_eater_emerges.mp3")
 
 const BOSS_TOWER_INDEXES: Array[int] = [8, 9, 17, 25, 33]
 const BOSS_INTERVAL := 8
@@ -23,7 +19,7 @@ const HP_PER_ORDINAL := 5000
 const HP_BONUS := 2000
 const SPAWN_TRIGGER_EAST_M := 200.0
 const SPAWN_EAST_OF_TOWER_M := 100.0
-const THEME_FADE_SEC := 10.0
+const THEME_FADE_SEC := 5.0
 
 @export var player_rig_path: NodePath
 @export var terrain_manager_path: NodePath
@@ -38,10 +34,7 @@ var _living: SunEater
 var _living_tower_index := 0
 var _defeated: Dictionary = {}
 var _theme: AudioStreamPlayer
-var _theme_index := -1
 var _theme_fade_t := -1.0
-var _theme_playlist_active := false
-var _theme_switching := false
 var _theme_audible_while_paused := false
 var _player_death_hooked := false
 
@@ -57,14 +50,12 @@ func _ready() -> void:
 	if tower_visit_path != NodePath():
 		_visit = get_node_or_null(tower_visit_path) as TowerVisitController
 	_theme = AudioStreamPlayer.new()
+	_theme.bus = &"MusicUnderDialogue"
 	_theme.name = "SunEaterTheme"
-	_theme.bus = &"Music"
-	for stream in SUN_EATER_THEMES:
-		if stream is AudioStreamMP3:
-			(stream as AudioStreamMP3).loop = false
-	_theme.stream = SUN_EATER_THEMES[0]
+	_theme.stream = SunEaterTheme
+	if _theme.stream is AudioStreamMP3:
+		(_theme.stream as AudioStreamMP3).loop = true
 	_theme.volume_db = 0.0
-	_theme.finished.connect(_on_theme_finished)
 	add_child(_theme)
 	var fade_clock := ThemeFadeClock.new()
 	fade_clock.name = "ThemeFadeClock"
@@ -245,46 +236,14 @@ func _tower_by_index(index: int) -> UpgradeTower:
 	return null
 
 
-func _play_theme(theme_index: int = -1) -> void:
-	if _theme == null or SUN_EATER_THEMES.is_empty():
+func _play_theme() -> void:
+	if _theme == null:
 		return
-	var index := theme_index
-	if index < 0 or index >= SUN_EATER_THEMES.size():
-		index = randi() % SUN_EATER_THEMES.size()
-	_theme_playlist_active = true
 	_theme_fade_t = -1.0
 	_apply_theme_process_mode()
 	_theme.volume_db = 0.0
-	_start_theme_at(index)
-
-
-func _start_theme_at(index: int) -> void:
-	if _theme == null or SUN_EATER_THEMES.is_empty():
-		return
-	_theme_index = posmod(index, SUN_EATER_THEMES.size())
-	var stream := SUN_EATER_THEMES[_theme_index]
-	if stream is AudioStreamMP3:
-		(stream as AudioStreamMP3).loop = false
-	_theme_switching = true
-	_theme.stream = stream
 	_theme.play()
-	_theme_switching = false
-
-
-func _on_theme_finished() -> void:
-	if _theme_switching or not _theme_playlist_active or _theme == null:
-		return
-	if SUN_EATER_THEMES.is_empty():
-		return
-	var volume := _theme.volume_db
-	var mode := _theme.process_mode
-	_start_theme_at(_theme_index + 1)
-	_theme.volume_db = volume
-	_theme.process_mode = mode
-
-
-func is_theme_playing() -> bool:
-	return _theme != null and _theme.playing
+	theme_playing_changed.emit(true)
 
 
 func set_audible_while_paused(audible: bool) -> void:
@@ -306,12 +265,11 @@ func _tick_theme_fade(delta: float) -> void:
 		return
 	_theme_fade_t = maxf(_theme_fade_t - delta, 0.0)
 	if _theme_fade_t <= 0.0:
-		_theme_playlist_active = false
 		_theme.stop()
 		_theme.volume_db = 0.0
 		_theme_fade_t = -1.0
 		_apply_theme_process_mode()
-		theme_fade_finished.emit()
+		theme_playing_changed.emit(false)
 		return
 	_theme.volume_db = linear_to_db(_theme_fade_t / THEME_FADE_SEC)
 

@@ -77,7 +77,25 @@ func force_retract_for_death() -> void:
 
 
 func get_sail_state() -> StringName:
-	return _sail_state
+	# Travel can queue behind a crossfade. Report the clip actually playing.
+	return _sail_playback.get_current_node() if _sail_playback != null else _sail_state
+
+
+func get_extension() -> float:
+	match get_sail_state():
+		&"sail_up":
+			return 1.0
+		&"deploy_forward", &"deploy_reverse":
+			return _current_deploy_seconds() / maxf(_deploy_length(), 0.001)
+	return 0.0
+
+
+## Seconds into a full stroke in the current direction, including partial reversals.
+func get_motion_elapsed() -> float:
+	var position := _current_deploy_seconds()
+	if get_sail_state() == &"deploy_reverse":
+		return maxf(0.0, _reverse_start_position() - position)
+	return position
 
 
 func _bootstrap_sail_state() -> void:
@@ -194,11 +212,12 @@ func _deploy_seek_for_forward() -> float:
 func _deploy_seek_for_reverse() -> float:
 	if _sail_state == &"deploy_forward" or _sail_state == &"deploy_reverse":
 		return _current_deploy_seconds()
-	var length := _deploy_length()
-	if length <= 0.0:
-		return 0.0
+	return _reverse_start_position()
+
+
+func _reverse_start_position() -> float:
 	# Seek slightly before clip end so reverse playback does not instant-trigger AT_END.
-	return maxf(length - 0.05, 0.0)
+	return maxf(_deploy_length() - 0.05, 0.0)
 
 
 func _current_deploy_seconds() -> float:

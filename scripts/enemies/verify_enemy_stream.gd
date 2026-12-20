@@ -411,7 +411,9 @@ func _verify_leaper() -> void:
 	root.add_child(jumper)
 	jumper.configure(null, dummy)
 	jumper.global_position = Vector3(0.4, 4.0, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
+	jumper._begin_leap()
+	for child in root.get_children():
+		_fail_unless(not (child is GroundReticle), "A leaper should not mark its landing point")
 	jumper.call("_update_contact", 0.05)
 	_fail_unless(
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
@@ -430,25 +432,26 @@ func _verify_leaper() -> void:
 		"Touching a charging leaper should deal contact damage"
 	)
 	health.current = PlayerHealth.BASE_HEALTH
-	dummy.global_position = Vector3(0.4, 4.0, 0.0)
+	dummy.global_position = Vector3(20.0, 4.0, 0.0)
 	jumper.global_position = Vector3(0.4, 4.0, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
-	jumper.set("_leap_origin", Vector3(0.4, 4.0, 0.0))
-	jumper.set("_leap_impact", Vector3(20.0, 0.0, 0.0))
-	jumper.set("_leap_t", 0.0)
+	jumper._begin_leap()
+	# Cross the leaper's path after it has committed to a distant landing.
+	dummy.global_position = Vector3(0.4, 4.0, 0.0)
 	jumper.set("_in_contact", false)
 	jumper.set("_damage_timer", 0.0)
 	jumper.call("_tick_leap", 0.05)
+	_fail_unless(
+		is_equal_approx(jumper.global_basis.determinant(), 1.0),
+		"The airborne leaper must keep a valid rotation for landing"
+	)
 	_fail_unless(
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
 		"Gliding through a leaping leaper away from the landing mark should still deal contact"
 	)
 	health.current = PlayerHealth.BASE_HEALTH
 	dummy.global_position = Vector3(0.0, 0.4, 0.0)
-	jumper.global_position = Vector3(0.4, 0.4, 0.0)
-	jumper.leap_state = LeaperPill.LeapState.LEAP
-	jumper.set("_leap_origin", Vector3(0.4, 0.0, 0.0))
-	jumper.set("_leap_impact", Vector3.ZERO)
+	jumper.global_position = Vector3(0.4, 0.0, 0.0)
+	jumper._begin_leap()
 	jumper.set("_leap_t", 0.9)
 	jumper.set("_in_contact", false)
 	jumper.set("_damage_timer", 0.0)
@@ -580,8 +583,14 @@ func _verify_leaper() -> void:
 		is_equal_approx(purple.move_speed, LeaperPillScript.MOVE_SPEED),
 		"configure should keep 8 m/s even if passed crawler speed"
 	)
-	var pill := purple.get_node_or_null("Pill") as MeshInstance3D
-	_fail_unless(pill != null, "Leaper should have a purple capsule visual")
+	var visual := purple.get_node_or_null("Visual") as Node3D
+	_fail_unless(visual != null, "Leaper should instance the imported skin under Visual")
+	_fail_unless(visual.get_node_or_null("Model") != null, "Leaper skin should instance the GLB as Model")
+	_fail_unless(
+		visual.find_child("LeaperAnimController", true, false) != null,
+		"Leaper skin should include LeaperAnimController"
+	)
+	_fail_unless(purple.get_node_or_null("Pill") == null, "Leaper should not keep the capsule mesh")
 	purple.free()
 
 

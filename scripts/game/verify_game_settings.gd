@@ -15,6 +15,7 @@ func _run() -> void:
 	GameSettingsScript.save_path = VERIFY_FILE
 	_remove_verify_file()
 	_verify_defaults_when_missing()
+	_verify_game_audio_routing()
 	_verify_volumes_survive_a_restart()
 	_verify_mute_survives_a_restart()
 	_verify_slider_writes_the_save()
@@ -29,6 +30,21 @@ func _run() -> void:
 		return
 	print("Game settings verification passed")
 	quit(0)
+
+
+func _verify_game_audio_routing() -> void:
+	var sends := {
+		&"MusicUnderDialogue": &"Music",
+		&"Steering": &"Hoverboard",
+		&"Hoverboard": &"SFX",
+		&"Weapons": &"SFX",
+		&"Enemies": &"SFX",
+		&"Dialogue": &"SFX",
+	}
+	for channel: StringName in sends:
+		var bus := AudioServer.get_bus_index(channel)
+		_fail_unless(bus >= 0 and AudioServer.get_bus_send(bus) == sends[channel],
+			"%s should route through %s" % [channel, sends[channel]])
 
 
 func _verify_defaults_when_missing() -> void:

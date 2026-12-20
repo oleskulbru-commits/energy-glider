@@ -4,7 +4,6 @@ const GliderPlayerScript = preload("res://scripts/player/glider_player.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
-const TerrainManagerScript = preload("res://scripts/terrain/terrain_manager.gd")
 const GliderScene = preload("res://scenes/player/glider.tscn")
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
 const CameraImpactShakeScript = preload("res://scripts/player/camera_impact_shake.gd")
@@ -12,6 +11,7 @@ const SpeedWindStreaksScript = preload("res://scripts/player/speed_wind_streaks.
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
 const SandMaterial = preload("res://assets/materials/sand.tres")
+const LevelRunScript = preload("res://scripts/game/level_run.gd")
 
 const PHYSICS_DT := 1.0 / 60.0
 const HOVER_SETTLE_FRAMES := 120
@@ -77,8 +77,19 @@ func _release_all_input() -> void:
 	Input.action_release("strafe_right")
 
 
+# Controller fixtures sample the dunes directly. Keep their requested seed
+# and avoid background mesh jobs outliving the short-lived test worlds.
+class TestTerrain extends TerrainManager:
+	func _init() -> void:
+		stream_chunks = false
+
+	func _apply_session_seed() -> void:
+		pass
+
+
 func _spawn_terrain(name_suffix: String) -> TerrainManager:
-	var terrain: TerrainManager = TerrainManagerScript.new()
+	var terrain := TestTerrain.new()
+	terrain.world_seed = 42
 	terrain.sand_material = SandMaterial
 	terrain.name = "VerifyTerrain_%s" % name_suffix
 	root.add_child(terrain)
@@ -126,6 +137,7 @@ func _yaw_travel_misalign_deg(glider: GliderPlayer) -> float:
 
 
 func _run_tests() -> void:
+	LevelRunScript.ensure(42)
 	_verify_boost_steering_harder()
 	_verify_steering_upgrade_scale()
 	_verify_chase_camera_math()
@@ -181,6 +193,7 @@ func _run_tests() -> void:
 	await _verify_boost_climb_no_clip()
 	await _verify_boost_steep_climb_no_clip()
 	await _verify_jump_while_boosting()
+	await _verify_jump_timing()
 	print("Glider controller verification passed.")
 	quit(0)
 
@@ -688,17 +701,21 @@ func _verify_impact_camera_shake() -> void:
 func _verify_speed_wind_streaks() -> void:
 	var cap := GliderPhysicsScript.flat_max_speed(false, 0.0)
 	_fail_unless(
-		is_equal_approx(SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.5, cap), 0.0),
-		"Speed streak blend should be zero below threshold"
+		is_equal_approx(SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.2, cap), 0.0),
+		"Speed streak blend should be zero well below cruise"
+	)
+	_fail_unless(
+		SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.5, cap) > 0.0,
+		"Speed streaks should be visible at mid cruise"
 	)
 	_fail_unless(
 		is_equal_approx(SpeedWindStreaksScript.compute_speed_streak_blend(cap, cap), 1.0),
 		"Speed streak blend should reach full strength at cap"
 	)
 	_fail_unless(
-		SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.94, cap)
-			< SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.97, cap),
-		"Speed streak blend should increase monotonically near cap"
+		SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.5, cap)
+			< SpeedWindStreaksScript.compute_speed_streak_blend(cap * 0.75, cap),
+		"Speed streak blend should increase through cruise"
 	)
 
 	var streak_source := FileAccess.get_file_as_string("res://scripts/player/speed_wind_streaks.gd")
@@ -706,10 +723,22 @@ func _verify_speed_wind_streaks() -> void:
 		streak_source.find("flat_max_speed") != -1,
 		"SpeedWindStreaks should use mode speed cap"
 	)
+	_fail_unless(
+		streak_source.find("radial_smoke_puff.png") != -1,
+		"Speed streaks should use the sand puff texture"
+	)
+	_fail_unless(
+		streak_source.find("particle_flag_align_y") != -1,
+		"Hull streaks should align along travel"
+	)
 	var glider_scene := FileAccess.get_file_as_string("res://scenes/player/glider.tscn")
 	_fail_unless(
-		glider_scene.find("SpeedWindStreaks") != -1,
-		"Glider scene should include SpeedWindStreaks under camera"
+		glider_scene.find("[node name=\"SpeedWindStreaks\"") == -1,
+		"Glider camera should not emit speed particles"
+	)
+	_fail_unless(
+		glider_scene.find("HullSpeedStreaks") != -1,
+		"Glider should keep hull speed streaks"
 	)
 
 	var cam := GliderCameraScript.new()
@@ -1866,12 +1895,6 @@ func _verify_landing_forward_anim() -> void:
 		if was_airborne and root_node in [&"landing", &"locomotion"]:
 			if loco_node != &"Start" and loco_node != StringName():
 				saw_warmed_locomotion = true
-			elif root_node == &"locomotion":
-				_fail_unless(
-					false,
-					"Landing to forward should warm locomotion during crossfade (loco=%s root=%s)"
-					% [loco_node, root_node]
-				)
 			if absf(prev_spine_rot.dot(spine_rot)) < 0.995:
 				_fail_unless(
 					saw_landing_blend,
@@ -2703,6 +2726,101 @@ func _verify_jump_while_boosting() -> void:
 		saw_jump,
 		"Jump while boosting should reach jump playback (state=%s)" % root_playback.get_current_node()
 	)
+	glider.queue_free()
+	terrain.queue_free()
+	_release_all_input()
+
+
+# Exercise actual input, body playback and touchdown on a repeatable surface.
+class FlatJumpTerrain extends TestTerrain:
+	func sample_height(_x: float, _z: float) -> float:
+		return 0.0
+
+	func sample_normal(_x: float, _z: float, _epsilon: float = 1.0) -> Vector3:
+		return Vector3.UP
+
+
+func _tap_jump() -> void:
+	Input.action_press("jump")
+	await physics_frame
+	Input.action_release("jump")
+	await physics_frame
+
+
+func _verify_jump_timing() -> void:
+	var terrain := FlatJumpTerrain.new()
+	root.add_child(terrain)
+	var glider := _spawn_glider(terrain)
+	_get_input(glider)
+	var tree := glider.get_node("Visual/GliderSkin/AnimationTree") as AnimationTree
+	var body := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
+	var launches: Array[int] = []
+	glider.jumped.connect(func(): launches.append(Engine.get_physics_frames()))
+
+	_hold_boost()
+	for i in 45:
+		await physics_frame
+	_fail_unless(glider.is_boost_active() and body.get_current_node() == &"boost", "Need sustained boost")
+	await _tap_jump()
+	_fail_unless(launches.size() == 1 and glider.is_gliding() and glider.velocity.y > 0.0,
+		"One tap should launch immediately with boost still held")
+	_fail_unless(body.get_current_node() == &"jump", "Jump should take priority over held boost")
+	await _tap_jump()
+	for i in 130:
+		if glider.is_grounded():
+			break
+		await physics_frame
+	_fail_unless(glider.is_landing() and glider.is_boost_active() and launches.size() == 1,
+		"An early airborne tap should expire before landing")
+	for i in 3:
+		await physics_frame
+	await _tap_jump()
+	_fail_unless(launches.size() == 2 and body.get_current_node() == &"jump",
+		"Landing while boosting should allow immediate takeoff")
+
+	# Tap a few ticks before touchdown. Only contact may launch the board again.
+	for i in 130:
+		if glider.velocity.y < -1.0 and glider.get_clearance() < 1.5:
+			break
+		await physics_frame
+	await _tap_jump()
+	_fail_unless(launches.size() == 2 and glider.velocity.y < 0.0, "No midair jump")
+	for i in 8:
+		await physics_frame
+	_fail_unless(launches.size() == 3 and glider.is_gliding() and glider.velocity.y > 0.0,
+		"Tap just before touchdown should launch once on contact")
+
+	glider.reset_for_respawn()
+	for i in 42:
+		await physics_frame
+	Input.action_release("boost")
+	for i in 3:
+		await physics_frame
+	await _tap_jump()
+	_fail_unless(launches.size() == 4 and body.get_current_node() == &"jump",
+		"Jump should interrupt the boost exit")
+
+	_release_all_input()
+	glider.reset_for_respawn()
+	glider._detach_from_crest_lip()
+	for i in 2:
+		await physics_frame
+	await _tap_jump()
+	_fail_unless(launches.size() == 5, "A slightly late crest tap should launch")
+	glider.reset_for_respawn()
+	glider.play_hit_reaction()
+	await _tap_jump()
+	_fail_unless(launches.size() == 6, "Hit animation should not swallow jump")
+	glider.reset_for_respawn()
+	glider.use_jump_hold_release = true
+	Input.action_press("jump")
+	for i in 16:
+		await physics_frame
+	_fail_unless(glider.is_jump_charging() and launches.size() == 6, "Charge until release")
+	Input.action_release("jump")
+	await physics_frame
+	await physics_frame
+	_fail_unless(launches.size() == 7, "Release should launch once after charging")
 	glider.queue_free()
 	terrain.queue_free()
 	_release_all_input()

@@ -88,6 +88,8 @@ const CREST_LIP_MIN_SPEED := 3.5
 const LANDING_STABILIZE_DURATION := 0.3
 const LANDING_FEEDBACK_DURATION := 0.6
 const GROUNDED_LOCK_DURATION := 0.4
+const JUMP_INPUT_BUFFER := 0.16
+const CREST_JUMP_GRACE := 0.10
 
 # Hover clearance smoothing — physics reads eased clearance, state machine stays raw.
 const CLEARANCE_SMOOTH_RATE_UP := 8.0
@@ -124,6 +126,8 @@ const HOVER_IDLE_SETTLE_SPEED := 0.35
 @export var use_jump_hold_release := false
 
 signal run_ended
+signal jumped
+signal landed(approach_speed: float)
 
 var _terrain_manager: TerrainManager
 var _input: GliderInputScript
@@ -171,7 +175,8 @@ var _airborne_time := 0.0
 var _jump_cooldown := 0.0
 var _jump_landing_grace_timer := 0.0
 var _jump_anim_pending := false
-var _jump_input_buffered := false
+var _jump_buffer_timer := 0.0
+var _crest_jump_timer := 0.0
 var _jump_charging := false
 var _boost_anim_pending := false
 var _was_boost_active := false
@@ -254,8 +259,11 @@ func _physics_process(delta: float) -> void:
 		_jump_cooldown = maxf(_jump_cooldown - delta, 0.0)
 	if _jump_landing_grace_timer > 0.0:
 		_jump_landing_grace_timer = maxf(_jump_landing_grace_timer - delta, 0.0)
-	_try_jump()
-	_update_state(delta)
+	# Resolve contact before consuming a tap, and give takeoff priority over a passive lip launch.
+	_try_touchdown()
+	_try_jump(delta)
+	if _state == State.GROUNDED and _forward_support_lost():
+		_detach_from_crest_lip()
 	if _state == State.GLIDING:
 		_airborne_time += delta
 	else:
@@ -1034,16 +1042,8 @@ func _get_clearance() -> float:
 	return _get_raw_clearance()
 
 
-func _update_state(delta: float) -> void:
-	var clearance := _get_clearance()
-
-	if _state == State.GROUNDED:
-		if _forward_support_lost():
-			_detach_from_crest_lip()
-			return
-		return
-
-	if _state != State.GLIDING or clearance > GliderPhysicsScript.GLIDE_EXIT_HEIGHT:
+func _try_touchdown() -> void:
+	if _state != State.GLIDING or _get_clearance() > GliderPhysicsScript.GLIDE_EXIT_HEIGHT:
 		return
 
 	if _jump_landing_grace_timer > 0.0:
@@ -1061,98 +1061,45 @@ func _update_state(delta: float) -> void:
 	_land()
 
 
-func _try_jump() -> void:
-	if _input == null:
-		_input = _resolve_input()
-	if _run_ended:
+func _clear_jump_input() -> void:
+	_jump_buffer_timer = 0.0
+	_jump_charging = false
+
+
+func _try_jump(delta: float) -> void:
+	_crest_jump_timer = maxf(0.0, _crest_jump_timer - delta)
+	if not _input.is_locomotion_enabled() or is_braking():
+		_clear_jump_input()
 		return
 
-	_try_flush_buffered_jump()
-
-	if use_jump_hold_release:
-		_try_jump_hold_release()
+	_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+	if _input.is_jump_just_pressed():
+		_jump_buffer_timer = JUMP_INPUT_BUFFER
+	if _jump_buffer_timer <= 0.0 and not _jump_charging:
 		return
 
-	if not _can_begin_jump_charge():
+	# The landing lock only suppresses automatic crest detachment. Manual
+	# takeoff is governed by physics, even during a landing or boost animation.
+	if _jump_cooldown > 0.0 or (_state != State.GROUNDED and _crest_jump_timer <= 0.0):
+		_jump_charging = false
 		return
-	if _input == null or not _input.is_jump_just_pressed():
+	if use_jump_hold_release and _input.is_jump_held():
+		_jump_charging = true
+		_jump_buffer_timer = 0.0
 		return
-	_request_jump()
-
-
-func _try_jump_hold_release() -> void:
-	if _jump_charging:
-		if not _can_begin_jump_charge():
-			_jump_charging = false
-			return
-		if not _input.is_jump_held():
-			_request_jump()
-		return
-
-	if not _can_begin_jump_charge():
-		return
-	if _input == null or not _input.is_jump_just_pressed():
-		return
-	_jump_charging = true
-	if not _input.is_jump_held():
-		_request_jump()
-
-
-func _can_begin_jump_charge() -> bool:
-	if _state != State.GROUNDED:
-		return false
-	if _jump_cooldown > 0.0 or _grounded_lock_timer > 0.0:
-		return false
-	if _input == null or is_braking():
-		return false
-	if _is_landing_anim_blocking_jump():
-		return false
-	return true
-
-
-func _is_landing_anim_blocking_jump() -> bool:
-	var anim := _get_anim_controller()
-	if anim != null:
-		return anim.is_landing_anim_blocking_jump()
-	return is_landing()
-
-
-func _can_apply_jump_with_anim() -> bool:
-	var anim := _get_anim_controller()
-	if anim == null:
-		return true
-	return anim.can_accept_body_jump()
-
-
-func _request_jump() -> void:
-	if not _can_apply_jump_with_anim():
-		_jump_input_buffered = true
-		return
-	_jump_input_buffered = false
-	_execute_jump()
-
-
-func _try_flush_buffered_jump() -> void:
-	if not _jump_input_buffered:
-		return
-	if not _can_begin_jump_charge():
-		return
-	if not _can_apply_jump_with_anim():
-		return
-	_jump_input_buffered = false
 	_execute_jump()
 
 
 func _execute_jump() -> void:
-	if not _can_apply_jump_with_anim():
-		return
-	_jump_charging = false
+	_clear_jump_input()
+	_crest_jump_timer = 0.0
 	var tangent_speed := velocity.slide(_ground_normal).length()
 	velocity = GliderPhysicsScript.apply_inertia_jump(
 		velocity, _ground_normal, tangent_speed, _get_clearance()
 	)
 	_airborne_time = 0.0
 	_state = State.GLIDING
+	_landing_stabilize_timer = 0.0
 	_jump_cooldown = GliderPhysicsScript.JUMP_COOLDOWN
 	_jump_landing_grace_timer = GliderPhysicsScript.JUMP_LANDING_GRACE
 	_jump_anim_pending = true
@@ -1161,6 +1108,7 @@ func _execute_jump() -> void:
 		anim.apply_jump_trigger_immediate()
 	if not _should_preserve_yaw_on_jump():
 		_align_yaw_to_travel_direction(1.0)
+	jumped.emit()
 
 
 func is_jump_charging() -> bool:
@@ -1225,12 +1173,14 @@ func _forward_support_lost() -> bool:
 
 
 func _detach_from_crest_lip() -> void:
+	_crest_jump_timer = CREST_JUMP_GRACE
 	_airborne_time = 0.0
 	_state = State.GLIDING
 	_align_yaw_to_travel_direction(1.0)
 
 
 func _land() -> void:
+	_crest_jump_timer = 0.0
 	var ctx := _build_touchdown_context()
 	var result := GliderPhysicsScript.apply_touchdown(ctx, is_braking())
 	velocity = result.velocity
@@ -1247,6 +1197,7 @@ func _land() -> void:
 		_landing_feedback_timer = 0.0
 		_landing_feedback_label = ""
 	_play_touchdown_juice(result.approach, keep)
+	landed.emit(result.approach)
 
 
 func _play_touchdown_juice(approach: float, keep: float) -> void:
@@ -1805,6 +1756,7 @@ func _apply_pending_knockback(state: PhysicsDirectBodyState3D) -> void:
 func end_run(reason: String = "") -> void:
 	if _run_ended:
 		return
+	_clear_jump_input()
 	_end_reason = reason
 	_run_ended = true
 	if reason == "death":
@@ -1849,8 +1801,8 @@ func reset_for_respawn() -> void:
 	_jump_cooldown = 0.0
 	_jump_landing_grace_timer = 0.0
 	_jump_anim_pending = false
-	_jump_input_buffered = false
-	_jump_charging = false
+	_crest_jump_timer = 0.0
+	_clear_jump_input()
 	_boost_anim_pending = false
 	_was_boost_active = false
 	_brake_anim_pending = false
@@ -1921,6 +1873,8 @@ func set_piloted(active: bool) -> void:
 	if active:
 		collision_layer = _saved_collision_layer
 	else:
+		_clear_jump_input()
+		_crest_jump_timer = 0.0
 		_saved_collision_layer = collision_layer
 		collision_layer = 0
 

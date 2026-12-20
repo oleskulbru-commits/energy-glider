@@ -7,7 +7,7 @@
 radius = 0.3
 height = 0.6
 
-[node name="SwarmPill" type="CharacterBody3D" unique_id=1124160718]
+[node name="SwarmPill" type="CharacterBody3D" unique_id=1124160718 groups=["swarm_crawler"]]
 collision_layer = 8
 script = ExtResource("1_pill")
 

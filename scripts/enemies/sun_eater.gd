@@ -168,6 +168,7 @@ func begin_ascent(ground_y: float) -> void:
 	if _night_volume != null:
 		_night_volume.configure(NightVolume.RADIUS_M, true)
 	_sync_night_volume()
+	EnemyAudio.follow(self, &"boss_emerge")
 
 
 func standing_ground_y() -> float:
@@ -677,6 +678,7 @@ func deliver_portal_teleport(body: Node3D) -> void:
 	else:
 		body.global_position = dest
 		body.rotation.y = yaw
+	EnemyAudio.play(self, &"portal_warp", dest)
 
 
 func portal_destination_volumes() -> Array[NightVolume]:
@@ -951,6 +953,7 @@ func _apply_hitbox_scale() -> void:
 
 func _die(_from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 	set_physics_process(false)
+	EnemyAudio.play(self, &"boss_death", global_position)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
 		collision.disabled = true
@@ -1010,6 +1013,7 @@ func _tick_rise(delta: float) -> void:
 	_rising = false
 	_bringing_night = true
 	_encounter_started = true
+	EnemyAudio.follow(self, &"boss_night")
 
 
 func _tick_bring_night(delta: float) -> void:
@@ -1019,6 +1023,7 @@ func _tick_bring_night(delta: float) -> void:
 	_bringing_night = false
 	_spreading = true
 	_spread_wait_t = 0.0
+	EnemyAudio.follow(self, &"boss_breath")
 
 
 func _tick_sink(delta: float) -> void:
@@ -1042,6 +1047,8 @@ func _tick_buried(delta: float) -> void:
 func _begin_sink() -> void:
 	if _sinking or _buried_waiting or _rising:
 		return
+	EnemyAudio.stop(self, &"boss_breath")
+	EnemyAudio.play(self, &"boss_sink", global_position)
 	_detach_follow_sphere()
 	_clear_finger()
 	_clear_portal()
@@ -1068,6 +1075,7 @@ func _begin_relocate_ascent() -> void:
 	_rising = true
 	_stand_t = 0.0
 	_reset_finger_stand()
+	EnemyAudio.follow(self, &"boss_emerge")
 
 
 func _apply_relocate_position(xz: Vector2) -> void:
