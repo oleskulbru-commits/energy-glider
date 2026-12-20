@@ -94,7 +94,7 @@ func deploy(parent: Node, terrain: TerrainManager, player: Node3D, eon: Node3D) 
 			unit.global_position = eon.global_position + offset
 			unit.configure(terrain, player)
 			unit.apply_level_hp(level)
-			unit.guard_eon(eon, offset, units.size() * 1.7)
+			unit.guard_eon(eon, offset, units.size() * 1.7, kind == Kind.CRAWLER)
 			units.append(unit)
 
 

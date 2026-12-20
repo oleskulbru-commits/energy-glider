@@ -120,7 +120,6 @@ var _rig: PlayerRig
 var _player: GliderPlayer
 var _rescue_marker_active := false
 var _rescue_scale := 1.0
-var _rescue_phase := 0.0
 var _rescue_arrow := Vector2.ZERO
 var _camera: GliderCamera
 var _input: GliderInputScript
@@ -397,7 +396,7 @@ func _process(delta: float) -> void:
 	_update_bonus_radar(delta)
 	_update_safe_chip(delta)
 	_update_integrity_bar()
-	_update_eon_tracker(delta)
+	_update_eon_tracker()
 	_update_speedometer()
 	_update_rifle_debug()
 
@@ -478,7 +477,7 @@ func _update_integrity_bar(value: int = -1) -> void:
 	_update_integrity_panel_visibility()
 
 
-func _update_eon_tracker(delta := 0.0) -> void:
+func _update_eon_tracker() -> void:
 	if _eon_tracker == null or _eon_tracker_label == null or _director == null:
 		return
 	var track_pos := _tracking_position()
@@ -499,7 +498,6 @@ func _update_eon_tracker(delta := 0.0) -> void:
 	_eon_tracker_label.text = "E.O.N  %s" % MathUtil.format_distance_m(eon_dist)
 	if rescue:
 		_rescue_scale = lerpf(0.52, 1.0, smoothstep(12.0, 300.0, eon_dist))
-		_rescue_phase = fmod(_rescue_phase + delta * TAU / 5.0, TAU)
 		_place_rescue_marker(camera, _director.get_eon_position() + Vector3.UP * 0.45)
 
 
@@ -531,30 +529,17 @@ func _draw_rescue_marker() -> void:
 		return
 	var panel := _eon_tracker
 	var center := Vector2(panel.size.x * 0.5, -RESCUE_LABEL_OFFSET)
-	var tilt := deg_to_rad(14.0) * sin(_rescue_phase)
-	var shadow := Color("1a102edb")
-	var highlight := Color("fff1ff")
-	panel.draw_set_transform(center, 0.0, Vector2.ONE * _rescue_scale)
-	# A recessed inner rim leaves the pickup visible through the center.
-	panel.draw_circle(Vector2.ZERO, 21.0, Color("25123947"), true, -1.0, true)
-	panel.draw_arc(Vector2.ZERO, 18.0, 0, TAU, 64, shadow, 2.5, true)
-	panel.draw_arc(Vector2.ZERO, 18.0, 0, TAU, 64, Color("efcaff"), 1.0, true)
-	for i in range(4):
-		var axis := i * PI * 0.5
-		var a := axis + tilt + 0.24
-		var b := axis + tilt + PI * 0.5 - 0.24
-		# Layer a soft violet halo, dark housing and bright beveled edge.
-		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, Color("c456ff42"), 11, true)
-		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, shadow, 7, true)
-		panel.draw_arc(Vector2.ZERO, 24, a, b, 16, Color("ba54fc"), 4, true)
-		panel.draw_arc(Vector2.ZERO, 25, a, b, 16, Color("ffbcff"), 1.7, true)
-		panel.draw_arc(Vector2.ZERO, 24, a, a + 0.13, 5, highlight, 3, true)
-		# Counter-moving outer indicators.
-		var radial := Vector2.from_angle(axis - tilt * 0.55)
-		var side := radial.orthogonal() * 4.5
-		var notch := PackedVector2Array([radial * 31 + side, radial * 27, radial * 31 - side])
-		panel.draw_polyline(notch, shadow, 5, true)
-		panel.draw_polyline(notch, highlight, 2.2, true)
+	var shadow := Color("10151ed9")
+	var highlight := Color.WHITE
+	panel.draw_set_transform(center, 0.0, Vector2.ONE * (0.8 * _rescue_scale))
+	# Draw the outline first so the crosshairs meet the ring cleanly.
+	for outline in [true, false]:
+		var ink := shadow if outline else highlight
+		var width := 4.0 if outline else 2.0
+		panel.draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 64, ink, width, true)
+		for axis in [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]:
+			var inset := 1.0 if outline else 0.0
+			panel.draw_line(axis * (13.0 - inset), axis * (27.0 + inset), ink, width, true)
 	panel.draw_set_transform(Vector2.ZERO)
 	if _rescue_arrow != Vector2.ZERO:
 		var side := _rescue_arrow.orthogonal() * 7.0

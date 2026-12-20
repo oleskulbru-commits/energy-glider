@@ -78,19 +78,17 @@ func _populate_summary(director: EonDirector, terrain: TerrainManager) -> void:
 	if _tower_reached != null:
 		_tower_reached.text = "Tower %d of %d" % [segment, LevelLayoutScript.segment_count()]
 	if _integrity != null:
-		var integrity := director.integrity if director != null else 0
-		_integrity.text = "E.O.N. Integrity  %d%%" % integrity
+		var integrity := director.integrity_text() if director != null else "0%"
+		_integrity.text = "E.O.N. Integrity  " + integrity
 		if _count != null:
 			_count.kill()
 		if director != null:
 			var best := director.personal_best
-			var previous := director.previous_integrity
 			var furthest := director.furthest_west
 			var update := func(f: float):
 				_west_distance.text = "Distance west   %s" % MathUtil.format_distance_m(west_m * f)
 				if best:
 					_west_distance.text += "     •     NEW BEST   " + MathUtil.format_distance_m(furthest)
-				_integrity.text = "E.O.N. Integrity   %d%%" % roundi(lerpf(previous,integrity,f))
 			if GameSettings.preferences.get("reduced",false):
 				update.call(1.0)
 			else:

@@ -16,7 +16,6 @@ const WAIT_DAMAGE := 35
 const DAY_DAMAGE_PER_SEC := 4.0 / 60.0
 const NIGHT_DAMAGE_PER_SEC := 7.0 / 60.0
 const INTEGRITY_START := 100
-const INTEGRITY_LOSS_PER_DEATH := 34
 const DIFFICULTY_FIRST_BONUS := 0.10
 const DIFFICULTY_STEP := 0.05
 const EON_FIRST_SPAWN_MIN_M := 80.0
@@ -50,7 +49,6 @@ var integrity: int = INTEGRITY_START
 var _pending_damage := 0.0
 var _horde := RescueHorde.new()
 var _observe_in := 0.0
-var previous_integrity := INTEGRITY_START
 var startup_complete := false
 var personal_best := false
 var furthest_west := 0.0
@@ -460,20 +458,15 @@ func _on_player_run_ended() -> void:
 	death_position = _rig.get_tracking_position() if _rig != null else Vector3.ZERO
 	# Only re-drop at death if the E.O.N was collected this attempt (despawned).
 	# If it is already on the ground awaiting pickup, leave it where it is.
-	# Integrity still deteriorates after the first-ever pickup for this run.
 	if phase == Phase.RUNNING:
 		_horde.observe(get_tree(), death_position)
 		var origin_x := _terrain.run_origin.x if _terrain != null else 0.0
 		_horde.level = LevelLayoutScript.level_at_world_x(death_position.x, origin_x)
 	_respawn_eon_at_death = should_respawn_eon_at_death(phase == Phase.RUNNING)
 	phase = Phase.AWAITING_EON
-	previous_integrity = integrity
 	_save_distance()
-	if should_apply_integrity_loss_on_death(_run_bootstrapped):
-		integrity = apply_death_integrity_loss(integrity)
-		integrity_changed.emit(integrity)
-		if integrity <= 0:
-			_deposit_vestige_run()
+	if integrity <= 0:
+		_deposit_vestige_run()
 	if death_overlay_delay_sec <= 0.0:
 		death_fade_active = true
 		_show_death_overlay()
@@ -628,16 +621,8 @@ func _sample_ground_y(world_x: float, world_z: float) -> float:
 	return 0.0
 
 
-static func apply_death_integrity_loss(current: int, loss: int = INTEGRITY_LOSS_PER_DEATH) -> int:
-	return maxi(current - loss, 0)
-
-
 static func can_try_again_with_integrity(current: int) -> bool:
 	return current > 0
-
-
-static func should_apply_integrity_loss_on_death(has_collected_eon: bool) -> bool:
-	return has_collected_eon
 
 
 static func should_respawn_eon_at_death(was_carrying_eon: bool) -> bool:

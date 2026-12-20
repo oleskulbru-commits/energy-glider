@@ -46,6 +46,9 @@ const SURPLUS_DECEL := 5.5
 ## Climb grade that fully drops cruise max to CLIMB_MIN_SPEED; also scales downhill accel bonus.
 const UPHILL_GRADE_REF := 0.35
 const DOWNHILL_ACCEL_BONUS := 0.85
+const DOWNHILL_MAX := 10.0
+const DOWNHILL_ACCEL_PER_DEGREE := 0.25
+const FLAT_MOMENTUM_DECAY := 2.5
 const CONTACT_SCRAPE_DIG_SCALE := 0.25
 const COAST_DURATION := 4.0
 const STEEP_CLIMB_GRADE := 0.13
@@ -165,6 +168,7 @@ class Context:
 	var thruster_accel: float = 0.0
 	var air_thruster_accel: float = 0.0
 	var speed_bonus: float = 0.0
+	var downhill_bonus := 0.0
 	var momentum_retention: float = 0.0
 	var glide_bonus: float = 0.0
 
@@ -199,9 +203,9 @@ static func carry_speed_cap(boost_active: bool, bonus: float = 0.0) -> float:
 	return flat_max_speed(boost_active, bonus)
 
 
-## Hard velocity ceiling (boost max). Soft cruise/boost targets ease via forces — never snap here.
-static func hard_speed_cap(bonus: float = 0.0) -> float:
-	return flat_max_speed(true, bonus)
+## Boost and stored downhill speed share the absolute horizontal ceiling.
+static func hard_speed_cap(bonus: float = 0.0, downhill_bonus := 0.0) -> float:
+	return minf(BOOST_ABSOLUTE_MAX, flat_max_speed(true, bonus) + downhill_bonus)
 
 
 ## Positive = traveling downhill, negative = uphill, ~0 = flat or side-hill.
@@ -217,6 +221,26 @@ static func signed_travel_grade(ctx: Context) -> float:
 	if downhill_h.length_squared() < 0.0001:
 		return 0.0
 	return ctx.slope_grade * travel.normalized().dot(downhill_h.normalized())
+
+
+## Ground-only speed reserve in m/s. The travel direction determines the
+## effective descent angle, so traversing across a dune earns no extra speed.
+static func advance_downhill_bonus(ctx: Context, delta: float) -> float:
+	var speed := horizontal_velocity(ctx.velocity).length()
+	if speed < 0.5:
+		return 0.0
+	var grade := signed_travel_grade(ctx)
+	var decay := FLAT_MOMENTUM_DECAY
+	if ctx.brake_strength > 0.05:
+		decay = lerpf(COAST_DECEL, BRAKE_DECEL, ctx.brake_strength)
+	elif not (ctx.forward_held or ctx.boost_active):
+		decay = COAST_DECEL
+	elif grade > 0.000001:
+		var gain := rad_to_deg(grade) * DOWNHILL_ACCEL_PER_DEGREE * delta
+		return minf(DOWNHILL_MAX, ctx.downhill_bonus + gain)
+	elif grade < -0.000001:
+		decay = SURPLUS_DECEL
+	return move_toward(ctx.downhill_bonus, 0.0, decay * delta)
 
 
 static func target_horizontal_speed(ctx: Context) -> float:
@@ -236,6 +260,8 @@ static func target_horizontal_speed(ctx: Context) -> float:
 			max_speed - cruise_speed_for(ctx.speed_bonus) * climb_t * keep,
 			CLIMB_MIN_SPEED
 		)
+	else:
+		max_speed = minf(BOOST_ABSOLUTE_MAX, max_speed + ctx.downhill_bonus)
 
 	if brake > 0.0:
 		max_speed *= 1.0 - brake
@@ -509,7 +535,7 @@ static func compute_air_force(ctx: Context, mass: float, _delta: float) -> Vecto
 		thrust_dir = thrust_dir.normalized()
 
 	if ctx.boost_active and thrust_dir.length_squared() > 0.0001:
-		var target := flat_max_speed(true, ctx.speed_bonus)
+		var target := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
 		if forward_speed < target - 0.05:
 			force += thrust_dir * BOOST_ACCEL * AIR_BOOST_EXTRA_SCALE * mass
 
@@ -574,17 +600,22 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 		if out_normal_vel > max_normal and hover_clearance >= 0.0:
 			v -= normal * (out_normal_vel - max_normal)
 
-		var tangent_vel := clamp_tangent_speed(
-			v.slide(normal),
-			hard_speed_cap(ctx.speed_bonus)
-		)
+		var tangent_vel := v.slide(normal)
+		var cap := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
+		if ctx.downhill_bonus > 0.0 and tangent_vel.y < 0.0:
+			# Descending adds vertical speed. Cap the horizontal component as in flight.
+			var horizontal := horizontal_velocity(tangent_vel).length()
+			if horizontal > cap:
+				tangent_vel *= cap / horizontal
+		else:
+			tangent_vel = clamp_tangent_speed(tangent_vel, cap)
 		v = tangent_vel + normal * v.dot(normal)
 
 	elif mode == MODE_GLIDING:
 		var horizontal := horizontal_velocity(v)
 		horizontal = clamp_tangent_speed(
 			horizontal,
-			hard_speed_cap(ctx.speed_bonus)
+			hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
 		)
 		v.x = horizontal.x
 		v.z = horizontal.z
@@ -618,7 +649,7 @@ static func apply_touchdown(ctx: Context, _braking: bool = false) -> Dictionary:
 	dir = dir.normalized()
 
 	var velocity := dir * speed_out
-	velocity = clamp_tangent_speed(velocity, hard_speed_cap(ctx.speed_bonus))
+	velocity = clamp_tangent_speed(velocity, hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus))
 	return {
 		"velocity": velocity,
 		"approach": approach,

@@ -86,6 +86,7 @@ var _collision_bottom_y := 0.0
 var _rng := RandomNumberGenerator.new()
 var _stun_left := 0.0
 var _guarded_eon: Node3D
+var _attacks_eon := false
 var _intercepting := false
 var _attack_offset := Vector3.ZERO
 var _strike_phase := 0.0
@@ -134,10 +135,13 @@ func _configure_sand_vfx() -> void:
 		_sand_footsteps.configure(_terrain, self)
 
 
-func guard_eon(eon: Node3D, offset: Vector3, phase: float) -> void:
+func guard_eon(eon: Node3D, offset: Vector3, phase: float, attacks_eon := false) -> void:
 	_guarded_eon = eon
 	_attack_offset = offset
 	_strike_phase = phase
+	_attacks_eon = attacks_eon
+	if _attacks_eon:
+		global_basis = Basis.looking_at(-offset.normalized(), Vector3.UP)
 
 
 func _rescue_distance() -> float:
@@ -454,8 +458,6 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 
-	if is_instance_valid(_guarded_eon) and not _intercepting and _rescue_distance() <= 25.0:
-		_intercepting = true
 	_update_chase(delta)
 	var to_target := _seek_offset_xz()
 	to_target.y = 0.0
@@ -484,7 +486,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var seek := Vector3(to_target.x, 0.0, to_target.z)
-	if is_instance_valid(_guarded_eon) and not _intercepting:
+	if _attacks_eon and is_instance_valid(_guarded_eon):
 		# Lunge inward in staggered waves and remain dangerous to passing players.
 		_strike_phase += delta * 3.5
 		var goal := _guarded_eon.global_position + _attack_offset * (0.81 + 0.19 * cos(_strike_phase))
@@ -506,7 +508,7 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_snap_to_terrain()
-	_align_to_terrain(-_attack_offset.normalized() if is_instance_valid(_guarded_eon) and not _intercepting else _flat_velocity_dir())
+	_align_to_terrain(_flat_seek_to_target() if _attacks_eon else _flat_velocity_dir())
 	_sync_anim_speed()
 	_update_contact(delta)
 	_after_move(delta)
@@ -717,7 +719,9 @@ func _seek_offset_xz() -> Vector3:
 	if _target == null or not is_instance_valid(_target):
 		return Vector3.ZERO
 	var goal := _target.global_position
-	if garrisoned:
+	if _attacks_eon and is_instance_valid(_guarded_eon):
+		goal = _guarded_eon.global_position
+	elif garrisoned:
 		goal = _garrison_goal_xz()
 	var to_target := goal - global_position
 	to_target.y = 0.0

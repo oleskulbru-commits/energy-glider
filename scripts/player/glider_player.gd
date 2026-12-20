@@ -178,6 +178,7 @@ var _was_boost_active := false
 var _brake_anim_pending := false
 var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
+var _downhill_bonus := 0.0
 var _saved_collision_layer := 2
 var _physics_ctx: GliderPhysicsScript.Context = null
 var _last_physics_delta := 1.0 / 60.0
@@ -296,6 +297,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 	var ctx := _physics_ctx
 	ctx.velocity = state.linear_velocity
+	ctx.downhill_bonus = _downhill_bonus
 	## Live input — ctx may be one physics frame stale vs IntegrateForces order.
 	ctx.forward_held = _input.is_forward_held()
 	ctx.boost_active = _is_boost_active()
@@ -308,6 +310,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 	if _state == State.GROUNDED:
 		_air_hold_horizontal_speed = 0.0
+		_downhill_bonus = GliderPhysicsScript.advance_downhill_bonus(ctx, delta)
+		ctx.downhill_bonus = _downhill_bonus
 		force += GliderPhysicsScript.compute_ground_force(ctx, mass, delta)
 		_apply_hover_forces(state, ctx, mass, delta)
 		force += GliderPhysicsScript.compute_ground_scrape_force(ctx, mass)
@@ -375,7 +379,7 @@ func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_befor
 	if not _input.is_forward_held():
 		_air_hold_horizontal_speed = 0.0
 		return
-	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus())
+	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus(), _downhill_bonus)
 	if _air_hold_horizontal_speed < 0.1:
 		_air_hold_horizontal_speed = minf(maxf(speed_before, 0.0), cap)
 	if _air_hold_horizontal_speed < 0.1:
@@ -1240,6 +1244,7 @@ func _land() -> void:
 	_landing_stabilize_timer = LANDING_STABILIZE_DURATION
 	_grounded_lock_timer = GROUNDED_LOCK_DURATION
 	var keep: float = result.get("keep", 1.0)
+	_downhill_bonus *= keep
 	if keep < 0.995:
 		_landing_feedback_timer = LANDING_FEEDBACK_DURATION
 		_landing_feedback_label = "HEAVY"
@@ -1502,6 +1507,7 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.thruster_accel = _thruster_accel(ctx.forward_held)
 	ctx.air_thruster_accel = ctx.thruster_accel * GliderPhysicsScript.AIR_BOOST_EXTRA_SCALE
 	ctx.speed_bonus = _glider_speed_bonus()
+	ctx.downhill_bonus = _downhill_bonus
 	ctx.momentum_retention = _momentum_retention()
 	ctx.glide_bonus = _glide_bonus()
 	return ctx
@@ -1827,6 +1833,7 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_downhill_bonus = 0.0
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
 	_death_physics_active = false
@@ -1890,6 +1897,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_downhill_bonus = 0.0
+	_air_hold_horizontal_speed = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
 	_turn_rate = 0.0

@@ -137,6 +137,7 @@ func _run_tests() -> void:
 	_verify_speed_wind_streaks()
 	_verify_boost_climb_target_speed()
 	_verify_ground_boost_accel_rate()
+	_verify_downhill_momentum()
 	_verify_glider_speed_caps()
 	_verify_momentum_retention()
 	_verify_glide_upgrade_gravity()
@@ -280,6 +281,58 @@ func _verify_ground_boost_accel_rate() -> void:
 			accel, GliderPhysicsScript.BOOST_ACCEL
 		]
 	)
+
+
+func _verify_downhill_momentum() -> void:
+	const Physics := GliderPhysicsScript
+	var ctx := Physics.Context.new()
+	ctx.forward_held = true
+	ctx.board_forward = Vector3.FORWARD
+	ctx.thrust_forward = Vector3.FORWARD
+	ctx.downhill = Vector3.FORWARD
+	for angle in [2, 5, 10, 20]:
+		ctx.downhill_bonus = 0.0
+		ctx.velocity = Vector3.FORWARD * Physics.FLAT_MAX_SPEED
+		ctx.slope_grade = deg_to_rad(angle)
+		ctx.ground_normal = Vector3.UP.rotated(Vector3.RIGHT, -ctx.slope_grade)
+		for frame in range(int(40 * 60 / angle)):
+			ctx.downhill_bonus = Physics.advance_downhill_bonus(ctx, PHYSICS_DT)
+			var force := Physics.compute_ground_force(ctx, 1.0, PHYSICS_DT)
+			ctx.velocity += force * PHYSICS_DT
+			Physics.apply_velocity_constraints(ctx, ctx.velocity, Physics.MODE_GROUNDED)
+		_fail_unless(absf(-ctx.velocity.z - 36.6) < 0.1, "Descent at %d degrees should reach 36.6 m/s" % angle)
+		_fail_unless(Physics.advance_downhill_bonus(ctx, 1.0) == 10.0, "Downhill bonus caps at ten")
+	ctx.downhill_bonus = 10.0
+	ctx.boost_active = true
+	var steep_velocity := Vector3.FORWARD * 44.58 + Vector3.DOWN * 44.58 * tan(ctx.slope_grade)
+	var steep := Physics.apply_velocity_constraints(ctx, steep_velocity, Physics.MODE_GROUNDED)
+	_fail_unless(is_equal_approx(-steep.z, 44.58), "Vertical descent must not consume the speed bonus")
+	ctx.boost_active = false
+	ctx.downhill_bonus = 0.0
+	ctx.downhill = Vector3(0.5, 0, -0.5).normalized()
+	_fail_unless(is_equal_approx(Physics.advance_downhill_bonus(ctx, 1.0), 5.0 / sqrt(2.0)), "Diagonal gain")
+	ctx.downhill = Vector3.RIGHT
+	_fail_unless(Physics.advance_downhill_bonus(ctx, 1.0) == 0.0, "No gain across slope")
+	ctx.downhill_bonus = 10.0
+	ctx.slope_grade = 0.0
+	ctx.ground_normal = Vector3.UP
+	ctx.boost_active = true
+	_fail_unless(is_equal_approx(Physics.target_horizontal_speed(ctx), 44.58), "Boost stacks with descent")
+	ctx.velocity = Vector3.FORWARD * 44.58
+	ctx.boost_active = false
+	Physics.apply_velocity_constraints(ctx, ctx.velocity, Physics.MODE_GLIDING)
+	_fail_unless(is_equal_approx(-ctx.velocity.z, 44.58), "Jump keeps downhill speed")
+	var landing := Physics.apply_touchdown(ctx)
+	_fail_unless(is_equal_approx(-landing.velocity.z, 44.58), "Flat landing keeps downhill speed")
+	ctx.downhill_bonus = Physics.advance_downhill_bonus(ctx, 2.0)
+	_fail_unless(ctx.downhill_bonus == 5.0, "Flat ground sheds 2.5 m/s each second")
+	ctx.downhill_bonus = Physics.advance_downhill_bonus(ctx, 2.0)
+	_fail_unless(is_equal_approx(Physics.target_horizontal_speed(ctx), 26.6), "Return to normal cruise")
+	ctx.downhill_bonus = 10.0
+	ctx.downhill = Vector3.BACK
+	ctx.slope_grade = Physics.UPHILL_GRADE_REF
+	_fail_unless(Physics.target_horizontal_speed(ctx) == Physics.CLIMB_MIN_SPEED, "Keep existing uphill penalty")
+	_fail_unless(Physics.hard_speed_cap(10.0, 10.0) == 100.0, "Respect absolute speed limit")
 
 
 func _verify_glider_speed_caps() -> void:

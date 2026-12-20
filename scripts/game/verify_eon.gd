@@ -20,15 +20,13 @@ func _fail_unless(condition: bool, message: String) -> void:
 
 
 func _run_tests() -> void:
-	_verify_integrity_loss()
 	_verify_try_again_gate()
 	_verify_difficulty_bonus()
 	_verify_scaled_stat()
 	_verify_day_night_difficulty()
 	_verify_objective_text()
 	_verify_pickup_blocked_while_dead()
-	_verify_integrity_loss_requires_pickup()
-	_verify_sticky_integrity_after_first_collect()
+	_verify_drop_location()
 	_verify_eon_tracker_always_while_awaiting()
 	_verify_retry_pickup_heal()
 	await _verify_rescue()
@@ -37,25 +35,6 @@ func _run_tests() -> void:
 		return
 	print("E.O.N verification passed.")
 	quit(0)
-
-
-func _verify_integrity_loss() -> void:
-	_fail_unless(
-		EonDirectorScript.apply_death_integrity_loss(100) == 66,
-		"First death should reduce integrity to 66"
-	)
-	_fail_unless(
-		EonDirectorScript.apply_death_integrity_loss(66) == 32,
-		"Second death should reduce integrity to 32"
-	)
-	_fail_unless(
-		EonDirectorScript.apply_death_integrity_loss(32) == 0,
-		"Third death should clamp integrity at 0"
-	)
-	_fail_unless(
-		EonDirectorScript.apply_death_integrity_loss(0) == 0,
-		"Zero integrity should stay at 0"
-	)
 
 
 func _verify_try_again_gate() -> void:
@@ -170,24 +149,7 @@ func _verify_pickup_blocked_while_dead() -> void:
 	)
 
 
-func _verify_integrity_loss_requires_pickup() -> void:
-	_fail_unless(
-		not EonDirectorScript.should_apply_integrity_loss_on_death(false),
-		"Integrity should not drop before the E.O.N has been collected"
-	)
-	_fail_unless(
-		EonDirectorScript.should_apply_integrity_loss_on_death(true),
-		"Integrity should drop on death after the E.O.N has been collected"
-	)
-
-
-func _verify_sticky_integrity_after_first_collect() -> void:
-	# After first pickup, deaths while awaiting re-pickup still cost integrity,
-	# but the grounded E.O.N only moves if it was collected again this attempt.
-	_fail_unless(
-		EonDirectorScript.should_apply_integrity_loss_on_death(true),
-		"Integrity should keep dropping on death while awaiting re-pickup"
-	)
+func _verify_drop_location() -> void:
 	_fail_unless(
 		EonDirectorScript.should_respawn_eon_at_death(true),
 		"E.O.N should re-drop at death when it was picked up this attempt"
@@ -195,14 +157,6 @@ func _verify_sticky_integrity_after_first_collect() -> void:
 	_fail_unless(
 		not EonDirectorScript.should_respawn_eon_at_death(false),
 		"E.O.N should stay put when dying before re-pickup"
-	)
-	var integrity := 100
-	integrity = EonDirectorScript.apply_death_integrity_loss(integrity)
-	_fail_unless(integrity == 66, "First post-collect death should leave 66 integrity")
-	integrity = EonDirectorScript.apply_death_integrity_loss(integrity)
-	_fail_unless(
-		integrity == 32,
-		"Second death while awaiting re-pickup should still deteriorate to 32"
 	)
 
 
@@ -253,13 +207,21 @@ func _verify_rescue() -> void:
 	tower.global_position = Vector3(-14000, 0, 10)
 	var start := rig.get_spawn_position()
 	director._run_bootstrapped = true
-	director._respawn_eon_at_death = true
-	director.death_position = Vector3(-18000, 0, 25)
-	director.awaiting_death_choice = true
+	director._connect_player()
+	director.death_overlay_delay_sec = 0.0
+	director.phase = EonDirectorScript.Phase.RUNNING
+	rig.get_glider().global_position = Vector3(-18000, 0, 25)
+	rig.get_glider().end_run("death")
+	_fail_unless(director.remaining_integrity() == 100.0, "First death preserves full integrity")
 	director.request_try_again()
 	_fail_unless(rig.get_tracking_position().x == start.x, "Unbeaten boss must not unlock a checkpoint")
 	_fail_unless(director.is_rescuing_eon(), "Try Again should enter rescue")
-	director.integrity = 66
+	_fail_unless(director.remaining_integrity() == 100.0, "Retry preserves full integrity")
+	director._damage_eon(33.5)
+	rig.get_glider().end_run("death")
+	director.request_try_again()
+	_fail_unless(director.remaining_integrity() == 66.5, "Failed rescue preserves fractional integrity")
+	director._damage_eon(0.5)
 	clock.time_normalized = clock.get_day_fraction()
 	_fail_unless(is_equal_approx(director.integrity_at_dawn(), 31.0), "Waiting costs 35 points at sunset")
 	clock.skip_to_dawn()
@@ -310,13 +272,12 @@ func _verify_rescue() -> void:
 	hud._update_eon_tracker()
 	_fail_unless(hud._rescue_arrow == Vector2.LEFT and panel.position.x >= 0, "Guide turns behind the camera")
 	rig.get_glider().global_position = dropped + Vector3.RIGHT * 50
-	hud._update_eon_tracker(0.25)
+	hud._update_eon_tracker()
 	_fail_unless(hud._rescue_scale > 0.52 and hud._rescue_scale < 0.6, "Shrink on approach")
-	_fail_unless(hud._rescue_phase > 0.0, "Animate while tracking")
 	_fail_unless(hud._eon_tracker_label.text == "E.O.N  50 m", "Refresh distance in meters")
 	director._process(0.0)
-	_fail_unless(director._horde.units.size() == 14, "Spawn attackers on approach")
-	for i in 7:
+	_fail_unless(director._horde.units.size() == director._horde.size_for_level(), "Spawn attackers on approach")
+	for i in range(director._horde.units.size() >> 1):
 		director._horde.units[i].queue_free()
 	_fail_unless(director._horde.strength() == 0.5, "Fewer attackers should reduce damage")
 	director.integrity = 55
@@ -332,14 +293,12 @@ func _verify_rescue() -> void:
 	camera.free()
 	bosses._living_tower_index = 8
 	bosses._on_boss_died()
-	director._respawn_eon_at_death = true
-	director.awaiting_death_choice = true
+	rig.get_glider().end_run("death")
 	director.request_try_again()
 	var expected := PlayerRig.in_front_xz(tower.global_position)
 	var actual := rig.get_tracking_position()
 	_fail_unless(Vector2(actual.x, actual.z) == expected, "Respawn at the defeated boss tower")
-	director.awaiting_death_choice = true
-	director.death_position = actual
+	rig.get_glider().end_run("death")
 	director.request_try_again()
 	_fail_unless(director.get_eon_position() == dropped, "A failed rescue must preserve the drop")
 	_verify_late_horde(director, rig.get_glider(), dropped)
@@ -351,7 +310,6 @@ func _verify_rescue() -> void:
 	director._respawn_eon_at_death = true
 	director.awaiting_death_choice = true
 	director.request_try_again()
-	director._connect_player()
 	director.wait_under_attack()
 	_fail_unless(rig.get_glider().is_run_ended() and not director.can_try_again(), "Fatal wait must end the run")
 	clock.free()
@@ -394,11 +352,17 @@ func _verify_late_horde(director: EonDirector, player: GliderPlayer, dropped: Ve
 	for unit in horde.units:
 		representatives[Horde.kind_of(unit)] = unit
 	_fail_unless(representatives.size() == 6, "Mixed horde must use the actual enemy scenes")
-	for distance in [500, 250, 150, 75, 25]:
+	for distance in [500, 250, 150, 75, 25, 8]:
 		player.global_position = dropped + Vector3.RIGHT * distance
 		for kind in representatives:
 			var unit := representatives[kind] as SwarmPill
 			unit._physics_process(0.016)
-			var threshold := 150 if unit is CombatDrone else (25 if kind == Horde.Kind.CRAWLER else 75)
+			if kind == Horde.Kind.CRAWLER:
+				_fail_unless(not unit._intercepting, "Inner crawlers never intercept")
+				var toward_eon := dropped - unit.global_position
+				toward_eon.y = 0.0
+				_fail_unless(unit._flat_seek_to_target().is_equal_approx(toward_eon), "Crawlers stay focused on the E.O.N")
+				continue
+			var threshold := 150 if unit is CombatDrone else 75
 			_fail_unless(unit._intercepting == (distance <= threshold), "Wrong activation range for enemy %d at %d m" % [kind, distance])
 			_fail_unless(not unit.is_queued_for_deletion(), "Guards must persist on approach")
