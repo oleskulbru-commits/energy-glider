@@ -571,6 +571,7 @@ func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 		visual.visible = false
 	if _pill != null:
 		_pill.visible = false
+	VestigeDropScript.try_from_corpse(get_tree(), global_position, from_pos, _terrain)
 	died.emit()
 	queue_free()
 

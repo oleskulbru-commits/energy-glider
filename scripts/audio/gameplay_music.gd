@@ -11,11 +11,12 @@ var _danger: AudioStreamPlayer
 var _active: AudioStreamPlayer
 var _fade: Tween
 var _boss_theme_playing := false
+var _audible_while_paused := false
 
 
 func _ready() -> void:
 	add_to_group("gameplay_music")
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_mode = Node.PROCESS_MODE_PAUSABLE
 	_peaceful = _add_playlist("peaceful")
 	_danger = _add_playlist("danger")
 
@@ -78,8 +79,20 @@ func _play(incoming: AudioStreamPlayer) -> void:
 
 func _on_boss_theme_changed(playing: bool) -> void:
 	_boss_theme_playing = playing
-	for player in [_peaceful, _danger]:
-		player.stream_paused = playing
+	_sync_playback()
+
+
+func set_audible_while_paused(audible: bool) -> void:
+	_audible_while_paused = audible
+	_sync_playback()
+
+
+func _sync_playback() -> void:
+	# Resuming from a menu must not restart the score underneath the boss.
+	if _boss_theme_playing:
+		process_mode = Node.PROCESS_MODE_DISABLED
+	else:
+		process_mode = Node.PROCESS_MODE_ALWAYS if _audible_while_paused else Node.PROCESS_MODE_PAUSABLE
 
 
 func stop_run_music() -> void:

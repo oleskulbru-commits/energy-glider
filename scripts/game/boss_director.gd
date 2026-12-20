@@ -16,6 +16,7 @@ const SunEaterTheme := preload("res://assets/audio/music/the_sun_eater_emerges.m
 const BOSS_TOWER_INDEXES: Array[int] = [8, 9, 17, 25, 33]
 const BOSS_INTERVAL := 8
 const HP_PER_ORDINAL := 5000
+const HP_BONUS := 2000
 const SPAWN_TRIGGER_EAST_M := 200.0
 const SPAWN_EAST_OF_TOWER_M := 100.0
 const THEME_FADE_SEC := 5.0
@@ -34,6 +35,7 @@ var _living_tower_index := 0
 var _defeated: Dictionary = {}
 var _theme: AudioStreamPlayer
 var _theme_fade_t := -1.0
+var _theme_audible_while_paused := false
 var _player_death_hooked := false
 
 
@@ -55,6 +57,10 @@ func _ready() -> void:
 		(_theme.stream as AudioStreamMP3).loop = true
 	_theme.volume_db = 0.0
 	add_child(_theme)
+	var fade_clock := ThemeFadeClock.new()
+	fade_clock.name = "ThemeFadeClock"
+	fade_clock.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(fade_clock)
 	call_deferred("_bind_director")
 
 
@@ -67,10 +73,9 @@ func _bind_director() -> void:
 		_eon.attempt_started.connect(reset_living_boss)
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	_ensure_player_death_hook()
 	_try_spawn()
-	_tick_theme_fade(delta)
 
 
 static func is_boss_tower(tower_index: int) -> bool:
@@ -88,7 +93,7 @@ static func max_health_for_tower(tower_index: int) -> int:
 	var ordinal := boss_ordinal(tower_index)
 	if ordinal <= 0:
 		return 0
-	return HP_PER_ORDINAL * ordinal
+	return HP_PER_ORDINAL * ordinal + HP_BONUS
 
 
 static func spawn_x_for_tower(tower_x: float) -> float:
@@ -235,15 +240,23 @@ func _play_theme() -> void:
 	if _theme == null:
 		return
 	_theme_fade_t = -1.0
+	_apply_theme_process_mode()
 	_theme.volume_db = 0.0
 	_theme.play()
 	theme_playing_changed.emit(true)
 
 
+func set_audible_while_paused(audible: bool) -> void:
+	_theme_audible_while_paused = audible
+	_apply_theme_process_mode()
+
+
 func _fade_theme() -> void:
 	if _theme == null or not _theme.playing or _theme_fade_t >= 0.0:
 		return
+	# The upgrade menu pauses the tree on the next frame. Stay audible through that pause.
 	_theme_fade_t = THEME_FADE_SEC
+	_apply_theme_process_mode()
 	_theme.volume_db = 0.0
 
 
@@ -253,11 +266,21 @@ func _tick_theme_fade(delta: float) -> void:
 	_theme_fade_t = maxf(_theme_fade_t - delta, 0.0)
 	if _theme_fade_t <= 0.0:
 		_theme.stop()
-		theme_playing_changed.emit(false)
 		_theme.volume_db = 0.0
 		_theme_fade_t = -1.0
+		_apply_theme_process_mode()
+		theme_playing_changed.emit(false)
 		return
 	_theme.volume_db = linear_to_db(_theme_fade_t / THEME_FADE_SEC)
+
+
+func _apply_theme_process_mode() -> void:
+	if _theme == null:
+		return
+	var through_pause := _theme_audible_while_paused or _theme_fade_t >= 0.0
+	_theme.process_mode = (
+		Node.PROCESS_MODE_ALWAYS if through_pause else Node.PROCESS_MODE_PAUSABLE
+	)
 
 
 func _ensure_player_death_hook() -> void:
@@ -278,6 +301,14 @@ func _on_player_run_ended() -> void:
 	if str(player.call("get_end_reason")) != "death":
 		return
 	_fade_theme()
+
+
+class ThemeFadeClock extends Node:
+	func _process(delta: float) -> void:
+		var director := get_parent() as BossDirector
+		if director == null:
+			return
+		director._tick_theme_fade(delta)
 
 
 func _player_body() -> Node3D:
