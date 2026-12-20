@@ -15,7 +15,7 @@ enum State { GROUNDED, GLIDING }
 # Air yaw, grip, and strafe are AIR_STEER_SCALE of the ground rates.
 const SAIL_TURN_RATE := 1.05
 const BOOST_TURN_RATE := 0.79
-const TURN_RESPONSE := 3.0
+const TURN_RESPONSE := 5.0
 const SAIL_STEER_GRIP_RATE := 1.85
 const BOOST_STEER_GRIP_RATE := 1.35
 const AIR_STEER_SCALE := 0.50
@@ -36,7 +36,7 @@ const BANK_XFADE_IN_DURATION := 1.35
 ## Seconds to return toward level after releasing steer (longer = softer ease-out).
 const BANK_XFADE_OUT_DURATION := 2.0
 const BANK_RELEASE_BLEND := 0.35
-const TURN_RELEASE_RESPONSE := 1.35
+const TURN_RELEASE_RESPONSE := 6.0
 const YAW_RELEASE_DAMPING := 1.65
 const SLIDE_BANK_ANGLE := 8.0
 const SLIDE_BANK_MIN_MISALIGN_DEG := 10.0
@@ -49,6 +49,8 @@ const TERRAIN_NORMAL_EPSILON := 1.2
 const TERRAIN_ALIGN_RATE := 10.0
 const AIR_TERRAIN_ALIGN_RATE := 16.0
 const VISUAL_TILT_RATE := 12.0
+const DIVE_MIN_PITCH_DEG := 24.0
+const DIVE_MAX_PITCH_DEG := 45.0
 const PREDICT_BLEND_RATE := 4.0
 const PREDICT_BLEND_RELEASE_RATE := 2.5
 const PREDICT_NORMAL_RATE := 8.0
@@ -84,12 +86,14 @@ const DESCENT_MOMENTUM_START := 0.92
 const DESCENT_MOMENTUM_FULL := 1.08
 const CREST_LIP_AHEAD_DROP := 0.48
 const CREST_LIP_NOSE_DROP := 0.32
-const CREST_LIP_MIN_SPEED := 3.5
+## Above both stock flat boost (34.58) and full unboosted descent (36.6).
+const CREST_LIP_MIN_SPEED := 38.0
 const LANDING_STABILIZE_DURATION := 0.3
-const LANDING_FEEDBACK_DURATION := 0.6
+const LANDING_FEEDBACK_DURATION := 1.6
+const PERFECT_FEEDBACK_DURATION := 2.0
 const GROUNDED_LOCK_DURATION := 0.4
-const JUMP_INPUT_BUFFER := 0.16
-const CREST_JUMP_GRACE := 0.10
+const JUMP_INPUT_BUFFER := 0.18
+const CREST_JUMP_GRACE := 0.12
 
 # Hover clearance smoothing — physics reads eased clearance, state machine stays raw.
 const CLEARANCE_SMOOTH_RATE_UP := 8.0
@@ -148,6 +152,10 @@ var _smoothed_pitch_normal := Vector3.UP
 var _smoothed_predict_blend := 0.0
 var _smoothed_predictive_normal := Vector3.UP
 var _smoothed_center_normal := Vector3.UP
+var _manual_tilt := false
+var _tilt_returning := false
+var _tilt_pitch := 0.0
+var _tilt_roll := 0.0
 var _smoothed_visual_basis := Basis.IDENTITY
 var _smoothed_clearance := GliderPhysicsScript.BASE_HEIGHT
 var _board_pitch := 0.0
@@ -168,6 +176,7 @@ var _coast_timer := 0.0
 var _brake_hold_time := 0.0
 var _landing_feedback_timer := 0.0
 var _landing_feedback_label := ""
+var _landing_gain := 0.0
 var _landing_stabilize_timer := 0.0
 var _hull_integrity := 1.0
 var _grounded_lock_timer := 0.0
@@ -184,6 +193,8 @@ var _brake_anim_pending := false
 var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
 var _downhill_bonus := 0.0
+var _chain_grace := 0.0
+var _dive_recovery := 0.0
 var _saved_collision_layer := 2
 var _physics_ctx: GliderPhysicsScript.Context = null
 var _last_physics_delta := 1.0 / 60.0
@@ -255,6 +266,10 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_sample_terrain(delta)
+	_chain_grace = maxf(0.0, _chain_grace - delta)
+	_dive_recovery = maxf(0.0, _dive_recovery - delta)
+	if is_diving():
+		_dive_recovery = 0.15
 	_apply_steering(delta)
 	if _jump_cooldown > 0.0:
 		_jump_cooldown = maxf(_jump_cooldown - delta, 0.0)
@@ -324,6 +339,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_apply_hover_forces(state, ctx, mass, delta)
 		force += GliderPhysicsScript.compute_ground_scrape_force(ctx, mass)
 	else:
+		var gain := GliderPhysicsScript.dive_gain(ctx, delta)
+		if gain > 0.0:
+			_downhill_bonus += gain
+			ctx.downhill_bonus = _downhill_bonus
+			state.linear_velocity += MathUtil.horizontal(ctx.velocity).normalized() * gain
+			ctx.velocity = state.linear_velocity
+			air_hold_speed += gain
+			_air_hold_horizontal_speed = air_hold_speed
 		force += GliderPhysicsScript.compute_air_force(ctx, mass, delta)
 
 	var constraint_mode := (
@@ -343,35 +366,22 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_apply_pending_knockback(state)
 	if _state == State.GLIDING:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
-	_apply_strafe(state, delta)
+	if _state == State.GLIDING:
+		_apply_air_strafe(state, delta)
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
 
 
-func _apply_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
-	if _input == null:
-		return
+func _apply_air_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
 	var strafe := _input.get_strafe()
 	if absf(strafe) <= 0.01:
 		return
-	var air := _state == State.GLIDING
-	var axis := Vector3.UP if air else _ground_normal
-	var nose := _flat_yaw_forward()
-	if not air:
-		var slid := nose.slide(axis)
-		if slid.length_squared() > 0.0001:
-			nose = slid.normalized()
-	var right := axis.cross(nose)
-	if right.length_squared() < 0.0001:
+	var lateral := Vector3.UP.cross(_flat_yaw_forward()).normalized()
+	var current := state.linear_velocity.dot(lateral)
+	var target := strafe * GliderPhysicsScript.STRAFE_SPEED
+	if current * strafe >= target * strafe:
 		return
-	var scale := AIR_STEER_SCALE if air else 1.0
-	var slip := right.normalized() * strafe * STRAFE_ACCEL * scale * delta
-	var vel := state.linear_velocity
-	if air:
-		vel.x += slip.x
-		vel.z += slip.z
-	else:
-		vel += slip.slide(axis)
-	state.linear_velocity = vel
+	var next := move_toward(current, target, STRAFE_ACCEL * AIR_STEER_SCALE * delta)
+	state.linear_velocity += lateral * (next - current)
 
 
 func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_before: float) -> void:
@@ -1150,21 +1160,36 @@ func _crest_board_clearances() -> Vector3:
 	return Vector3(center_clearance, nose_clearance, tail_clearance)
 
 
+## Compare the upcoming dune against the tangent at the tail. A straight
+## descent has no curvature, regardless of its steepness.
+static func crest_releases(speed: float, fall_away: float) -> bool:
+	var fast := smoothstep(CREST_LIP_MIN_SPEED, 45.0, speed)
+	return speed >= CREST_LIP_MIN_SPEED and fall_away > lerpf(0.85, 0.22, fast)
+
+
 func _forward_support_lost() -> bool:
 	if _grounded_lock_timer > 0.0:
 		return false
 	if _predictive_surface == null:
 		return false
-	# Climbing faces dig the nose — that is alignment work, not a lip launch.
-	if _is_climbing(_downhill_dir(), _board_forward_on_ground()):
+	var travel := _horizontal_velocity()
+	var speed := travel.length()
+	if speed < CREST_LIP_MIN_SPEED:
 		return false
-	if velocity.slide(_ground_normal).length() < CREST_LIP_MIN_SPEED:
-		return false
-	if _slope_grade() < CREST_LIP_MIN_GRADE:
-		return false
-
 	var probes := _crest_board_clearances()
 	if is_nan(probes.x) or is_nan(probes.y) or is_nan(probes.z):
+		return false
+	if _terrain_manager != null:
+		if probes.x > GliderPhysicsScript.HOVER_ZONE:
+			return false
+		var span := travel.normalized() * 3.0
+		var p := global_position
+		var behind := _sample_height_at(p.x - span.x, p.z - span.z)
+		var here := _sample_height_at(p.x, p.z)
+		var ahead := _sample_height_at(p.x + span.x, p.z + span.z)
+		return ahead < here and crest_releases(speed, 2.0 * here - behind - ahead)
+	# Raycast-only scenes use the existing board support probes.
+	if _is_climbing(_downhill_dir(), _board_forward_on_ground()) or _slope_grade() < CREST_LIP_MIN_GRADE:
 		return false
 	# Nose/ahead see a void (higher clearance) while the board still has support under center/tail.
 	var nose_air := probes.y - probes.x
@@ -1180,14 +1205,19 @@ func _detach_from_crest_lip() -> void:
 	_crest_jump_timer = CREST_JUMP_GRACE
 	_airborne_time = 0.0
 	_state = State.GLIDING
-	_align_yaw_to_travel_direction(1.0)
+	if not _should_preserve_yaw_on_jump():
+		_align_yaw_to_travel_direction(1.0)
 
 
 func _land() -> void:
 	_crest_jump_timer = 0.0
 	var ctx := _build_touchdown_context()
-	var result := GliderPhysicsScript.apply_touchdown(ctx, is_braking())
+	ctx.diving = ctx.diving or _dive_recovery > 0.0
+	_dive_recovery = 0.0
+	var result := GliderPhysicsScript.apply_touchdown(ctx, _airborne_time)
 	velocity = result.velocity
+	_manual_tilt = false
+	_tilt_returning = false
 	_state = State.GROUNDED
 	var raw := _get_raw_clearance()
 	_smoothed_clearance = raw
@@ -1195,18 +1225,31 @@ func _land() -> void:
 	_grounded_lock_timer = GROUNDED_LOCK_DURATION
 	var keep: float = result.get("keep", 1.0)
 	_downhill_bonus *= keep
-	if keep < 0.995:
+	var perfect: bool = result.perfect
+	_landing_gain = 0.0
+	if perfect:
+		var gain := minf(GliderPhysicsScript.PERFECT_GAIN, GliderPhysicsScript.DOWNHILL_MAX - _downhill_bonus)
+		_downhill_bonus += gain
+		var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus, _downhill_bonus)
+		var speed_before := velocity.length()
+		velocity = velocity.normalized() * minf(speed_before + gain, cap)
+		_landing_gain = maxf(0.0, velocity.length() - speed_before)
+		_chain_grace = GliderPhysicsScript.CHAIN_GRACE
+		_landing_feedback_timer = PERFECT_FEEDBACK_DURATION
+		_landing_feedback_label = "PERFECT"
+	elif keep < 0.995:
+		_chain_grace = 0.0
 		_landing_feedback_timer = LANDING_FEEDBACK_DURATION
-		_landing_feedback_label = "HEAVY"
+		_landing_feedback_label = "HEAVY" if keep <= 0.8 else "ROUGH"
 	else:
 		_landing_feedback_timer = 0.0
 		_landing_feedback_label = ""
-	_play_touchdown_juice(result.approach, keep)
+	_play_touchdown_juice(result.approach, keep, perfect)
 	landed.emit(result.approach)
 
 
-func _play_touchdown_juice(approach: float, keep: float) -> void:
-	if approach < 3.0 and keep >= 0.995:
+func _play_touchdown_juice(approach: float, keep: float, perfect: bool) -> void:
+	if not perfect and approach < 3.0 and keep >= 0.995:
 		return
 	if _impact_dust != null:
 		_impact_dust.visible = true
@@ -1233,10 +1276,21 @@ func _apply_steering(delta: float) -> void:
 	var turn_rate_max := (BOOST_TURN_RATE if boost else SAIL_TURN_RATE) * mul * air_scale
 	var grip_rate := (BOOST_STEER_GRIP_RATE if boost else SAIL_STEER_GRIP_RATE) * mul * air_scale
 
+	if not air:
+		var fast := smoothstep(12.0, 46.0, _horizontal_velocity().length())
+		turn_rate_max *= lerpf(1.12, 0.87, fast)
+		grip_rate *= lerpf(1.65, 1.05, fast)
+		if is_braking():
+			# A tap pivots the nose first. Holding the brake brings the tail around.
+			var bite := smoothstep(0.0, 0.20, _brake_hold_time)
+			turn_rate_max *= 1.0 + 0.65 * bite
+			grip_rate *= lerpf(0.78, 1.45, _brake_strength())
+			_chain_grace = 0.0
+
 	var steering := absf(steer) > 0.01
 	var target_turn_rate := -steer * turn_rate_max if steering else 0.0
 	var turn_response := TURN_RESPONSE if steering else TURN_RELEASE_RESPONSE
-	_turn_rate = lerpf(_turn_rate, target_turn_rate, turn_response * delta)
+	_turn_rate = lerpf(_turn_rate, target_turn_rate, 1.0 - exp(-turn_response * delta))
 	var turn := _turn_rate * delta
 
 	if absf(turn) > 0.0001:
@@ -1257,8 +1311,13 @@ func _apply_steering(delta: float) -> void:
 	var speed := planar_vel.length()
 	var planar_changed := false
 	if absf(turn) > 0.0001 and speed > MIN_STEER_SPEED:
-		var grip := clampf(grip_rate * delta, 0.0, 1.0)
-		planar_vel = planar_vel.lerp(nose * speed, grip)
+		if air:
+			planar_vel = planar_vel.lerp(nose * speed, 1.0 - exp(-grip_rate * delta))
+		else:
+			planar_vel = GliderPhysicsScript.carve_velocity(
+				planar_vel, nose, axis, _turn_rate, grip_rate, delta
+			)
+			_downhill_bonus = maxf(0.0, _downhill_bonus - maxf(0.0, speed - planar_vel.length()))
 		planar_changed = true
 
 	if planar_changed:
@@ -1342,6 +1401,34 @@ func _deck_forward_from_basis(deck_world: Basis) -> Vector3:
 	return deck_world.z.normalized()
 
 
+func is_manually_tilting() -> bool:
+	return _manual_tilt and not is_diving()
+
+
+func set_manual_tilt(active: bool) -> void:
+	if is_diving():
+		_manual_tilt = false
+		_tilt_returning = false
+		return
+	active = active and is_gliding()
+	if active == _manual_tilt:
+		return
+	_manual_tilt = active
+	_tilt_returning = not active
+	if active:
+		# Start at the displayed angle so grabbing the board never snaps it level.
+		_tilt_pitch = asin(clampf(-_smoothed_visual_basis.z.y, -1.0, 1.0))
+		_tilt_roll = atan2(-_smoothed_visual_basis.y.x, _smoothed_visual_basis.x.x)
+
+
+func adjust_air_board(motion: Vector2) -> void:
+	set_manual_tilt(true)
+	if not _manual_tilt:
+		return
+	_tilt_pitch = clampf(_tilt_pitch - motion.y * 0.0019, -PI / 4, PI / 4)
+	_tilt_roll = clampf(_tilt_roll + motion.x * 0.0019, -deg_to_rad(40), deg_to_rad(40))
+
+
 func _update_visual_tilt(delta: float) -> void:
 	if _visual == null:
 		return
@@ -1353,7 +1440,7 @@ func _update_visual_tilt(delta: float) -> void:
 	var bank_angle := BANK_ANGLE
 	var raw_bank := 0.0
 	if steering:
-		raw_bank = clampf(steer_axis, -1.0, 1.0)
+		raw_bank = get_anim_steer()
 	elif strafing:
 		raw_bank = -clampf(strafe_axis, -1.0, 1.0)
 		bank_angle = STRAFE_BANK_ANGLE
@@ -1388,6 +1475,21 @@ func _update_visual_tilt(delta: float) -> void:
 		AHEAD_RISE_VISUAL_ALIGN_MAX_STEP_DEG,
 		rise_lead
 	)
+
+	if is_diving():
+		set_manual_tilt(false)
+		# Start pitching immediately, then follow steeper descents without changing flight.
+		var descent := atan2(-velocity.y, get_horizontal_speed())
+		var pitch := clampf(descent, deg_to_rad(DIVE_MIN_PITCH_DEG), deg_to_rad(DIVE_MAX_PITCH_DEG))
+		target_basis = Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, bank)
+		visual_step_deg = 150.0 * delta
+	elif _manual_tilt:
+		target_basis = Basis(Vector3.RIGHT, _tilt_pitch) * Basis(Vector3.BACK, _tilt_roll)
+	if _manual_tilt or _tilt_returning:
+		tilt_rate = 9.0 if _manual_tilt else 18.0
+		visual_step_deg = (150.0 if _manual_tilt else 360.0) * delta
+		if _tilt_returning and _smoothed_visual_basis.y.angle_to(target_basis.y) < deg_to_rad(1):
+			_tilt_returning = false
 
 	_smoothed_visual_basis = _slerp_basis_capped(
 		_smoothed_visual_basis,
@@ -1439,6 +1541,8 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.climbing = _is_climbing(ctx.downhill, ctx.board_forward)
 	ctx.forward_held = _input.is_forward_held()
 	ctx.sail_deployed = is_sail_deployed()
+	ctx.chain_grace = _chain_grace > 0.0
+	ctx.diving = is_diving()
 	ctx.boost_active = _is_boost_active()
 	ctx.thrust_forward = ctx.board_forward
 	ctx.braking = is_braking()
@@ -1492,9 +1596,48 @@ func _steering_bonus() -> float:
 	return clampf(state.steering_bonus, 0.0, UpgradeCatalog.STEERING_CAP)
 
 
+# Forecast with current inputs. Only the temporary context moves, never the body.
+func get_landing_guide() -> Dictionary:
+	var ctx := _build_physics_context()
+	var pos := global_position
+	var elapsed := 0.0
+	var contact := false
+	const STEP := 0.1
+	for i in 21:
+		if ctx.velocity.y <= 0.0 and elapsed >= _jump_landing_grace_timer and _raw_clearance_at(pos) <= GliderPhysicsScript.GLIDE_EXIT_HEIGHT:
+			contact = true
+			break
+		if i == 20:
+			break
+		ctx.air_gravity_scale = smoothstep(0.0, GliderPhysicsScript.AIR_GRAVITY_RAMP_DURATION, _airborne_time + elapsed)
+		var accel := GliderPhysicsScript.compute_air_force(ctx, 1.0, STEP)
+		pos += (ctx.velocity + accel * (STEP * 0.5)) * STEP
+		ctx.velocity += accel * STEP
+		elapsed += STEP
+	var surface := _sample_normal_at(pos.x, pos.z).normalized()
+	ctx.ground_normal = surface
+	ctx.downhill = Vector3.DOWN.slide(surface)
+	ctx.slope_grade = surface.angle_to(Vector3.UP)
+	ctx.diving = ctx.diving or _dive_recovery > elapsed
+	ctx.deck_error_deg = rad_to_deg(get_deck_world_basis().y.angle_to(surface))
+	var local := Basis(Vector3.UP, -_yaw) * surface
+	var target_pitch := atan2(local.z, local.y)
+	var target_roll := asin(clampf(-local.x, -1.0, 1.0))
+	var deck := _smoothed_visual_basis
+	var offset := Vector2(atan2(-deck.y.x, deck.x.x) - target_roll,
+		target_pitch - asin(clampf(-deck.z.y, -1.0, 1.0)))
+	var reason := "IN AIR"
+	if contact:
+		reason = GliderPhysicsScript.landing_blocker(ctx, _airborne_time + elapsed, maxf(0.0, -ctx.velocity.dot(surface)))
+	return {"offset": offset, "error": ctx.deck_error_deg, "reason": reason}
+
+
 func _build_touchdown_context() -> GliderPhysicsScript.Context:
 	var ctx := _build_physics_context()
 	ctx.ground_normal = _smoothed_center_normal
+	ctx.automatic_tilt = not (_manual_tilt or _tilt_returning)
+	var surface := _sample_normal_at(global_position.x, global_position.z)
+	ctx.deck_error_deg = rad_to_deg(get_deck_world_basis().y.angle_to(surface))
 	return ctx
 
 
@@ -1667,6 +1810,10 @@ func is_gliding() -> bool:
 	return _state == State.GLIDING
 
 
+func is_diving() -> bool:
+	return is_gliding() and _input != null and _input.is_dive_held() and not is_braking()
+
+
 func is_landing() -> bool:
 	return _landing_stabilize_timer > 0.0
 
@@ -1737,7 +1884,9 @@ func get_strafe_axis() -> float:
 
 
 func get_anim_steer() -> float:
-	return get_steer_axis()
+	# Let the rider lean out of a carve as the board finishes turning.
+	var actual := clampf(-_turn_rate / SAIL_TURN_RATE, -1.0, 1.0)
+	return lerpf(get_steer_axis(), actual, 0.3)
 
 
 func is_run_ended() -> bool:
@@ -1786,11 +1935,15 @@ func is_death_physics_active() -> bool:
 
 func reset_for_respawn() -> void:
 	_downhill_bonus = 0.0
+	_chain_grace = 0.0
+	_dive_recovery = 0.0
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
 	_death_physics_active = false
 	_run_ended = false
 	_end_reason = ""
+	_manual_tilt = false
+	_tilt_returning = false
 	_state = State.GROUNDED
 	velocity = Vector3.ZERO
 	_pending_knockback = Vector3.ZERO
@@ -1849,7 +2002,11 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_clear_jump_input()
+	_crest_jump_timer = 0.0
 	_downhill_bonus = 0.0
+	_chain_grace = 0.0
+	_dive_recovery = 0.0
 	_air_hold_horizontal_speed = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
@@ -2001,7 +2158,7 @@ func is_solar_charging() -> bool:
 
 
 func is_sail_deployed() -> bool:
-	return _input != null and _input.is_sail_deployed()
+	return is_forward_held() and not _is_boost_active() and not _run_ended
 
 
 func is_boost_unlocked() -> bool:
@@ -2045,7 +2202,9 @@ func _is_daytime() -> bool:
 
 
 func get_landing_feedback() -> Dictionary:
-	return {"timer": _landing_feedback_timer, "label": _landing_feedback_label}
+	var duration := PERFECT_FEEDBACK_DURATION if _landing_feedback_label == "PERFECT" else LANDING_FEEDBACK_DURATION
+	return {"timer": _landing_feedback_timer, "label": _landing_feedback_label, "gain": _landing_gain,
+		"progress": 1.0 - _landing_feedback_timer / duration}
 
 
 func get_hull_integrity() -> float:

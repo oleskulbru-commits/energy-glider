@@ -79,6 +79,10 @@ func is_jump_just_pressed() -> bool:
 	return Input.is_action_just_pressed("jump")
 
 
+func is_dive_held() -> bool:
+	return _locomotion_enabled and Input.is_action_pressed("dive")
+
+
 func is_jump_held() -> bool:
 	if not _locomotion_enabled:
 		return false

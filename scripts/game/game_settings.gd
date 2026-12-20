@@ -80,7 +80,7 @@ static func _load() -> ConfigFile:
 static var preferences := {}
 static var defaults := {}
 const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "strafe_right",
-		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game"]
+		"boost", "jump", "dive", "brake", "cycle_camera", "aim", "pause_game"]
 
 
 static func always_show_reticle() -> bool:

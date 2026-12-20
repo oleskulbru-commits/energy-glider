@@ -126,6 +126,9 @@ func snap_camera_now() -> void:
 func _physics_process(delta: float) -> void:
 	if _camera == null:
 		return
+	if _glider != null:
+		_glider.set_manual_tilt(_look_input_enabled and _should_enable_look_input()
+			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	_update_glider_camera(delta)
 
 
@@ -158,6 +161,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and _look_input_enabled and _camera != null:
 		var motion := event as InputEventMouseMotion
 		var sensitivity := float(GameSettings.preferences.get("sensitivity",100)) / 100.0
+		if _glider != null and _glider.is_gliding() and motion.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			_glider.adjust_air_board(motion.relative * sensitivity)
+			get_viewport().set_input_as_handled()
+			return
 		var vertical := -1.0 if GameSettings.preferences.get("inverted",false) else 1.0
 		_camera.apply_look_input(motion.relative.x * sensitivity, motion.relative.y * sensitivity * vertical)
 
@@ -229,7 +236,7 @@ static func resolve_weapon_facing_xz(body_forward: Vector3, look_forward: Vector
 func _update_glider_camera(delta: float) -> void:
 	if _glider == null or _camera == null:
 		return
-	_camera.set_orbit_hold(is_weapon_aiming())
+	_camera.set_orbit_hold(is_weapon_aiming() or _glider.is_manually_tilting())
 	var steering := _input != null and _input.is_steering() and not _glider.is_run_ended()
 	_camera.follow(
 		_glider.get_camera_follow_target(),

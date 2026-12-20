@@ -149,6 +149,8 @@ func _run_tests() -> void:
 	_verify_speed_wind_streaks()
 	_verify_boost_climb_target_speed()
 	_verify_ground_boost_accel_rate()
+	await _verify_stage_two()
+	_verify_carving()
 	_verify_downhill_momentum()
 	_verify_glider_speed_caps()
 	_verify_momentum_retention()
@@ -294,6 +296,37 @@ func _verify_ground_boost_accel_rate() -> void:
 			accel, GliderPhysicsScript.BOOST_ACCEL
 		]
 	)
+
+
+func _verify_carving() -> void:
+	const Physics := GliderPhysicsScript
+	var v := Vector3.FORWARD * 30.0
+	var nose := Vector3.FORWARD.rotated(Vector3.UP, 0.65)
+	var gentle := Physics.carve_velocity(v, nose, Vector3.UP, 0.2, 2.0, PHYSICS_DT)
+	var hard := Physics.carve_velocity(v, nose, Vector3.UP, 1.0, 2.0, PHYSICS_DT)
+	var counter := Physics.carve_velocity(v, nose, Vector3.UP, -1.0, 2.0, PHYSICS_DT)
+	_fail_unless(is_equal_approx(gentle.length(), 30.0), "Gentle steering preserves speed")
+	_fail_unless(hard.length() < gentle.length(), "Hard carving scrubs speed")
+	_fail_unless(counter.angle_to(nose) < hard.angle_to(nose), "Countersteering restores grip")
+	_fail_unless(not GliderPlayerScript.crest_releases(12.0, 0.4), "Slow boards follow a crest")
+	for speed in [26.6, 34.58, 36.6, 37.99]:
+		_fail_unless(not GliderPlayerScript.crest_releases(speed, 2.0), "Stay grounded below 38 m/s even on sharp crests")
+	_fail_unless(not GliderPlayerScript.crest_releases(38.0, 0.4), "Gentle crests keep contact at the threshold")
+	_fail_unless(GliderPlayerScript.crest_releases(44.58, 0.4), "Boosted downhill speed can launch off the same crest")
+	_fail_unless(not GliderPlayerScript.crest_releases(50.0, 0.0), "Constant slope keeps contact")
+	var ctx := Physics.Context.new()
+	ctx.forward_held = true
+	ctx.ground_normal = Vector3.UP
+	ctx.thrust_forward = Vector3.FORWARD
+	ctx.velocity = Vector3.FORWARD * Physics.FLAT_MAX_SPEED
+	ctx.strafe = 1.0
+	for i in 90:
+		ctx.velocity += Physics.compute_ground_force(ctx, 1.0, PHYSICS_DT) * PHYSICS_DT
+	_fail_unless(absf(ctx.velocity.x + Physics.STRAFE_SPEED) < 0.05, "Strafe caps lateral speed")
+	ctx.strafe = 0.0
+	for i in 90:
+		ctx.velocity += Physics.compute_ground_force(ctx, 1.0, PHYSICS_DT) * PHYSICS_DT
+	_fail_unless(absf(ctx.velocity.x) < 0.05, "Release removes residual slip")
 
 
 func _verify_downhill_momentum() -> void:
@@ -2793,6 +2826,136 @@ class FlatJumpTerrain extends TestTerrain:
 		return Vector3.UP
 
 
+class DescentTerrain extends TestTerrain:
+	func sample_height(_x: float, z: float) -> float:
+		return -0.2 * z
+
+	func sample_normal(_x: float, _z: float, _epsilon: float = 1.0) -> Vector3:
+		return Vector3(0.0, 1.0, 0.2).normalized()
+
+
+func _verify_stage_two() -> void:
+	const Physics := GliderPhysicsScript
+	_release_all_input()
+	var ctx := Physics.Context.new()
+	ctx.velocity = Vector3(0, -8, 24)
+	ctx.forward_held = true
+	ctx.air_gravity_scale = 1.0
+	var normal := Physics.compute_air_force(ctx, 1, PHYSICS_DT)
+	ctx.glide_bonus = 0.25
+	var extended := Physics.compute_air_force(ctx, 1, PHYSICS_DT)
+	_fail_unless(extended.y > normal.y and extended.y < 0.0, "Glide upgrade extends descent without hovering")
+	ctx.glide_bonus = 0.0
+	ctx.diving = true
+	_fail_unless(Physics.compute_air_force(ctx, 1, PHYSICS_DT).y < normal.y, "Dive accelerates downward")
+	ctx.downhill_bonus = 9.5
+	_fail_unless(Physics.dive_gain(ctx, 1.0) == 0.5, "Dive shares downhill cap")
+	ctx.velocity.y = 2.0
+	_fail_unless(Physics.dive_gain(ctx, 1.0) == 0.0, "Climbing cannot generate dive speed")
+	ctx.velocity.y = -18.0
+	ctx.ground_normal = Vector3.UP
+	_fail_unless(Physics.apply_touchdown(ctx).keep < 0.8, "Unrecovered dive has a heavy impact")
+	ctx.diving = false
+	ctx.velocity = Vector3(0, -2, 20)
+	_fail_unless(Physics.apply_touchdown(ctx, 0.5).perfect, "Soft flat touchdown earns perfect")
+	ctx.slope_grade = 0.22
+	ctx.downhill = Vector3.FORWARD
+	ctx.ground_normal = Vector3(0, 1, -0.22).normalized()
+	var uphill := Physics.apply_touchdown(ctx, 0.5)
+	_fail_unless(uphill.perfect and uphill.keep == 1.0, "Perfect uphill landing preserves momentum")
+	ctx.velocity.y = -10
+	var hard := Physics.apply_touchdown(ctx, 0.5)
+	_fail_unless(not hard.perfect and hard.keep < 1.0, "Hard uphill impact still costs speed")
+	ctx.slope_grade = 0.0
+	ctx.deck_error_deg = 28.0
+	_fail_unless(Physics.apply_touchdown(ctx).keep == 1.0, "Good board angle preserves speed")
+	ctx.deck_error_deg = 35.0
+	var rough: float = Physics.apply_touchdown(ctx).keep
+	_fail_unless(rough > 0.8 and rough < 1.0, "Misaligned board lands rough")
+	ctx.deck_error_deg = 45.0
+	_fail_unless(Physics.apply_touchdown(ctx).keep <= 0.8, "Severe bank lands heavy")
+	ctx.chain_grace = true
+	_fail_unless(Physics.advance_downhill_bonus(ctx, 1.0) == 9.5, "Perfect chain carries across flat ground")
+
+	var terrain := DescentTerrain.new()
+	root.add_child(terrain)
+	var board := _spawn_glider(terrain)
+	_get_input(board)
+	await physics_frame
+	await physics_frame
+	_hold_forward()
+	board._state = GliderPlayerScript.State.GLIDING
+	board.global_position = Vector3(0, 20, 0)
+	board.velocity = Vector3(0, -5, 24)
+	board._airborne_time = 0.5
+	var released := Physics.compute_air_force(board._build_physics_context(), 1, PHYSICS_DT)
+	Input.action_press("jump")
+	var held := Physics.compute_air_force(board._build_physics_context(), 1, PHYSICS_DT)
+	Input.action_release("jump")
+	_fail_unless(released.y < 0.0 and held.is_equal_approx(released), "Holding jump must not extend airtime")
+	board.adjust_air_board(Vector2(0, 600))
+	Input.action_press("dive")
+	for i in 14:
+		await physics_frame
+	_fail_unless(board.get_deck_world_basis().z.y < -0.3, "Dive pitches the nose down")
+	board.adjust_air_board(Vector2(0, 600))
+	for i in 20:
+		board._update_visual_tilt(PHYSICS_DT)
+	_fail_unless(not board.is_manually_tilting() and board.get_deck_world_basis().z.y < -0.3, "Dive overrides manual pitch and ignores mouse motion")
+	Input.action_release("dive")
+	board.set_manual_tilt(true)
+	_fail_unless(board.is_manually_tilting() and board._tilt_pitch > 0.0, "Held LMB resumes from the dive angle")
+	board.set_manual_tilt(false)
+	for i in 30:
+		board._update_visual_tilt(PHYSICS_DT)
+	_fail_unless(board._downhill_bonus > 0.0 and board.get_horizontal_speed() > 24.0, "Dive adds real speed through air hold")
+	board._dive_recovery = 0.0
+	board._airborne_time = 0.8
+	board._charge = 0.5
+	board._downhill_bonus = 8.0
+	board._ground_normal = terrain.sample_normal(0, 0)
+	board._smoothed_center_normal = board._ground_normal
+	board.velocity = Vector3(0, -6, 25)
+	var landing := board._build_touchdown_context()
+	landing.velocity = Vector3(18, -5, 18)
+	_fail_unless(Physics.perfect_landing(landing, 0.3, 8.0), "Diagonal descent allows a short, faster touchdown")
+	landing.deck_error_deg = 15.0
+	_fail_unless(Physics.perfect_landing(landing, 0.8, 1.0), "Fifteen degrees allows perfect")
+	landing.deck_error_deg = 16.0
+	_fail_unless(not Physics.perfect_landing(landing, 0.8, 1.0), "Sixteen degrees misses perfect")
+	var initial_up := board.get_deck_world_basis().y
+	board.adjust_air_board(Vector2(800, -800))
+	board._update_visual_tilt(PHYSICS_DT)
+	_fail_unless(initial_up.angle_to(board.get_deck_world_basis().y) <= deg_to_rad(150.1) * PHYSICS_DT, "Fast mouse flicks respect the tilt rate limit")
+	for i in 30:
+		board._update_visual_tilt(PHYSICS_DT)
+	_fail_unless(board._build_touchdown_context().deck_error_deg > 30.0, "Displayed tilt counts at touchdown")
+	var guide := board.get_landing_guide()
+	_fail_unless(guide.offset.x > 0 and guide.offset.y < 0 and guide.error > 30.0, "Guide follows right bank and nose down")
+	_fail_unless(board.velocity == Vector3(0, -6, 25), "Tilting leaves flight velocity unchanged")
+	board.set_manual_tilt(false)
+	for i in 30:
+		board._update_visual_tilt(PHYSICS_DT)
+	_fail_unless(not board._tilt_returning, "Released tilt returns to automatic")
+	board._land()
+	_fail_unless(board.get_landing_feedback().label == "PERFECT", "Shallow downhill touchdown earns perfect")
+	_fail_unless(is_equal_approx(board._charge, 0.5) and board._downhill_bonus == 10.0, "Perfect landing preserves charge and caps momentum")
+	_fail_unless(is_equal_approx(board.get_horizontal_speed(), 27.0), "Only remaining reserve is awarded")
+	_fail_unless(is_equal_approx(board.get_landing_feedback().gain, 2.0), "Report the partial landing gain")
+	Input.action_press("steer_left")
+	board._apply_steering(PHYSICS_DT)
+	var normal_turn := absf(board._turn_rate)
+	board._turn_rate = 0.0
+	Input.action_press("brake")
+	board._brake_hold_time = 0.25
+	board._apply_steering(PHYSICS_DT)
+	_fail_unless(absf(board._turn_rate) > normal_turn and board._chain_grace == 0.0, "Brake tightens turn and spends chain")
+	_release_all_input()
+	board.queue_free()
+	terrain.queue_free()
+	await physics_frame
+
+
 func _tap_jump() -> void:
 	Input.action_press("jump")
 	await physics_frame
@@ -2811,6 +2974,12 @@ func _verify_jump_timing() -> void:
 	glider.jumped.connect(func(): launches.append(Engine.get_physics_frames()))
 
 	_hold_boost()
+	glider._overheat_timer = 0.5
+	await physics_frame
+	await physics_frame
+	_fail_unless(glider.is_sail_deployed(), "Keep sail open while boost is unavailable")
+	glider._overheat_timer = 0.0
+	_fail_unless(not glider.is_sail_deployed(), "Active boost folds the sail")
 	for i in 45:
 		await physics_frame
 	_fail_unless(glider.is_boost_active() and body.get_current_node() == &"boost", "Need sustained boost")

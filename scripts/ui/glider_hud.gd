@@ -117,6 +117,18 @@ const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 @onready var _laser_target_reticle: LaserTargetReticleUIScript = %LaserTargetReticle
 
 var _rig: PlayerRig
+@onready var _landing_tip: PanelContainer = $LandingTip
+@onready var _board_chip: Label = %BoardChip
+@onready var _dive_chip: Label = %DiveChip
+var _ground_chip_style := HUD_STYLE.plate(Color("818891"), 12, 10)
+var _air_chip_style := HUD_STYLE.plate(HUD_STYLE.ICE, 12, 10)
+var _held_chip_style := HUD_STYLE.plate(AIM_BORDER_ACTIVE, 12, 10)
+# A fresh run reloads the HUD. Recovering the EON also emits run_started.
+var _landing_tip_shown := false
+var _landing_tip_remaining := 0.0
+var _landing_guide := Control.new()
+var _guide_sample := {}
+var _guide_delay := 0.0
 var _player: GliderPlayer
 var _rescue_marker_active := false
 var _rescue_scale := 1.0
@@ -174,6 +186,11 @@ func apply_preferences() -> void:
 func _ready() -> void:
 	add_to_group("preferences_listener")
 	HUD_STYLE.apply(self)
+	_ground_chip_style.bg_color = Color("20252cdb")
+	_held_chip_style.border_color = AIM_BORDER_ACTIVE
+	_held_chip_style.set_border_width_all(AIM_BORDER_ACTIVE_PX)
+	_set_air_chip(_board_chip, false, false)
+	_set_air_chip(_dive_chip, false, false)
 	apply_preferences()
 	_sunset.material = preload("res://themes/dune_sky.tres")
 	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -280,7 +297,17 @@ func _ready() -> void:
 		_stop_chip.gui_input.connect(_on_stop_chip_gui_input)
 	if _sail_chip != null:
 		_sail_chip.visible = false
+		_sail_chip.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_sail_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_sail_chip.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		_sail_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_sail_label.add_theme_constant_override("outline_size", 5)
+		_sail_label.add_theme_color_override("font_outline_color", Color("141526e6"))
 	_lock_eon_tracker_layout()
+	_landing_guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_landing_guide.hide()
+	add_child(_landing_guide)
+	_landing_guide.draw.connect(_draw_landing_guide)
 	_eon_tracker.draw.connect(_draw_rescue_marker)
 
 
@@ -387,6 +414,11 @@ func _process(delta: float) -> void:
 		return
 
 	_update_power_meter(delta)
+	var airborne := _player.is_gliding() and not _player.is_run_ended()
+	_set_air_chip(_board_chip, airborne, _player.is_manually_tilting())
+	_set_air_chip(_dive_chip, airborne, _player.is_diving())
+	_update_landing_tip(delta)
+	_update_landing_guide(delta)
 	_update_landing_feedback()
 	_update_stop_chip()
 	_update_aim_chip()
@@ -1141,19 +1173,106 @@ func _bearing_to_compass_label(bearing_rad: float) -> String:
 	return dirs[idx]
 
 
+func _set_air_chip(chip: Label, airborne: bool, active: bool) -> void:
+	var style := _ground_chip_style
+	if airborne:
+		style = _held_chip_style if active else _air_chip_style
+	if chip.get_theme_stylebox("normal") == style:
+		return
+	chip.add_theme_stylebox_override("normal", style)
+	chip.add_theme_color_override("font_color", HUD_STYLE.ICE if airborne else Color("a0a6af"))
+
+
+func _update_landing_tip(delta: float) -> void:
+	if _player.is_run_ended():
+		_landing_tip_remaining = 0.0
+		_landing_tip.hide()
+		return
+	if not _landing_tip_shown:
+		var feedback := _player.get_landing_feedback()
+		if feedback.timer > 0.0 and feedback.label in ["ROUGH", "HEAVY"]:
+			_landing_tip_shown = true
+			_landing_tip_remaining = 5.0
+	_landing_tip.visible = _landing_tip_remaining > 0.0
+	_landing_tip_remaining = maxf(0.0, _landing_tip_remaining - delta)
+
+
+func _update_landing_guide(delta: float) -> void:
+	if not _player.is_manually_tilting() or _player.is_run_ended():
+		_landing_guide.hide()
+		return
+	var anchor := _player_reticle_screen_anchor()
+	if not anchor.valid:
+		_landing_guide.hide()
+		return
+	var screen := get_viewport().get_visible_rect().size
+	var center: Vector2 = anchor.screen_pos
+	center.x += -110.0 if center.x > screen.x * 0.7 else 110.0
+	_landing_guide.position = center.clamp(Vector2(84, 44), screen - Vector2(84, 72))
+	_guide_delay -= delta
+	if not _landing_guide.visible or _guide_delay <= 0.0:
+		_guide_delay = 0.033
+		_guide_sample = _player.get_landing_guide()
+		_landing_guide.show()
+		_landing_guide.queue_redraw()
+
+
+func _draw_landing_guide() -> void:
+	var canvas := _landing_guide
+	var reason: String = _guide_sample.reason
+	var color := Color("65f58a") if reason.is_empty() else Color("ffca78")
+	if _guide_sample.error > GliderPhysics.GOOD_ANGLE_DEG:
+		color = Color("ff8275")
+	var ink := Color("101420d9")
+	var offset: Vector2 = _guide_sample.offset
+	# Keep the dot on the tolerance ring at the perfect landing threshold.
+	var radius := minf(33.0, _guide_sample.error * 12.0 / GliderPhysics.PERFECT_ANGLE_DEG)
+	var dot := offset.normalized() * radius
+	canvas.draw_circle(Vector2.ZERO, 40, Color("101420a8"), true, -1, true)
+	canvas.draw_arc(Vector2.ZERO, 39, 0, TAU, 64, Color("ffffff88"), 1.5, true)
+	for axis in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		canvas.draw_line(axis * 30, axis * 39, Color.WHITE, 2, true)
+	canvas.draw_arc(Vector2.ZERO, 12, 0, TAU, 40, color, 2, true)
+	canvas.draw_circle(dot, 6, ink, true, -1, true)
+	canvas.draw_circle(dot, 4, Color.WHITE, true, -1, true)
+	var caption := "PERFECT" if reason.is_empty() else reason
+	var font := _sail_label.get_theme_font("font")
+	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+	var start := Vector2(-width * 0.5, 60)
+	canvas.draw_string_outline(font, start, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 5, ink)
+	canvas.draw_string(font, start, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+
+
 func _update_landing_feedback() -> void:
-	if _sail_chip == null or _sail_label == null or _player == null:
+	var feedback := _player.get_landing_feedback()
+	if feedback.timer <= 0.0 or _player.is_run_ended():
+		_sail_chip.hide()
 		return
-
-	var feedback: Dictionary = _player.get_landing_feedback()
-	if feedback.get("timer", 0.0) <= 0.01:
-		_sail_chip.visible = false
+	var anchor := _player_reticle_screen_anchor()
+	if not anchor.valid:
+		_sail_chip.hide()
 		return
-
-	# SailChip nodes host landing feedback (e.g. HEAVY on steep falls) in the HUD scene.
-	_sail_chip.visible = true
-	_sail_label.text = feedback.get("label", "")
-	_sail_label.remove_theme_color_override("font_color")
+	var t: float = feedback.progress
+	var screen := get_viewport().get_visible_rect().size
+	var origin: Vector2 = anchor.screen_pos
+	var side := -1.0 if origin.x > screen.x * 0.70 else 1.0
+	var offset := Vector2(152.0 * side, -54.0)
+	if not GameSettings.preferences.get("reduced", false):
+		var u := 1.0 - (1.0 - t) * (1.0 - t)
+		offset = Vector2(side * (36.0 + 192.0 * u), -10.0 - 56.0 * u - 72.0 * sin(PI * u))
+	var caption: String = feedback.label
+	var gain := snappedf(feedback.gain, 0.1)
+	if caption == "PERFECT" and gain > 0.0:
+		caption += " +%s m/s" % String.num(gain, 1).trim_suffix(".0")
+	if _sail_label.text != caption:
+		_sail_label.text = caption
+		var colors := {"PERFECT": Color("65f58a"), "ROUGH": Color("ffbb80"), "HEAVY": Color("ff8275")}
+		_sail_label.add_theme_color_override("font_color", colors.get(feedback.label, Color.WHITE))
+		_sail_chip.reset_size()
+	_sail_chip.show()
+	_sail_chip.modulate.a = smoothstep(0.0, 0.04, t) * smoothstep(0.0, 0.35, feedback.timer)
+	var pos := origin + offset - _sail_chip.size * 0.5
+	_sail_chip.position = pos.clamp(Vector2.ONE * 12.0, screen - _sail_chip.size - Vector2.ONE * 12.0)
 
 
 func _update_stop_chip() -> void:

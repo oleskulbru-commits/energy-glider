@@ -210,6 +210,13 @@ func _on_jump() -> void:
 
 
 func _on_landing(approach: float) -> void:
+	if _glider.get_landing_feedback().label == "PERFECT":
+		_landing.stream = SOFT_LANDINGS[0]
+		_landing.pitch_scale = 1.28
+		_landing.volume_db = -5.0
+		_landing.play()
+		return
+	_landing.pitch_scale = 1.0
 	if approach < 0.7:
 		return
 	if approach >= GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT:

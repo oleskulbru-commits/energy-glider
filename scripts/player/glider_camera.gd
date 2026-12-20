@@ -65,6 +65,7 @@ const LOOK_SPEED_RECENTER_REF := 18.0
 var _distance_index := 1
 var _distance := 6.0
 var _distance_target := 6.0
+var _terrain_lead := Vector3.ZERO
 var _focus := Vector3.ZERO
 var _look_focus := Vector3.ZERO
 var _focus_initialized := false
@@ -114,8 +115,8 @@ func follow(
 	velocity: Vector3,
 	delta: float,
 	grounded: bool,
-	_terrain_manager: TerrainManager,
-	_steering: bool = false,
+	terrain_manager: TerrainManager,
+	steering: bool = false,
 	speed_bonus: float = 0.0
 ) -> void:
 	var snap := _hard_snap
@@ -137,15 +138,13 @@ func follow(
 	_update_landing_recovery(grounded, speed_3d, velocity, delta, snap)
 	var air_blend := _air_effect_blend(grounded)
 
-	var focus_t := 1.0 if snap else clampf(follow_rate * delta, 0.0, 1.0)
-	if snap:
-		_focus = pivot
-	else:
-		var focus_y_scale := lerpf(1.0, air_focus_rate_scale, air_blend)
-		var focus_y_t := clampf(follow_rate * focus_y_scale * delta, 0.0, 1.0)
-		_focus.x = lerpf(_focus.x, pivot.x, focus_t)
-		_focus.z = lerpf(_focus.z, pivot.z, focus_t)
-		_focus.y = lerpf(_focus.y, pivot.y, focus_y_t)
+	# Keep horizontal tracking immediate. Smooth small surface bumps without
+	# lagging behind the rider on steep rises or jumps.
+	var vertical_rate := follow_rate * lerpf(2.0, air_focus_rate_scale, air_blend)
+	_focus.y = lerpf(_focus.y, pivot.y, 1.0 - exp(-vertical_rate * delta))
+	var chase := pivot
+	if not _orbit_hold:
+		chase.y += clampf((_focus.y - pivot.y) * 0.55, -0.35, 0.35)
 
 	if snap:
 		_fall_pitch = 0.0
@@ -177,10 +176,19 @@ func follow(
 	var pitched_dir := boom_back.rotated(boom_right, boom_pitch).normalized()
 	var arm := pitched_dir * _distance
 
-	var desired_pos := pivot + arm
-	global_position = desired_pos
-
-	var look_target := pivot + Vector3(0.0, look_height, 0.0)
+	global_position = _enforce_camera_floor(chase + arm, terrain_manager)
+	var lead := Vector3.ZERO
+	if grounded and not _orbit_hold and speed > 3.0 and _look_idle_time >= LOOK_RECENTER_DELAY:
+		var travel := horizontal_vel / speed
+		var weight := smoothstep(3.0, 28.0, speed) * smoothstep(0.5, 1.0, travel.dot(boom_forward))
+		if terrain_manager != null:
+			var ahead := player_pos + travel * look_ahead
+			var rise := terrain_manager.sample_height(ahead.x, ahead.z) - terrain_manager.sample_height(player_pos.x, player_pos.z)
+			lead.y = clampf(rise * 0.12, -0.55, 0.45) * weight
+		if steering:
+			lead += boom_right * clampf(MathUtil.yaw_forward(body_yaw).dot(boom_right), -0.45, 0.45) * weight
+	_terrain_lead = Vector3.ZERO if snap or _orbit_hold else _terrain_lead.lerp(lead, 1.0 - exp(-look_rate * delta))
+	var look_target := chase + Vector3.UP * look_height + _terrain_lead
 	_look_focus = look_target
 	look_at(_look_focus, Vector3.UP)
 	_apply_handheld_offset(delta, speed, snap, speed_bonus)

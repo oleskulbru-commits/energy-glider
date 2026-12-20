@@ -47,6 +47,10 @@ const SURPLUS_DECEL := 5.5
 const UPHILL_GRADE_REF := 0.35
 const DOWNHILL_ACCEL_BONUS := 0.85
 const DOWNHILL_MAX := 10.0
+const PERFECT_GAIN := 3.0
+const CHAIN_GRACE := 1.25
+const DIVE_GAIN_PER_METRE := 0.45
+const DIVE_ACCEL := 13.0
 const DOWNHILL_ACCEL_PER_DEGREE := 0.25
 const FLAT_MOMENTUM_DECAY := 2.5
 const CONTACT_SCRAPE_DIG_SCALE := 0.25
@@ -118,9 +122,12 @@ const JUMP_UP_BASE := 1.15
 const JUMP_UP_SPEED_SCALE := 0.12
 const JUMP_UP_MAX := 3.0
 
-# Landing — tax only when landing into rising terrain (uphill along travel).
-const LAND_UPHILL_FREE := 0.08
-const LAND_UPHILL_FULL := UPHILL_GRADE_REF
+# Landing angle tolerances are shared with the airborne guide.
+const PERFECT_ANGLE_DEG := 15.0
+const GOOD_ANGLE_DEG := 28.0
+const HEAVY_ANGLE_DEG := 45.0
+const LAND_UPHILL_FREE := 0.14
+const LAND_UPHILL_FULL := 0.45
 const LAND_STEEP_KEEP := 0.6
 
 const MODE_GROUNDED := 0
@@ -156,6 +163,10 @@ class Context:
 	var forward_held: bool = false
 	var sail_deployed: bool = false
 	var boost_active: bool = false
+	var diving := false
+	var deck_error_deg := 0.0
+	var automatic_tilt := false
+	var chain_grace := false
 	var braking: bool = false
 	var brake_strength: float = 0.0
 	var coast_blend: float = 0.0
@@ -240,6 +251,8 @@ static func advance_downhill_bonus(ctx: Context, delta: float) -> float:
 		return minf(DOWNHILL_MAX, ctx.downhill_bonus + gain)
 	elif grade < -0.000001:
 		decay = SURPLUS_DECEL
+	elif ctx.chain_grace:
+		return ctx.downhill_bonus
 	return move_toward(ctx.downhill_bonus, 0.0, decay * delta)
 
 
@@ -287,13 +300,27 @@ static func horizontal_speed_accel_rate(ctx: Context, speed: float, target: floa
 	return 0.0
 
 
+## Steer the velocity without the implicit speed loss of blending vectors.
+## Only a sustained, slipping carve scrubs speed. Countersteering restores grip.
+static func carve_velocity(planar: Vector3, nose: Vector3, axis: Vector3,
+		turn_rate: float, grip: float, delta: float) -> Vector3:
+	var angle := planar.signed_angle_to(nose, axis)
+	var countering := angle * turn_rate < 0.0
+	var slip := smoothstep(0.12, 0.55, absf(angle))
+	var intensity := smoothstep(0.35, 0.95, absf(turn_rate))
+	var load := 0.0 if countering else slip * intensity
+	var response := grip * (1.0 - 0.25 * load)
+	if countering or absf(turn_rate) < 0.1:
+		response *= 1.65
+	var rotation := angle * (1.0 - exp(-response * delta))
+	return planar.rotated(axis, rotation) * exp(-0.085 * load * delta)
+
+
 static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vector3:
 	var h := horizontal_velocity(ctx.velocity)
 	var speed := h.length()
 	var target := target_horizontal_speed(ctx)
 	var rate := horizontal_speed_accel_rate(ctx, speed, target)
-	if rate <= 0.0001 and absf(target - speed) <= 0.05 and absf(ctx.strafe) <= 0.01:
-		return Vector3.ZERO
 
 	var board_h := MathUtil.horizontal(ctx.thrust_forward)
 	if board_h.length_squared() < 0.0001:
@@ -309,12 +336,21 @@ static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vec
 	else:
 		desired_dir = board_h.normalized()
 
+	if not ctx.steering and thrusting and rate == 0.0:
+		# Recenter after a strafe even when speed already matches cruise.
+		rate = STRAFE_BLEND_ACCEL
 	var desired_h := desired_dir * target
-	if absf(ctx.strafe) > 0.01 and desired_dir.length_squared() > 0.0001:
-		var right := ctx.ground_normal.cross(desired_dir)
-		if right.length_squared() > 0.0001:
-			desired_h += right.normalized() * ctx.strafe * STRAFE_SPEED
-			rate = maxf(rate, STRAFE_BLEND_ACCEL)
+	if absf(ctx.strafe) > 0.01 and board_h.length_squared() > 0.0001:
+		var lateral := Vector3.UP.cross(board_h).normalized()
+		# Bound slip separately from forward acceleration, including while coasting.
+		var side_speed := ctx.strafe * STRAFE_SPEED * (1.0 - ctx.brake_strength)
+		var forward := board_h.normalized()
+		var drive := target if thrusting else move_toward(h.dot(forward), 0.0, rate * delta)
+		if thrusting:
+			side_speed = clampf(side_speed, -target, target)
+			drive = sqrt(maxf(0.0, target * target - side_speed * side_speed))
+		desired_h = forward * drive + lateral * side_speed
+		rate = maxf(rate, STRAFE_BLEND_ACCEL)
 
 	var delta_v := desired_h - h
 	var err := delta_v.length()
@@ -522,6 +558,17 @@ static func air_gravity_force(ctx: Context, mass: float) -> Vector3:
 	return Vector3.DOWN * AIR_GRAVITY * gravity_scale * air_gravity_mul(ctx.glide_bonus) * mass
 
 
+static func dive_gain(ctx: Context, delta: float) -> float:
+	if not ctx.diving or ctx.braking or ctx.velocity.y >= 0.0:
+		return 0.0
+	var speed := horizontal_velocity(ctx.velocity).length()
+	if speed < 1.0:
+		return 0.0
+	# Convert only falling motion. Limit acceleration and share the dune reserve.
+	var gain := minf(-ctx.velocity.y * DIVE_GAIN_PER_METRE, 7.0) * delta
+	return minf(gain, minf(DOWNHILL_MAX - ctx.downhill_bonus, maxf(0.0, BOOST_ABSOLUTE_MAX - speed)))
+
+
 static func compute_air_force(ctx: Context, mass: float, _delta: float) -> Vector3:
 	## Gravity + soft lift. W holds XZ (player preserve); boost accelerates along the nose.
 	var force := air_gravity_force(ctx, mass)
@@ -539,12 +586,20 @@ static func compute_air_force(ctx: Context, mass: float, _delta: float) -> Vecto
 		if forward_speed < target - 0.05:
 			force += thrust_dir * BOOST_ACCEL * AIR_BOOST_EXTRA_SCALE * mass
 
+	if ctx.diving and not ctx.braking:
+		force += Vector3.DOWN * DIVE_ACCEL * mass
 	if forward_speed <= 0.1:
 		return force
 
 	## Soft cushion only — not powered glide lift. Scale with glide so stacks still fall.
 	var lift := minf(forward_speed * 0.45, AIR_GRAVITY * 0.5) * air_gravity_mul(ctx.glide_bonus)
 	force += Vector3.UP * lift * mass
+	# Soften the descent without ever creating upward propulsion.
+	if ctx.velocity.y < 0.0 and force.y < 0.0 and not ctx.diving:
+		var cushion := 0.45 * ctx.brake_strength
+		force.y *= 1.0 - cushion
+		if cushion > 0.0:
+			force.y += minf(-ctx.velocity.y, 12.0) * cushion * 1.8 * mass
 
 	var brake := clampf(ctx.brake_strength, 0.0, 1.0)
 	var holding_thrust := ctx.forward_held or ctx.boost_active
@@ -626,8 +681,29 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 	return v
 
 
-static func apply_touchdown(ctx: Context, _braking: bool = false) -> Dictionary:
-	## Immediate handoff: kill inward normal; tax XZ only when landing into a rise.
+static func perfect_landing(ctx: Context, airtime: float, approach: float) -> bool:
+	return landing_blocker(ctx, airtime, approach).is_empty()
+
+
+static func landing_blocker(ctx: Context, airtime: float, approach: float) -> String:
+	if ctx.braking:
+		return "RELEASE BRAKE"
+	if ctx.diving:
+		return "PULL OUT"
+	if airtime < 0.25 or ctx.velocity.y >= 0.0:
+		return "NEED AIRTIME"
+	var travel := horizontal_velocity(ctx.velocity)
+	if travel.length() < 10.0:
+		return "NEED SPEED"
+	if approach > minf(9.0, travel.length() * 0.36):
+		return "HARD IMPACT"
+	if ctx.deck_error_deg > PERFECT_ANGLE_DEG:
+		return "ALIGN BOARD"
+	return ""
+
+
+static func apply_touchdown(ctx: Context, airtime: float = 0.0) -> Dictionary:
+	## Ordinary flat landings remain free. Pull out of a dive before a steep impact.
 	var normal := ctx.ground_normal
 	if normal.length_squared() < 0.0001:
 		normal = Vector3.UP
@@ -638,7 +714,14 @@ static func apply_touchdown(ctx: Context, _braking: bool = false) -> Dictionary:
 	var horizontal_speed := horizontal.length()
 	var approach := maxf(0.0, -ctx.velocity.dot(normal))
 	var signed_g := signed_travel_grade(ctx)
-	var keep := land_speed_keep_from_grade(signed_g)
+	var perfect := perfect_landing(ctx, airtime, approach)
+	var keep := 1.0 if perfect else land_speed_keep_from_grade(signed_g)
+	if ctx.diving:
+		keep = minf(keep, lerpf(1.0, 0.65, smoothstep(9.0, 21.0, approach)))
+	if not ctx.automatic_tilt and ctx.deck_error_deg >= HEAVY_ANGLE_DEG:
+		keep = minf(keep, lerpf(0.75, 0.60, smoothstep(HEAVY_ANGLE_DEG, 75.0, ctx.deck_error_deg)))
+	elif not ctx.automatic_tilt and ctx.deck_error_deg > GOOD_ANGLE_DEG:
+		keep = minf(keep, lerpf(0.90, 0.81, smoothstep(GOOD_ANGLE_DEG, HEAVY_ANGLE_DEG, ctx.deck_error_deg)))
 	var speed_out := horizontal_speed * keep
 
 	var dir := horizontal
@@ -653,6 +736,7 @@ static func apply_touchdown(ctx: Context, _braking: bool = false) -> Dictionary:
 	return {
 		"velocity": velocity,
 		"approach": approach,
+		"perfect": perfect,
 		"signed_g": signed_g,
 		"keep": keep,
 	}
