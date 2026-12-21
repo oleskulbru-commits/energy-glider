@@ -193,7 +193,7 @@ func _on_body_entered(body: Node) -> void:
 				get_tree(), pill.global_position, null, 1.0, null, _dir, pill
 			)
 		else:
-			KillSparks.spawn(get_tree(), pill.global_position)
+			KillSparks.spawn(get_tree(), pill.global_position, pill.death_sparks_emitted)
 	var bounced := _try_bounce(WeaponTargeting.lock_point(pill, global_position))
 	impacted.emit(global_position, hit.is_crit, bounced)
 	if bounced:

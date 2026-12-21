@@ -37,8 +37,8 @@ class SurfaceResult:
 	var avg_normal := Vector3.UP
 	var plane_normal := Vector3.UP
 	var board_plane_normal := Vector3.UP
-	var min_clearance: float = INF
-	var avg_clearance: float = 0.0
+	var board_min_clearance: float = INF
+	var board_avg_clearance: float = 0.0
 	var nose_ground_y: float = NAN
 	var tail_ground_y: float = NAN
 	var center_ground_y: float = NAN
@@ -224,9 +224,11 @@ static func build_surface(
 		ground_points.append(ground_world)
 		if is_board_plane_tag(spec.tag):
 			board_points.append(ground_world)
-		result.min_clearance = minf(result.min_clearance, clearance)
-		clearance_sum += clearance
-		clearance_count += 1
+		# Distant probes guide alignment, but a dune ahead cannot compress the hover spring.
+		if is_board_tag(spec.tag):
+			result.board_min_clearance = minf(result.board_min_clearance, clearance)
+			clearance_sum += clearance
+			clearance_count += 1
 
 		match spec.tag:
 			"nose":
@@ -243,9 +245,8 @@ static func build_surface(
 		if board_points.size() >= 3
 		else result.avg_normal
 	)
-	if result.min_clearance == INF:
-		result.min_clearance = 0.0
-	result.avg_clearance = clearance_sum / float(clearance_count) if clearance_count > 0 else 0.0
+	if clearance_count > 0:
+		result.board_avg_clearance = clearance_sum / float(clearance_count)
 	return result
 
 

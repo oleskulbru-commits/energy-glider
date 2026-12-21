@@ -187,11 +187,8 @@ func _sync_spot() -> void:
 	var frame_idx := TelegraphScript.frame_index_for_telegraph(_elapsed, FRAME_COUNT)
 	frame_idx = clampi(frame_idx, 0, frames.size() - 1)
 	var texture := frames[frame_idx]
-	if texture != null:
+	if texture != null and _spot.light_projector != texture:
 		_spot.light_projector = texture
-
-	_spot.spot_angle = SPOT_ANGLE_DEG
-	_spot.spot_range = SPOT_RANGE_M
 
 	var lit := TelegraphScript.reticle_lit(_elapsed)
 	if _power_off_elapsed >= 0.0:
@@ -236,6 +233,10 @@ func _ensure_visual() -> void:
 	if not frames.is_empty() and frames[0] != null:
 		_spot.light_projector = frames[0]
 	add_child(_spot)
+
+
+static func warmup() -> void:
+	_ensure_frames()
 
 
 static func _ensure_frames() -> Array[Texture2D]:

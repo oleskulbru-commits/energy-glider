@@ -46,6 +46,12 @@ const DEBRIS_FLAME_QUAD_SIZE := Vector2(2.2, 2.2)
 const DEBRIS_FLAME_LIFETIME := 0.72
 const DEBRIS_FLAME_AMOUNT := 96
 
+# Burst scenes share their draw mesh. Replacing its material for every footstep
+# also invalidates all other live bursts using that mesh.
+static var _burst_material: StandardMaterial3D
+static var _rocket_material: StandardMaterial3D
+static var _rocket_process: ParticleProcessMaterial
+
 
 static func burst_scene(preset: BurstPreset) -> PackedScene:
 	match preset:
@@ -93,7 +99,9 @@ static func material_for_emitter() -> StandardMaterial3D:
 
 
 static func material_for_rocket_trail() -> StandardMaterial3D:
-	return tinted_emitter_material(ROCKET_SMOKE_MATERIAL)
+	if _rocket_material == null:
+		_rocket_material = tinted_emitter_material(ROCKET_SMOKE_MATERIAL)
+	return _rocket_material
 
 
 static func material_for_drone_missile_trail() -> StandardMaterial3D:
@@ -142,7 +150,8 @@ static func configure_gpu_emitter(
 	var mesh := particles.draw_pass_1
 	if mesh is QuadMesh:
 		var quad := mesh as QuadMesh
-		quad.material = resolved
+		if quad.material != resolved:
+			quad.material = resolved
 		if quad.size == Vector2.ONE:
 			quad.size = quad_size
 	elif mesh == null:
@@ -156,6 +165,10 @@ static func configure_gpu_burst(
 	burst: GPUParticles3D,
 	material: StandardMaterial3D = null
 ) -> void:
+	if material == null:
+		if _burst_material == null:
+			_burst_material = material_for_emitter()
+		material = _burst_material
 	configure_gpu_emitter(burst, material)
 
 
@@ -236,7 +249,14 @@ static func configure_gpu_missile_trail(
 	particles.randomness = 0.65
 	particles.visibility_aabb = AABB(Vector3(-3.0, -3.0, -3.0) * mult, Vector3(6.0, 6.0, 6.0) * mult)
 	particles.local_coords = false
-	particles.process_material = _missile_trail_process_material(particle_color)
+	# Only the immutable curves and gradients are shared. Each missile still
+	# has its own simulation, emission clock and world-space trail.
+	if particle_color == ROCKET_TRAIL_COLOR:
+		if _rocket_process == null:
+			_rocket_process = _missile_trail_process_material(ROCKET_TRAIL_COLOR)
+		particles.process_material = _rocket_process
+	else:
+		particles.process_material = _missile_trail_process_material(particle_color)
 	var resolved := material if material != null else material_for_rocket_trail()
 	configure_gpu_emitter(particles, resolved, MISSILE_TRAIL_QUAD_SIZE * mult)
 

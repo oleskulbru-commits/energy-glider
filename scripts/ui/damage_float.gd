@@ -133,42 +133,68 @@ static func _apply_screen_path(
 	label.global_position = origin + camera_right(label) * point.x + Vector3.UP * point.y
 
 
+static func _make_label() -> Label3D:
+	var label := Label3D.new()
+	label.font = FONT
+	label.font_size = FONT_SIZE
+	label.pixel_size = PIXEL_SIZE
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.render_priority = 10
+	return label
+
+
+static func _recycle(label: Label3D, pool: DebrisBudget.EffectPool) -> void:
+	label.remove_from_group(GROUP)
+	pool.release(label)
+
+
 static func spawn(
 	parent: Node,
 	amount: int,
 	rng: RandomNumberGenerator,
 	free_parent := false,
 	is_crit := false,
-	screen_path := false
+	screen_path := false,
+	world_origin := Vector3.INF
 ) -> Label3D:
 	if parent == null or amount <= 0:
 		return null
 	if rng == null:
 		rng = RandomNumberGenerator.new()
 		rng.randomize()
-	var label := Label3D.new()
+	# Always roll the path. Some enemies share this RNG with gameplay.
+	var origin := Vector3(0.0, 0.12, 0.02)
+	var path := roll_path(origin, rng, screen_path, is_crit)
+	var pool: DebrisBudget.EffectPool
+	if screen_path and not free_parent:
+		var budget := DebrisBudget.find_in_tree(parent.get_tree())
+		if budget != null:
+			pool = budget.numbers
+	var label: Label3D
+	if pool != null:
+		# Leave space for critical hits even in a full swarm.
+		label = pool.acquire(parent, _make_label, 0 if is_crit else 16) as Label3D
+		if label == null:
+			return null
+	else:
+		label = _make_label()
+		parent.add_child(label)
 	label.text = text_for(amount)
 	label.modulate = CRIT_COLOR if is_crit else COLOR
 	label.outline_modulate = CRIT_OUTLINE_COLOR if is_crit else OUTLINE_COLOR
-	label.font = FONT
-	label.font_size = FONT_SIZE
-	label.pixel_size = PIXEL_SIZE
 	label.outline_size = CRIT_OUTLINE_SIZE if is_crit else OUTLINE_SIZE
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = true
-	label.render_priority = 10
+	label.transparency = 0.0
 	label.add_to_group(GROUP)
 	label.scale = Vector3.ONE * POP_START_SCALE
-	var origin := Vector3(0.0, 0.12, 0.02)
-	var path := roll_path(origin, rng, screen_path, is_crit)
-	label.position = Vector3(path.start_x, origin.y, origin.z)
-	parent.add_child(label)
-
-	var start := label.position
-	var world_origin := Vector3.ZERO
-	if parent is Node3D:
-		world_origin = (parent as Node3D).global_position
-	var tween := parent.create_tween()
+	var start := Vector3(path.start_x, origin.y, origin.z)
+	if screen_path:
+		if world_origin == Vector3.INF:
+			world_origin = (parent as Node3D).global_position if parent is Node3D else Vector3.ZERO
+		label.global_position = world_origin + start
+	else:
+		label.position = start
+	var tween := label.create_tween()
 	tween.set_parallel(true)
 	if screen_path:
 		tween.tween_method(
@@ -186,9 +212,14 @@ static func spawn(
 			1.0,
 			DURATION_SEC
 		)
-	tween.tween_property(label, "modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	tween.tween_property(label, "outline_modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	var pop := parent.create_tween()
+	# Changing Label3D's two colors rebuilds the glyph mesh every frame.
+	# Forward+ can fade the whole instance with the same curve instead.
+	if RenderingServer.get_current_rendering_method() == &"forward_plus":
+		tween.tween_property(label, "transparency", 1.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	else:
+		tween.tween_property(label, "modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		tween.tween_property(label, "outline_modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	var pop := label.create_tween()
 	var pop_scale := Vector3.ONE
 	if is_crit:
 		pop_scale *= CRIT_SCALE
@@ -196,13 +227,9 @@ static func spawn(
 		pop_scale *= PLAYER_SCALE
 	var pop_sec := CRIT_POP_IN_SEC if is_crit else POP_IN_SEC
 	pop.tween_property(label, "scale", pop_scale, pop_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var stop_motion := func() -> void:
-		if tween.is_valid():
-			tween.kill()
-		if pop.is_valid():
-			pop.kill()
-	label.tree_exiting.connect(stop_motion, CONNECT_ONE_SHOT)
-	if free_parent:
+	if pool != null:
+		tween.chain().tween_callback(_recycle.bind(label, pool))
+	elif free_parent:
 		tween.chain().tween_callback(parent.queue_free)
 	else:
 		tween.chain().tween_callback(label.queue_free)
@@ -226,8 +253,5 @@ static func spawn_world(
 		parent = anchor.get_parent()
 	if parent == null:
 		return null
-	var host := Node3D.new()
-	host.name = "DamageFloatHost"
-	parent.add_child(host)
-	host.global_position = anchor.global_position + Vector3(0.0, height_m, 0.0)
-	return spawn(host, amount, rng, true, is_crit, true)
+	var pos := anchor.global_position + Vector3(0.0, height_m, 0.0)
+	return spawn(parent, amount, rng, false, is_crit, true, pos)

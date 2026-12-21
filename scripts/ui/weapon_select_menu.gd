@@ -16,7 +16,6 @@ const DAMAGE := [AutoRifle.DAMAGE, AutoLaser.DAMAGE, AutoTesla.DAMAGE, AutoRocke
 const RANGE_M := [AutoRifle.RANGE_M, AutoLaser.RANGE_M, AutoTesla.RANGE_M, AutoRocket.RANGE_M, AutoShotgun.RANGE_M]
 const ACCENTS := [Color("75d9ff"), Color("ff8399"), Color("c6a0ff"), Color("ffad70"), Color("72e6c7")]
 const TRAITS := ["Guided rounds", "Continuous beam", "Stuns for 1 s", "Homing missiles", "Wide spread"]
-const VOICE_DELAY_SEC := 1.0
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 
 @export var show_god_mode := true
@@ -33,8 +32,6 @@ const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 @onready var _start_button: Button = %StartButton
 @onready var _god_mode_button: Button = %GodModeButton
 @onready var _god_mode_menu: GodModeMenu = %GodModeMenu
-@onready var _choose_voice: AudioStreamPlayer = %ChooseWeaponVoice
-@onready var _eon_voice: AudioStreamPlayer = %GetTheEonVoice
 
 @onready var _buttons: Array[Button] = [_rifle_button, _laser_button, _tesla_button, _rocket_button, _shotgun_button]
 var _elapsed := 0.0
@@ -42,8 +39,6 @@ var _icons: Array[Texture2D] = []
 var _state: RunUpgradeState
 var _rig: PlayerRig
 var _selected: StringName = &""
-var _choose_token := 0
-var _eon_token := 0
 
 
 func _ready() -> void:
@@ -155,7 +150,6 @@ func open() -> void:
 		_state.has_rifle or _state.has_laser or _state.has_tesla or _state.has_rocket or _state.has_shotgun
 	):
 		return
-	var already_open := visible
 	_elapsed = 0.0
 	set_process(true)
 	_process(0.0)
@@ -170,9 +164,6 @@ func open() -> void:
 	if _rig != null:
 		_rig.release_look_mouse()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_cancel_eon_voice()
-	if not already_open:
-		_schedule_choose_voice()
 
 
 func _refresh() -> void:
@@ -218,7 +209,6 @@ func _on_god_mode_started() -> void:
 
 func _close() -> void:
 	set_process(false)
-	_cancel_choose_voice()
 	_set_weapon_overlay_input_blocked(false)
 	if _god_mode_menu != null:
 		_god_mode_menu.close()
@@ -229,7 +219,6 @@ func _close() -> void:
 	get_tree().paused = false
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):
 		_rig.capture_look_mouse()
-	_schedule_eon_voice()
 	get_tree().call_group("gameplay_music", "start_run_music")
 
 
@@ -239,48 +228,6 @@ func _set_weapon_overlay_input_blocked(blocked: bool) -> void:
 		_overlay_dim.mouse_filter = filter
 	if _overlay_center != null:
 		_overlay_center.mouse_filter = filter
-
-
-func _schedule_choose_voice() -> void:
-	_choose_token += 1
-	var token := _choose_token
-	_play_choose_later(token)
-
-
-func _cancel_choose_voice() -> void:
-	_choose_token += 1
-	if _choose_voice != null and _choose_voice.playing:
-		_choose_voice.stop()
-
-
-func _play_choose_later(token: int) -> void:
-	await get_tree().create_timer(VOICE_DELAY_SEC, true).timeout
-	if token != _choose_token or not visible:
-		return
-	if _choose_voice == null:
-		return
-	# Muted for filming — restore _choose_voice.play() when done.
-
-
-func _schedule_eon_voice() -> void:
-	_eon_token += 1
-	var token := _eon_token
-	_play_eon_later(token)
-
-
-func _cancel_eon_voice() -> void:
-	_eon_token += 1
-	if _eon_voice != null and _eon_voice.playing:
-		_eon_voice.stop()
-
-
-func _play_eon_later(token: int) -> void:
-	await get_tree().create_timer(VOICE_DELAY_SEC, true).timeout
-	if token != _eon_token or visible:
-		return
-	if _eon_voice == null:
-		return
-	# Muted for filming — restore _eon_voice.play() when done.
 
 
 func _style_start() -> void:

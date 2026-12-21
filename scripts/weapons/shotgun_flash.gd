@@ -7,6 +7,10 @@ const LIFETIME_SEC := 0.16
 const FREE_BUFFER_SEC := 0.15
 
 
+static var _spark_mesh := SparkParticleVfx.round_spark(
+	0.08, Color(1.0, 0.94, 0.7, 1.0), Color(1.0, 0.86, 0.42, 1.0), 5.5
+)
+
 static func spawn(tree: SceneTree, origin: Vector3, aim: Vector3) -> void:
 	if tree == null:
 		return
@@ -40,20 +44,7 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	local_coords = false
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.94, 0.7, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.86, 0.42, 1.0)
-	mat.emission_energy_multiplier = 5.5
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.disable_fog = true
-	material_override = mat
-
-	var spark := SphereMesh.new()
-	spark.radius = 0.08
-	spark.height = 0.16
-	mesh = spark
+	mesh = _spark_mesh
 
 	var timer := get_tree().create_timer(LIFETIME_SEC + FREE_BUFFER_SEC)
 	timer.timeout.connect(queue_free)

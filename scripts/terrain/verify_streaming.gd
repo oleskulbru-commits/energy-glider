@@ -27,6 +27,12 @@ func _run_test() -> void:
 
 	await _await_chunks_ready(terrain, EXPECTED_INITIAL_CHUNKS)
 
+	var dunes := terrain.get_node_or_null("DistantDunes") as MeshInstance3D
+	assert(dunes != null and dunes.mesh is PlaneMesh, "Missing distant desert")
+	var grid := dunes.mesh as PlaneMesh
+	assert(terrain.get_child_count() == EXPECTED_INITIAL_CHUNKS, "Backdrop counted as a chunk")
+	assert(dunes.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert(dunes.get_child_count() == 0, "Backdrop should have no collision bodies")
 	_verify_trimesh_collision(terrain)
 	await _await_all_collisions(terrain)
 	await physics_frame
@@ -39,6 +45,16 @@ func _run_test() -> void:
 		await _await_west_ahead_chunk(terrain, player.position)
 
 	await _verify_far_west_coarse_collision(terrain, player)
+	# The first collision can finish with most of the new window still building.
+	await _await_chunks_ready(terrain, EXPECTED_INITIAL_CHUNKS)
+	await _await_all_collisions(terrain)
+	var step := grid.size.x / float(grid.subdivide_width + 1)
+	player.position += Vector3(0.3, 1.0, 0.8) * step
+	await process_frame
+	await process_frame
+	assert(is_instance_valid(dunes) and dunes.mesh == grid, "Backdrop was rebuilt during streaming")
+	var center := Vector3(snappedf(player.position.x, step), 0.0, snappedf(player.position.z, step))
+	assert(dunes.global_position == center, "Backdrop should follow in whole cells and stay grounded")
 
 	print("Collision and streaming verification passed with %d chunk nodes." % terrain.get_child_count())
 	quit(0)

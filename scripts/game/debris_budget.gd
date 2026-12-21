@@ -1,9 +1,16 @@
 class_name DebrisBudget
 extends Node
 
-## Global cap on active physics debris (RigidBody3D chips and death shards).
+## World-scoped budgets for physics debris and transient combat visuals.
 
 enum Priority { NORMAL, CRIT, KILL, DEATH_BURST }
+enum Flash { MERGED, BILLBOARD, FULL }
+
+## A secondary explosion is 6.6 m wide. Only combine substantially overlapping flashes.
+const MERGE_RADIUS := 2.5
+const FULL_FLASHES := 4
+const MAX_FLASHES := 16
+const MAX_SCORCHES := 64
 
 const MAX_ACTIVE := 24
 const MAX_SPAWN_PER_FRAME := 4
@@ -13,10 +20,68 @@ const RESERVE_FOR_KILL := 8
 const _PHYSICS_DEBRIS_GROUP := &"physics_debris"
 const _BUDGET_GROUP := &"debris_budget"
 
+## Keep inactive nodes attached to this world. Never take a slot from a
+## playing effect, which would let an earlier timer stop its replacement.
+class EffectPool:
+	var limit: int
+	var active := 0
+	var _idle: Array[Node3D] = []
+
+	func _init(capacity: int) -> void:
+		limit = capacity
+
+	func has_idle() -> bool:
+		return not _idle.is_empty()
+
+	func acquire(parent: Node, make: Callable, reserve := 0) -> Node3D:
+		if active >= limit - reserve:
+			return null
+		var effect: Node3D
+		if _idle.is_empty():
+			effect = make.call()
+			parent.add_child(effect)
+			effect.tree_exiting.connect(_discard.bind(effect), CONNECT_ONE_SHOT)
+		else:
+			effect = _idle.pop_back()
+			effect.show()
+		active += 1
+		return effect
+
+	func release(effect: Node3D) -> void:
+		active -= 1
+		effect.hide()
+		_idle.append(effect)
+
+	func _discard(effect: Node3D) -> void:
+		if _idle.has(effect):
+			_idle.erase(effect)
+		else:
+			active -= 1
+
+
+var sparks := EffectPool.new(64)
+var numbers := EffectPool.new(128)
+var chain_lights := EffectPool.new(12)
+var chain_billboards := EffectPool.new(32)
+# These limits only bound retained emitters. Overflow still plays once.
+var chain_embers := EffectPool.new(16)
+var _dust_pools: Dictionary[int, EffectPool] = {}
+
 var _entries: Array[Dictionary] = []
 var _spawned_this_frame := 0
 var _spawned_this_second := 0
 var _second_timer := 0.0
+var _flash_frame := -1
+var _flashes: Array[Vector3] = []
+var _chain_lights: Array[OmniLight3D] = []
+var _base_energy := 0.0
+var _scorches: Array[Node3D] = []
+
+
+func dust_pool(preset: int) -> EffectPool:
+	if not _dust_pools.has(preset):
+		_dust_pools[preset] = EffectPool.new(96)
+	return _dust_pools[preset]
 
 
 func _ready() -> void:
@@ -44,21 +109,66 @@ func active_count() -> int:
 
 
 func reset() -> void:
+	_flashes.clear()
+	_chain_lights.clear()
 	_entries.clear()
 	_spawned_this_frame = 0
 	_spawned_this_second = 0
 	_second_timer = 0.0
 
 
+## Visuals only. The combat queue always resolves every blast and every hit.
+func request_chain_flash(center: Vector3) -> Flash:
+	var frame := Engine.get_process_frames()
+	if frame != _flash_frame:
+		_flash_frame = frame
+		_flashes.clear()
+		_chain_lights.clear()
+	if _flashes.size() >= MAX_FLASHES:
+		return Flash.MERGED
+	for other in _flashes:
+		if center.distance_squared_to(other) < MERGE_RADIUS * MERGE_RADIUS:
+			return Flash.MERGED
+	_flashes.append(center)
+	return Flash.FULL if _flashes.size() <= FULL_FLASHES else Flash.BILLBOARD
+
+
+func register_chain_light(light: OmniLight3D) -> void:
+	_base_energy = light.light_energy
+	_chain_lights.append(light)
+
+
+## Redirect some of a secondary blast's light to nearby flashes from the
+## same frame. Cap the peak to avoid washing out the sand under a dense pack.
+func share_chain_light(center: Vector3) -> void:
+	for light in _chain_lights:
+		if not is_instance_valid(light):
+			continue
+		var dist_sq := center.distance_squared_to(light.global_position)
+		var falloff := maxf(0.0, 1.0 - dist_sq / 100.0)
+		light.light_energy = minf(_base_energy * 2.5, light.light_energy + _base_energy * 0.25 * falloff)
+
+
+func register_scorch(effect: Node3D) -> void:
+	if _scorches.size() >= MAX_SCORCHES:
+		var oldest: Node3D = _scorches.pop_front()
+		oldest.queue_free()
+	_scorches.append(effect)
+	effect.tree_exiting.connect(_forget_scorch.bind(effect), CONNECT_ONE_SHOT)
+
+
+func _forget_scorch(effect: Node3D) -> void:
+	_scorches.erase(effect)
+
+
 func request_spawn(count: int, priority: Priority) -> int:
 	if count <= 0:
 		return 0
-	_prune_invalid()
-
 	var allowed := mini(count, _rate_limit_remaining())
 	if allowed <= 0:
 		return 0
 
+	_prune_invalid()
 	var room := _room_for_priority(priority)
 	if room < allowed:
 		_evict_for(priority, allowed - room)
@@ -105,11 +215,10 @@ func _rate_limit_remaining() -> int:
 
 
 func _room_for_priority(priority: Priority) -> int:
-	var active := active_count()
 	var cap := MAX_ACTIVE
 	if not _is_high_priority(priority):
 		cap -= RESERVE_FOR_KILL
-	return maxi(cap - active, 0)
+	return maxi(cap - _entries.size(), 0)
 
 
 func _is_high_priority(priority: Priority) -> bool:

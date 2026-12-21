@@ -2,6 +2,7 @@ class_name DuneHeight
 extends RefCounted
 
 const LevelTerrainResolverScript = preload("res://scripts/game/level_terrain_resolver.gd")
+const LevelRunScript = preload("res://scripts/game/level_run.gd")
 
 const DETAIL_AMPLITUDE := 0.34
 const CREST_FLOOR := 0.08
@@ -29,6 +30,11 @@ const START_PEAK_RISE_M := 70.0
 
 var world_seed: int = 0
 var run_origin: Vector2 = Vector2.ZERO
+
+# Each chunk worker owns a sampler, as does the physics thread. Only a new
+# strip needs the shared resolver lock, never the inner loop over vertices.
+var _slabs: Dictionary[int, LevelTerrainResolverScript.Slab] = {}
+var _run_seed := -1
 
 var _warp_noise: FastNoiseLite
 var _base_noise: FastNoiseLite
@@ -88,19 +94,26 @@ func set_run_origin(origin: Vector2) -> void:
 
 
 func sample_height(world_x: float, world_z: float) -> float:
-	var blend: Dictionary = LevelTerrainResolverScript.param_blend_at_world_x(world_x, run_origin.x)
-	var a: Dictionary = blend.a
-	var b: Dictionary = blend.b
-	var t := float(blend.t)
+	var seed_now := LevelRunScript.world_seed()
+	if seed_now != _run_seed:
+		_run_seed = seed_now
+		_slabs.clear()
+	var slab_f := maxf(run_origin.x - world_x, 0.0) / LevelTerrainResolverScript.SLAB_M
+	var index := floori(slab_f)
+	var slab: LevelTerrainResolverScript.Slab = _slabs.get(index)
+	if slab == null:
+		slab = LevelTerrainResolverScript.slab_at(index, run_origin.x)
+		_slabs[index] = slab
+	var t := slab_f - index
 	var dune := 0.0
-	if t <= 0.0001:
-		dune = _sample_dune(world_x, world_z, a)
-	elif LevelTerrainResolverScript.same_noise_domain(a, b):
-		dune = _sample_dune(world_x, world_z, LevelTerrainResolverScript.params_at_world_x(world_x, run_origin.x))
+	if slab.uniform_params or t <= 0.0001:
+		dune = _sample_dune(world_x, world_z, slab.a)
+	elif slab.same_domain:
+		dune = _sample_dune(world_x, world_z, LevelTerrainResolverScript.lerp_params(slab.a, slab.b, t))
 	else:
 		dune = lerpf(
-			_sample_dune(world_x, world_z, a),
-			_sample_dune(world_x, world_z, b),
+			_sample_dune(world_x, world_z, slab.a),
+			_sample_dune(world_x, world_z, slab.b),
 			t
 		)
 	return dune + _start_peak_rise(world_x, world_z)

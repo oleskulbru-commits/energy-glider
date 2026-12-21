@@ -1,9 +1,7 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/weapon_select_menu.gd" id="1_menu"]
 [ext_resource type="Theme" path="res://themes/hud_theme.tres" id="2_theme"]
-[ext_resource type="AudioStream" uid="uid://bvc30ivfkcne0" path="res://assets/audio/ui/choose_a_weapon.mp3" id="3_voice"]
-[ext_resource type="AudioStream" uid="uid://dbinm04liq6go" path="res://assets/audio/ui/get_the_eon.mp3" id="4_eon"]
 [ext_resource type="PackedScene" path="res://scenes/ui/god_mode_menu.tscn" id="5_god_mode"]
 
 [ext_resource type="ShaderMaterial" path="res://themes/dune_sky.tres" id="sky"]
@@ -171,11 +169,3 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-
-[node name="ChooseWeaponVoice" type="AudioStreamPlayer" parent="."]
-unique_name_in_owner = true
-stream = ExtResource("3_voice")
-
-[node name="GetTheEonVoice" type="AudioStreamPlayer" parent="."]
-unique_name_in_owner = true
-stream = ExtResource("4_eon")

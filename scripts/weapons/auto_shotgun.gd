@@ -222,7 +222,7 @@ func _hit_pill(
 				pill
 			)
 		else:
-			KillSparks.spawn(get_tree(), pill.global_position)
+			KillSparks.spawn(get_tree(), pill.global_position, swarm.death_sparks_emitted)
 
 
 func _spawn_visuals(origin: Vector3, aim: Vector3, range_m: float) -> void:
@@ -284,7 +284,7 @@ static func collect_candidates(
 		var xz := AutoRifle.xz_distance(origin, pos)
 		if xz > BELOW_XZ_EPS_M and not AutoRifle.is_in_front(origin, facing, pos):
 			continue
-		if not WeaponTargeting.has_line_of_sight(origin, pill):
+		if not WeaponTargeting.has_line_of_sight(origin, pill, pos):
 			continue
 		found.append(pill)
 	return found
@@ -369,14 +369,15 @@ static func pills_in_cone(
 			continue
 		if pill is SwarmPill and not (pill as SwarmPill).is_alive():
 			continue
-		var to := WeaponTargeting.lock_point(pill, origin) - origin
+		var point := WeaponTargeting.lock_point(pill, origin)
+		var to := point - origin
 		var dist := to.length()
 		if dist > range_m:
 			continue
 		if dist < 0.0001:
 			hit.append(pill)
 			continue
-		if to.dot(fwd) / dist >= min_dot and WeaponTargeting.has_line_of_sight(origin, pill):
+		if to.dot(fwd) / dist >= min_dot and WeaponTargeting.has_line_of_sight(origin, pill, point):
 			hit.append(pill)
 	return hit
 

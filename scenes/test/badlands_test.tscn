@@ -1,0 +1,127 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/rendering/pixel_viewport.gd" id="1_pixel"]
+[ext_resource type="Shader" path="res://shaders/pixel_present.gdshader" id="2_pixel"]
+[ext_resource type="Script" path="res://scripts/test/badlands_test.gd" id="3_test"]
+[ext_resource type="Environment" path="res://assets/environment/game_world_env.tres" id="4_env"]
+[ext_resource type="Script" path="res://scripts/world/day_night_cycle.gd" id="5_light"]
+[ext_resource type="Script" path="res://scripts/test/badlands_terrain.gd" id="6_terrain"]
+[ext_resource type="Material" path="res://assets/materials/sand.tres" id="7_sand"]
+[ext_resource type="PackedScene" path="res://scenes/world/upgrade_tower.tscn" id="8_tower"]
+[ext_resource type="Script" path="res://scripts/player/player_rig.gd" id="9_rig"]
+[ext_resource type="PackedScene" path="res://scenes/player/glider.tscn" id="10_glider"]
+[ext_resource type="Script" path="res://scripts/input/glider_input.gd" id="11_input"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_present"]
+shader = ExtResource("2_pixel")
+shader_parameter/present_dither_strength = 0.12
+
+[node name="BadlandsTest" type="SubViewportContainer"]
+process_mode = 3
+material = SubResource("ShaderMaterial_present")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_pixel")
+pixel_scale = 0
+
+[node name="SubViewport" type="SubViewport" parent="."]
+process_mode = 3
+handle_input_locally = false
+msaa_3d = 3
+screen_space_aa = 1
+use_taa = true
+use_occlusion_culling = true
+scaling_3d_mode = 5
+anisotropic_filtering_level = 1
+size = Vector2i(1920, 1080)
+render_target_update_mode = 4
+
+[node name="Course" type="Node3D" parent="SubViewport"]
+process_mode = 1
+script = ExtResource("3_test")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="SubViewport/Course"]
+environment = ExtResource("4_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="SubViewport/Course"]
+shadow_enabled = true
+shadow_opacity = 0.85
+directional_shadow_max_distance = 360.0
+
+[node name="DayNightCycle" type="Node" parent="SubViewport/Course"]
+script = ExtResource("5_light")
+sun_path = NodePath("../Sun")
+world_environment_path = NodePath("../WorldEnvironment")
+start_offset_sec = 68.0
+
+[node name="TerrainManager" type="Node3D" parent="SubViewport/Course"]
+script = ExtResource("6_terrain")
+world_seed = 7241
+sand_material = ExtResource("7_sand")
+track_node_path = NodePath("../PlayerRig/Glider")
+
+[node name="DuneTower" parent="SubViewport/Course" instance=ExtResource("8_tower")]
+position = Vector3(-250, 0, -48)
+tower_index = 1
+
+[node name="BasinTower" parent="SubViewport/Course" instance=ExtResource("8_tower")]
+position = Vector3(-1250, 0, 46)
+tower_index = 2
+
+[node name="ReturnTower" parent="SubViewport/Course" instance=ExtResource("8_tower")]
+position = Vector3(-2250, 0, -46)
+tower_index = 3
+
+[node name="PlayerRig" type="Node3D" parent="SubViewport/Course"]
+position = Vector3(40, 20, 0)
+script = ExtResource("9_rig")
+terrain_manager_path = NodePath("../TerrainManager")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" instance=ExtResource("10_glider")]
+collision_mask = 17
+continuous_cd = true
+terrain_manager_path = NodePath("../../TerrainManager")
+
+[node name="GliderInput" type="Node" parent="SubViewport/Course/PlayerRig"]
+script = ExtResource("11_input")
+
+[node name="HUD" type="CanvasLayer" parent="SubViewport/Course"]
+
+[node name="Info" type="PanelContainer" parent="SubViewport/Course/HUD"]
+offset_left = 28.0
+offset_top = 24.0
+offset_right = 474.0
+offset_bottom = 100.0
+mouse_filter = 2
+
+[node name="Rows" type="VBoxContainer" parent="SubViewport/Course/HUD/Info"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="SubViewport/Course/HUD/Info/Rows"]
+layout_mode = 2
+
+[node name="Hint" type="Label" parent="SubViewport/Course/HUD/Info/Rows"]
+layout_mode = 2
+text = "1 / 2 / 3   Tower approaches     R   Restart     H   Hide"
+
+[node name="Loading" type="ColorRect" parent="SubViewport/Course/HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.035, 0.078, 0.149, 1)
+
+[node name="Label" type="Label" parent="SubViewport/Course/HUD/Loading"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+text = "Surveying the badlands…"

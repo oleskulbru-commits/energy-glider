@@ -464,7 +464,30 @@ static func compute_ground_scrape_force(ctx: Context, mass: float) -> Vector3:
 	return -tangent.normalized() * tangent.length() * CONTACT_SCRAPE_DRAG * 0.15 * dig * mass
 
 
-static func compute_hover_force(ctx: Context, mass: float, _delta: float) -> Vector3:
+static func _hover_speed_limit(ctx: Context, tangent_speed: float, hover_clearance: float) -> float:
+	var max_normal := lerpf(
+		HOVER_SLOW_MAX_NORMAL_SPEED,
+		HOVER_MAX_NORMAL_SPEED,
+		clampf(tangent_speed / HOVER_SLOW_SPEED_REF, 0.0, 1.0)
+	)
+	if ctx.climbing and (ctx.forward_held or ctx.boost_active):
+		var climb_normal := tangent_speed * ctx.slope_grade * CLIMB_NORMAL_SPEED_SCALE
+		max_normal = minf(maxf(max_normal, climb_normal), CLIMB_MAX_NORMAL_SPEED)
+	if (
+		ctx.boost_active
+		and ctx.climbing
+		and hover_clearance < BASE_HEIGHT
+	):
+		var escape := lerpf(
+			HOVER_MAX_NORMAL_SPEED,
+			CLIMB_MAX_NORMAL_SPEED,
+			clampf(ctx.slope_grade / CLIMB_REPULSION_GRADE_REF, 0.0, 1.0)
+		)
+		max_normal = maxf(max_normal, escape)
+	return max_normal
+
+
+static func compute_hover_force(ctx: Context, mass: float, delta: float) -> Vector3:
 	var hover_clearance := _hover_clearance_for_force(ctx)
 	var normal_vel := ctx.velocity.dot(ctx.ground_normal)
 	var penetration := maxf(0.0, BASE_HEIGHT - hover_clearance)
@@ -493,7 +516,14 @@ static func compute_hover_force(ctx: Context, mass: float, _delta: float) -> Vec
 			repulsion = repulsion_k * pow(penetration, HOVER_REPULSION_POWER)
 			if HOVER_REPULSION_SOFT_START > 0.0:
 				repulsion *= smoothstep(0.0, HOVER_REPULSION_SOFT_START, penetration)
-		force += ctx.ground_normal * (repulsion - damp * normal_vel) * mass * strength
+		var accel := (repulsion - damp * normal_vel) * strength
+		if accel > 0.0:
+			# Forces integrate after the velocity clamp. Floor correction can
+			# cancel inward speed, so only count speed already moving out.
+			var limit := _hover_speed_limit(ctx, tangent_speed, hover_clearance)
+			var remaining := maxf(0.0, limit - maxf(normal_vel, 0.0))
+			accel = minf(accel, remaining / maxf(delta, 0.0001))
+		force += ctx.ground_normal * accel * mass
 
 	return force
 
@@ -660,25 +690,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 				v -= normal * normal_vel
 
 		var tangent_speed := horizontal_velocity(v).length()
-		var max_normal := lerpf(
-			HOVER_SLOW_MAX_NORMAL_SPEED,
-			HOVER_MAX_NORMAL_SPEED,
-			clampf(tangent_speed / HOVER_SLOW_SPEED_REF, 0.0, 1.0)
-		)
-		if ctx.climbing and (ctx.forward_held or ctx.boost_active):
-			var climb_normal := tangent_speed * ctx.slope_grade * CLIMB_NORMAL_SPEED_SCALE
-			max_normal = minf(maxf(max_normal, climb_normal), CLIMB_MAX_NORMAL_SPEED)
-		if (
-			ctx.boost_active
-			and ctx.climbing
-			and hover_clearance < BASE_HEIGHT
-		):
-			var escape := lerpf(
-				HOVER_MAX_NORMAL_SPEED,
-				CLIMB_MAX_NORMAL_SPEED,
-				clampf(ctx.slope_grade / CLIMB_REPULSION_GRADE_REF, 0.0, 1.0)
-			)
-			max_normal = maxf(max_normal, escape)
+		var max_normal := _hover_speed_limit(ctx, tangent_speed, hover_clearance)
 		var out_normal_vel := v.dot(normal)
 		if out_normal_vel > max_normal and hover_clearance >= 0.0:
 			v -= normal * (out_normal_vel - max_normal)

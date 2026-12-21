@@ -9,17 +9,46 @@ const LIFETIME_SEC := 0.55
 const FREE_BUFFER_SEC := 0.2
 
 
-static func spawn(tree: SceneTree, origin: Vector3) -> void:
+static var _spark_mesh := SparkParticleVfx.round_spark(
+	0.18, Color(1.0, 0.92, 0.45, 1.0), Color(1.0, 0.85, 0.3, 1.0), 5.0
+)
+
+static func spawn(tree: SceneTree, origin: Vector3, already_emitted := false) -> void:
 	if tree == null:
 		return
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
 		return
-	var burst := KillSparks.new()
-	parent.add_child(burst)
+	if already_emitted:
+		SparkParticleVfx.skip_burst_seeds()
+		return
+	var budget := DebrisBudget.find_in_tree(tree)
+	var burst: KillSparks
+	if budget != null:
+		var reuse := budget.sparks.has_idle()
+		burst = budget.sparks.acquire(parent, KillSparks.new) as KillSparks
+		if burst == null:
+			SparkParticleVfx.skip_burst_seeds()
+			return
+		if reuse:
+			burst.seed = randi() # Replace the seed a new emitter would draw before restart.
+		var camera := burst.get_viewport().get_camera_3d()
+		var distant := camera != null and camera.global_position.distance_squared_to(origin) > 35.0 * 35.0
+		burst.amount = 24 if distant and budget.sparks.active > 16 else 48
+		var timer := tree.create_timer(LIFETIME_SEC + FREE_BUFFER_SEC, false)
+		timer.timeout.connect(burst._recycle.bind(budget.sparks))
+	else:
+		burst = KillSparks.new()
+		parent.add_child(burst)
+		tree.create_timer(LIFETIME_SEC + FREE_BUFFER_SEC).timeout.connect(burst.queue_free)
 	burst.global_position = origin
 	burst.restart()
 	burst.emitting = true
+
+
+func _recycle(pool: DebrisBudget.EffectPool) -> void:
+	emitting = false
+	pool.release(self)
 
 
 func _ready() -> void:
@@ -40,20 +69,4 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	local_coords = false
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.92, 0.45, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.85, 0.3, 1.0)
-	mat.emission_energy_multiplier = 5.0
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.disable_fog = true
-	material_override = mat
-
-	var spark := SphereMesh.new()
-	spark.radius = 0.18
-	spark.height = 0.36
-	mesh = spark
-
-	var timer := get_tree().create_timer(LIFETIME_SEC + FREE_BUFFER_SEC)
-	timer.timeout.connect(queue_free)
+	mesh = _spark_mesh

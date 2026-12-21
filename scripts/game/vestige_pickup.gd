@@ -18,6 +18,8 @@ const GROUND_CLEARANCE_M := 0.02
 
 enum Phase { HOP, REST, PULL }
 
+static var _sphere := _make_sphere()
+
 var _terrain: TerrainManager
 var _vel := Vector3.ZERO
 var _phase := Phase.HOP
@@ -67,18 +69,22 @@ func _ready() -> void:
 	add_to_group("vestige_pickup")
 	var mesh_node := MeshInstance3D.new()
 	mesh_node.name = "Sphere"
+	mesh_node.mesh = _sphere
+	add_child(mesh_node)
+
+
+static func _make_sphere() -> SphereMesh:
 	var mesh := SphereMesh.new()
 	mesh.radius = RADIUS_M
 	mesh.height = RADIUS_M * 2.0
-	mesh_node.mesh = mesh
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color.WHITE
 	mat.emission_enabled = true
 	mat.emission = Color.WHITE
 	mat.emission_energy_multiplier = 0.6
 	mat.roughness = 0.35
-	mesh_node.material_override = mat
-	add_child(mesh_node)
+	mesh.material = mat
+	return mesh
 
 
 func _physics_process(delta: float) -> void:

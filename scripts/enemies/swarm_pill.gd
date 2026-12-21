@@ -75,6 +75,7 @@ var _last_seek_dir := Vector3.ZERO
 ## Subclasses (charger) multiply base move_speed while aggro'd.
 var chase_speed_mult := 1.0
 var _max_health := MAX_HEALTH
+var _hit_shape: CollisionShape3D
 var _hp := MAX_HEALTH
 var _hit_velocity := Vector3.ZERO
 var _shield_velocity := Vector3.ZERO
@@ -98,6 +99,7 @@ var _garrison_aggroed := false
 var _garrison_shield: Node3D
 var _lock_dot: Sprite3D
 var _hit_fragment_cooldown_left := 0.0
+var death_sparks_emitted := false
 var _sand_marker_base_positions: Dictionary = {}
 # Drones and boss parts also use SwarmPill's damage model. Only insects opt in.
 var _insect_loop: StringName
@@ -213,9 +215,15 @@ func get_max_health() -> int:
 	return _max_health
 
 
+func _collision_shape() -> CollisionShape3D:
+	if not is_instance_valid(_hit_shape) or _hit_shape.get_parent() != self:
+		_hit_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	return _hit_shape
+
+
 ## World-space center of the hitbox. Follows the shape, not the body's yaw/tilt.
 func hit_center() -> Vector3:
-	var col := get_node_or_null("CollisionShape3D") as CollisionShape3D
+	var col := _collision_shape()
 	if col != null:
 		return col.global_position
 	return global_position
@@ -223,11 +231,20 @@ func hit_center() -> Vector3:
 
 ## Sphere that contains the hitbox at any orientation.
 func hit_radius() -> float:
-	var col := get_node_or_null("CollisionShape3D") as CollisionShape3D
+	return aim_bounds_radius(false)
+
+
+## The search grid needs the real hitbox even when a boss overrides hit_radius.
+func aim_bounds_radius(include_scale := true) -> float:
+	var col := _collision_shape()
 	if col == null or col.shape == null:
 		return 0.0
 	if col.shape is BoxShape3D:
-		return (col.shape as BoxShape3D).size.length() * 0.5
+		var half := (col.shape as BoxShape3D).size * 0.5
+		if not include_scale:
+			return half.length()
+		var basis := col.global_basis
+		return basis.x.length() * half.x + basis.y.length() * half.y + basis.z.length() * half.z
 	if col.shape is CapsuleShape3D:
 		return (col.shape as CapsuleShape3D).height * 0.5
 	if col.shape is SphereShape3D:
@@ -237,16 +254,32 @@ func hit_radius() -> float:
 
 ## Closest point on the hitbox to `from`. Inside the volume, returns `from`.
 func closest_aim_point(from: Vector3) -> Vector3:
-	var col := get_node_or_null("CollisionShape3D") as CollisionShape3D
-	if col == null or col.shape == null:
-		return hit_center()
-	if col.shape is CapsuleShape3D:
-		return closest_point_on_capsule(from, col.global_transform, col.shape as CapsuleShape3D)
-	if col.shape is SphereShape3D:
-		return closest_point_on_sphere(from, col.global_position, (col.shape as SphereShape3D).radius)
-	if col.shape is BoxShape3D:
-		return closest_point_on_box(from, col.global_transform, col.shape as BoxShape3D)
-	return hit_center()
+	var col := _collision_shape()
+	if col == null:
+		return global_position
+	var shape := col.shape
+	if shape is CapsuleShape3D:
+		return closest_point_on_capsule(from, col.global_transform, shape)
+	if shape is SphereShape3D:
+		return closest_point_on_sphere(from, col.global_position, shape.radius)
+	if shape is BoxShape3D:
+		return closest_point_on_box(from, col.global_transform, shape)
+	return col.global_position
+
+
+## Chain reactions test the entire pack. Only hits near the blast boundary
+## need the closest point on a capsule. Keep the exact test for boxes and edges.
+func within_blast(center: Vector3, radius: float) -> bool:
+	var col := _collision_shape()
+	if col == null:
+		return global_position.distance_to(center) <= radius
+	var distance := col.global_position.distance_to(center)
+	if distance < radius - 0.01:
+		return true
+	var shape := col.shape
+	if shape is CapsuleShape3D and distance > radius + shape.height * 0.5 + 0.01:
+		return false
+	return distance_to_hitbox(center) <= radius
 
 
 func distance_to_hitbox(from: Vector3) -> float:
@@ -917,6 +950,7 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	var visual := get_node_or_null("Visual")
 	if visual != null:
 		visual.visible = false
+	death_sparks_emitted = true
 	CrawlerDeathBurstScript.spawn(
 		get_tree(),
 		burst_xf,

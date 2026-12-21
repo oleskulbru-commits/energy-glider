@@ -20,19 +20,35 @@ signal time_changed(normalized: float)
 
 const TRANSITION_BLEND := 0.04
 const SUN_NIGHT_ELEVATION_DEG := -25.0
-const SUN_NIGHT_AZIMUTH := -PI * 0.5
-const SKY_DAY_TOP := Color(0.35, 0.55, 0.85)
-const SKY_DAY_HORIZON := Color(0.85, 0.72, 0.55)
-const SKY_NIGHT_TOP := Color(0.04, 0.06, 0.14)
-const SKY_NIGHT_HORIZON := Color(0.12, 0.1, 0.18)
-const FOG_DAY := Color(0.55, 0.58, 0.62)
-const FOG_NIGHT := Color(0.08, 0.09, 0.14)
+
+# Each half has its own clock so changes to day length preserve the lighting cues.
+# 0 = sunrise, 1 = sunset, 2 = next sunrise. Colors are authored in sRGB.
+enum { ZENITH, HORIZON, HAZE, CLOUD_SHADE, CLOUD_LIGHT, SUNLIGHT, ENERGY }
+const SUNRISE := [Color("484a98"), Color("ffb5a3"), Color("ad8199"), Color("735984"), Color("ffab92"), Color("ff946e"), 0.15]
+const MIDNIGHT := [Color("08102c"), Color("393862"), Color("202644"), Color("151932"), Color("49567e"), Color("91aeff"), 0.23]
+const SKY_KEYS := [
+	[0.00, SUNRISE],
+	#       Zenith           Horizon          Haze             Cloud shade      Cloud light      Sunlight         Energy
+	[0.07, [Color("454f9e"), Color("ffbfa1"), Color("cc8b8d"), Color("906784"), Color("ffb48a"), Color("ffa46f"), 1.35]],
+	[0.14, [Color("285da4"), Color("ffdead"), Color("d5a790"), Color("877992"), Color("ffdb94"), Color("ffbf74"), 1.65]],
+	[0.28, [Color("155ca6"), Color("cbe6fc"), Color("95a7bc"), Color("8199be"), Color("fff8e8"), Color("ffebcf"), 1.42]],
+	[0.50, [Color("09589d"), Color("bde2ff"), Color("8d9eb3"), Color("7894b9"), Color("fffdfa"), Color("fff0d9"), 1.35]],
+	[0.76, [Color("215ca5"), Color("e9e1d3"), Color("b5a8aa"), Color("8b91af"), Color("fff1cf"), Color("ffdbad"), 1.48]],
+	[0.91, [Color("46498e"), Color("ffb564"), Color("da8865"), Color("88607f"), Color("ffbd65"), Color("ffa14d"), 1.85]],
+	[1.00, [Color("372667"), Color("fa6263"), Color("a44663"), Color("582850"), Color("ff6841"), Color("ff5730"), 0.18]],
+	[1.10, [Color("101e66"), Color("7376ce"), Color("454c8c"), Color("292955"), Color("af74a2"), Color("94a6ff"), 0.15]],
+	[1.27, MIDNIGHT],
+	[1.73, MIDNIGHT],
+	[1.90, [Color("12296c"), Color("798ed9"), Color("4c598e"), Color("303467"), Color("a197cb"), Color("9dbaff"), 0.15]],
+	[2.00, SUNRISE],
+]
 
 var time_normalized := 0.0
 
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
-var _sky_material: ProceduralSkyMaterial
+var _sky_material: Material
+var _wind_seconds := 0.0
 var _was_night := false
 var _base_day_phase_sec := -1.0
 var _base_night_phase_sec := -1.0
@@ -71,14 +87,7 @@ func _ready() -> void:
 	_base_night_phase_sec = night_phase_sec
 	time_normalized = _boot_time_normalized()
 	_was_night = is_night()
-	if sun_path != NodePath():
-		_sun = get_node_or_null(sun_path) as DirectionalLight3D
-	if world_environment_path != NodePath():
-		_environment = get_node_or_null(world_environment_path) as WorldEnvironment
-		if _environment != null and _environment.environment != null:
-			var sky := _environment.environment.sky
-			if sky != null and sky.sky_material is ProceduralSkyMaterial:
-				_sky_material = sky.sky_material as ProceduralSkyMaterial
+	_ensure_visual_bindings()
 	_apply_time_visuals()
 
 
@@ -87,6 +96,7 @@ func _process(delta: float) -> void:
 	if cycle <= 0.0:
 		return
 	var prev := time_normalized
+	_wind_seconds += delta
 	# Split frames at the phase boundary so night always runs at normal speed.
 	var day_end := get_day_fraction()
 	while delta > 0.0:
@@ -161,9 +171,8 @@ func _ensure_visual_bindings() -> void:
 		and _environment != null
 		and _environment.environment != null
 		and _environment.environment.sky != null
-		and _environment.environment.sky.sky_material is ProceduralSkyMaterial
 	):
-		_sky_material = _environment.environment.sky.sky_material as ProceduralSkyMaterial
+		_sky_material = _environment.environment.sky.sky_material
 
 
 func get_heat_factor() -> float:
@@ -202,19 +211,51 @@ func _emit_phase_transitions(prev: float, next: float) -> void:
 
 
 func _apply_time_visuals() -> void:
-	var day_blend := _visual_daylight_blend()
+	var day_end := get_day_fraction()
+	var sun_dir := sun_position_for_time(time_normalized, day_end, sun_max_elevation_deg)
+	var phase := time_normalized / maxf(day_end, 0.001)
+	if is_night():
+		phase = 1.0 + (time_normalized - day_end) / maxf(1.0 - day_end, 0.001)
+	var i := 1
+	while i < SKY_KEYS.size() - 1 and phase > SKY_KEYS[i][0]:
+		i += 1
+	var a: Array = SKY_KEYS[i - 1][1]
+	var b: Array = SKY_KEYS[i][1]
+	var weight := smoothstep(SKY_KEYS[i - 1][0], SKY_KEYS[i][0], phase)
+	var local_night := _volume_night_blend()
+	var sunlight := _sky_color(a, b, weight, SUNLIGHT, local_night)
 	if _sun != null:
-		_sun.basis = _sun_basis_for_time(time_normalized)
-		_sun.light_energy = lerpf(0.25, 1.35, day_blend)
-		_sun.light_color = Color(1.0, 0.88, 0.72).lerp(Color(0.55, 0.65, 0.95), 1.0 - day_blend)
+		# At night the same light provides cool fill from above the horizon.
+		var light_dir := Vector3(sun_dir.x, absf(sun_dir.y), sun_dir.z)
+		_sun.basis = Basis.looking_at(-light_dir, Vector3.UP)
+		_sun.light_energy = lerpf(lerpf(a[ENERGY], b[ENERGY], weight), MIDNIGHT[ENERGY], local_night)
+		_sun.light_color = sunlight
 
-	if _sky_material != null:
-		_sky_material.sky_top_color = SKY_NIGHT_TOP.lerp(SKY_DAY_TOP, day_blend)
-		_sky_material.sky_horizon_color = SKY_NIGHT_HORIZON.lerp(SKY_DAY_HORIZON, day_blend)
+	var top := _sky_color(a, b, weight, ZENITH, local_night)
+	var horizon := _sky_color(a, b, weight, HORIZON, local_night)
+	if _sky_material is ShaderMaterial:
+		var sky := _sky_material as ShaderMaterial
+		sky.set_shader_parameter("zenith_color", top)
+		sky.set_shader_parameter("horizon_color", horizon)
+		sky.set_shader_parameter("cloud_shade", _sky_color(a, b, weight, CLOUD_SHADE, local_night))
+		sky.set_shader_parameter("cloud_light", _sky_color(a, b, weight, CLOUD_LIGHT, local_night))
+		sky.set_shader_parameter("sun_color", sunlight)
+		sky.set_shader_parameter("sun_direction", sun_dir)
+		sky.set_shader_parameter("local_night", local_night)
+		sky.set_shader_parameter("wind_seconds", _wind_seconds)
+	elif _sky_material is ProceduralSkyMaterial:
+		_sky_material.sky_top_color = top
+		_sky_material.sky_horizon_color = horizon
 
 	if _environment != null and _environment.environment != null and animate_fog:
-		_environment.environment.fog_light_color = FOG_NIGHT.lerp(FOG_DAY, day_blend)
-		_environment.environment.fog_density = lerpf(0.0022, 0.00085, day_blend)
+		_environment.environment.fog_light_color = _sky_color(a, b, weight, HAZE, local_night)
+		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - local_night)
+		_environment.environment.fog_density = lerpf(0.0022, 0.00085, daylight)
+
+
+func _sky_color(a: Array, b: Array, weight: float, channel: int, local_night: float) -> Color:
+	var start: Color = a[channel]
+	return start.lerp(b[channel], weight).lerp(MIDNIGHT[channel], local_night)
 
 
 func _daylight_blend() -> float:
@@ -253,10 +294,6 @@ func _volume_night_blend() -> float:
 	return clampf(peak, 0.0, 1.0)
 
 
-func _sun_basis_for_time(t: float) -> Basis:
-	return sun_basis_for_time(t, get_day_fraction(), sun_max_elevation_deg)
-
-
 ## Direction from ground toward the sun in the sky (unit vector).
 static func sun_position_for_time(
 	time_normalized: float,
@@ -264,7 +301,11 @@ static func sun_position_for_time(
 	max_elevation_deg: float
 ) -> Vector3:
 	if time_normalized >= day_fraction:
-		return _sun_pos_from_angles(SUN_NIGHT_AZIMUTH, deg_to_rad(SUN_NIGHT_ELEVATION_DEG))
+		var night_t := (time_normalized - day_fraction) / maxf(1.0 - day_fraction, 0.001)
+		return _sun_pos_from_angles(
+			lerpf(-PI * 0.5, -PI * 1.5, night_t),
+			sin(night_t * PI) * deg_to_rad(SUN_NIGHT_ELEVATION_DEG)
+		)
 	var day_t := time_normalized / maxf(day_fraction, 0.001)
 	var azimuth := lerpf(PI * 0.5, -PI * 0.5, day_t)
 	var elevation := sin(day_t * PI) * deg_to_rad(max_elevation_deg)

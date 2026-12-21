@@ -1,7 +1,6 @@
 extends SceneTree
 
 const OutpostSpawnerScript = preload("res://scripts/world/outpost_spawner.gd")
-const UpgradeTowerScript = preload("res://scripts/world/upgrade_tower.gd")
 const TerrainManagerScript = preload("res://scripts/terrain/terrain_manager.gd")
 const LevelLayoutScript = preload("res://scripts/game/level_layout.gd")
 const SandMaterial = preload("res://assets/materials/sand.tres")
@@ -23,7 +22,7 @@ func _run() -> void:
 	root_node.add_child(terrain)
 	await process_frame
 
-	var tower: UpgradeTower = UpgradeTowerScript.new()
+	var tower := OutpostSpawnerScript.UPGRADE_TOWER_SCENE.instantiate() as UpgradeTower
 	tower.name = "OffsetTower"
 	root_node.add_child(tower)
 	tower.terrain_manager_path = tower.get_path_to(terrain)
@@ -38,6 +37,31 @@ func _run() -> void:
 	_fail_unless(
 		absf(tower.global_position.y - expected_y) < 0.05,
 		"Tower should snap Y to terrain height"
+	)
+
+	# The home ridge is much higher than the sand drawn beyond the streamed chunks.
+	tower.global_position = Vector3.ZERO
+	tower.snap_to_terrain()
+	await process_frame
+	var footings := tower.get_node("OutpostVisual/Foundations") as MeshInstance3D
+	_fail_unless(
+		footings.visibility_parent.is_empty() and footings.visibility_range_end == 0.0,
+		"The distant tower must keep its foundations"
+	)
+	var buried_legs := {}
+	var buried_core := false
+	var vertices: PackedVector3Array = footings.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for point in vertices:
+		if footings.to_global(point).y >= -6.0:
+			continue
+		var radius := Vector2(point.x, point.z).length()
+		if radius < 7.0:
+			buried_core = true
+		elif radius > 15.0:
+			buried_legs[Vector2(signf(point.x), signf(point.z))] = true
+	_fail_unless(
+		buried_core and buried_legs.size() == 4,
+		"All four legs and the center shaft should extend below the distant sand"
 	)
 
 	# Drop live terrain before the 41-tower layout check. Chunk workers race the
