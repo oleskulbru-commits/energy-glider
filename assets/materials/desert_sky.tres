@@ -1,7 +1,31 @@
-[gd_resource type="ProceduralSkyMaterial" format=3 uid="uid://biumq2o3wjshx"]
+[gd_resource type="ShaderMaterial" format=3 uid="uid://biumq2o3wjshx"]
+
+[ext_resource type="Shader" path="res://shaders/desert_sky.gdshader" id="1_sky"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_weather"]
+seed = 774
+frequency = 0.021
+fractal_octaves = 6
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_weather"]
+seamless = true
+seamless_blend_skirt = 0.2
+noise = SubResource("FastNoiseLite_weather")
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_cloud"]
+seed = 287
+frequency = 0.075
+fractal_octaves = 3
+
+[sub_resource type="NoiseTexture3D" id="NoiseTexture3D_cloud"]
+width = 80
+height = 80
+depth = 80
+seamless = true
+seamless_blend_skirt = 0.2
+noise = SubResource("FastNoiseLite_cloud")
 
 [resource]
-sky_top_color = Color(0.35, 0.55, 0.85, 1)
-sky_horizon_color = Color(0.85, 0.72, 0.55, 1)
-ground_bottom_color = Color(0.06, 0.06, 0.07, 1)
-ground_horizon_color = Color(0.12, 0.12, 0.13, 1)
+shader = ExtResource("1_sky")
+shader_parameter/weather = SubResource("NoiseTexture2D_weather")
+shader_parameter/cloud_noise = SubResource("NoiseTexture3D_cloud")

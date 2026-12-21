@@ -2,9 +2,51 @@
 
 [ext_resource type="Script" uid="uid://dq7weather001" path="res://scripts/world/upgrade_tower.gd" id="1_tower"]
 [ext_resource type="Script" uid="uid://dew2v6tfaglt0" path="res://scripts/world/outpost_visual.gd" id="2_visual"]
+[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower.glb" id="3_structure"]
+[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower_mid.glb" id="4_approach"]
+[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower_far.glb" id="5_horizon"]
+[ext_resource type="Material" path="res://assets/materials/tower_steel.tres" id="6_steel"]
+[ext_resource type="Material" path="res://assets/materials/tower_solar.tres" id="7_solar"]
 
 [node name="UpgradeTower" type="Node3D" unique_id=1479026199]
 script = ExtResource("1_tower")
 
 [node name="OutpostVisual" type="Node3D" parent="." unique_id=167491216]
 script = ExtResource("2_visual")
+
+[node name="Structure" parent="OutpostVisual" instance=ExtResource("3_structure")]
+visibility_parent = NodePath("../Approach")
+surface_material_override/1 = ExtResource("6_steel")
+surface_material_override/2 = ExtResource("7_solar")
+
+[node name="Approach" parent="OutpostVisual" instance=ExtResource("4_approach")]
+visibility_parent = NodePath("../Horizon")
+cast_shadow = 0
+visibility_range_begin = 225.0
+visibility_range_begin_margin = 8.0
+surface_material_override/1 = ExtResource("6_steel")
+surface_material_override/2 = ExtResource("7_solar")
+
+[node name="Horizon" parent="OutpostVisual" instance=ExtResource("5_horizon")]
+cast_shadow = 0
+visibility_range_begin = 650.0
+visibility_range_begin_margin = 20.0
+surface_material_override/1 = ExtResource("6_steel")
+
+[node name="ControlRoom" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(0, 50, 0)
+light_color = Color(1, 0.68, 0.36, 1)
+light_energy = 1.5
+distance_fade_enabled = true
+distance_fade_begin = 150.0
+distance_fade_length = 45.0
+omni_range = 12.0
+
+[node name="Entrance" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(7.4, 4.55, -3.45)
+light_color = Color(1, 0.74, 0.43, 1)
+light_energy = 1.1
+distance_fade_enabled = true
+distance_fade_begin = 85.0
+distance_fade_length = 30.0
+omni_range = 7.0
