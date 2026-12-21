@@ -22,6 +22,18 @@ func _run() -> void:
 		force_buried.y > absf(force_rest.y),
 		"Buried repulsion should exceed rest recovery"
 	)
+	# Recovering from penetration must not add a launch impulse, even when
+	# floor correction cancels the downward motion before forces integrate.
+	for fps: int in [30, 60, 120]:
+		var step := 1.0 / fps
+		for speed: float in [-3.0, 0.0, 2.0]:
+			buried.velocity.y = speed
+			var force := GliderPhysicsScript.compute_hover_force(buried, 90.0, step)
+			var outward := maxf(0.0, speed) + force.y * step / 90.0
+			_fail_unless(
+				force.y > 0.0 and outward <= GliderPhysicsScript.HOVER_MAX_NORMAL_SPEED + 0.001,
+				"Buried spring added excess speed at %d Hz (%.2f m/s)" % [fps, outward]
+			)
 	print("Floor clip kernel verification passed.")
 	quit(0)
 

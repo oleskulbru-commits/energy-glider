@@ -19,11 +19,34 @@ static var _cache_seed: int = -999
 static var _cache_lock := Mutex.new()
 
 
+## A sampler can retain this pair for all heights in a 256 m strip. The
+## parameter dictionaries are never modified once they enter the cache.
+class Slab:
+	var a: Dictionary
+	var b: Dictionary
+	var uniform_params: bool
+	var same_domain: bool
+
+	func _init(first: Dictionary, second: Dictionary) -> void:
+		a = first
+		b = second
+		uniform_params = a == b
+		same_domain = uniform_params or LevelTerrainResolver.same_noise_domain(a, b)
+
+
+static func slab_at(index: int, origin_x: float) -> Slab:
+	_cache_lock.lock()
+	_ensure_cache_valid()
+	var pair := Slab.new(_params_for_slab(index, origin_x), _params_for_slab(index + 1, origin_x))
+	_cache_lock.unlock()
+	return pair
+
+
 static func params_at_world_x(world_x: float, origin_x: float = 0.0) -> Dictionary:
 	var blend := param_blend_at_world_x(world_x, origin_x)
 	if float(blend.t) <= 0.0001:
 		return blend.a
-	return _lerp_params(blend.a, blend.b, float(blend.t))
+	return lerp_params(blend.a, blend.b, float(blend.t))
 
 
 ## Adjacent slab param sets and the blend factor in [0, 1).
@@ -84,7 +107,7 @@ static func _params_at_west_m(west_m: float, _world_x: float, _origin_x: float) 
 		return primary
 	var other := LevelRunScript.segment_at_index(int(blend.other_index))
 	var secondary := _params_for_segment(other)
-	return _lerp_params(primary, secondary, float(blend.t))
+	return lerp_params(primary, secondary, float(blend.t))
 
 
 static func _params_for_segment(segment) -> Dictionary:
@@ -245,7 +268,7 @@ static func _apply_modifiers(base: Dictionary, mods: Dictionary) -> Dictionary:
 	}
 
 
-static func _lerp_params(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
+static func lerp_params(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 	t = clampf(t, 0.0, 1.0)
 	# Appearance can blend. Domain knobs must stay on `a` — lerping frequency/z/warp
 	# shears noise UVs along X into Z-long canyon walls at every tower seam.

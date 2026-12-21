@@ -194,6 +194,7 @@ func _run_tests() -> void:
 	await _verify_boost_steep_climb_no_clip()
 	await _verify_jump_while_boosting()
 	await _verify_jump_timing()
+	await _verify_tower_five_crest()
 	print("Glider controller verification passed.")
 	quit(0)
 
@@ -740,6 +741,22 @@ func _verify_speed_wind_streaks() -> void:
 		glider_scene.find("HullSpeedStreaks") != -1,
 		"Glider should keep hull speed streaks"
 	)
+
+	# The weapon picker can pause the scene before its first physics tick.
+	var glider := GliderScene.instantiate() as GliderPlayer
+	root.add_child(glider)
+	var streaks := glider.get_node("Visual/HullSpeedStreaks") as SpeedWindStreaksScript
+	var particles := streaks.get_node("Streaks") as CPUParticles3D
+	_fail_unless(not particles.visible and not particles.emitting, "Hull streaks visible at spawn")
+	for speed: float in [cap * 0.2, cap, 0.0, cap * 0.5]:
+		glider.velocity = Vector3.LEFT * speed
+		streaks._physics_process(PHYSICS_DT)
+		var active := speed >= cap * 0.5
+		_fail_unless(
+			particles.visible == active and particles.emitting == active,
+			"Hull streak visibility and emission should match at %.1f m/s" % speed
+		)
+	glider.free()
 
 	var cam := GliderCameraScript.new()
 	_fail_unless(
@@ -2729,6 +2746,56 @@ func _verify_jump_while_boosting() -> void:
 	glider.queue_free()
 	terrain.queue_free()
 	_release_all_input()
+
+
+# The forward probes on this climb used to report a buried board. At the
+# crest the single spring inherited that stale reading and added ~95 m/s.
+func _verify_tower_five_crest() -> void:
+	await process_frame
+	var terrain := TestTerrain.new()
+	terrain.world_seed = 3353798674
+	terrain.sand_material = SandMaterial
+	root.add_child(terrain)
+	var upgrades := RunUpgradeState.new()
+	root.add_child(upgrades)
+	upgrades.glide_bonus = 0.15
+	await physics_frame
+
+	var glider := GliderScene.instantiate() as GliderPlayer
+	_get_input(glider)
+	glider.terrain_manager_path = terrain.get_path()
+	glider.position.x = -4994.0
+	glider.rotation.y = -PI * 0.5
+	root.add_child(glider)
+	glider.velocity = Vector3.LEFT * 21.0
+	_hold_forward()
+	var tapped := false
+	var airborne := false
+	var peak_up := 0.0
+	var peak_clearance := 0.0
+	for _tick in 900:
+		await physics_frame
+		peak_up = maxf(peak_up, glider.velocity.y)
+		peak_clearance = maxf(peak_clearance, glider.get_raw_clearance())
+		if not tapped and glider.global_position.x <= -5184.6:
+			Input.action_press("jump")
+			tapped = true
+		elif tapped:
+			if Input.is_action_pressed("jump"):
+				Input.action_release("jump")
+			airborne = airborne or glider.is_gliding()
+			if airborne and glider.is_grounded():
+				break
+	_release_all_input()
+	_fail_unless(
+		peak_up < 15.0 and peak_clearance < 20.0,
+		"Tower 5 crest launched the board (peak %.1f m/s up, %.1f m above dunes)" % [peak_up, peak_clearance]
+	)
+	_fail_unless(airborne and glider.is_grounded(), "Crest jump should take off and land")
+	glider.queue_free()
+	upgrades.queue_free()
+	terrain.queue_free()
+	await process_frame
 
 
 # Exercise actual input, body playback and touchdown on a repeatable surface.

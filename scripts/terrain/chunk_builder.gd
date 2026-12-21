@@ -18,6 +18,8 @@ const DENSE_MID_WEST_M := 5000.0
 ## FAR density before tower 7 (~11.5 km) so sharp mid-run dunes mesh cleanly.
 const DENSE_FAR_WEST_M := 9000.0
 
+static var _collision_indices := _build_indices(COLLISION_VERTS_PER_SIDE)
+
 
 ## Vertex density by absolute westbound distance.
 static func verts_per_side_for_chunk(chunk_x: int) -> int:
@@ -46,7 +48,29 @@ static func build(
 	}
 
 
-## Coarse height grid for trimesh collision (cheaper than render mesh).
+## Every render grid contains the 33 x 33 collision grid exactly. Extract its
+## triangles on the worker, avoiding another height pass and a GPU readback.
+static func collision_faces(render: Dictionary) -> PackedVector3Array:
+	var width: int = render.verts_per_side
+	var vertices: PackedVector3Array = render.mesh_arrays[Mesh.ARRAY_VERTEX]
+	const CELLS := COLLISION_VERTS_PER_SIDE - 1
+	assert((width - 1) % CELLS == 0)
+	var stride := (width - 1) / CELLS
+	# Match the vertex snapping performed by Mesh.create_trimesh_shape().
+	const SNAP := Vector3.ONE * 0.0001
+	var grid := PackedVector3Array()
+	grid.resize(COLLISION_VERTS_PER_SIDE * COLLISION_VERTS_PER_SIDE)
+	for z in COLLISION_VERTS_PER_SIDE:
+		for x in COLLISION_VERTS_PER_SIDE:
+			grid[z * COLLISION_VERTS_PER_SIDE + x] = vertices[(z * width + x) * stride].snapped(SNAP)
+	var faces := PackedVector3Array()
+	faces.resize(_collision_indices.size())
+	for i in faces.size():
+		faces[i] = grid[_collision_indices[i]]
+	return faces
+
+
+## Independent coarse grid when no render mesh is available.
 static func build_collision(
 	height_sampler: DuneHeight,
 	chunk_x: int,

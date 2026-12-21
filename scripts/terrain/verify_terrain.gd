@@ -25,6 +25,8 @@ const MIN_PEAK_HEIGHT_SPREAD := 8.0
 const START_PEAK_MID_DROP_MIN := 8.0
 const START_PEAK_EDGE_DROP_MIN := 4.0
 
+var _failed := false
+
 
 func _init() -> void:
 	var LevelRunScript = preload("res://scripts/game/level_run.gd")
@@ -35,6 +37,7 @@ func _init() -> void:
 
 	_verify_chunk_seams(sampler)
 	_verify_chunk_builder(sampler)
+	_verify_cached_heights()
 	_verify_level_progression(sampler)
 	_verify_tower_approach_no_shear(sampler)
 	_verify_start_peak(sampler)
@@ -42,8 +45,32 @@ func _init() -> void:
 	_verify_peak_height_variation(sampler)
 	_verify_climbable_slopes(sampler)
 
-	print("Terrain verification passed.")
-	quit(0)
+	if not _failed:
+		print("Terrain verification passed.")
+	quit(int(_failed))
+
+
+func _verify_cached_heights() -> void:
+	# Compare against independent resolver lookups around strip boundaries
+	# and tower transitions, including a run change on the same sampler.
+	var sampler := DuneHeightScript.new(42)
+	var origin := Vector2(137.0, -64.0)
+	sampler.set_run_origin(origin)
+	for run_seed in [42, 3353798674, 42]:
+		LevelRun.ensure(run_seed)
+		for strip in range(0, 60):
+			for offset in [0.0, 0.01, 0.03, 79.3, 255.99]:
+				var x := origin.x - strip * LevelTerrainResolverScript.SLAB_M - float(offset)
+				var z := float(strip) - 24.0
+				var blend := LevelTerrainResolverScript.param_blend_at_world_x(x, origin.x)
+				var expected: float
+				if LevelTerrainResolverScript.same_noise_domain(blend.a, blend.b):
+					var params := LevelTerrainResolverScript.params_at_world_x(x, origin.x)
+					expected = sampler._sample_dune(x, z, params)
+				else:
+					expected = lerpf(sampler._sample_dune(x, z, blend.a), sampler._sample_dune(x, z, blend.b), blend.t)
+				expected += sampler._start_peak_rise(x, z)
+				_fail_unless(sampler.sample_height(x, z) == expected, "Height changed at X=%.3f" % x)
 
 
 func _verify_chunk_seams(sampler: RefCounted) -> void:
@@ -80,10 +107,19 @@ func _verify_chunk_builder(sampler: RefCounted) -> void:
 	assert(int(build.verts_per_side) == ChunkBuilderScript.RENDER_VERTS_FAR)
 	assert(int(build.verts_per_side) > near_verts)
 
-	# Tower-7 region should already be MID (not NEAR) so sharp profiles track better.
-	var mid_chunk_x := int(floor(-10000.0 / CHUNK_SIZE))
+	var mid_chunk_x := int(floor(-7000.0 / CHUNK_SIZE))
 	var build_mid: Dictionary = ChunkBuilderScript.build(sampler, mid_chunk_x, 0)
-	assert(int(build_mid.verts_per_side) >= ChunkBuilderScript.RENDER_VERTS_MID)
+	assert(int(build_mid.verts_per_side) == ChunkBuilderScript.RENDER_VERTS_MID)
+	for rendered: Dictionary in [build_near, build_mid, build]:
+		var chunk_x := roundi(float(rendered.world_origin_x) / CHUNK_SIZE)
+		var reference := ChunkBuilderScript.build_collision(sampler, chunk_x, 0)
+		var original := ArrayMesh.new()
+		original.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, reference.mesh_arrays)
+		var expected := original.create_trimesh_shape() as ConcavePolygonShape3D
+		_fail_unless(
+			ChunkBuilderScript.collision_faces(rendered) == expected.get_faces(),
+			"Collision triangles changed for chunk %d" % chunk_x
+		)
 
 	var vertices: PackedVector3Array = build.mesh_arrays[Mesh.ARRAY_VERTEX]
 	assert(vertices.size() == int(build.verts_per_side) * int(build.verts_per_side))
@@ -233,7 +269,7 @@ func _fail_unless(condition: bool, message: String) -> void:
 	if condition:
 		return
 	push_error(message)
-	quit(1)
+	_failed = true
 
 func _verify_start_peak(sampler: RefCounted) -> void:
 	var origin: float = sampler.sample_height(0.0, 0.0)
