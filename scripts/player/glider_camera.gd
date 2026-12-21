@@ -11,6 +11,7 @@ extends Camera3D
 @export var look_rate: float = 4.0
 @export var camera_fov: float = 78.0
 @export var camera_fov_speed_boost: float = 6.0
+@export var tunnel_fov_boost: float = 3.0
 @export var min_camera_ground_clearance: float = 1.2
 @export var min_camera_arm_length: float = 2.5
 @export var camera_collision_backoff: float = 0.6
@@ -198,6 +199,8 @@ func follow(
 	var fov_t := 1.0 if snap else clampf(FOV_RATE * delta, 0.0, 1.0)
 	_fov_blend = lerpf(_fov_blend, speed_t, fov_t)
 	fov = lerpf(camera_fov, camera_fov + camera_fov_speed_boost, _fov_blend)
+	if target is GliderPlayer:
+		fov += tunnel_fov_boost * target.get_wind_visual_strength()
 
 
 func add_impact_trauma(amount: float) -> void:

@@ -5,6 +5,7 @@ const LOOPS := {
 	&"Hover": preload("res://assets/audio/hoverboard/loops/hover.wav"),
 	&"Turbine": preload("res://assets/audio/hoverboard/loops/turbine.wav"),
 	&"Wind": preload("res://assets/audio/hoverboard/loops/wind.wav"),
+	&"TunnelRush": preload("res://assets/audio/hoverboard/loops/wind.wav"),
 	&"Sand": preload("res://assets/audio/hoverboard/loops/sand_skim.wav"),
 	&"Boost": preload("res://assets/audio/hoverboard/loops/boost.wav"),
 	&"Brake": preload("res://assets/audio/hoverboard/loops/brake.wav"),
@@ -139,7 +140,9 @@ func _mix_movement(delta: float) -> void:
 
 	_mix_loop(&"Hover", motor, 0.91 + 0.29 * speed + 0.035 * carve, delta)
 	_mix_loop(&"Turbine", turbine * db_to_linear(turbine_trim_db), pitch, delta, 3.5)
-	_mix_loop(&"Wind", wind, 0.84 + 0.23 * airspeed, delta)
+	var rush := _glider.get_wind_rush()
+	_mix_loop(&"Wind", wind + 0.12 * rush, 0.84 + 0.23 * airspeed + 0.15 * rush, delta)
+	_mix_loop(&"TunnelRush", rush * (0.34 + 0.12 * airspeed), 0.65 + 0.13 * airspeed, delta)
 	_mix_loop(&"Sand", 0.0 if glide else sand, 0.81 + 0.33 * speed, delta)
 	_mix_loop(&"Boost", 0.52 * boost, 0.88 + 0.19 * speed, delta)
 	_mix_loop(&"Brake", 0.48 * brake, 0.69 + 0.51 * speed, delta)

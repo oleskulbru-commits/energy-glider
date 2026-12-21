@@ -150,6 +150,7 @@ func _run_tests() -> void:
 	_verify_boost_climb_target_speed()
 	_verify_ground_boost_accel_rate()
 	await _verify_stage_two()
+	await _verify_wind_tunnel()
 	_verify_carving()
 	_verify_downhill_momentum()
 	_verify_glider_speed_caps()
@@ -2832,6 +2833,110 @@ class DescentTerrain extends TestTerrain:
 
 	func sample_normal(_x: float, _z: float, _epsilon: float = 1.0) -> Vector3:
 		return Vector3(0.0, 1.0, 0.2).normalized()
+
+
+func _verify_wind_tunnel() -> void:
+	var terrain := FlatJumpTerrain.new()
+	terrain.name = "TerrainManager"
+	root.add_child(terrain)
+	const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
+	const Spawner := preload("res://scripts/world/wind_tunnel_spawner.gd")
+	var counts := [0, 0, 0, 0, 0]
+	for roll in 100:
+		counts[roundi(Spawner._size_multiplier(roll) * 2) - 2] += 1
+	_fail_unless(counts == [65, 20, 10, 4, 1], "Bigger wind tunnels are progressively rarer")
+	var plan := Spawner.plan_segment(terrain, 0, 8000)
+	var repeat := Spawner.plan_segment(terrain, 0, 8000)
+	_fail_unless(plan.size() == repeat.size() and plan.size() >= 10, "Seeded wind route count")
+	for i in plan.size():
+		var path := plan[i]
+		_fail_unless(path.start == repeat[i].start and path.finish == repeat[i].finish
+			and path.bend == repeat[i].bend and path.size_multiplier == repeat[i].size_multiplier,
+			"Repeatable wind routes and sizes")
+		_fail_unless(path.bend == 0.0 or path.start.distance_to(path.finish) >= 179.99, "Only long routes can bend")
+		for step in 21:
+			var west := -path.point_at(step / 20.0).x
+			_fail_unless(west >= 100.0 and west <= 7900.0, "Keep wind away from towers")
+
+	var curved := Tunnel.new()
+	root.add_child(curved)
+	var route := Tunnel.Route.new(Vector2.ZERO, Vector2(200, 0), 16.0)
+	curved.build(terrain, route)
+	for t in [0.25, 0.75]:
+		var p := route.point_at(t)
+		var position := Vector3(p.x, 2.4, p.y)
+		_fail_unless(curved.flow_at(position, Vector3.RIGHT) == 1.0, "Both lobes carry wind east")
+		_fail_unless(curved.flow_at(position, Vector3.LEFT) == -1.0, "Reverse travel encounters headwind")
+		_fail_unless(curved.flow_at(Vector3(p.x, 2.4, 0), Vector3.RIGHT) == 0.0, "Skipping a bend loses wind")
+	var tangent := Vector3(1, 0, 16.0 * TAU / 200.0)
+	var oblique := tangent.normalized().rotated(Vector3.UP, -deg_to_rad(50.0))
+	_fail_unless(curved.flow_at(Vector3(100, 2.4, 0), oblique) == 1.0, "Use the local tangent at the inflection")
+	curved.free()
+	var large := Tunnel.new()
+	root.add_child(large)
+	var wide := Tunnel.Route.new(Vector2.ZERO, Vector2.LEFT * 100)
+	wide.size_multiplier = 3.0
+	large.build(terrain, wide)
+	_fail_unless(large.radius_at(0) == 27.0 and large.radius_at(50) == 15.0, "Triple entrance and body radii")
+	_fail_unless(large.flow_at(Vector3(-50, 1, 0), Vector3.LEFT) == 1.0, "Large tunnels reach the sand")
+	_fail_unless(large.flow_at(Vector3(-50, 7.2, 14.9), Vector3.LEFT) == 1.0, "Wind reaches the wider edge")
+	_fail_unless(large.flow_at(Vector3(-50, 7.2, 15.1), Vector3.LEFT) == 0.0, "Wind stops outside the wider edge")
+	large.free()
+	var tunnel := Tunnel.new()
+	root.add_child(tunnel)
+	tunnel.build(terrain, Tunnel.Route.new(Vector2.ZERO, Vector2.LEFT.rotated(0.4) * 100))
+	var forward := -tunnel.global_basis.x
+	var center := tunnel.to_global(Vector3(-50, 2.4, 0))
+	_fail_unless(tunnel.flow_at(center, tunnel.global_basis.z) == 0.0, "Sideways crossing is neutral")
+	_fail_unless(tunnel.flow_at(center + Vector3.UP * 6, forward) == 0.0, "Above the tunnel is neutral")
+	_fail_unless(tunnel.flow_at(center + forward * 51, forward) == 0.0, "Past the exit is neutral")
+	_fail_unless(tunnel.flow_at(tunnel.to_global(Vector3(-1, 2.4, 8)), forward) == 1.0, "Wide mouth catches wind")
+	var board := _spawn_glider(terrain)
+	_get_input(board)
+	await physics_frame
+	await physics_frame
+	_hold_forward()
+	for sign_dir: float in [1.0, -1.0]:
+		var wind := GliderPhysicsScript.WindMomentum.new()
+		wind.advance(sign_dir, 2.0)
+		_fail_unless(wind.exposure == 1.0, "Both wind directions trigger the rush")
+		wind.advance(0.0, 2.0)
+		_fail_unless(wind.exposure == 0.0, "Rush clears independently of wind momentum")
+		_fail_unless(wind.bonus == sign_dir * 15.0, "Wind caps and holds for two seconds")
+		wind.advance(0.0, 1.0)
+		_fail_unless(wind.bonus == sign_dir * 12.0, "Wind fades at three m/s per second")
+		var dir := forward * sign_dir
+		var start := center - dir * 46.0
+		start.y = _hover_spawn_y(terrain)
+		board._state = GliderPlayerScript.State.GROUNDED
+		board.teleport_to(start, atan2(dir.x, dir.z))
+		_fail_unless(board._wind.bonus == 0.0, "Teleport clears wind momentum")
+		board.velocity = dir * GliderPhysicsScript.FLAT_MAX_SPEED
+		for i in 60:
+			await physics_frame
+		var camera := board.get_node("Camera3D") as GliderCamera
+		var streaks := board.get_node("Visual/HullSpeedStreaks/Streaks") as CPUParticles3D
+		var strength := board.get_wind_visual_strength()
+		var normal_fov := camera.camera_fov + camera.camera_fov_speed_boost * camera._fov_blend
+		_fail_unless(is_equal_approx(camera.fov, normal_fov + 3.0 * strength), "Tunnel widens FOV")
+		_fail_unless(strength == 0.0 or streaks.initial_velocity_max > 60.0, "Tunnel speeds up streaks")
+		var expected := GliderPhysicsScript.FLAT_MAX_SPEED + sign_dir * 8.0
+		_fail_unless(absf(board.get_horizontal_speed() - expected) < 0.6,
+			"Wind after one second expected %.1f, got %.2f" % [expected, board.get_horizontal_speed()])
+		start.y = 5.0
+		board.teleport_to(start, atan2(dir.x, dir.z))
+		board._state = GliderPlayerScript.State.GLIDING
+		board.velocity = dir * GliderPhysicsScript.FLAT_MAX_SPEED
+		for i in 30:
+			await physics_frame
+		expected = GliderPhysicsScript.FLAT_MAX_SPEED + sign_dir * 4.0
+		_fail_unless(board.is_gliding() and absf(board.get_horizontal_speed() - expected) < 0.6,
+			"Air hold should respect wind, expected %.1f, got %.2f" % [expected, board.get_horizontal_speed()])
+	_release_all_input()
+	board.queue_free()
+	tunnel.queue_free()
+	terrain.queue_free()
+	await physics_frame
 
 
 func _verify_stage_two() -> void:

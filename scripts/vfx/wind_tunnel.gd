@@ -1,0 +1,92 @@
+extends MeshInstance3D
+
+const WIND := preload("res://shaders/wind_tunnel.gdshader")
+const SIDES := 32
+const CENTER_HEIGHT := 2.4
+const MIN_ALIGNMENT := 0.5 # cos(60 degrees)
+
+
+class Route:
+	var start: Vector2
+	var finish: Vector2
+	var bend: float
+	var size_multiplier := 1.0
+
+	func _init(entry: Vector2, exit_point: Vector2, amplitude := 0.0) -> void:
+		start = entry
+		finish = exit_point
+		bend = amplitude
+
+	func offset_at(t: float) -> float:
+		# Opposite lobes with straight run-ins at both ends.
+		return bend * sin(TAU * t) * sin(PI * t) * sin(PI * t)
+
+	func point_at(t: float) -> Vector2:
+		var heading := start.direction_to(finish)
+		return start.lerp(finish, t) + Vector2(heading.y, -heading.x) * offset_at(t)
+
+
+var _length: float
+var _size_multiplier := 1.0
+var _centers := PackedVector2Array()
+
+
+func radius_at(distance: float) -> float:
+	return _size_multiplier * lerpf(9.0, 5.0, smoothstep(0.0, 19.0, distance))
+
+
+func flow_at(world_pos: Vector3, travel: Vector3) -> float:
+	var point := to_local(world_pos)
+	var d := -point.x
+	if d < 0.0 or d > _length:
+		return 0.0
+	var rows := _centers.size() - 1
+	var sample := d / _length * rows
+	var row := mini(int(sample), rows - 1)
+	var center := _centers[row].lerp(_centers[row + 1], sample - row)
+	if Vector2(point.y, point.z).distance_to(center) > radius_at(d):
+		return 0.0
+	var direction := Vector3(travel.x, 0.0, travel.z).normalized()
+	var tangent := Vector3(-_length / rows, 0, _centers[row + 1].y - _centers[row].y)
+	var alignment := direction.dot(global_basis * tangent.normalized())
+	return signf(alignment) if absf(alignment) >= MIN_ALIGNMENT else 0.0
+
+
+func build(terrain: TerrainManager, route: Route) -> void:
+	var heading := route.start.direction_to(route.finish)
+	_length = route.start.distance_to(route.finish)
+	_size_multiplier = route.size_multiplier
+	global_rotation.y = atan2(heading.y, -heading.x)
+	global_position = Vector3(route.start.x, terrain.sample_height(route.start.x, route.start.y), route.start.y)
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# Sample a common centerline for the shader mesh and wind physics.
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := ceili(_length / 2.0)
+	for row in range(rows + 1):
+		var t := float(row) / rows
+		var distance := _length * t
+		var point := route.point_at(t)
+		var height := terrain.sample_height(point.x, point.y) - global_position.y + CENTER_HEIGHT * _size_multiplier
+		var radius := radius_at(distance)
+		var lateral := route.offset_at(t)
+		_centers.append(Vector2(height, lateral))
+		for side in range(SIDES + 1):
+			var turn := float(side) / SIDES
+			var angle := TAU * turn
+			var radial := Vector3(0, cos(angle), sin(angle))
+			surface.set_normal(radial)
+			surface.set_uv(Vector2(distance, turn))
+			surface.add_vertex(Vector3(-distance, height, lateral) + radius * radial)
+			if row > 0 and side > 0:
+				var i := row * (SIDES + 1) + side
+				var prev := i - SIDES - 1
+				for index in [prev - 1, prev, i, prev - 1, i, i - 1]:
+					surface.add_index(index)
+	mesh = surface.commit()
+	var material := ShaderMaterial.new()
+	material.shader = WIND
+	material.set_shader_parameter("length_m", _length)
+	material_override = material
+	add_to_group("wind_tunnels")

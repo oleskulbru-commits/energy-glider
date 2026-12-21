@@ -134,6 +134,32 @@ const MODE_GROUNDED := 0
 const MODE_GLIDING := 1
 
 
+class WindMomentum:
+	const MAX_SPEED := 15.0
+	const ACCEL := 8.0
+	const HOLD_TIME := 2.0
+	const DECAY := 3.0
+	var bonus := 0.0
+	var hold := 0.0
+	var exposure := 0.0
+
+	func advance(flow: float, delta: float, braking := false) -> float:
+		# The rush follows contact with the current, independent of stored speed.
+		var inside := flow != 0.0
+		exposure = move_toward(exposure, 1.0 if inside else 0.0, delta / (0.32 if inside else 0.55))
+		if braking and flow > 0.0:
+			flow = 0.0
+		var previous := bonus
+		if flow != 0.0:
+			bonus = move_toward(bonus, flow * MAX_SPEED, ACCEL * delta)
+			hold = HOLD_TIME
+		else:
+			var decay_time := maxf(delta - hold, 0.0)
+			hold = maxf(hold - delta, 0.0)
+			bonus = move_toward(bonus, 0.0, DECAY * decay_time)
+		return bonus - previous
+
+
 class HoverPointSample:
 	var local_offset := Vector3.ZERO
 	var clearance: float = 0.0
@@ -180,6 +206,7 @@ class Context:
 	var air_thruster_accel: float = 0.0
 	var speed_bonus: float = 0.0
 	var downhill_bonus := 0.0
+	var wind_bonus := 0.0
 	var momentum_retention: float = 0.0
 	var glide_bonus: float = 0.0
 
@@ -215,8 +242,8 @@ static func carry_speed_cap(boost_active: bool, bonus: float = 0.0) -> float:
 
 
 ## Boost and stored downhill speed share the absolute horizontal ceiling.
-static func hard_speed_cap(bonus: float = 0.0, downhill_bonus := 0.0) -> float:
-	return minf(BOOST_ABSOLUTE_MAX, flat_max_speed(true, bonus) + downhill_bonus)
+static func hard_speed_cap(bonus: float = 0.0, downhill_bonus := 0.0, wind_bonus := 0.0) -> float:
+	return minf(BOOST_ABSOLUTE_MAX, flat_max_speed(true, bonus) + downhill_bonus + wind_bonus)
 
 
 ## Positive = traveling downhill, negative = uphill, ~0 = flat or side-hill.
@@ -274,7 +301,8 @@ static func target_horizontal_speed(ctx: Context) -> float:
 			CLIMB_MIN_SPEED
 		)
 	else:
-		max_speed = minf(BOOST_ABSOLUTE_MAX, max_speed + ctx.downhill_bonus)
+		max_speed += ctx.downhill_bonus
+	max_speed = clampf(max_speed + ctx.wind_bonus, CLIMB_MIN_SPEED, BOOST_ABSOLUTE_MAX)
 
 	if brake > 0.0:
 		max_speed *= 1.0 - brake
@@ -582,7 +610,7 @@ static func compute_air_force(ctx: Context, mass: float, _delta: float) -> Vecto
 		thrust_dir = thrust_dir.normalized()
 
 	if ctx.boost_active and thrust_dir.length_squared() > 0.0001:
-		var target := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
+		var target := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus, ctx.wind_bonus)
 		if forward_speed < target - 0.05:
 			force += thrust_dir * BOOST_ACCEL * AIR_BOOST_EXTRA_SCALE * mass
 
@@ -656,7 +684,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 			v -= normal * (out_normal_vel - max_normal)
 
 		var tangent_vel := v.slide(normal)
-		var cap := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
+		var cap := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus, ctx.wind_bonus)
 		if ctx.downhill_bonus > 0.0 and tangent_vel.y < 0.0:
 			# Descending adds vertical speed. Cap the horizontal component as in flight.
 			var horizontal := horizontal_velocity(tangent_vel).length()
@@ -670,7 +698,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 		var horizontal := horizontal_velocity(v)
 		horizontal = clamp_tangent_speed(
 			horizontal,
-			hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus)
+			hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus, ctx.wind_bonus)
 		)
 		v.x = horizontal.x
 		v.z = horizontal.z
@@ -732,7 +760,7 @@ static func apply_touchdown(ctx: Context, airtime: float = 0.0) -> Dictionary:
 	dir = dir.normalized()
 
 	var velocity := dir * speed_out
-	velocity = clamp_tangent_speed(velocity, hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus))
+	velocity = clamp_tangent_speed(velocity, hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus, ctx.wind_bonus))
 	return {
 		"velocity": velocity,
 		"approach": approach,

@@ -29,6 +29,8 @@
 [ext_resource type="Script" path="res://scripts/game/vestige_wallet.gd" id="27_vestige"]
 [ext_resource type="PackedScene" path="res://scenes/ui/vestige_corner.tscn" id="28_vestige_corner"]
 
+[ext_resource type="Script" path="res://scripts/world/wind_tunnel_spawner.gd" id="29_wind"]
+
 [node name="GameWorld" type="Node3D"]
 
 [node name="GameplayMusic" type="Node" parent="."]
@@ -50,6 +52,9 @@ shadow_opacity = 0.85
 script = ExtResource("1_terrain")
 sand_material = ExtResource("2_sand")
 track_node_path = NodePath("../PlayerRig/Glider")
+
+[node name="WindTunnels" type="Node3D" parent="."]
+script = ExtResource("29_wind")
 
 [node name="RunScore" type="Node" parent="."]
 script = ExtResource("5_run_score")

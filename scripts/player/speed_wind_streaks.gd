@@ -11,6 +11,7 @@ const HULL_AMOUNT := 48
 const BASE_LIFETIME := 0.55
 const BASE_VELOCITY := 38.0
 const STREAK_COLOR := Color(0.86, 0.72, 0.48, 0.55)
+const TUNNEL_COLOR := Color(0.73, 0.91, 1.0, 0.86)
 const EMISSION_EXTENTS := Vector3(10.0, 4.0, 8.0)
 const HULL_EXTENTS := Vector3(1.4, 0.55, 2.2)
 const MIN_SPEED_MPS := 8.0
@@ -78,6 +79,8 @@ func _physics_process(_delta: float) -> void:
 		_player.get_speed_bonus()
 	)
 	var blend := compute_speed_streak_blend(speed, cap, BLEND_START, BLEND_END)
+	var rush := _player.get_wind_visual_strength()
+	blend = lerpf(blend, 1.0, rush)
 	if blend <= 0.02:
 		_particles.emitting = false
 		return
@@ -94,10 +97,14 @@ func _physics_process(_delta: float) -> void:
 		_particles.direction = CAMERA_DIRECTION
 	_particles.amount = maxi(1, int(round(float(_amount_base) * blend)))
 	_particles.lifetime = BASE_LIFETIME * lerpf(0.65, 1.0, blend)
-	_particles.initial_velocity_min = BASE_VELOCITY * lerpf(0.75, 1.0, blend)
-	_particles.initial_velocity_max = BASE_VELOCITY * lerpf(0.85, 1.2, blend)
-	var alpha := STREAK_COLOR.a * blend
-	_particles.color = Color(STREAK_COLOR.r, STREAK_COLOR.g, STREAK_COLOR.b, alpha)
+	var velocity := BASE_VELOCITY * (1.0 + 0.4 * rush)
+	_particles.initial_velocity_min = velocity * lerpf(0.75, 1.0, blend)
+	_particles.initial_velocity_max = velocity * lerpf(0.85, 1.2, blend)
+	var tint := STREAK_COLOR.lerp(TUNNEL_COLOR, rush)
+	_particles.color = Color(tint, tint.a * blend)
+	if hull_mode:
+		var quad := _particles.mesh as QuadMesh
+		quad.size = Vector2(HULL_STREAK_SIZE.x, HULL_STREAK_SIZE.y * (1.0 + 0.65 * rush))
 
 
 static func compute_speed_streak_blend(

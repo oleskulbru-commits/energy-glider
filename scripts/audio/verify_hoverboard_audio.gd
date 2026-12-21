@@ -51,6 +51,8 @@ func _initialize() -> void:
 	var hover := sound.get_node("Hover") as AudioStreamPlayer
 	var turbine := sound.get_node("Turbine") as AudioStreamPlayer
 	var sand := sound.get_node("Sand") as AudioStreamPlayer
+	var rush := sound.get_node("TunnelRush") as AudioStreamPlayer
+	var voice_count := sound.get_child_count()
 	var wind := sound.get_node("Wind") as AudioStreamPlayer
 	var brake := sound.get_node("Brake") as AudioStreamPlayer
 	var boost := sound.get_node("Boost") as AudioStreamPlayer
@@ -63,7 +65,7 @@ func _initialize() -> void:
 	var landing := sound.get_node("Landing") as AudioStreamPlayer
 	_check_sail_mix(deploy, "deploy")
 	_check_sail_mix(retract, "retract")
-	for player in [hover, turbine, sand, wind, brake, boost, motor, film]:
+	for player in [hover, turbine, sand, wind, rush, brake, boost, motor, film]:
 		_check(player.playing and player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD,
 			"Expected a continuous loop on %s" % player.name)
 	_check(hover.volume_linear > 0.2 and sand.volume_linear < 0.001, "Idle mix")
@@ -158,6 +160,13 @@ func _initialize() -> void:
 			landing.stream.resource_path.contains("land_" + weight), "Landing strength")
 		takes[landing.stream] = true
 
+	board.velocity = Vector3.FORWARD * 24.0
+	board._wind.advance(1.0, 0.5)
+	await create_timer(0.3).timeout
+	_check(rush.volume_linear > 0.3 and rush.pitch_scale < wind.pitch_scale, "Deep tunnel rush")
+	board._wind.advance(0.0, 0.6)
+	await create_timer(0.5).timeout
+	_check(rush.volume_linear < 0.001 and board.get_active_wind_bonus() > 0.0, "Rush fades before momentum")
 	board.end_run("test")
 	for player: AudioStreamPlayer in sound.get_children():
 		_check(not player.playing, "Voice leaked after end of run")
@@ -169,7 +178,7 @@ func _initialize() -> void:
 	_check(not hover.playing, "Unpiloted board should be silent")
 	board.set_piloted(true)
 	await create_timer(0.05).timeout
-	_check(hover.playing and sound.get_child_count() == 13, "Reuse voices when piloting resumes")
+	_check(hover.playing and sound.get_child_count() == voice_count, "Reuse voices when piloting resumes")
 	rig.queue_free()
 	await process_frame
 	# The audio thread still runs in real time under --fixed-fps.

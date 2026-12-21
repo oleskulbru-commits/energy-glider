@@ -193,6 +193,7 @@ var _brake_anim_pending := false
 var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
 var _downhill_bonus := 0.0
+var _wind := GliderPhysicsScript.WindMomentum.new()
 var _chain_grace := 0.0
 var _dive_recovery := 0.0
 var _saved_collision_layer := 2
@@ -329,6 +330,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var delta := maxf(_last_physics_delta, 0.0001)
 	var mass := maxf(self.mass, 0.001)
 	var force := Vector3.ZERO
+	_apply_wind(state, ctx, delta)
 	var air_hold_speed := MathUtil.horizontal_speed(state.linear_velocity)
 
 	if _state == State.GROUNDED:
@@ -371,6 +373,30 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
 
 
+func _apply_wind(state: PhysicsDirectBodyState3D, ctx: GliderPhysicsScript.Context, delta: float) -> void:
+	var planar := MathUtil.horizontal(state.linear_velocity)
+	var speed := planar.length()
+	var flow := 0.0
+	if speed > 0.1:
+		for tunnel in get_tree().get_nodes_in_group("wind_tunnels"):
+			flow = tunnel.flow_at(state.transform.origin, planar)
+			if flow != 0.0:
+				break
+	var change := _wind.advance(flow, delta, ctx.braking)
+	ctx.wind_bonus = _wind.bonus
+	if change == 0.0 or speed <= 0.1:
+		return
+	# Recovering from a headwind must never propel an idle or braking board.
+	if change > 0.0 and (ctx.braking or (flow == 0.0 and not (ctx.forward_held or ctx.boost_active))):
+		return
+	var new_speed := maxf(0.0, speed + change)
+	state.linear_velocity += planar / speed * (new_speed - speed)
+	ctx.velocity = state.linear_velocity
+	if _air_hold_horizontal_speed > 0.0:
+		# Adjust the lock itself so per-frame body damping does not accumulate.
+		_air_hold_horizontal_speed = maxf(0.0, _air_hold_horizontal_speed + change)
+
+
 func _apply_air_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
 	var strafe := _input.get_strafe()
 	if absf(strafe) <= 0.01:
@@ -397,7 +423,7 @@ func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_befor
 	if not _input.is_forward_held():
 		_air_hold_horizontal_speed = 0.0
 		return
-	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus(), _downhill_bonus)
+	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus(), _downhill_bonus, _wind.bonus)
 	if _air_hold_horizontal_speed < 0.1:
 		_air_hold_horizontal_speed = minf(maxf(speed_before, 0.0), cap)
 	if _air_hold_horizontal_speed < 0.1:
@@ -1230,7 +1256,7 @@ func _land() -> void:
 	if perfect:
 		var gain := minf(GliderPhysicsScript.PERFECT_GAIN, GliderPhysicsScript.DOWNHILL_MAX - _downhill_bonus)
 		_downhill_bonus += gain
-		var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus, _downhill_bonus)
+		var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus, _downhill_bonus, _wind.bonus)
 		var speed_before := velocity.length()
 		velocity = velocity.normalized() * minf(speed_before + gain, cap)
 		_landing_gain = maxf(0.0, velocity.length() - speed_before)
@@ -1562,6 +1588,7 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.thruster_accel = _thruster_accel(ctx.forward_held)
 	ctx.air_thruster_accel = ctx.thruster_accel * GliderPhysicsScript.AIR_BOOST_EXTRA_SCALE
 	ctx.speed_bonus = _glider_speed_bonus()
+	ctx.wind_bonus = _wind.bonus
 	ctx.downhill_bonus = _downhill_bonus
 	ctx.momentum_retention = _momentum_retention()
 	ctx.glide_bonus = _glide_bonus()
@@ -1935,6 +1962,7 @@ func is_death_physics_active() -> bool:
 
 func reset_for_respawn() -> void:
 	_downhill_bonus = 0.0
+	_wind = GliderPhysicsScript.WindMomentum.new()
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
@@ -2005,6 +2033,7 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	_clear_jump_input()
 	_crest_jump_timer = 0.0
 	_downhill_bonus = 0.0
+	_wind = GliderPhysicsScript.WindMomentum.new()
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
 	_air_hold_horizontal_speed = 0.0
@@ -2089,6 +2118,18 @@ func get_camera_follow_grounded() -> bool:
 	if _is_death_camera_active() and _death_sequence != null and _death_sequence.has_method("is_camera_grounded"):
 		return _death_sequence.is_camera_grounded()
 	return is_grounded()
+
+
+func get_wind_rush() -> float:
+	return smoothstep(0.0, 1.0, _wind.exposure) if _piloted and not _run_ended else 0.0
+
+
+func get_wind_visual_strength() -> float:
+	return 0.0 if GameSettings.preferences.get("reduced", false) else get_wind_rush()
+
+
+func get_active_wind_bonus() -> float:
+	return _wind.bonus if not _run_ended else 0.0
 
 
 func get_speed_bonus() -> float:

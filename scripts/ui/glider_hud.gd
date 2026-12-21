@@ -109,7 +109,10 @@ const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 @onready var _duration_label: Label = %DurationLabel
 @onready var _pushback_label: Label = %PushbackLabel
 @onready var _range_label: Label = %RangeLabel
+@onready var _speed_panel: Panel = %SpeedPanel
 @onready var _speed_label: Label = %SpeedLabel
+@onready var _wind_speed_label: Label = %WindSpeedLabel
+var _wind_slide := 0.0
 @onready var _weapon_tray: HBoxContainer = %WeaponTray
 @onready var _aim_chip: PanelContainer = %AimChip
 @onready var _aim_reticle_layer: Control = %AimReticleLayer
@@ -429,7 +432,7 @@ func _process(delta: float) -> void:
 	_update_safe_chip(delta)
 	_update_integrity_bar()
 	_update_eon_tracker()
-	_update_speedometer()
+	_update_speedometer(delta)
 	_update_rifle_debug()
 
 	var show_death_overlay := _is_death_overlay_active()
@@ -1502,11 +1505,26 @@ static func _apply_aim_border_to(panel: StyleBoxFlat, aiming: bool) -> void:
 	panel.border_color = AIM_BORDER_ACTIVE if aiming else AIM_BORDER_IDLE
 
 
-func _update_speedometer() -> void:
+func _update_speedometer(delta: float) -> void:
 	if _speed_label == null or _player == null:
 		return
 	var speed := MathUtil.horizontal_speed(_player.velocity)
 	_speed_label.text = "%d m/s" % int(roundf(speed))
+	var bonus := _player.get_active_wind_bonus()
+	if not is_zero_approx(bonus):
+		var amount := maxi(1, roundi(absf(bonus)))
+		var caption := ("-%d m/s" if bonus < 0.0 else "+%d m/s") % amount
+		if _wind_speed_label.text != caption:
+			_wind_speed_label.text = caption
+			_wind_speed_label.add_theme_color_override("font_color", Color("ff6767") if bonus < 0.0 else Color("65f58a"))
+	elif _wind_slide == 0.0:
+		return
+	# Reveal the bonus inside one expanding frame while keeping the total fixed.
+	_wind_slide = move_toward(_wind_slide, 0.0 if is_zero_approx(bonus) else 1.0, delta / 0.32)
+	var progress := smoothstep(0.0, 1.0, _wind_slide)
+	_speed_panel.size.x = _speed_label.size.x + _wind_speed_label.size.x * progress
+	_wind_speed_label.modulate.a = progress
+	_wind_speed_label.visible = _wind_slide > 0.0
 
 
 func _update_rifle_debug() -> void:
