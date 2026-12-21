@@ -2914,9 +2914,14 @@ func _verify_wind_tunnel() -> void:
 	_fail_unless(counts == [65, 20, 10, 4, 1], "Bigger wind tunnels are progressively rarer")
 	var plan := Spawner.plan_segment(terrain, 0, 8000)
 	var repeat := Spawner.plan_segment(terrain, 0, 8000)
-	_fail_unless(plan.size() == repeat.size() and plan.size() >= 10, "Seeded wind route count")
+	_fail_unless(plan.size() == repeat.size() and plan.size() == 28, "About 3.5 potential tunnels per km")
 	for i in plan.size():
 		var path := plan[i]
+		_fail_unless(path.gust.phase == repeat[i].gust.phase and path.delay == repeat[i].delay,
+			"Wind timing must survive streaming")
+		if i > 0 and path.gust == plan[i - 1].gust:
+			var stagger := -3.0 if path.finish.x > path.start.x else 3.0
+			_fail_unless(path.delay - plan[i - 1].delay == stagger, "Chain forms downstream")
 		_fail_unless(path.start == repeat[i].start and path.finish == repeat[i].finish
 			and path.bend == repeat[i].bend and path.size_multiplier == repeat[i].size_multiplier,
 			"Repeatable wind routes and sizes")
@@ -2929,6 +2934,30 @@ func _verify_wind_tunnel() -> void:
 	root.add_child(curved)
 	var route := Tunnel.Route.new(Vector2.ZERO, Vector2(200, 0), 16.0)
 	curved.build(terrain, route)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	route.gust = Tunnel.Gust.new(rng, 1.0)
+	var gust := route.gust
+	var start_time := gust.period() - gust.phase
+	var near_point := Vector3(10, 2.4, 0)
+	var far_point := Vector3(190, 2.4, 0)
+	curved.update_gust(route, start_time + gust.formation * 0.5)
+	_fail_unless(curved.flow_at(near_point, Vector3.RIGHT) == 1.0 and curved.flow_at(far_point, Vector3.RIGHT) == 0.0,
+		"The mouth forms before the exit")
+	var middle := curved.flow_at(Vector3(100, 2.4, 0), Vector3.RIGHT)
+	_fail_unless(is_equal_approx(middle, 0.5), "Half-formed section has half strength")
+	var fading := GliderPhysicsScript.WindMomentum.new()
+	fading.advance(1.0, 1.5)
+	fading.advance(0.25, 0.5)
+	_fail_unless(fading.bonus == 13.0, "Partial flow adds less speed without erasing momentum")
+	var fade_start := start_time + gust.formation + gust.active
+	curved.update_gust(route, fade_start + gust.dissipation * 0.5)
+	_fail_unless(curved.flow_at(near_point, Vector3.RIGHT) == 0.0 and curved.flow_at(far_point, Vector3.RIGHT) == 1.0,
+		"The mouth dissipates before the exit")
+	curved.update_gust(route, fade_start + gust.dissipation + 1.0)
+	_fail_unless(not curved.visible and curved.flow_at(far_point, Vector3.RIGHT) == 0.0, "Dormant wind is inactive")
+	curved.update_gust(route, start_time + gust.period() + gust.formation + 1.0)
+	_fail_unless(curved.visible, "Wind returns on the next cycle")
 	for t in [0.25, 0.75]:
 		var p := route.point_at(t)
 		var position := Vector3(p.x, 2.4, p.y)

@@ -4,6 +4,32 @@ const WIND := preload("res://shaders/wind_tunnel.gdshader")
 const SIDES := 32
 const CENTER_HEIGHT := 2.4
 const MIN_ALIGNMENT := 0.5 # cos(60 degrees)
+const FEATHER := 0.32
+
+
+class Gust:
+	var formation: float
+	var active: float
+	var dissipation: float
+	var dormant: float
+	var phase: float
+
+	func _init(rng: RandomNumberGenerator, size: float) -> void:
+		formation = rng.randf_range(2.0, 4.0)
+		active = rng.randf_range(20.0, 45.0) * (1.0 + 0.15 * (size - 1.0))
+		dissipation = rng.randf_range(3.0, 5.0)
+		dormant = rng.randf_range(15.0, 40.0)
+		phase = rng.randf() * period()
+
+	func period() -> float:
+		return formation + active + dissipation + dormant
+
+	# The leading and trailing edges both move from the mouth to the exit.
+	func fronts(seconds: float) -> Vector2:
+		var t := fposmod(seconds + phase, period())
+		var head := clampf(t / formation, 0.0, 1.0)
+		var tail := clampf((t - formation - active) / dissipation, 0.0, 1.0)
+		return Vector2(head, tail) * (1.0 + FEATHER)
 
 
 class Route:
@@ -11,6 +37,8 @@ class Route:
 	var finish: Vector2
 	var bend: float
 	var size_multiplier := 1.0
+	var gust: Gust
+	var delay := 0.0
 
 	func _init(entry: Vector2, exit_point: Vector2, amplitude := 0.0) -> void:
 		start = entry
@@ -29,6 +57,17 @@ class Route:
 var _length: float
 var _size_multiplier := 1.0
 var _centers := PackedVector2Array()
+var _fronts := Vector2(1.0 + FEATHER, 0.0)
+
+
+func update_gust(route: Route, seconds: float) -> void:
+	var fronts := route.gust.fronts(seconds - route.delay)
+	if fronts == _fronts:
+		return
+	_fronts = fronts
+	visible = fronts.x > fronts.y
+	if visible:
+		(material_override as ShaderMaterial).set_shader_parameter("fronts", fronts)
 
 
 func radius_at(distance: float) -> float:
@@ -40,6 +79,10 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var d := -point.x
 	if d < 0.0 or d > _length:
 		return 0.0
+	var t := d / _length
+	var strength := smoothstep(t, t + FEATHER, _fronts.x) - smoothstep(t, t + FEATHER, _fronts.y)
+	if strength <= 0.0:
+		return 0.0
 	var rows := _centers.size() - 1
 	var sample := d / _length * rows
 	var row := mini(int(sample), rows - 1)
@@ -49,7 +92,7 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var direction := Vector3(travel.x, 0.0, travel.z).normalized()
 	var tangent := Vector3(-_length / rows, 0, _centers[row + 1].y - _centers[row].y)
 	var alignment := direction.dot(global_basis * tangent.normalized())
-	return signf(alignment) if absf(alignment) >= MIN_ALIGNMENT else 0.0
+	return signf(alignment) * strength if absf(alignment) >= MIN_ALIGNMENT else 0.0
 
 
 func build(terrain: TerrainManager, route: Route) -> void:
@@ -88,5 +131,7 @@ func build(terrain: TerrainManager, route: Route) -> void:
 	var material := ShaderMaterial.new()
 	material.shader = WIND
 	material.set_shader_parameter("length_m", _length)
+	material.set_shader_parameter("feather", FEATHER)
+	material.set_shader_parameter("fronts", _fronts)
 	material_override = material
 	add_to_group("wind_tunnels")

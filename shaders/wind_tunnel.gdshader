@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 
 uniform float length_m = 100.0;
+uniform vec2 fronts;
+uniform float feather;
 
 // Stagger each lane so the tips of passing gusts never form a solid wall.
 float wisps(vec2 uv, float lanes, float speed, float spacing, float width) {
@@ -17,7 +19,9 @@ float wisps(vec2 uv, float lanes, float speed, float spacing, float width) {
 
 void fragment() {
 	float d = UV.x;
+	float t = d / length_m;
 	float fade = smoothstep(0.0, 2.5, d) * (1.0 - smoothstep(length_m - 18.0, length_m, d));
+	fade *= smoothstep(t, t + feather, fronts.x) - smoothstep(t, t + feather, fronts.y);
 	fade *= 1.0 - smoothstep(410.0, 500.0, length(VERTEX));
 	float curl = UV.y - d * 0.009 + TIME * 0.045 + 0.016 * sin(d * 0.31 - TIME * 3.0);
 	float strands = wisps(vec2(d, curl), 14.0, 20.0, 30.0, 0.065);

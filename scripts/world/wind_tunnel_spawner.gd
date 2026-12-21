@@ -10,14 +10,18 @@ const UNLOAD_RADIUS := 650.0
 var _plans := {}
 var _live := {}
 var _last_position := Vector2.INF
+var _wind_time := 0.0
 
 
-func _process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	# Run time keeps advancing for unloaded routes, but pauses with gameplay.
+	_wind_time += delta
 	var pos := Vector2(_board.global_position.x, _board.global_position.z)
-	if pos.distance_squared_to(_last_position) < 20.0 * 20.0:
-		return
-	_last_position = pos
-	refresh(pos)
+	if pos.distance_squared_to(_last_position) >= 20.0 * 20.0:
+		_last_position = pos
+		refresh(pos)
+	for route in _live:
+		_live[route].update_gust(route, _wind_time)
 
 
 func refresh(pos: Vector2) -> void:
@@ -41,6 +45,7 @@ func refresh(pos: Vector2) -> void:
 					var tunnel := Tunnel.new()
 					add_child(tunnel)
 					tunnel.build(_terrain, route)
+					tunnel.update_gust(route, _wind_time)
 					_live[route] = tunnel
 		east_edge = west_edge
 	for route in _live.keys():
@@ -108,38 +113,60 @@ static func plan_segment(terrain: TerrainManager, east: float, west: float) -> A
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([terrain.world_seed, int(east), "wind"])
 	var routes: Array[Tunnel.Route] = []
-	var count := maxi(1, roundi((west - east) / 590.0))
-	var spacing := (west - east) / count
-	var starts: Array[float] = []
+	var span := west - east
+	var count := maxi(1, roundi(span / 285.0))
+	# Reserve space for every route, including short links. Distribute spare
+	# distance among independent gusts instead of squeezing out the chains.
+	var lengths: Array[float] = []
+	var gaps: Array[float] = []
+	var chain_size := 0
+	var groups := 0
+	var spare := span - 2.0 * TOWER_CLEARANCE
 	for i in count:
-		var anchor := east + (i + 0.5) * spacing - 70.0
-		starts.append(clampf(anchor + rng.randf_range(-80, 80), east + TOWER_CLEARANCE, west - TOWER_CLEARANCE - 250))
-	for i in count:
-		var route := _choose_route(terrain, rng, starts[i], _length(rng))
-		routes.append(route)
-		var next := starts[i + 1] if i + 1 < count else INF
-		var limit := minf(west - TOWER_CLEARANCE, next - 100.0)
-		# Build links westward. Eastbound chains are ridden in reverse order.
-		for link in 2:
-			if rng.randf() >= 0.2:
-				break
-			var reverse := route.finish.x > route.start.x
-			var edge := route.start if reverse else route.finish
-			var gap := rng.randf_range(50, 90)
-			var approach := route.start.direction_to(route.finish) * (-1.0 if reverse else 1.0)
-			var start := edge + approach.slerp(Vector2.LEFT, 0.5).rotated(rng.randf_range(-0.08, 0.08)) * gap
-			var distance := terrain.run_origin.x - start.x
-			var available := limit - distance
-			if distance > next - 250.0 or available < 60.0:
-				break
-			var length := _length(rng)
-			if length > available:
-				length = rng.randf_range(60, minf(90.0, available))
-			var finish := start + Vector2.LEFT * length
-			var bend := _bend(rng, length)
-			route = Tunnel.Route.new(finish, start, bend) if reverse else Tunnel.Route.new(start, finish, bend)
+		var linked := i > 0 and chain_size < 3 and rng.randf() < 0.2
+		chain_size = chain_size + 1 if linked else 1
+		if not linked:
+			groups += 1
+		var gap := rng.randf_range(50.0, 90.0) if linked else 0.0
+		gaps.append(gap)
+		spare -= gap if linked or i == 0 else 90.0
+		var length := _length(rng)
+		if length > spare - (count - i - 1) * 150.0:
+			length = 60.0
+		lengths.append(length)
+		spare -= length
+
+	var cursor := east + TOWER_CLEARANCE
+	var share := spare / groups
+	var previous_jitter := 0.0
+	var first := 0
+	while first < count:
+		var end := first + 1
+		while end < count and gaps[end] > 0.0:
+			end += 1
+		var jitter := rng.randf_range(-0.25, 0.25) * share
+		cursor += (share * 0.5 if first == 0 else 90.0 + share) + jitter - previous_jitter
+		previous_jitter = jitter
+		var route := _choose_route(terrain, rng, cursor, lengths[first])
+		var reverse := route.finish.x > route.start.x
+		var largest := 1.0
+		for i in range(first, end):
+			if i > first:
+				var edge := route.start if reverse else route.finish
+				var approach := route.start.direction_to(route.finish) * (-1.0 if reverse else 1.0)
+				var heading := approach.slerp(Vector2.LEFT, 0.5).rotated(rng.randf_range(-0.08, 0.08))
+				var start := edge + heading * gaps[i]
+				var finish := start + Vector2.LEFT * lengths[i]
+				var bend := _bend(rng, lengths[i])
+				route = Tunnel.Route.new(finish, start, bend) if reverse else Tunnel.Route.new(start, finish, bend)
+			route.size_multiplier = _size_multiplier(rng.randi_range(0, 99))
+			largest = maxf(largest, route.size_multiplier)
 			routes.append(route)
-	# Roll after placement so changing size weights never moves a seeded route.
-	for route in routes:
-		route.size_multiplier = _size_multiplier(rng.randi_range(0, 99))
+			cursor += lengths[i] + gaps[i]
+		# Start the next gust downstream, including on eastbound chains.
+		var gust := Tunnel.Gust.new(rng, largest)
+		for i in range(first, end):
+			routes[i].gust = gust
+			routes[i].delay = 3.0 * (end - 1 - i if reverse else i - first)
+		first = end
 	return routes

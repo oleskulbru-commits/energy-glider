@@ -146,12 +146,13 @@ class WindMomentum:
 	func advance(flow: float, delta: float, braking := false) -> float:
 		# The rush follows contact with the current, independent of stored speed.
 		var inside := flow != 0.0
-		exposure = move_toward(exposure, 1.0 if inside else 0.0, delta / (0.32 if inside else 0.55))
+		exposure = move_toward(exposure, absf(flow), delta / (0.32 if inside else 0.55))
 		if braking and flow > 0.0:
 			flow = 0.0
 		var previous := bonus
 		if flow != 0.0:
-			bonus = move_toward(bonus, flow * MAX_SPEED, ACCEL * delta)
+			# A weakening gust adds less momentum without removing speed already earned.
+			bonus = move_toward(bonus, signf(flow) * MAX_SPEED, ACCEL * absf(flow) * delta)
 			hold = HOLD_TIME
 		else:
 			var decay_time := maxf(delta - hold, 0.0)
