@@ -595,16 +595,14 @@ func _verify_finger_mechanic() -> void:
 		var label := node as Label3D
 		if label == null:
 			continue
-		var host := label.get_parent() as Node3D
-		if host == null:
-			continue
+		# Pooled world labels are positioned directly. Check the visible number.
 		var to_finger := Vector2(
-			host.global_position.x - finger.global_position.x,
-			host.global_position.z - finger.global_position.z
+			label.global_position.x - finger.global_position.x,
+			label.global_position.z - finger.global_position.z
 		)
 		var to_boss := Vector2(
-			host.global_position.x - boss.global_position.x,
-			host.global_position.z - boss.global_position.z
+			label.global_position.x - boss.global_position.x,
+			label.global_position.z - boss.global_position.z
 		)
 		if to_finger.length() < to_boss.length() and label.text == "20":
 			float_near_finger = true

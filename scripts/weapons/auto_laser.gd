@@ -111,7 +111,45 @@ func _claimed_lock_ids() -> Dictionary:
 	return exclude
 
 
+## Only shared by beams at the same muzzle during this synchronous update.
+## Damage can kill a lock, change a boss phase or spawn more collision shapes.
+class LockScan:
+	var _valid := false
+	var _magnet: Node3D
+	var _candidates: Array[Node3D] = []
+	var _distances: Array[float] = []
+
+	func invalidate() -> void:
+		_valid = false
+
+	func closest(
+		pills: Array, origin: Vector3, facing: Vector3, range_m: float, exclude: Dictionary
+	) -> Node3D:
+		if not _valid:
+			_magnet = WeaponTargeting.find_magnet(pills, origin, facing, range_m)
+			if _magnet == null:
+				var points: Array[Vector3] = []
+				_candidates = AutoRifle.collect_candidates(pills, origin, facing, range_m, points)
+				_distances.clear()
+				for pos in points:
+					_distances.append(AutoRifle.xz_distance(origin, pos))
+			_valid = true
+		if _magnet != null:
+			return _magnet
+		var best: Node3D
+		var distance := INF
+		for i in _candidates.size():
+			if _distances[i] < distance and not exclude.has(_candidates[i].get_instance_id()):
+				distance = _distances[i]
+				best = _candidates[i]
+		return best
+
+
 func _tick_beams(delta: float) -> void:
+	if _beams.is_empty():
+		return
+	var scan := LockScan.new()
+	var acquire_range := _current_range()
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var pills := _pills()
@@ -120,7 +158,7 @@ func _tick_beams(delta: float) -> void:
 	for beam in _beams:
 		if not is_instance_valid(beam) or beam.finished:
 			continue
-		beam.advance(delta, origin, facing, pills, _rng, bonus, crit, _current_range())
+		beam.advance(delta, origin, facing, pills, _rng, bonus, crit, acquire_range, scan)
 
 
 func _prune_finished() -> void:
@@ -267,15 +305,7 @@ static func pick_active_target(
 	range_m: float,
 	exclude: Dictionary
 ) -> Node3D:
-	var magnet := WeaponTargeting.find_magnet(pills, origin, facing, range_m)
-	if magnet != null:
-		return magnet
-	var candidates: Array[Node3D] = []
-	for pill in AutoRifle.collect_candidates(pills, origin, facing, range_m):
-		if exclude.has(pill.get_instance_id()):
-			continue
-		candidates.append(pill)
-	return AutoRifle.closest_candidate(candidates, origin)
+	return LockScan.new().closest(pills, origin, facing, range_m, exclude)
 
 
 ## Primary lock only. Bounce hops may still overlap other beams' targets.

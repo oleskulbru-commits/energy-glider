@@ -207,9 +207,6 @@ static func pick_best_target(
 	facing: Vector3,
 	range_m: float
 ) -> Node3D:
-	var magnet := WeaponTargeting.find_magnet(pills, origin, facing, range_m)
-	if magnet != null:
-		return magnet
 	var ranked := rank_targets(pills, origin, facing, range_m, 1)
 	if ranked.is_empty():
 		return null
@@ -256,17 +253,29 @@ static func rank_targets(
 		for _i in want:
 			ranked.append(magnet)
 		return ranked
-	var candidates := AutoRifle.collect_candidates(pills, origin, facing, range_m)
-	candidates.sort_custom(
-		func(a: Node3D, b: Node3D) -> bool:
-			return (
-				aim_score(origin, facing, WeaponTargeting.lock_point(a, origin), range_m)
-				> aim_score(origin, facing, WeaponTargeting.lock_point(b, origin), range_m)
-			)
-	)
+	var points: Array[Vector3] = []
+	var candidates := AutoRifle.collect_candidates(pills, origin, facing, range_m, points)
+	if candidates.is_empty():
+		return ranked
+	var best := 0
+	var tied := false
+	var scores: Array[float] = []
+	for i in points.size():
+		scores.append(aim_score(origin, facing, points[i], range_m))
+		if scores[i] > scores[best]:
+			best = i
+			tied = false
+		elif i > 0 and scores[i] == scores[best]:
+			tied = true
+	if want == 1 and not tied:
+		ranked.append(candidates[best])
+		return ranked
+	# Match the original sorting order on exact ties without recomputing aim points.
+	var order := range(candidates.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return scores[a] > scores[b])
 	var take := mini(want, candidates.size())
 	for i in take:
-		ranked.append(candidates[i])
+		ranked.append(candidates[order[i]])
 	return ranked
 
 

@@ -26,9 +26,12 @@ static func spawn_from_preset(
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
 		return null
-	var fx: GroundBurnDecalVfx = load("res://scripts/vfx/ground_burn_decal_vfx.gd").new()
+	var fx := GroundBurnDecalVfx.new()
 	fx.name = "GroundBurnDecal"
 	parent.add_child(fx)
+	var budget := DebrisBudget.find_in_tree(tree)
+	if budget != null:
+		budget.register_scorch(fx)
 	fx.configure(world_pos, preset, scale_mult, terrain, tree)
 	return fx
 
@@ -95,7 +98,10 @@ func _finish_conforming_mesh(
 	lifetime_sec: float,
 	fade_sec: float
 ) -> void:
-	if not is_instance_valid(self) or _mesh == null:
+	if is_queued_for_deletion() or _mesh == null:
+		return
+	if not is_instance_valid(terrain):
+		queue_free()
 		return
 	_mesh.mesh = _build_conforming_mesh(surface, world_pos, diameter, terrain, space)
 	_mesh.scale = Vector3.ONE
@@ -135,68 +141,30 @@ func _build_conforming_mesh(
 ) -> ArrayMesh:
 	var center: Vector3 = surface.position
 	var basis := TerrainQueryScript.basis_from_up(surface.normal)
-	var segments := GRID_SEGMENTS
+	# A 16 x 16 grid has 256 unique samples shared by 450 triangles.
+	var inverse := global_transform.affine_inverse()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in segments - 1:
-		for i in segments - 1:
-			_add_conforming_quad(
-				st,
-				center,
-				basis,
-				diameter,
-				terrain,
-				space,
-				world_pos.y + 2.0,
-				i,
-				j,
-				segments
-			)
+	for j in GRID_SEGMENTS:
+		for i in GRID_SEGMENTS:
+			var uv := Vector2(i, j) / float(GRID_SEGMENTS - 1)
+			var offset := basis.x * ((uv.x - 0.5) * diameter) + basis.z * ((uv.y - 0.5) * diameter)
+			var point := center + offset
+			var height := TerrainQueryScript.sample_height(terrain, space, point.x, point.z, world_pos.y + 2.0)
+			point.y = center.y if is_nan(height) else height
+			st.set_uv(uv)
+			st.add_vertex(inverse * (point + basis.y * GROUND_LIFT_M))
+	for j in GRID_SEGMENTS - 1:
+		for i in GRID_SEGMENTS - 1:
+			var corner := j * GRID_SEGMENTS + i
+			st.add_index(corner)
+			st.add_index(corner + 1)
+			st.add_index(corner + GRID_SEGMENTS + 1)
+			st.add_index(corner)
+			st.add_index(corner + GRID_SEGMENTS + 1)
+			st.add_index(corner + GRID_SEGMENTS)
 	st.generate_normals()
 	return st.commit()
-
-
-func _add_conforming_quad(
-	st: SurfaceTool,
-	center: Vector3,
-	basis: Basis,
-	diameter: float,
-	terrain: TerrainManager,
-	space: PhysicsDirectSpaceState3D,
-	height_hint: float,
-	i: int,
-	j: int,
-	segments: int
-) -> void:
-	var corners := [
-		Vector2i(i, j),
-		Vector2i(i + 1, j),
-		Vector2i(i + 1, j + 1),
-		Vector2i(i, j + 1),
-	]
-	var tri_indices := [0, 1, 2, 0, 2, 3]
-	for idx in tri_indices:
-		var cell: Vector2i = corners[idx]
-		var u := float(cell.x) / float(segments - 1) - 0.5
-		var v := float(cell.y) / float(segments - 1) - 0.5
-		var offset := basis.x * (u * diameter) + basis.z * (v * diameter)
-		var sample_x := center.x + offset.x
-		var sample_z := center.z + offset.z
-		var ground_y := TerrainQueryScript.sample_height(
-			terrain,
-			space,
-			sample_x,
-			sample_z,
-			height_hint
-		)
-		if is_nan(ground_y):
-			ground_y = center.y
-		var ground_point := Vector3(sample_x, ground_y, sample_z)
-		var world_vertex := ground_point + basis.y * GROUND_LIFT_M
-		var local_vertex := global_transform.affine_inverse() * world_vertex
-		var uv := Vector2(float(cell.x) / float(segments - 1), float(cell.y) / float(segments - 1))
-		st.set_uv(uv)
-		st.add_vertex(local_vertex)
 
 
 func _build_flat_quad() -> QuadMesh:
@@ -206,23 +174,13 @@ func _build_flat_quad() -> QuadMesh:
 
 
 func _begin_lifetime(lifetime_sec: float, fade_sec: float) -> void:
-	var tree := get_tree()
-	if tree == null or _material == null:
-		return
-	var hold_sec := maxf(lifetime_sec - fade_sec, 0.0)
-	await tree.create_timer(hold_sec).timeout
-	if not is_instance_valid(self) or _material == null:
-		return
-	var start_alpha: float = _material.get_shader_parameter("alpha_scale")
+	# A node-bound tween is cancelled when the oldest scorch is retired.
 	var tween := create_tween()
-	tween.tween_method(
-		func(value: float) -> void:
-			if is_instance_valid(_material):
-				_material.set_shader_parameter("alpha_scale", value),
-		start_alpha,
-		0.0,
-		maxf(fade_sec, 0.01)
-	)
-	await tween.finished
-	if is_instance_valid(self):
-		queue_free()
+	tween.tween_interval(maxf(lifetime_sec - fade_sec, 0.0))
+	var start_alpha: float = _material.get_shader_parameter("alpha_scale")
+	tween.tween_method(_set_opacity, start_alpha, 0.0, maxf(fade_sec, 0.01))
+	tween.tween_callback(queue_free)
+
+
+func _set_opacity(value: float) -> void:
+	_material.set_shader_parameter("alpha_scale", value)

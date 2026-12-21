@@ -119,4 +119,3 @@ mesh = SubResource("CylinderMesh_f1myi")
 [node name="OmniLight3D" type="OmniLight3D" parent="Missile_Projectile_1/Streak" unique_id=1822887048]
 transform = Transform3D(1, 7.29906e-08, 2.5112486e-15, 0, 0.7870969, -1.6631253e-08, 0, 0, 1.0000001, 6.519258e-09, 1.0988033, 5.2154064e-08)
 light_color = Color(0.455, 0.798, 1.6, 1)
-shadow_enabled = true

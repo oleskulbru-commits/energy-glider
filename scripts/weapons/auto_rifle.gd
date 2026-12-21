@@ -238,7 +238,8 @@ static func collect_candidates(
 	pills: Array,
 	origin: Vector3,
 	facing: Vector3,
-	range_m: float
+	range_m: float,
+	points: Array[Vector3] = []
 ) -> Array[Node3D]:
 	var found: Array[Node3D] = []
 	for node in pills:
@@ -249,13 +250,15 @@ static func collect_candidates(
 			continue
 		if pill is SwarmPill and not (pill as SwarmPill).is_alive():
 			continue
-		if not WeaponTargeting.in_xz_range(origin, pill, range_m):
+		var point := WeaponTargeting.lock_point(pill, origin)
+		if xz_distance(origin, point) > range_m:
 			continue
-		if not WeaponTargeting.is_lock_in_front(origin, facing, pill):
+		if not WeaponTargeting.point_in_front(origin, facing, point):
 			continue
-		if not WeaponTargeting.has_line_of_sight(origin, pill):
+		if not WeaponTargeting.has_line_of_sight(origin, pill, point):
 			continue
 		found.append(pill)
+		points.append(point)
 	return found
 
 
@@ -334,30 +337,36 @@ static func pick_bounce_target(
 	from: Vector3,
 	bounce_range: float,
 	exclude: Dictionary,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	grid: WeaponTargeting.NearbyTargets = null
 ) -> Node3D:
-	var bounce_pills: Array = []
-	for node in pills:
-		if node == null or not is_instance_valid(node):
-			continue
-		if exclude.has(node.get_instance_id()):
-			continue
-		bounce_pills.append(node)
-	var magnet := WeaponTargeting.find_magnet_bounce(bounce_pills, from, bounce_range)
-	if magnet != null:
-		return magnet
 	var found: Array[Node3D] = []
+	var magnet: Node3D
+	var priority := WeaponTargeting.MAGNET_GROUPS.size()
 	for node in pills:
 		var pill := node as Node3D
-		if pill == null or not is_instance_valid(pill):
+		if not is_instance_valid(pill) or exclude.has(pill.get_instance_id()):
 			continue
 		if pill is SwarmPill and not (pill as SwarmPill).is_alive():
 			continue
-		if exclude.has(pill.get_instance_id()):
-			continue
-		if not WeaponTargeting.in_xz_range(from, pill, bounce_range):
-			continue
-		found.append(pill)
+		var rank := priority
+		if grid != null:
+			if not grid.in_bounce_range(from, pill, bounce_range):
+				continue
+			rank = grid.magnet_ranks.get(pill, priority)
+		else:
+			if not WeaponTargeting.in_xz_range(from, pill, bounce_range):
+				continue
+			rank = WeaponTargeting.magnet_rank(pill)
+		if rank < priority:
+			if rank == 0:
+				return pill
+			magnet = pill
+			priority = rank
+		if magnet == null:
+			found.append(pill)
+	if magnet != null:
+		return magnet
 	if found.is_empty() or rng == null:
 		return null
 	return found[rng.randi_range(0, found.size() - 1)]
@@ -376,8 +385,12 @@ static func build_bounce_chain(
 	var exclude: Dictionary = {}
 	exclude[start.get_instance_id()] = true
 	var from := WeaponTargeting.lock_point(start, start.global_position)
+	var grid: WeaponTargeting.NearbyTargets
+	if bounce_count >= 3 and pills.size() >= WeaponTargeting.NearbyTargets.MIN_TARGETS:
+		grid = WeaponTargeting.NearbyTargets.new(pills, bounce_range, true)
 	for _i in bounce_count:
-		var next := pick_bounce_target(pills, from, bounce_range, exclude, rng)
+		var nearby := grid.near(from) if grid != null else pills
+		var next := pick_bounce_target(nearby, from, bounce_range, exclude, rng, grid)
 		if next == null:
 			break
 		chain.append(next)

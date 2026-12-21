@@ -21,6 +21,7 @@ const WARMUP_Y_OFFSET := -2048.0
 const PROXIMITY_FADE_REFERENCE_WORLD_SCALE := 12.0
 ## QuadMesh spans 1 unit; world_scale maps directly to outer size.
 const MESH_UNIT_EXTENT := 1.0
+const CHAIN_SCALE := 0.55
 
 const FREE_BUFFER_SEC := 0.05
 ## Hold the final flipbook frame so the smoke tail reads before cleanup (~2.0s + hold).
@@ -38,8 +39,13 @@ var _material: ShaderMaterial
 var _color_textures: Array[Texture2D] = []
 var _flash_light: OmniLight3D
 var _last_frame_hold_left := -1.0
+var _last_frame_idx := -1
+var _chain_pool: DebrisBudget.EffectPool
+var _light_tween: Tween
 
 static var _warmup_done := false
+static var _chain_frames: Array[ShaderMaterial] = []
+static var _billboard_quad := make_billboard_quad()
 
 
 static func warmup(tree: SceneTree) -> void:
@@ -52,6 +58,7 @@ static func warmup(tree: SceneTree) -> void:
 static func _warmup_impl(tree: SceneTree) -> void:
 	for preset in [DefaultPresetResource, DronePresetResource]:
 		_preload_preset_textures(preset)
+	_prepare_chain_frames()
 
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
@@ -70,6 +77,21 @@ static func _warmup_impl(tree: SceneTree) -> void:
 	await tree.process_frame
 	await tree.process_frame
 	holder.queue_free()
+
+
+## All secondary blasts use the same preset and scale. Share one immutable
+## material per animation frame so starting a chain needs no shader copies.
+static func _prepare_chain_frames() -> void:
+	if not _chain_frames.is_empty():
+		return
+	var p := DefaultPresetResource
+	var textures := VfxFlipbookScript.load_texture_sequence(
+		p.texture_dir, p.color_prefix, p.frame_count, p.color_frame_offset
+	)
+	for texture in textures:
+		var mat := duplicate_material(p, CHAIN_SCALE)
+		set_frame_texture(mat, texture)
+		_chain_frames.append(mat)
 
 
 static func _preload_preset_textures(preset: AerialExplosionPreset) -> void:
@@ -151,6 +173,22 @@ static func spawn(
 		frame_start = randf_range(0.0, max_start)
 	var fx := AerialExplosionVfx.new()
 	parent.add_child(fx)
+	_play_impact(fx, tree, world_pos, resolved, resolved_scale, terrain, impact_dir, hit_body, frame_start)
+	return fx
+
+
+static func _play_impact(
+	fx: AerialExplosionVfx,
+	tree: SceneTree,
+	world_pos: Vector3,
+	resolved: AerialExplosionPreset,
+	resolved_scale: float,
+	terrain: TerrainManager = null,
+	impact_dir := Vector3.ZERO,
+	hit_body: Node = null,
+	frame_start := 0.0,
+	ember_pool: DebrisBudget.EffectPool = null
+) -> void:
 	fx.global_position = world_pos
 	fx._impact_dir = impact_dir
 	var clearance := ground_clearance_m(world_pos, terrain, tree)
@@ -158,9 +196,43 @@ static func spawn(
 	_maybe_spawn_ground_burn_decal(
 		tree, world_pos, resolved, resolved_scale, terrain, hit_body, clearance
 	)
-	_maybe_spawn_impact_sparks(tree, world_pos, resolved, resolved_scale, impact_dir)
+	_maybe_spawn_impact_sparks(tree, world_pos, resolved, resolved_scale, impact_dir, ember_pool)
 	fx.configure(resolved, resolved_scale, frame_start)
-	return fx
+
+
+## Chain Reaction can resolve dozens of hits in a single physics tick. Keep the
+## normal flipbook and shake for distinct hits, reserving lights and decals for a few.
+static func spawn_chain_flash(tree: SceneTree, center: Vector3) -> void:
+	var budget := DebrisBudget.find_in_tree(tree)
+	if budget == null:
+		spawn(tree, center, DefaultPresetResource, CHAIN_SCALE)
+		return
+	var detail := budget.request_chain_flash(center)
+	var parent := SceneUtilScript.world_parent(tree)
+	if parent == null:
+		return
+	var fx: AerialExplosionVfx
+	if detail == DebrisBudget.Flash.FULL:
+		fx = budget.chain_lights.acquire(parent, AerialExplosionVfx.new) as AerialExplosionVfx
+		if fx != null:
+			fx._chain_pool = budget.chain_lights
+			_play_impact(
+				fx, tree, center, DefaultPresetResource, CHAIN_SCALE,
+				null, Vector3.ZERO, null, 0.0, budget.chain_embers
+			)
+			if fx._flash_light != null:
+				budget.register_chain_light(fx._flash_light)
+			return
+	budget.share_chain_light(center)
+	if DefaultPresetResource.spawn_sparks and DefaultPresetResource.spark_count > 0:
+		SparkParticleVfx.skip_burst_seeds()
+	if detail == DebrisBudget.Flash.MERGED:
+		return
+	fx = budget.chain_billboards.acquire(parent, AerialExplosionVfx.new) as AerialExplosionVfx
+	if fx != null:
+		fx._chain_pool = budget.chain_billboards
+		fx.global_position = center
+		fx.configure(DefaultPresetResource, CHAIN_SCALE, 0.0, false)
 
 
 static func make_billboard_quad() -> QuadMesh:
@@ -186,7 +258,7 @@ static func configure_billboard_mesh(
 	if mesh_instance == null or preset == null:
 		return
 	if mesh_instance.mesh == null or not mesh_instance.mesh is QuadMesh:
-		mesh_instance.mesh = make_billboard_quad()
+		mesh_instance.mesh = _billboard_quad
 	var scale := mesh_uniform_scale_for(preset, scale_mult)
 	mesh_instance.scale = Vector3(scale, scale, scale)
 	mesh_instance.position = Vector3.ZERO
@@ -288,7 +360,8 @@ static func _maybe_spawn_impact_sparks(
 	world_pos: Vector3,
 	preset: AerialExplosionPreset,
 	scale_mult: float,
-	impact_dir: Vector3 = Vector3.ZERO
+	impact_dir: Vector3 = Vector3.ZERO,
+	ember_pool: DebrisBudget.EffectPool = null
 ) -> void:
 	if preset == null or not preset.spawn_sparks:
 		return
@@ -297,7 +370,8 @@ static func _maybe_spawn_impact_sparks(
 		world_pos,
 		preset,
 		scale_mult,
-		spark_spray_dir(impact_dir)
+		spark_spray_dir(impact_dir),
+		ember_pool
 	)
 
 
@@ -384,17 +458,23 @@ func _ready() -> void:
 func configure(
 	preset_override: AerialExplosionPreset,
 	scale_mult: float = 1.0,
-	frame_start: float = 0.0
+	frame_start: float = 0.0,
+	with_light := true
 ) -> void:
 	_preset = preset_override
 	preset = preset_override
 	_scale_mult = maxf(scale_mult, 0.01)
 	_frame = maxf(frame_start, 0.0)
-	if not _load_sequences():
-		queue_free()
-		return
-	_build_billboard_mesh()
-	if _preset.spawn_light:
+	_last_frame_hold_left = -1.0
+	_last_frame_idx = -1
+	set_process(true)
+	# Only chain effects are pooled. Each pool has one fixed preset and scale.
+	if _chain_pool == null or _mesh == null:
+		if not _load_sequences():
+			queue_free()
+			return
+		_build_billboard_mesh()
+	if with_light and _preset.spawn_light:
 		_add_flash_light()
 	if _preset.shake_strength > 0.0 and _preset.shake_radius_m > 0.0:
 		CameraImpactShakeScript.request(
@@ -420,7 +500,13 @@ func _process(delta: float) -> void:
 		_last_frame_hold_left = LAST_FRAME_HOLD_SEC
 	_last_frame_hold_left -= delta
 	if _last_frame_hold_left <= 0.0:
-		queue_free()
+		if _chain_pool == null:
+			queue_free()
+		else:
+			set_process(false)
+			if _light_tween != null:
+				_light_tween.kill()
+			_chain_pool.release(self)
 
 
 func _load_sequences() -> bool:
@@ -449,30 +535,39 @@ func _build_billboard_mesh() -> void:
 	_mesh = MeshInstance3D.new()
 	_mesh.name = "ExplosionBillboard"
 	configure_billboard_mesh(_mesh, _preset, _scale_mult)
-	_material = duplicate_material(_preset, _scale_mult)
-	_mesh.material_override = _material
+	if _chain_pool != null:
+		_prepare_chain_frames()
+	else:
+		_material = duplicate_material(_preset, _scale_mult)
+		_mesh.material_override = _material
 	add_child(_mesh)
 
 
 func _add_flash_light() -> void:
-	_flash_light = OmniLight3D.new()
-	_flash_light.name = "FlashLight"
-	_flash_light.light_color = _preset.light_color
+	if _flash_light == null:
+		_flash_light = OmniLight3D.new()
+		_flash_light.name = "FlashLight"
+		_flash_light.light_color = _preset.light_color
+		_flash_light.omni_range = _preset.light_range_m
+		_flash_light.shadow_enabled = false
+		add_child(_flash_light)
 	_flash_light.light_energy = _preset.light_energy
-	_flash_light.omni_range = _preset.light_range_m
-	_flash_light.shadow_enabled = false
-	add_child(_flash_light)
 	var duration := (
 		float(_preset.frame_count) / maxf(_preset.fps, 0.001)
 		+ LAST_FRAME_HOLD_SEC
 		+ FREE_BUFFER_SEC
 	)
-	var tween := create_tween()
-	tween.tween_property(_flash_light, "light_energy", 0.0, duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_light_tween = create_tween()
+	_light_tween.tween_property(_flash_light, "light_energy", 0.0, duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 
 
 func _set_frame(frame_idx: int) -> void:
-	if _material == null:
-		return
 	var idx := clampi(frame_idx, 0, _preset.frame_count - 1)
-	set_frame_texture(_material, _color_textures[idx])
+	if idx == _last_frame_idx:
+		return
+	if _chain_pool != null:
+		_material = _chain_frames[idx]
+		_mesh.material_override = _material
+	else:
+		set_frame_texture(_material, _color_textures[idx])
+	_last_frame_idx = idx

@@ -173,7 +173,12 @@ func _spawn_piece(entry: Dictionary, hit_pos: Vector3, hit_dir: Vector3, scale_m
 
 	var mesh_copy := _mesh_instance_from_entry(entry, scale_mult)
 	body.add_child(mesh_copy)
-	var collision := _collision_for_mesh(mesh)
+	# A kit has a finite set of immutable meshes. Share the hull between hits.
+	if not entry.has("shape"):
+		var shape := mesh.create_convex_shape(true, false)
+		entry.shape = shape if shape != null else mesh.create_trimesh_shape()
+	var collision := CollisionShape3D.new()
+	collision.shape = entry.shape
 	collision.scale = Vector3.ONE * scale_mult
 	body.add_child(collision)
 
@@ -215,15 +220,6 @@ func _mesh_instance_from_entry(entry: Dictionary, scale_mult: float) -> MeshInst
 	if override_mat != null:
 		copy.material_override = override_mat
 	return copy
-
-
-func _collision_for_mesh(mesh: Mesh) -> CollisionShape3D:
-	var shape_node := CollisionShape3D.new()
-	var shape: Shape3D = mesh.create_convex_shape(true, false)
-	if shape == null:
-		shape = mesh.create_trimesh_shape()
-	shape_node.shape = shape
-	return shape_node
 
 
 func _apply_burst_impulse(body: RigidBody3D, hit_pos: Vector3, hit_dir: Vector3) -> void:

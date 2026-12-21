@@ -99,6 +99,10 @@ func _boot() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
+	const LaserReticle := preload("res://scripts/enemies/laser_ground_reticle.gd")
+	# The first lock-on otherwise loads all 60 textures inside a combat tick.
+	LaserReticle.warmup()
+	CrawlerDeathBurst.warmup()
 	await AerialExplosionVfxScript.warmup(get_tree())
 	_capture_spawn_pose()
 	_connect_player()

@@ -9,6 +9,16 @@ const LIFETIME_SEC := 0.12
 const CORE_RADIUS := 0.13
 const GLOW_RADIUS := 0.30
 
+static var _spark_mesh := SparkParticleVfx.round_spark(
+	0.1, Color(0.95, 0.88, 1.0, 1.0), Color(0.7, 0.4, 1.0, 1.0), 5.0
+)
+static var _core_mesh := _rod_mesh(
+	CORE_RADIUS, Color(1.0, 0.96, 1.0, 1.0), Color(0.92, 0.82, 1.0, 1.0), 8.0
+)
+static var _glow_mesh := _rod_mesh(
+	GLOW_RADIUS, Color(0.72, 0.42, 1.0, 0.42), Color(0.62, 0.28, 1.0, 1.0), 3.8
+)
+
 var _from := Vector3.ZERO
 var _to := Vector3.ZERO
 var _is_link := false
@@ -67,34 +77,28 @@ func _build_link() -> void:
 		look_at(_to, Vector3.FORWARD)
 	else:
 		look_at(_to, Vector3.UP)
-	var core := _make_rod(CORE_RADIUS, Color(1.0, 0.96, 1.0, 1.0), Color(0.92, 0.82, 1.0, 1.0), 8.0, length)
-	var glow := _make_rod(GLOW_RADIUS, Color(0.72, 0.42, 1.0, 0.42), Color(0.62, 0.28, 1.0, 1.0), 3.8, length)
-	core.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	glow.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	var mid := Vector3(0.0, 0.0, -length * 0.5)
-	core.position = mid
-	glow.position = mid
-	add_child(glow)
-	add_child(core)
+	_build_rod(length)
 
 
 func _build_rod(height: float) -> void:
-	var core := _make_rod(CORE_RADIUS, Color(1.0, 0.96, 1.0, 1.0), Color(0.92, 0.82, 1.0, 1.0), 8.0, height)
-	var glow := _make_rod(GLOW_RADIUS, Color(0.72, 0.42, 1.0, 0.42), Color(0.62, 0.28, 1.0, 1.0), 3.8, height)
-	var mid := Vector3(0.0, height * 0.5, 0.0)
-	core.position = mid
-	glow.position = mid
-	add_child(glow)
-	add_child(core)
+	# Every hop has the same taper. Stretch the unit cylinders along local Y.
+	var mid := (Vector3.FORWARD if _is_link else Vector3.UP) * (height * 0.5)
+	for mesh in [_glow_mesh, _core_mesh]:
+		var rod := MeshInstance3D.new()
+		rod.mesh = mesh
+		rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rod.scale.y = height
+		if _is_link:
+			rod.rotation.x = -PI * 0.5
+		rod.position = mid
+		add_child(rod)
 
 
-func _make_rod(
-	radius: float, albedo: Color, emission: Color, energy: float, height: float
-) -> MeshInstance3D:
+static func _rod_mesh(radius: float, albedo: Color, emission: Color, energy: float) -> CylinderMesh:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = radius * 0.45
 	mesh.bottom_radius = radius
-	mesh.height = height
+	mesh.height = 1.0
 	mesh.radial_segments = 10
 	mesh.rings = 1
 	var mat := StandardMaterial3D.new()
@@ -107,10 +111,7 @@ func _make_rod(
 	if albedo.a < 1.0:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mesh.material = mat
-	var rod := MeshInstance3D.new()
-	rod.mesh = mesh
-	rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return rod
+	return mesh
 
 
 func _burst_sparks(at: Vector3) -> void:
@@ -132,19 +133,7 @@ func _burst_sparks(at: Vector3) -> void:
 	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sparks.local_coords = false
 	sparks.top_level = true
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.95, 0.88, 1.0, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(0.7, 0.4, 1.0, 1.0)
-	mat.emission_energy_multiplier = 5.0
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.disable_fog = true
-	sparks.material_override = mat
-	var spark := SphereMesh.new()
-	spark.radius = 0.1
-	spark.height = 0.2
-	sparks.mesh = spark
+	sparks.mesh = _spark_mesh
 	add_child(sparks)
 	sparks.global_position = at
 	sparks.restart()

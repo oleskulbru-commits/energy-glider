@@ -126,15 +126,27 @@ func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) 
 		return
 	_resolving = true
 	var targets := tree.get_nodes_in_group("swarm_pill")
+	var grid: WeaponTargeting.NearbyTargets
+	var first := true
 	while not _explosions.is_empty():
 		var blast: Dictionary = _explosions.pop_back()
 		var center: Vector3 = blast.center
-		AerialExplosionVfx.spawn(tree, center, null, 0.55)
-		for enemy in targets:
+		AerialExplosionVfx.spawn_chain_flash(tree, center)
+		var nearby := grid.near(center) if grid != null else targets
+		for enemy in nearby:
 			if not is_instance_valid(enemy) or not enemy is SwarmPill or enemy.is_queued_for_deletion():
 				continue
 			if not enemy.is_alive() or enemy is SunEaterFinger:
 				continue
-			if enemy.distance_to_hitbox(center) <= BLAST_RADIUS:
+			if enemy.within_blast(center, BLAST_RADIUS):
 				enemy.take_damage(blast.damage, Vector3.ZERO, false, 0.0, weapon)
+		# Skip building an index for a single kill. Remove the first wave of
+		# casualties once, before processing secondary blasts in original order.
+		if first and not _explosions.is_empty():
+			first = false
+			targets = targets.filter(func(node: Node) -> bool:
+				return is_instance_valid(node) and node is SwarmPill and node.is_alive()
+			)
+			if targets.size() >= WeaponTargeting.NearbyTargets.MIN_TARGETS and _explosions.size() > 1:
+				grid = WeaponTargeting.NearbyTargets.new(targets, BLAST_RADIUS)
 	_resolving = false
