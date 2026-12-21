@@ -31,6 +31,33 @@ const LOOPING_INHERIT_VELOCITY_RATIO := 0.22
 const LOOPING_TRANSFORM_ALIGN := GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD
 
 
+## Godot 4.7 CPU and GPU emitters draw a global seed on construction and
+## again on restart. Combat bonuses and Vestige drops use that same stream.
+static func skip_burst_seeds() -> void:
+	randi()
+	randi()
+
+
+## A small round silhouette is enough for these unshaded, glowing particles.
+## Each emitter type shares one immutable mesh and material across all its bursts.
+static func round_spark(radius: float, albedo: Color, emission: Color, energy: float) -> SphereMesh:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = albedo
+	mat.emission_enabled = true
+	mat.emission = emission
+	mat.emission_energy_multiplier = energy
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.disable_fog = true
+	var spark := SphereMesh.new()
+	spark.radial_segments = 10
+	spark.rings = 4
+	spark.radius = radius
+	spark.height = 2.0 * radius
+	spark.material = mat
+	return spark
+
+
 static func apply_spark_look(material: ShaderMaterial) -> void:
 	if material == null:
 		return

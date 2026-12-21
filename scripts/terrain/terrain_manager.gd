@@ -7,6 +7,7 @@ const UNLOAD_RADIUS := 3
 const INITIAL_LOAD_RADIUS := LOAD_RADIUS
 const MAX_MESH_FINALIZE_PER_FRAME := 1
 const MAX_COLLISION_FINALIZE_PER_FRAME := 1
+const DistantDunes = preload("res://scripts/terrain/distant_dunes.gd")
 const LevelRunScript = preload("res://scripts/game/level_run.gd")
 const RUN_SESSION_PATH := "user://run_session.cfg"
 
@@ -22,6 +23,7 @@ var _pending_chunks: Dictionary = {}
 var _mesh_ready_queue: Array[Dictionary] = []
 var _collision_pending: Array[Dictionary] = []
 var _track_node: Node3D
+var _distant_dunes: DistantDunes
 
 
 func _ready() -> void:
@@ -130,6 +132,12 @@ func _get_track_position() -> Vector3:
 
 func _update_streaming() -> void:
 	var track_pos := _get_track_position()
+	if _distant_dunes == null and sand_material is BaseMaterial3D:
+		_distant_dunes = DistantDunes.new(world_seed, sand_material)
+		# Keep get_children() limited to the playable chunks and their colliders.
+		add_child(_distant_dunes, false, Node.INTERNAL_MODE_BACK)
+	if _distant_dunes != null:
+		_distant_dunes.follow(track_pos)
 	var center := _world_to_chunk(track_pos)
 
 	for dx in range(-LOAD_RADIUS, LOAD_RADIUS + 1):
@@ -168,13 +176,10 @@ func _build_chunk_async(key: Vector2i) -> void:
 	var sampler := DuneHeight.new(world_seed)
 	sampler.set_run_origin(run_origin)
 	var build_result := ChunkBuilder.build(sampler, key.x, key.y)
-	var collision_result := ChunkBuilder.build_collision(sampler, key.x, key.y)
 	var payload := {
 		"chunk_key": key,
 		"mesh_arrays": build_result["mesh_arrays"],
-		"collision_arrays": collision_result["mesh_arrays"],
-		"verts_per_side": build_result["verts_per_side"],
-		"collision_verts_per_side": collision_result["verts_per_side"],
+		"collision_faces": ChunkBuilder.collision_faces(build_result),
 	}
 	call_deferred("_on_chunk_built", payload)
 
@@ -219,7 +224,7 @@ func _finalize_meshes() -> void:
 		add_child(chunk)
 		_collision_pending.append({
 			"chunk": chunk,
-			"collision_arrays": payload["collision_arrays"],
+			"collision_faces": payload["collision_faces"],
 		})
 		finalized += 1
 
@@ -266,12 +271,8 @@ func _finalize_collisions() -> void:
 			_collision_pending.remove_at(index)
 			continue
 
-		var collision_mesh := ArrayMesh.new()
-		collision_mesh.add_surface_from_arrays(
-			Mesh.PRIMITIVE_TRIANGLES,
-			entry["collision_arrays"]
-		)
-		var shape := collision_mesh.create_trimesh_shape()
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(entry["collision_faces"])
 		var collision_shape := CollisionShape3D.new()
 		collision_shape.shape = shape
 		static_body.add_child(collision_shape)

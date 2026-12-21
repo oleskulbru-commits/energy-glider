@@ -13,6 +13,11 @@ const BEAM_TILE_LENGTH_M := 2.5
 const _GLOW_MAT := preload("res://assets/materials/vfx/laser_beam_glow.tres")
 const _CORE_MAT := preload("res://assets/materials/vfx/laser_beam_core.tres")
 
+static var _unit_quad := QuadMesh.new()
+static var _spark_mesh := SparkParticleVfx.round_spark(
+	0.09, Color(1.0, 0.82, 0.42, 1.0), Color(1.0, 0.45, 0.16, 1.0), 5.5
+)
+
 var finished := false
 
 var _fire_left := 0.0
@@ -68,7 +73,8 @@ func advance(
 	rng: RandomNumberGenerator,
 	damage_bonus: float,
 	crit_chance: float,
-	acquire_range: float = -1.0
+	acquire_range: float = -1.0,
+	scan: AutoLaser.LockScan = null
 ) -> void:
 	if acquire_range >= 0.0:
 		_acquire_range = acquire_range
@@ -79,17 +85,16 @@ func advance(
 	if _fire_left <= 0.0:
 		_finish()
 		return
-	var owner := get_parent() as AutoLaser
-	if owner != null and owner.is_weapon_aiming():
-		_follow_aim_lock(origin, facing, pills, rng)
-	else:
-		_follow_active_targets(origin, facing, pills, rng)
+	if scan == null:
+		scan = AutoLaser.LockScan.new()
+	_follow_active_targets(origin, facing, pills, rng, scan)
 	if _is_target_alive():
 		_show_beam(origin, _aim_point())
 		_show_hops()
 		_next_tick -= delta
 		while _next_tick <= 0.0 and not finished:
 			_deal_tick(damage_bonus, crit_chance, rng)
+			scan.invalidate()
 			_next_tick += AutoLaser.TICK_SEC
 	else:
 		_hide_beam()
@@ -109,31 +114,17 @@ func _deal_tick(
 		_hurt_living(_hops[i], damage_bonus, crit_chance, rng, false, i + 1)
 
 
-## While aim is held, the live beam stays on the reticle lock.
-func _follow_aim_lock(
-	origin: Vector3, facing: Vector3, pills: Array, rng: RandomNumberGenerator
-) -> void:
-	var next := AutoLaser.pick_unique_target(
-		pills, origin, facing, _acquire_range, {}, rng, true
-	)
-	if next == _target:
-		return
-	_target = next
-	_rebuild_hops(pills, rng)
-
-
-## Idle beams keep a lock only while it is still in front. Once it is passed,
-## the rest of the shot moves to the closest enemy that is still active.
+## Aimed beams share the reticle lock. Idle beams exclude other active primaries.
 func _follow_active_targets(
-	origin: Vector3, facing: Vector3, pills: Array, rng: RandomNumberGenerator
+	origin: Vector3, facing: Vector3, pills: Array, rng: RandomNumberGenerator, scan: AutoLaser.LockScan
 ) -> void:
 	var owner := get_parent() as AutoLaser
 	var exclude: Dictionary = {}
-	if owner != null:
+	if owner != null and not owner.is_weapon_aiming():
 		exclude = owner._claimed_lock_ids()
 		if _is_target_alive():
 			exclude.erase(_target.get_instance_id())
-	var next := AutoLaser.pick_active_target(pills, origin, facing, _acquire_range, exclude)
+	var next := scan.closest(pills, origin, facing, _acquire_range, exclude)
 	if next == _target:
 		return
 	_target = next
@@ -175,17 +166,15 @@ func _ensure_visuals() -> void:
 
 func _make_beam_ribbon(width: float, mat_template: ShaderMaterial) -> _BeamRibbon:
 	var ribbon := _BeamRibbon.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(width, 1.0)
 	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = quad
+	mesh_instance.mesh = _unit_quad
 	var mat := mat_template.duplicate() as ShaderMaterial
 	mesh_instance.material_override = mat
 	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh_instance.visible = false
 	mesh_instance.top_level = true
 	ribbon.mesh_instance = mesh_instance
-	ribbon.mesh = quad
+	ribbon.width = width
 	ribbon.mat = mat
 	return ribbon
 
@@ -209,19 +198,7 @@ func _make_sparks(one_shot: bool) -> CPUParticles3D:
 	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sparks.local_coords = false
 	sparks.top_level = true
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.82, 0.42, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.45, 0.16, 1.0)
-	mat.emission_energy_multiplier = 5.5
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.disable_fog = true
-	sparks.material_override = mat
-	var spark := SphereMesh.new()
-	spark.radius = 0.09
-	spark.height = 0.18
-	sparks.mesh = spark
+	sparks.mesh = _spark_mesh
 	return sparks
 
 
@@ -234,8 +211,7 @@ func _show_beam(from: Vector3, to: Vector3) -> void:
 		_hide_beam()
 		visible = true
 		return
-	_apply_beam_ribbon(_glow_ribbon, from, to, length)
-	_apply_beam_ribbon(_core_ribbon, from, to, length)
+	_place_ribbons(_glow_ribbon, _core_ribbon, from, to, length)
 	_place_sparks(to)
 	if _spray != null:
 		_spray.emitting = true
@@ -260,13 +236,13 @@ func _beam_basis(from: Vector3, to: Vector3) -> Basis:
 	return Basis(side, beam_dir, normal)
 
 
-func _apply_beam_ribbon(ribbon: _BeamRibbon, from: Vector3, to: Vector3, length: float) -> void:
-	ribbon.mesh.size.y = length
-	var mid := from.lerp(to, 0.5)
-	ribbon.mesh_instance.global_transform = Transform3D(_beam_basis(from, to), mid)
-	ribbon.mesh_instance.visible = true
+func _place_ribbons(glow: _BeamRibbon, core: _BeamRibbon, from: Vector3, to: Vector3, length: float) -> void:
+	# Change transforms only. Resizing each procedural mesh every tick rebuilds
+	# and uploads its vertices for both layers of every bouncing beam.
+	var pose := Transform3D(_beam_basis(from, to), from.lerp(to, 0.5))
 	var tiles := maxf(length / BEAM_TILE_LENGTH_M, 1.0)
-	ribbon.mat.set_shader_parameter("beam_tile_count", tiles)
+	glow.place(pose, length, tiles)
+	core.place(pose, length, tiles)
 
 
 func _place_sparks(at: Vector3) -> void:
@@ -400,8 +376,7 @@ func _place_hop_segment(index: int, from: Vector3, to: Vector3) -> void:
 	if length < 0.08:
 		_hide_hop_segment(index)
 		return
-	_apply_beam_ribbon(_hop_glow_ribbons[index], from, to, length)
-	_apply_beam_ribbon(_hop_core_ribbons[index], from, to, length)
+	_place_ribbons(_hop_glow_ribbons[index], _hop_core_ribbons[index], from, to, length)
 
 
 func _hide_hop_segment(index: int) -> void:
@@ -418,5 +393,10 @@ func _hide_hops() -> void:
 
 class _BeamRibbon:
 	var mesh_instance: MeshInstance3D
-	var mesh: QuadMesh
+	var width: float
 	var mat: ShaderMaterial
+
+	func place(pose: Transform3D, length: float, tiles: float) -> void:
+		mesh_instance.global_transform = pose.scaled_local(Vector3(width, length, 1.0))
+		mesh_instance.visible = true
+		mat.set_shader_parameter("beam_tile_count", tiles)

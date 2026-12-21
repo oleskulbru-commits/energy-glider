@@ -1324,17 +1324,15 @@ func _credit_scarab_spawn(volume: NightVolume, hot: bool) -> bool:
 
 func _instantiate_scarab(volume: NightVolume, can_leave: bool) -> bool:
 	var scarab := NightScarabScene.instantiate()
-	scarab.configure(_terrain, _target, NightScarabScript.MOVE_SPEED)
-	scarab.bind_sphere(volume, can_leave)
 	var host := _scarab_host()
 	host.add_child(scarab)
 	scarab.top_level = true
 	var pos := volume.random_point_xz(_rng)
-	if _terrain != null:
-		pos.y = _terrain.sample_height(pos.x, pos.z)
-	else:
-		pos.y = volume.global_position.y
+	pos.y = volume.global_position.y
 	scarab.global_position = pos
+	# configure() snaps to the terrain using the live body's global transform.
+	scarab.configure(_terrain, _target, NightScarabScript.MOVE_SPEED)
+	scarab.bind_sphere(volume, can_leave)
 	if not scarab.died.is_connected(_on_scarab_died):
 		scarab.died.connect(_on_scarab_died)
 	_scarabs.append(scarab)

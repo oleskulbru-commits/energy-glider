@@ -30,6 +30,9 @@ var _amount_base := BASE_AMOUNT
 func _ready() -> void:
 	_particles = CPUParticles3D.new()
 	_particles.name = "Streaks"
+	# The menu renders the paused world before particles have simulated a frame.
+	# Disabling emission alone leaves the newly allocated streaks drawable.
+	_particles.hide()
 	_particles.emitting = false
 	_amount_base = HULL_AMOUNT if hull_mode else BASE_AMOUNT
 	_particles.amount = _amount_base
@@ -58,19 +61,13 @@ func _physics_process(_delta: float) -> void:
 		return
 	if _player == null or not is_instance_valid(_player):
 		_player = _resolve_player()
-	if _player == null:
-		_particles.emitting = false
-		return
-	if _player.is_run_ended():
-		_particles.emitting = false
+	if _player == null or _player.is_run_ended():
+		_stop_streaks()
 		return
 
 	var speed := _player.get_horizontal_speed()
-	if speed < MIN_SPEED_MPS:
-		_particles.emitting = false
-		return
-	if not _player.is_grounded() and not _player.is_gliding():
-		_particles.emitting = false
+	if speed < MIN_SPEED_MPS or (not _player.is_grounded() and not _player.is_gliding()):
+		_stop_streaks()
 		return
 
 	var cap := GliderPhysicsScript.flat_max_speed(
@@ -78,26 +75,31 @@ func _physics_process(_delta: float) -> void:
 		_player.get_speed_bonus()
 	)
 	var blend := compute_speed_streak_blend(speed, cap, BLEND_START, BLEND_END)
-	if blend <= 0.02:
-		_particles.emitting = false
-		return
-
 	var travel := MathUtil.horizontal(_player.velocity)
-	if travel.length_squared() < 0.01:
-		_particles.emitting = false
+	if blend <= 0.02 or travel.length_squared() < 0.01:
+		_stop_streaks()
 		return
 
-	_particles.emitting = true
 	if hull_mode:
 		_particles.direction = -travel.normalized()
 	else:
 		_particles.direction = CAMERA_DIRECTION
-	_particles.amount = maxi(1, int(round(float(_amount_base) * blend)))
+	var count := maxi(1, int(round(float(_amount_base) * blend)))
+	if _particles.amount != count:
+		_particles.amount = count
 	_particles.lifetime = BASE_LIFETIME * lerpf(0.65, 1.0, blend)
 	_particles.initial_velocity_min = BASE_VELOCITY * lerpf(0.75, 1.0, blend)
 	_particles.initial_velocity_max = BASE_VELOCITY * lerpf(0.85, 1.2, blend)
 	var alpha := STREAK_COLOR.a * blend
 	_particles.color = Color(STREAK_COLOR.r, STREAK_COLOR.g, STREAK_COLOR.b, alpha)
+	if not _particles.emitting:
+		_particles.restart(true)
+		_particles.show()
+
+
+func _stop_streaks() -> void:
+	_particles.hide()
+	_particles.emitting = false
 
 
 static func compute_speed_streak_blend(

@@ -27,6 +27,8 @@ func _run() -> void:
 
 	var glider: RigidBody3D = GliderScene.instantiate() as RigidBody3D
 	root.add_child(glider)
+	# This one-frame scene ends before the audio thread can release the engine loops.
+	glider.get_node("HoverboardAudio").set_process(false)
 	await process_frame
 	var impact := glider.get_node("ImpactDust") as GPUParticles3D
 	var hover := glider.get_node("HoverDust/Stream") as GPUParticles3D
@@ -72,6 +74,18 @@ func _run() -> void:
 	var trail_quad := trail.draw_pass_1 as QuadMesh
 	_fail_unless(trail_quad != null, "Missile smoke trail should use a QuadMesh draw pass")
 	_assert_material_parity(trail_quad.material as StandardMaterial3D, "missile smoke trail")
+	var second := SandParticleVfxScript.create_missile_smoke_trail(trail_host, null)
+	var drone := SandParticleVfxScript.create_missile_smoke_trail(
+		trail_host,
+		SandParticleVfxScript.material_for_drone_missile_trail(),
+		SandParticleVfxScript.DRONE_TRAIL_COLOR
+	)
+	_fail_unless(second != trail and second.process_material == trail.process_material,
+		"Rockets should share particle settings while keeping separate emitters")
+	_fail_unless((second.draw_pass_1 as QuadMesh).material == trail_quad.material,
+		"Default rocket trails should reuse their draw material")
+	_fail_unless(drone.process_material != trail.process_material,
+		"Drone trails should keep their own color gradient")
 	trail_host.queue_free()
 
 	var flame_host := Node3D.new()

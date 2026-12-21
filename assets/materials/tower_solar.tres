@@ -1,0 +1,19 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Color.jpg" id="1_albedo"]
+[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Metalness.jpg-SolarPanel002_1K-JPG_Roughness.png" id="2_metal_rough"]
+[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_NormalGL.jpg" id="3_normal"]
+
+[resource]
+resource_name = "Photovoltaic wafers"
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_albedo")
+metallic = 0.48
+metallic_specular = 0.18
+metallic_texture = ExtResource("2_metal_rough")
+metallic_texture_channel = 2
+roughness_texture = ExtResource("2_metal_rough")
+roughness_texture_channel = 1
+normal_enabled = true
+normal_texture = ExtResource("3_normal")
+texture_filter = 2

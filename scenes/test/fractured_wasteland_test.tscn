@@ -1,0 +1,57 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/test/badlands_test.tscn" id="1_course"]
+[ext_resource type="Script" path="res://scripts/test/fractured_wasteland_test.gd" id="2_test"]
+[ext_resource type="Script" path="res://scripts/test/fractured_wasteland_terrain.gd" id="3_terrain"]
+[ext_resource type="Script" path="res://scripts/test/fractured_wasteland_glider.gd" id="4_glider"]
+
+[node name="FracturedWastelandTest" instance=ExtResource("1_course")]
+
+[node name="Course" parent="SubViewport" index="0"]
+script = ExtResource("2_test")
+
+[node name="TerrainManager" parent="SubViewport/Course" index="3"]
+script = ExtResource("3_terrain")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" index="0"]
+script = ExtResource("4_glider")
+
+[node name="Info" parent="SubViewport/Course/HUD" index="0"]
+offset_right = 580.0
+
+[node name="Hint" parent="SubViewport/Course/HUD/Info/Rows" index="1"]
+text = "Space   Jump     1 / 2 / 3   Towers     C   Camera     R   Restart     H   Hide"
+
+[node name="Label" parent="SubViewport/Course/HUD/Loading" index="0"]
+text = "Surveying the fractured wasteland…"
+
+[node name="Fall" type="ColorRect" parent="SubViewport/Course/HUD" index="2"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.016, 0.033, 0.065, 0.65)
+
+[node name="Message" type="VBoxContainer" parent="SubViewport/Course/HUD/Fall"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="SubViewport/Course/HUD/Fall/Message"]
+layout_mode = 2
+text = "LOST IN THE CREVASSE"
+horizontal_alignment = 1
+
+[node name="Retry" type="Label" parent="SubViewport/Course/HUD/Fall/Message"]
+layout_mode = 2
+text = "2   Retry wasteland         R   Restart course"
+horizontal_alignment = 1

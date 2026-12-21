@@ -170,7 +170,7 @@ func _is_lock_alive() -> bool:
 func _retarget() -> void:
 	_target = null
 	var tree := get_tree()
-	if tree == null:
+	if tree == null or tree.get_node_count_in_group(&"swarm_pill") == 0:
 		return
 	_target = AutoRocketScript.pick_best_target(
 		tree.get_nodes_in_group("swarm_pill"),

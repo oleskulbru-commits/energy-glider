@@ -723,13 +723,6 @@ func _clamp_contact_height(raw_y: float) -> float:
 	return maxf(raw_y, center_y - CONTACT_MAX_DROP)
 
 
-func _min_board_probe_clearance() -> float:
-	var min_clearance := _get_raw_clearance()
-	if _predictive_surface == null:
-		return min_clearance
-	return TerrainProbesScript.min_tagged_clearance(_predictive_surface.samples, min_clearance)
-
-
 func _live_min_board_probe_clearance_at(origin: Vector3) -> float:
 	## Live underside clearance at a physics-state origin (not stale probe cache).
 	var center_ground := _get_ground_y(origin.x, origin.z)
@@ -1003,8 +996,8 @@ func _sample_hover_clearance_target() -> float:
 	if _state != State.GROUNDED or _predictive_surface == null:
 		return center
 
-	var min_clearance := _predictive_surface.min_clearance
-	var avg_clearance := _predictive_surface.avg_clearance
+	var min_clearance := _predictive_surface.board_min_clearance
+	var avg_clearance := _predictive_surface.board_avg_clearance
 	if min_clearance == INF or is_nan(min_clearance):
 		return center
 	if _is_boost_climb_active():
@@ -1015,7 +1008,6 @@ func _sample_hover_clearance_target() -> float:
 
 
 func _update_clearance_smooth(delta: float) -> void:
-	var raw := _get_raw_clearance()
 	var target := _sample_hover_clearance_target()
 	var smooth_rate := (
 		CLEARANCE_SMOOTH_RATE_DOWN
@@ -1408,22 +1400,26 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.velocity = velocity
 	ctx.ground_normal = _ground_normal
 	ctx.board_forward = _board_forward_on_ground()
+	var board_min := raw_clearance
 	ctx.clearance = _smoothed_clearance
+	if _state == State.GROUNDED and _predictive_surface != null:
+		board_min = minf(raw_clearance, _predictive_surface.board_min_clearance)
+		# A low sample from the climb can linger as the board clears the crest.
+		ctx.clearance = maxf(ctx.clearance, board_min)
 	## Trust raw when already above rest — lagged smoothed clearance invents
 	## phantom compression after crests (ground drops, smoothed still low) and
 	## pushes the board further up. Only blend smoothed in while compressed.
 	if raw_clearance >= GliderPhysicsScript.BASE_HEIGHT:
 		ctx.hover_clearance = raw_clearance
 	else:
-		ctx.hover_clearance = minf(_smoothed_clearance, raw_clearance)
+		ctx.hover_clearance = minf(ctx.clearance, raw_clearance)
 	if _state == State.GROUNDED:
-		var board_min := _min_board_probe_clearance()
 		var climbing := _is_climbing(_downhill_dir(), ctx.board_forward)
 		if climbing:
 			var deck_min := _live_min_deck_probe_clearance()
 			var underside := minf(board_min, deck_min)
 			ctx.hover_clearance = underside
-			ctx.clearance = minf(_smoothed_clearance, underside)
+			ctx.clearance = minf(ctx.clearance, underside)
 		elif (
 			_is_boost_climb_active()
 			or raw_clearance - board_min <= CLEARANCE_PROBE_TRIGGER

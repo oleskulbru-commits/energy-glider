@@ -154,7 +154,6 @@ func _back_to_main() -> void:
 	_picker._root.modulate.a = 1.0
 	_picker.hide()
 	_picker.set_process(false)
-	_picker._cancel_choose_voice()
 	if _game != null:
 		_game.hide()
 		if _loaded:

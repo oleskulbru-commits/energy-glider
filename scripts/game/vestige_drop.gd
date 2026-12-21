@@ -9,6 +9,7 @@ const CHANCE_PLACE_8 := 0.06
 const PITY_CHANCE := 0.005
 
 const VestigeWalletScript := preload("res://scripts/game/vestige_wallet.gd")
+const PickupScript := preload("res://scripts/game/vestige_pickup.gd")
 
 
 static func place_in_band(level: int) -> int:
@@ -63,7 +64,5 @@ static func try_from_corpse(
 	if not should_drop(level, dropped, sample):
 		return false
 	wallet.note_drop(level)
-	# Loaded here so this script, the pickup, and SwarmPill do not preload each other.
-	var pickup_script: GDScript = load("res://scripts/game/vestige_pickup.gd")
-	pickup_script.spawn(tree, corpse_pos, hit_pos, terrain)
+	PickupScript.spawn(tree, corpse_pos, hit_pos, terrain)
 	return true
