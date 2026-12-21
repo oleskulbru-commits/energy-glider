@@ -120,6 +120,8 @@ func get_burn_left() -> float:
 
 
 func take_damage(amount: int) -> void:
+	if _glider is GliderPlayer and _glider.is_underground():
+		return
 	if amount <= 0:
 		return
 	if invulnerable:

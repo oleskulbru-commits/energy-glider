@@ -198,7 +198,7 @@ func _tick_chase(delta: float) -> void:
 		_tick_chase_in_place(delta)
 		return
 
-	if can_begin_charge(_distance_to_target(), _has_leapt, _jump_range_m):
+	if can_begin_charge(_distance_to_target(), _has_leapt, _jump_range_m) and not _quicksand_blocks_leap():
 		_begin_charge()
 		_tick_charge(delta)
 		return
@@ -215,6 +215,15 @@ func _tick_chase(delta: float) -> void:
 	_align_to_terrain(_flat_velocity_dir())
 	_update_contact(delta)
 	_sync_anim_speed()
+
+
+func _quicksand_blocks_leap() -> bool:
+	var start := Vector2(global_position.x, global_position.z)
+	var target := Vector2(_target.global_position.x, _target.global_position.z)
+	for zone in get_tree().get_nodes_in_group("quicksand"):
+		if zone.limit_enemy_path(start, target) != target:
+			return true
+	return false
 
 
 func _begin_charge() -> void:
@@ -297,6 +306,16 @@ func _begin_leap() -> void:
 			_collision_bottom_y,
 			_leap_sec
 		)
+	# The target can enter the sand during the windup. Keep the whole arc outside.
+	for zone in get_tree().get_nodes_in_group("quicksand"):
+		var start := Vector2(_leap_origin.x, _leap_origin.z)
+		var aim := Vector2(_leap_impact.x, _leap_impact.z)
+		var allowed: Vector2 = zone.limit_enemy_path(start, aim)
+		if allowed != aim:
+			_leap_impact.x = allowed.x
+			_leap_impact.z = allowed.y
+			if _terrain != null:
+				_leap_impact.y = _terrain.sample_height(allowed.x, allowed.y) - _collision_bottom_y + GROUND_CLEARANCE_M
 	_leap_loft = _leap_loft_m()
 	motion_mode = MOTION_MODE_FLOATING
 	_hit_velocity = Vector3.ZERO

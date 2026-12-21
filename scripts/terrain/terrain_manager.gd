@@ -1,6 +1,9 @@
 class_name TerrainManager
 extends Node3D
 
+## Render-only additions run after the collision faces have been baked.
+signal preparing_chunk_visuals(key: Vector2i, arrays: Array, chunk: Node3D)
+
 const CHUNK_SIZE := ChunkBuilder.CHUNK_SIZE
 const LOAD_RADIUS := 2
 const UNLOAD_RADIUS := 3
@@ -17,6 +20,8 @@ const RUN_SESSION_PATH := "user://run_session.cfg"
 @export var stream_chunks := true
 
 var run_origin: Vector2 = Vector2.ZERO
+const JumpDune := preload("res://scripts/world/great_jump.gd")
+var jump_dune: JumpDune
 var _height_sampler: DuneHeight
 var _active_chunks: Dictionary = {}
 var _pending_chunks: Dictionary = {}
@@ -95,11 +100,24 @@ func ensure_loaded_at(world_pos: Vector3) -> void:
 			_request_chunk(Vector2i(center.x + dx, center.y + dz))
 
 
+func surface_ready_at(point: Vector2) -> bool:
+	if not stream_chunks:
+		return true
+	var key := _world_to_chunk(Vector3(point.x, 0, point.y))
+	var chunk := _active_chunks.get(key) as Node3D
+	return chunk != null and not chunk.get_meta("collision_pending", true)
+
+
 func sample_height(world_x: float, world_z: float) -> float:
-	return _height_sampler.sample_height(world_x, world_z)
+	var base := _height_sampler.sample_height(world_x, world_z)
+	return base if jump_dune == null else maxf(base, jump_dune.height_at(world_x, world_z))
 
 
 func sample_normal(world_x: float, world_z: float, epsilon: float = 1.0) -> Vector3:
+	if jump_dune != null:
+		var dx := sample_height(world_x - epsilon, world_z) - sample_height(world_x + epsilon, world_z)
+		var dz := sample_height(world_x, world_z - epsilon) - sample_height(world_x, world_z + epsilon)
+		return Vector3(dx, 2.0 * epsilon, dz).normalized()
 	return _height_sampler.sample_normal(world_x, world_z, epsilon)
 
 
@@ -234,6 +252,7 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var key: Vector2i = payload["chunk_key"]
 	chunk_root.name = "Chunk_%d_%d" % [key.x, key.y]
 	chunk_root.set_meta("collision_pending", true)
+	preparing_chunk_visuals.emit(key, payload["mesh_arrays"], chunk_root)
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, payload["mesh_arrays"])

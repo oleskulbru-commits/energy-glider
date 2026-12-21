@@ -254,6 +254,10 @@ func _verify_rescue() -> void:
 	_fail_unless(director.integrity_text() == "20.0%" and director.integrity_text(true) == "0.0%", "Natural night costs seven per minute and another wait is fatal")
 	menu.free()
 	var dropped := director.get_eon_position()
+	var cutoff := dropped.x + TerrainManager.JumpDune.MIN_RECOVERY_DISTANCE
+	_fail_unless(not TerrainManager.JumpDune.has_clearance(director, cutoff), "Suppress the Great Jump at the rescue cutoff")
+	_fail_unless(not TerrainManager.JumpDune.has_clearance(director, dropped.x - 3000.0), "Never launch away from the dropped E.O.N")
+	_fail_unless(TerrainManager.JumpDune.has_clearance(director, cutoff + 1.0), "Allow distant recovery trials")
 	_fail_unless(dropped.x == -18000 and director.should_show_eon_tracker(start), "Track the dropped E.O.N")
 	var hud := rig.get_node("GliderHUD") as GliderHUD
 	hud._director = director

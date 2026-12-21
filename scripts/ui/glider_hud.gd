@@ -1508,8 +1508,7 @@ static func _apply_aim_border_to(panel: StyleBoxFlat, aiming: bool) -> void:
 func _update_speedometer(delta: float) -> void:
 	if _speed_label == null or _player == null:
 		return
-	var speed := MathUtil.horizontal_speed(_player.velocity)
-	_speed_label.text = "%d m/s" % int(roundf(speed))
+	_speed_label.text = "%d m/s" % roundi(_player.get_travel_speed())
 	var bonus := _player.get_active_wind_bonus()
 	if not is_zero_approx(bonus):
 		var amount := maxi(1, roundi(absf(bonus)))

@@ -33,6 +33,9 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	var board := get_parent() as GliderPlayer
+	if board != null:
+		visible = not board.is_underground()
 	sync_follow()
 
 

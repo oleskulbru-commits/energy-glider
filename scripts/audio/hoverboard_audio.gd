@@ -116,6 +116,10 @@ func _update_boost(delta: float) -> void:
 
 
 func _mix_movement(delta: float) -> void:
+	if _glider.is_underground():
+		for key in _loops:
+			_mix_loop(key, 0.0, _loops[key].pitch_scale, delta)
+		return
 	var horizontal := _glider.get_horizontal_speed()
 	var top := GliderPhysics.hard_speed_cap(_glider.get_speed_bonus())
 	var speed := clampf(horizontal / top, 0.0, 1.0)

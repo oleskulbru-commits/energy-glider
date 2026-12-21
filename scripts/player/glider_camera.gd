@@ -110,6 +110,13 @@ func get_camera_node() -> Camera3D:
 	return self
 
 
+func follow_underground(pos: Vector3, yaw: float) -> void:
+	var forward := MathUtil.yaw_forward(yaw)
+	global_position = pos - forward * 5.0 + Vector3.UP * 1.65
+	look_at(pos + Vector3.UP * 1.4 + forward * 4.0, Vector3.UP)
+	fov = camera_fov
+
+
 func follow(
 	target: Node3D,
 	body_yaw: float,
@@ -120,6 +127,9 @@ func follow(
 	steering: bool = false,
 	speed_bonus: float = 0.0
 ) -> void:
+	if target is GliderPlayer and target.is_underground():
+		follow_underground(target.global_position, body_yaw)
+		return
 	var snap := _hard_snap
 	_hard_snap = false
 

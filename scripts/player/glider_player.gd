@@ -3,13 +3,19 @@ extends RigidBody3D
 
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
+const QuicksandField := preload("res://scripts/world/quicksand_field.gd")
+const VortexRoute := preload("res://scripts/player/vortex_route.gd")
+const VortexTravel := preload("res://scripts/vfx/vortex_travel.gd")
+const PLUNGE_TIME := 0.95
+const Eruption := preload("res://scripts/vfx/vortex_eruption.gd")
+const LAUNCH_HOLD := 4.0
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const PlayerDeathSequenceScript = preload("res://scripts/player/player_death_sequence.gd")
 const SandParticleVfxScript = preload("res://scripts/vfx/sand_particle_vfx.gd")
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 
-enum State { GROUNDED, GLIDING }
+enum State { GROUNDED, GLIDING, VORTEX }
 
 # Steering — A/D yaw the nose; boost turns a little slower. Q/E strafe.
 # Air yaw, grip, and strafe are AIR_STEER_SCALE of the ground rates.
@@ -193,7 +199,23 @@ var _brake_anim_pending := false
 var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
 var _downhill_bonus := 0.0
+var _launch_speed := 0.0
+var _launch_hold := 0.0
+var _great_jump := false
+var _jump_eon_x := -INF
+var _launch_arc := false
 var _wind := GliderPhysicsScript.WindMomentum.new()
+var _sand_seconds := 0.0
+var _sand_entry_speed := 0.0
+var _jumped_into_air := false
+var _vortex_site: QuicksandField.Site
+var _vortex_elapsed := 0.0
+var _vortex_start := Vector3.ZERO
+var _vortex_surface := Vector3.ZERO
+var _vortex_start_basis := Basis.IDENTITY
+var _route: VortexRoute
+var _travel_fx: VortexTravel
+var _underground := false
 var _chain_grace := 0.0
 var _dive_recovery := 0.0
 var _saved_collision_layer := 2
@@ -266,6 +288,11 @@ func _physics_process(delta: float) -> void:
 			_update_camera(delta)
 		return
 
+	if _state == State.VORTEX or _try_vortex_entry():
+		_tick_vortex_entry(delta)
+		if not _uses_external_camera():
+			_update_camera(delta)
+		return
 	_sample_terrain(delta)
 	_chain_grace = maxf(0.0, _chain_grace - delta)
 	_dive_recovery = maxf(0.0, _dive_recovery - delta)
@@ -330,7 +357,17 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var delta := maxf(_last_physics_delta, 0.0001)
 	var mass := maxf(self.mass, 0.001)
 	var force := Vector3.ZERO
+	if _launch_speed > 0.0:
+		_launch_hold = maxf(0.0, _launch_hold - delta)
+		if ctx.braking:
+			_launch_hold = 0.0
+		if _launch_hold <= 0.0:
+			_launch_speed = move_toward(_launch_speed, 0.0, 12.0 * delta)
+			if _launch_speed <= GliderPhysicsScript.cruise_speed_for(ctx.speed_bonus):
+				_launch_speed = 0.0
+		ctx.launch_speed = _launch_speed
 	_apply_wind(state, ctx, delta)
+	ctx.sand_limit = _quicksand_limit(state.transform.origin, state.linear_velocity, delta)
 	var air_hold_speed := MathUtil.horizontal_speed(state.linear_velocity)
 
 	if _state == State.GROUNDED:
@@ -366,11 +403,237 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	)
 	_enforce_floor_contact(state)
 	_apply_pending_knockback(state)
+	if is_finite(ctx.sand_limit):
+		var v := state.linear_velocity
+		var planar := MathUtil.horizontal(v).limit_length(ctx.sand_limit)
+		state.linear_velocity = Vector3(planar.x, v.y, planar.z)
 	if _state == State.GLIDING:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
 	if _state == State.GLIDING:
 		_apply_air_strafe(state, delta)
+		if _great_jump and is_finite(_jump_eon_x):
+			# Exceptional airtime (upgrades or a deep valley): ease off westward
+			# momentum before the horde, leaving steering and descent intact.
+			var remaining := state.transform.origin.x - _jump_eon_x - 60.0
+			var west_limit := maxf(remaining, 0.0) * 0.6
+			if state.linear_velocity.x < -west_limit:
+				state.linear_velocity.x = -west_limit
+				_air_hold_horizontal_speed = MathUtil.horizontal_speed(state.linear_velocity)
+				_launch_hold = 0.0
+				_launch_speed = 0.0
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
+
+
+func _try_vortex_entry() -> bool:
+	var point := Vector2(global_position.x, global_position.z)
+	# Leave the opening before the same site can capture the rider again.
+	if _vortex_site != null:
+		if point.distance_to(_vortex_site.center) <= _vortex_site.opening_radius() + 1.0:
+			return false
+		_vortex_site = null
+	if freeze or (is_gliding() and velocity.y > 0.0):
+		return false
+	var diving := is_diving() and velocity.y < 0.0
+	var aerial_entry := diving or (is_gliding() and _jumped_into_air)
+	var speed := get_horizontal_speed()
+	if not aerial_entry and speed >= 5.0:
+		return false
+	for field in get_tree().get_nodes_in_group("quicksand"):
+		var site: QuicksandField.Site = field.site_at(point)
+		if site == null or not site.catches(point, speed, aerial_entry):
+			continue
+		# Catch deliberate dives earlier while letting high flyovers pass.
+		var catch_height := 3.5 if aerial_entry else GliderPhysicsScript.GLIDE_EXIT_HEIGHT
+		if is_gliding() and _get_raw_clearance() > (6.0 if diving else catch_height):
+			continue
+		var ground := _get_ground_y(site.center.x, site.center.y)
+		if is_nan(ground):
+			continue
+		_vortex_site = site
+		_vortex_start = global_position
+		_vortex_surface = Vector3(site.center.x, ground + GliderPhysicsScript.BASE_HEIGHT, site.center.y)
+		_vortex_elapsed = 0.0
+		_vortex_start_basis = _smoothed_visual_basis
+		_route = VortexRoute.new()
+		_route.plan(get_tree(), _terrain_manager, site.center, site.travel_m)
+		if _terrain_manager != null and _terrain_manager.stream_chunks:
+			_terrain_manager.ensure_loaded_at(Vector3(_route.destination.x, 0, _route.destination.y))
+		if _camera != null:
+			_travel_fx = VortexTravel.new()
+			_camera.add_child(_travel_fx)
+		_state = State.VORTEX
+		_clear_jump_input()
+		_jump_anim_pending = false
+		_boost_anim_pending = false
+		_brake_anim_pending = false
+		_was_boost_active = false
+		_was_brake_active = false
+		_brake_hold_time = 0.0
+		_landing_feedback_timer = 0.0
+		_jumped_into_air = false
+		_manual_tilt = false
+		_tilt_returning = false
+		_physics_ctx = null
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_turn_rate = 0.0
+		_yaw_velocity = 0.0
+		freeze = true
+		return true
+	return false
+
+
+func _tick_vortex_entry(delta: float) -> void:
+	_vortex_elapsed += delta
+	var seconds := _vortex_elapsed - PLUNGE_TIME
+	var duration := _route.duration
+	if seconds >= duration and _terrain_manager != null and not _terrain_manager.surface_ready_at(_route.destination):
+		# Stay under cover if streaming has not finished building the exit.
+		seconds = duration - 0.001
+		_vortex_elapsed = PLUNGE_TIME + seconds
+	if _travel_fx != null:
+		_travel_fx.update_ride(seconds, duration)
+	var pull := smoothstep(0.0, 0.55, _vortex_elapsed)
+	var dive := Basis(Vector3.RIGHT, deg_to_rad(72.0))
+	if seconds < 0.0:
+		var plunge := smoothstep(0.28, PLUNGE_TIME, _vortex_elapsed)
+		var depth := _vortex_site.opening_radius() * 2.0
+		global_position = _vortex_start.lerp(_vortex_surface, pull) + Vector3.DOWN * depth * plunge
+		_smoothed_visual_basis = _vortex_start_basis.slerp(dive, pull)
+	else:
+		var along := smoothstep(0.0, duration, seconds)
+		var point := _vortex_site.center.lerp(_route.destination, along)
+		var surface := _get_ground_y(point.x, point.y) + GliderPhysicsScript.BASE_HEIGHT
+		_vortex_surface = Vector3(point.x, surface, point.y)
+		_yaw = _route.yaw
+		rotation.y = _yaw
+		var rise := smoothstep(duration - 0.24, duration, seconds)
+		var depth := lerpf(_vortex_site.opening_radius() * 2.0, 28.0, smoothstep(0.0, 0.23, seconds))
+		global_position = _vortex_surface + Vector3.DOWN * depth * (1.0 - rise)
+		_smoothed_visual_basis = dive.slerp(Basis.IDENTITY, smoothstep(0.0, 0.35, seconds))
+		_underground = seconds < duration
+		if _camera != null and _underground:
+			_camera.follow_underground(global_position, _yaw)
+	if _visual != null:
+		_visual.basis = _smoothed_visual_basis
+	if seconds >= duration:
+		# Fade the cover over live flight, never over a frozen board.
+		if _travel_fx != null:
+			_travel_fx.fade_out()
+			_travel_fx = null
+		var moved := _route.destination != _vortex_site.center
+		_finish_vortex_entry()
+		if moved:
+			_launch_from_vortex()
+
+
+func _launch_from_vortex() -> void:
+	var size := inverse_lerp(QuicksandField.BASE_RADIUS, QuicksandField.MAX_RADIUS, _vortex_site.radius)
+	var angle := deg_to_rad(lerpf(25.0, 40.0, size))
+	_begin_launch(lerpf(50.0, 65.0, size), angle, size)
+
+
+func assist_jump_climb() -> void:
+	_launch_speed = maxf(_launch_speed, 52.0)
+	_launch_hold = maxf(_launch_hold, 0.25)
+
+
+func launch_great_jump(eon_x := -INF) -> void:
+	_jump_eon_x = eon_x
+	var speed := clampf(52.0 + get_horizontal_speed() * 0.55, 60.0, 84.0)
+	# Flatten the arc at higher entry speeds to limit the flight distance.
+	var lift := lerpf(25.0, 19.0, inverse_lerp(60.0, 84.0, speed))
+	_begin_launch(speed, atan2(lift, speed), 1.0, true)
+
+
+func _begin_launch(speed: float, angle: float, size: float, great := false) -> void:
+	_clear_jump_input()
+	_jumped_into_air = false
+	_airborne_time = 0.0
+	_air_hold_horizontal_speed = 0.0
+	_crest_jump_timer = 0.0
+	_great_jump = great
+	_launch_speed = speed
+	_launch_hold = 11.0 if great else LAUNCH_HOLD
+	_launch_arc = not great
+	velocity = (_flat_yaw_forward() + Vector3.UP * tan(angle)) * _launch_speed
+	_state = State.GLIDING
+	_grounded_lock_timer = 0.0
+	_landing_stabilize_timer = 0.0
+	_jump_landing_grace_timer = GliderPhysicsScript.JUMP_LANDING_GRACE
+	_jump_cooldown = GliderPhysicsScript.JUMP_COOLDOWN
+	_smoothed_visual_basis = Basis(Vector3.RIGHT, -angle)
+	if _visual != null:
+		_visual.basis = _smoothed_visual_basis
+	_physics_ctx = _build_physics_context()
+	var burst := Eruption.new()
+	add_child(burst)
+	burst.top_level = true
+	burst.global_transform = Transform3D(Basis(Vector3.UP, _yaw), global_position)
+	burst.erupt(size, velocity)
+	jumped.emit()
+
+
+func is_underground() -> bool:
+	return _underground
+
+
+func get_travel_speed() -> float:
+	if not _underground:
+		return get_horizontal_speed()
+	# Derivative of the smoothstep used for the horizontal trajectory.
+	var t := clampf((_vortex_elapsed - PLUNGE_TIME) / _route.duration, 0.0, 1.0)
+	return _vortex_site.center.distance_to(_route.destination) * 6.0 * t * (1.0 - t) / _route.duration
+
+
+func _finish_vortex_entry() -> void:
+	if _state != State.VORTEX:
+		return
+	if _travel_fx != null:
+		_travel_fx.queue_free()
+		_travel_fx = null
+	_underground = false
+	_route = null
+	if _camera != null:
+		_camera.snap_follow_yaw(_yaw)
+		_camera.request_hard_snap()
+	global_position = _vortex_surface
+	_ground_normal = _sample_terrain_normal(global_position.x, global_position.z)
+	_smoothed_center_normal = _ground_normal
+	_predictive_pitch_normal = _ground_normal
+	_great_jump = false
+	_launch_speed = 0.0
+	_launch_hold = 0.0
+	_launch_arc = false
+	_wind = GliderPhysicsScript.WindMomentum.new()
+	_downhill_bonus = 0.0
+	_sand_seconds = 0.0
+	_state = State.GROUNDED
+	_pending_knockback = Vector3.ZERO
+	_air_hold_horizontal_speed = 0.0
+	_airborne_time = 0.0
+	_jump_landing_grace_timer = 0.0
+	_crest_jump_timer = 0.0
+	_grounded_lock_timer = GROUNDED_LOCK_DURATION
+	_smoothed_clearance = GliderPhysicsScript.BASE_HEIGHT
+	_sync_visual_basis_from_ground()
+	freeze = false
+
+
+func _quicksand_limit(pos: Vector3, motion: Vector3, delta: float) -> float:
+	if is_grounded():
+		for zone in get_tree().get_nodes_in_group("quicksand"):
+			if not zone.contains_point(pos):
+				continue
+			if _sand_seconds == 0.0:
+				_sand_entry_speed = maxf(4.0, MathUtil.horizontal_speed(motion))
+			_sand_seconds += delta
+			if _sand_seconds >= 7.0:
+				return 2.0
+			var remaining := maxf(0.0, 1.0 - _sand_seconds / 1.0)
+			return 4.0 + (_sand_entry_speed - 4.0) * remaining * remaining
+	_sand_seconds = 0.0
+	return INF
 
 
 func _apply_wind(state: PhysicsDirectBodyState3D, ctx: GliderPhysicsScript.Context, delta: float) -> void:
@@ -420,10 +683,10 @@ func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_befor
 		## Clear lock so releasing boost while W is held re-locks at the new speed.
 		_air_hold_horizontal_speed = 0.0
 		return
-	if not _input.is_forward_held():
+	if not _input.is_forward_held() and _launch_speed <= 0.0:
 		_air_hold_horizontal_speed = 0.0
 		return
-	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus(), _downhill_bonus, _wind.bonus)
+	var cap := GliderPhysicsScript.hard_speed_cap(_glider_speed_bonus(), _downhill_bonus, _wind.bonus, _launch_speed)
 	if _air_hold_horizontal_speed < 0.1:
 		_air_hold_horizontal_speed = minf(maxf(speed_before, 0.0), cap)
 	if _air_hold_horizontal_speed < 0.1:
@@ -1123,6 +1386,7 @@ func _try_jump(delta: float) -> void:
 
 
 func _execute_jump() -> void:
+	_jumped_into_air = true
 	_clear_jump_input()
 	_crest_jump_timer = 0.0
 	var tangent_speed := velocity.slide(_ground_normal).length()
@@ -1228,6 +1492,7 @@ func _detach_from_crest_lip() -> void:
 
 
 func _land() -> void:
+	_jumped_into_air = false
 	_crest_jump_timer = 0.0
 	var ctx := _build_touchdown_context()
 	ctx.diving = ctx.diving or _dive_recovery > 0.0
@@ -1244,11 +1509,21 @@ func _land() -> void:
 	var keep: float = result.get("keep", 1.0)
 	_downhill_bonus *= keep
 	var perfect: bool = result.perfect
+	if _great_jump:
+		_great_jump = false
+		_launch_hold = LAUNCH_HOLD if perfect and _launch_hold > 0.0 else 0.0
+	elif _launch_arc:
+		_launch_arc = false
+		if perfect and _launch_hold > 0.0:
+			_launch_hold = LAUNCH_HOLD
+	_launch_speed *= keep
+	if keep < 0.995:
+		_launch_hold = 0.0
 	_landing_gain = 0.0
 	if perfect:
 		var gain := minf(GliderPhysicsScript.PERFECT_GAIN, GliderPhysicsScript.DOWNHILL_MAX - _downhill_bonus)
 		_downhill_bonus += gain
-		var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus, _downhill_bonus, _wind.bonus)
+		var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus, _downhill_bonus, _wind.bonus, _launch_speed)
 		var speed_before := velocity.length()
 		velocity = velocity.normalized() * minf(speed_before + gain, cap)
 		_landing_gain = maxf(0.0, velocity.length() - speed_before)
@@ -1528,6 +1803,9 @@ func _update_visual_tilt(delta: float) -> void:
 
 func _build_physics_context() -> GliderPhysicsScript.Context:
 	var ctx := GliderPhysicsScript.Context.new()
+	ctx.launch_speed = _launch_speed
+	ctx.launch_arc = _launch_arc
+	ctx.great_jump = _great_jump
 	var raw_clearance := _get_raw_clearance()
 
 	ctx.velocity = velocity
@@ -1627,7 +1905,8 @@ func get_landing_guide() -> Dictionary:
 	var contact := false
 	const STEP := 0.1
 	for i in 21:
-		if ctx.velocity.y <= 0.0 and elapsed >= _jump_landing_grace_timer and _raw_clearance_at(pos) <= GliderPhysicsScript.GLIDE_EXIT_HEIGHT:
+		ctx.hover_clearance = _raw_clearance_at(pos)
+		if ctx.velocity.y <= 0.0 and elapsed >= _jump_landing_grace_timer and ctx.hover_clearance <= GliderPhysicsScript.GLIDE_EXIT_HEIGHT:
 			contact = true
 			break
 		if i == 20:
@@ -1797,6 +2076,8 @@ func _thruster_accel(forward_held: bool) -> float:
 
 
 func _is_boost_active() -> bool:
+	if _state == State.VORTEX:
+		return false
 	return _boost_unlocked and _input != null and _input.is_boost_held() and has_propulsion() and not is_overheated()
 
 
@@ -1887,7 +2168,7 @@ func is_boost_active() -> bool:
 
 
 func is_forward_held() -> bool:
-	return _input != null and _input.is_forward_held()
+	return _state != State.VORTEX and _input != null and _input.is_forward_held()
 
 
 func get_horizontal_speed() -> float:
@@ -1895,13 +2176,13 @@ func get_horizontal_speed() -> float:
 
 
 func get_steer_axis() -> float:
-	if _input == null:
+	if _state == State.VORTEX or _input == null:
 		return 0.0
 	return clampf(_input.get_steer(), -1.0, 1.0)
 
 
 func get_strafe_axis() -> float:
-	if _input == null:
+	if _state == State.VORTEX or _input == null:
 		return 0.0
 	return clampf(_input.get_strafe(), -1.0, 1.0)
 
@@ -1934,6 +2215,7 @@ func _apply_pending_knockback(state: PhysicsDirectBodyState3D) -> void:
 func end_run(reason: String = "") -> void:
 	if _run_ended:
 		return
+	_finish_vortex_entry()
 	_clear_jump_input()
 	_end_reason = reason
 	_run_ended = true
@@ -1957,7 +2239,15 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_finish_vortex_entry()
+	_vortex_site = null
+	_jumped_into_air = false
+	_sand_seconds = 0.0
 	_downhill_bonus = 0.0
+	_great_jump = false
+	_launch_speed = 0.0
+	_launch_hold = 0.0
+	_launch_arc = false
 	_wind = GliderPhysicsScript.WindMomentum.new()
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
@@ -2026,9 +2316,17 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_finish_vortex_entry()
+	_vortex_site = null
+	_jumped_into_air = false
+	_sand_seconds = 0.0
 	_clear_jump_input()
 	_crest_jump_timer = 0.0
 	_downhill_bonus = 0.0
+	_great_jump = false
+	_launch_speed = 0.0
+	_launch_hold = 0.0
+	_launch_arc = false
 	_wind = GliderPhysicsScript.WindMomentum.new()
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
@@ -2060,6 +2358,8 @@ func is_piloted() -> bool:
 
 
 func set_piloted(active: bool) -> void:
+	if not active:
+		_finish_vortex_entry()
 	_piloted = active
 	if active:
 		collision_layer = _saved_collision_layer
@@ -2125,7 +2425,7 @@ func get_wind_visual_strength() -> float:
 
 
 func get_active_wind_bonus() -> float:
-	return _wind.bonus if not _run_ended else 0.0
+	return _wind.bonus if not _run_ended and _state != State.VORTEX else 0.0
 
 
 func get_speed_bonus() -> float:
@@ -2227,7 +2527,7 @@ func get_overheat_cooldown_ratio() -> float:
 
 
 func is_braking() -> bool:
-	return _input != null and _input.is_brake_held()
+	return _state != State.VORTEX and _input != null and _input.is_brake_held()
 
 
 func _is_daytime() -> bool:

@@ -151,6 +151,7 @@ func _run_tests() -> void:
 	_verify_ground_boost_accel_rate()
 	await _verify_stage_two()
 	await _verify_wind_tunnel()
+	await _verify_quicksand()
 	_verify_carving()
 	_verify_downhill_momentum()
 	_verify_glider_speed_caps()
@@ -2900,6 +2901,168 @@ class DescentTerrain extends TestTerrain:
 
 	func sample_normal(_x: float, _z: float, _epsilon: float = 1.0) -> Vector3:
 		return Vector3(0.0, 1.0, 0.2).normalized()
+
+
+class RecoveryDestination extends Node:
+	var target := Vector3(-420, 0, 64)
+
+	func is_rescuing_eon() -> bool:
+		return true
+
+	func get_eon_position() -> Vector3:
+		return target
+
+
+func _verify_quicksand() -> void:
+	var terrain := FlatJumpTerrain.new()
+	terrain.name = "TerrainManager"
+	root.add_child(terrain)
+	var sand := preload("res://scripts/world/quicksand_field.gd").new()
+	root.add_child(sand)
+	var repeated := sand.plan(terrain)
+	_fail_unless(sand.sites.size() > 0 and repeated.size() == sand.sites.size(), "Seeded quicksand field")
+	var starter = sand.sites.get(Vector2i(-1, 0))
+	_fail_unless(starter != null and starter.center.x <= -72.0 and starter.center.x >= -184.0
+		and absf(starter.center.y - 72.0) < 1.0 and starter.radius == 60.0,
+		"The largest sinkhole sits in the opening stretch")
+	for key in sand.sites:
+		var site = sand.sites[key]
+		_fail_unless(site.center == repeated[key].center and site.radius == repeated[key].radius
+			and site.travel_m == repeated[key].travel_m, "Vortex properties persist across visits")
+		_fail_unless(site.radius >= 24 and site.radius <= 60 and site.travel_m >= 300 and site.travel_m <= 600,
+			"Vortex size and shortcut bounds")
+	var giant := sand.Site.new(Vector2(-128, 128), 60.0, 0.5)
+	sand.sites[Vector2i(-1, 0)] = giant
+	_fail_unless(giant.travel_m > sand.Site.new(giant.center, 24.0, 0.5).travel_m, "Size favors longer shortcuts")
+	_fail_unless(sand.contains_point(Vector3(-69, 0, 128)) and not sand.contains_point(Vector3(-67, 0, 128)),
+		"Slowdown spans the 120 m diameter")
+	var edge := sand.limit_enemy_path(Vector2(-48, 128), giant.center)
+	_fail_unless(absf(edge.distance_to(giant.center) - 61.0) < 0.1, "Enemies stop at the giant rim")
+	var board := _spawn_glider(terrain)
+	_get_input(board)
+	await physics_frame
+	await physics_frame
+	_hold_forward()
+	var center := Vector3(-64, _hover_spawn_y(terrain), 64)
+	sand.sites[Vector2i(-1, 0)] = sand.Site.new(Vector2(-64, 64), 24.0, 0.5)
+	# Cross the annulus away from the central opening for the slowdown checks.
+	board.teleport_to(center + Vector3.RIGHT * 22.0 + Vector3.BACK * 8.0, -PI / 2.0)
+	board.velocity = Vector3.LEFT * 27.0
+	for i in 36:
+		await physics_frame
+	_fail_unless(board.get_horizontal_speed() > 5.0, "Quicksand is still slowing the glider after 0.6 seconds")
+	for i in 24:
+		await physics_frame
+	_fail_unless(absf(board.get_horizontal_speed() - 4.0) < 0.15, "Quicksand limits cruising to 4 m/s after one second")
+	for i in 350:
+		await physics_frame
+	_fail_unless(absf(board.get_horizontal_speed() - 4.0) < 0.15, "Shallow sand lasts seven seconds")
+	for i in 50:
+		await physics_frame
+	_fail_unless(absf(board.get_horizontal_speed() - 2.0) < 0.15, "Deep sand still permits 2 m/s")
+	_fail_unless(is_inf(board._quicksand_limit(center + Vector3.LEFT * 25, board.velocity, PHYSICS_DT)), "Exit releases the limit")
+	_fail_unless(board._quicksand_limit(center, board.velocity, PHYSICS_DT) == 4.0, "Reentry resets the timer")
+	board._state = GliderPlayerScript.State.GLIDING
+	_fail_unless(is_inf(board._quicksand_limit(center, board.velocity, PHYSICS_DT)), "Airborne gliders clear the sand")
+	_release_all_input()
+	board._state = GliderPlayerScript.State.GROUNDED
+	board.teleport_to(center + Vector3.RIGHT * 3.0, -PI / 2.0)
+	board.velocity = Vector3.LEFT * 5.0
+	_fail_unless(not board._try_vortex_entry(), "Five m/s is too fast for a ride-in")
+	board.velocity = Vector3.LEFT * 4.99
+	_fail_unless(board._try_vortex_entry(), "Riding into the opening below five m/s triggers entry")
+	Input.action_press("steer_left")
+	Input.action_press("move_forward")
+	Input.action_press("boost")
+	Input.action_press("brake")
+	Input.action_press("jump")
+	for i in 60:
+		await physics_frame
+	_fail_unless(board.freeze and board.global_position.y < -5 and is_equal_approx(board.get_yaw(), board._route.yaw),
+		"Vortex locks steering and plunges beneath the surface")
+	_fail_unless(not board.is_braking() and not board.is_forward_held() and not board.is_boost_active()
+		and board.get_steer_axis() == 0.0, "No movement cues while captured")
+	_release_all_input()
+	var destination := board._route.destination
+	for i in 60:
+		await physics_frame
+	_fail_unless(board.is_underground() and board.global_position.x < center.x - 60.0,
+		"Underground glider travels west before surfacing")
+	_fail_unless(board.get_travel_speed() > 100.0, "Show actual traversal speed while physics is locked")
+	_fail_unless(board._camera.global_position.y < -10.0 and board._travel_fx.visible, "Follow the rider underground")
+	for i in 180:
+		if not board.freeze:
+			break
+		_fail_unless(board.is_underground(), "No frozen surface frames before launch")
+		await physics_frame
+	_fail_unless(Vector2(board.global_position.x, board.global_position.z).distance_to(destination) < 1.0,
+		"Surface at the planned shortcut exit")
+	_fail_unless(not board.freeze and board.is_gliding() and not board._try_vortex_entry(),
+		"Release restores control without looping")
+	_fail_unless(absf(board.get_horizontal_speed() - 50.0) < 0.5 and board.velocity.y > 19.0, "Small vortex launches at 50 m/s")
+	_hold_forward()
+	for i in 240:
+		await physics_frame
+		if board.is_grounded():
+			break
+	_fail_unless(board.is_grounded() and board.get_horizontal_speed() > 48.0, "Launch momentum survives touchdown")
+	_fail_unless(board._landing_feedback_label == "PERFECT" and board._launch_hold > 3.9, "Aligned landing refreshes launch speed")
+	for i in 500:
+		await physics_frame
+	_fail_unless(board._launch_speed == 0.0, "Launch speed expires")
+	board._vortex_site = sand.Site.new(Vector2.ZERO, 60.0, 1.0)
+	board._launch_from_vortex()
+	_fail_unless(is_equal_approx(board.get_horizontal_speed(), 65.0) and
+		absf(rad_to_deg(atan2(board.velocity.y, board.get_horizontal_speed())) - 40.0) < 0.1,
+		"Largest vortex launches at 65 m/s and 40 degrees")
+	Input.action_press("brake")
+	for i in 18:
+		await physics_frame
+	_fail_unless(board._launch_hold == 0.0 and board.get_horizontal_speed() < 64.0, "Air brake releases launch momentum")
+	_release_all_input()
+	var recovery := RecoveryDestination.new()
+	root.add_child(recovery)
+	recovery.add_to_group("eon_director")
+	var route := GliderPlayerScript.VortexRoute.new()
+	route.plan(self, terrain, Vector2(-64, 64), 600)
+	_fail_unless(route.destination.is_equal_approx(Vector2(-195, 64)), "Stop before the dropped EON")
+	recovery.target = Vector3(-1300, 0, 64)
+	route.plan(self, terrain, Vector2(-800, 64), 600)
+	_fail_unless(route.destination.x >= -945, "Recovery never skips the next tower")
+	recovery.free()
+	board.teleport_to(center + Vector3.UP * 9.0, 0)
+	board._state = GliderPlayerScript.State.GLIDING
+	board.velocity = Vector3(0, -20, 55)
+	Input.action_press("dive")
+	_fail_unless(not board._try_vortex_entry(), "Diving high above the opening still clears it")
+	board.global_position = center + Vector3.UP * 5.0
+	_fail_unless(board._try_vortex_entry(), "Holding F catches a fast dive without a jump")
+	Input.action_release("dive")
+	board.teleport_to(center + Vector3.RIGHT * 4.5 + Vector3.UP * 6, 0)
+	board._execute_jump()
+	board.velocity = Vector3(0, -4, 20)
+	_fail_unless(not board._try_vortex_entry(), "A high flyover clears the opening")
+	board.global_position = center + Vector3.RIGHT * 4.5 + Vector3.UP
+	_fail_unless(board._try_vortex_entry(), "A descending jump can catch the lip at speed")
+	board.end_run("test")
+	_fail_unless(not board.freeze, "Interrupted entry releases the body")
+	var enemy := CharacterBody3D.new()
+	root.add_child(enemy)
+	enemy.add_to_group("swarm_pill")
+	enemy.global_position = center + Vector3.RIGHT * 27.0
+	sand._physics_process(PHYSICS_DT)
+	enemy.global_position = center - Vector3.RIGHT * 27.0
+	sand._physics_process(PHYSICS_DT)
+	_fail_unless(enemy.global_position.x > center.x + 24.0, "Fast enemies stop on the approach side")
+	enemy.global_position += Vector3.RIGHT
+	sand._physics_process(PHYSICS_DT)
+	_fail_unless(enemy.global_position.x > center.x + 26.0, "Enemies can leave the rim")
+	_release_all_input()
+	enemy.queue_free()
+	board.queue_free()
+	sand.queue_free()
+	terrain.queue_free()
+	await physics_frame
 
 
 func _verify_wind_tunnel() -> void:

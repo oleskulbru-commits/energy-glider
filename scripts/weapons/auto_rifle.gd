@@ -181,7 +181,7 @@ func _can_fire() -> bool:
 	if state == null or not state.has_rifle:
 		return false
 	var glider := _rig.get_glider()
-	return glider != null and not glider.is_run_ended()
+	return glider != null and not glider.is_run_ended() and not glider.is_underground()
 
 
 func _muzzle_origin() -> Vector3:
