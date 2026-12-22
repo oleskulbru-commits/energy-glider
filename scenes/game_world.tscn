@@ -60,6 +60,7 @@ script = ExtResource("30_quicksand")
 
 [node name="FalseReflection" type="Node3D" parent="."]
 script = ExtResource("31_reflection")
+trial = 5
 
 [node name="WindTunnels" type="Node3D" parent="."]
 script = ExtResource("29_wind")

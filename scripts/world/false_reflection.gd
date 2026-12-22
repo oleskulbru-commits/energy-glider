@@ -7,19 +7,67 @@ const MirageBurst := preload("res://scripts/vfx/mirage_burst.gd")
 const REACH := 100.0
 const LOCK_DISTANCE := 15.0
 const MIRAGE := preload("res://shaders/false_reflection.gdshader")
+const HOURGLASS := preload("res://shaders/broken_hourglass.gdshader")
+const EYE := preload("res://shaders/sleepless_eye.gdshader")
+const PYRAMID := preload("res://shaders/fallen_pyramid.gdshader")
+const CURRENT := preload("res://shaders/defiant_current.gdshader")
+const SUN := preload("res://shaders/hollow_sun.gdshader")
+const BORDER_CHANCE := 0.35
+const BORDER_COUNT := 4
 const SPACING := 200.0
+
+enum Trial { FALSE_REFLECTION, BROKEN_HOURGLASS, SLEEPLESS_EYE, FALLEN_PYRAMID, DEFIANT_CURRENT, HOLLOW_SUN }
+# Order matches the seal designs in fallen_pyramid.gdshader.
+enum Seal { DIAMOND, ANKH, EYE_OF_RA, SUN, SCARAB, LOTUS, DJED, CRESCENT }
+@export var trial := Trial.FALSE_REFLECTION
 
 @onready var director := $"../EonDirector" as EonDirector
 @onready var terrain: TerrainManager = $"../TerrainManager"
 @onready var rider: GliderPlayer = $"../PlayerRig/Glider"
 var rings: Array[MeshInstance3D] = []
 var odd_index: int
+var blink_offset := 0.0
 var selected_index := -1
 var resolution_time := 0.0
 var motes := CPUParticles3D.new()
 var hum := AudioStreamPlayer.new()
 var phase := 0.0
 var elapsed := 0.0
+var current_speed := 1.0
+
+
+# Roll once per encounter. The odd eye can lead or lag the pair.
+static func _roll_blink_offset(seed_value: int) -> float:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var roll := rng.randf()
+	if roll < 0.20:
+		return 1.0
+	var direction := -1.0 if rng.randf() < 0.5 else 1.0
+	if roll < 0.70:
+		return direction * rng.randf_range(0.26, 0.43)
+	return _hard_blink_offset(seed_value)
+
+
+# Tightest desync: the odd eye leads or lags by only 0.10 to 0.18 seconds.
+static func _hard_blink_offset(seed_value: int) -> float:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var direction := -1.0 if rng.randf() < 0.5 else 1.0
+	return direction * rng.randf_range(0.10, 0.18)
+
+
+static func _pyramid_art(seed_value: int) -> Array[Vector2i]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	# Each design is (seal, border). Change exactly one feature on the odd pyramid.
+	var common := Vector2i(rng.randi_range(0, Seal.size() - 1), rng.randi_range(0, BORDER_COUNT - 1))
+	var odd := common
+	if rng.randf() < BORDER_CHANCE:
+		odd.y = (common.y + rng.randi_range(1, BORDER_COUNT - 1)) % BORDER_COUNT
+	else:
+		odd.x = (common.x + rng.randi_range(1, Seal.size() - 1)) % Seal.size()
+	return [common, odd]
 
 
 func _ready() -> void:
@@ -31,17 +79,63 @@ func _ready() -> void:
 	# Keep the lower rims above the starter ridge even when the site is in a valley.
 	for step in range(10, 161, 10):
 		highest = maxf(highest, terrain.sample_height(x + step, origin.y))
-	global_position = Vector3(x, highest + 21.0, origin.y)
+	var lift := 21.0
+	if trial == Trial.FALLEN_PYRAMID:
+		lift = 26.0
+	elif trial == Trial.HOLLOW_SUN:
+		lift = 30.0
+	global_position = Vector3(x, highest + lift, origin.y)
 	odd_index = posmod(hash([terrain.world_seed, "reflection"]), 3)
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * 52.0
+	if trial == Trial.SLEEPLESS_EYE:
+		# The opening encounter uses the hard timing so the odd blink is easy to miss.
+		blink_offset = _hard_blink_offset(hash([terrain.world_seed, global_position, "eye_timing"]))
+	var sun_speed := 1.0
+	var sun_lanes := 24
+	if trial == Trial.HOLLOW_SUN:
+		# Vary the encounter, keeping the three suns identical except for radial flow.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([terrain.world_seed, global_position, "solar_wind"])
+		sun_speed = rng.randf_range(0.8, 1.25)
+		sun_lanes = rng.randi_range(20, 30)
+	var art: Array[Vector2i]
+	var shape: Mesh
+	if trial == Trial.FALLEN_PYRAMID:
+		art = _pyramid_art(hash([terrain.world_seed, global_position, "pyramid_art"]))
+		shape = _pyramid_mesh()
+	elif trial == Trial.DEFIANT_CURRENT:
+		# One speed for all three currents in this encounter.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([terrain.world_seed, global_position, "current_speed"])
+		current_speed = rng.randf_range(0.3, 1.3)
+		var column := CylinderMesh.new()
+		column.top_radius = 15.0
+		column.bottom_radius = 15.0
+		column.height = 42.0
+		column.cap_top = false
+		column.cap_bottom = false
+		column.radial_segments = 64
+		column.rings = 64
+		shape = column
+	else:
+		var quad := QuadMesh.new()
+		quad.size = Vector2.ONE * (62.0 if trial == Trial.HOLLOW_SUN else 52.0)
+		shape = quad
 	for i in 3:
 		var ring := MeshInstance3D.new()
-		ring.mesh = quad
+		ring.mesh = shape
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var gold := ShaderMaterial.new()
-		gold.shader = MIRAGE
-		gold.set_shader_parameter("spin", -1.0 if i == odd_index else 1.0)
+		gold.shader = [MIRAGE, HOURGLASS, EYE, PYRAMID, CURRENT, SUN][trial]
+		if trial in [Trial.FALSE_REFLECTION, Trial.BROKEN_HOURGLASS, Trial.DEFIANT_CURRENT]:
+			gold.set_shader_parameter("spin", -1.0 if i == odd_index else 1.0)
+		elif trial == Trial.HOLLOW_SUN:
+			gold.set_shader_parameter("direction", -1.0 if i == odd_index else 1.0)
+			gold.set_shader_parameter("speed", sun_speed)
+			gold.set_shader_parameter("lanes", float(sun_lanes))
+		elif trial == Trial.FALLEN_PYRAMID:
+			var design := art[1] if i == odd_index else art[0]
+			gold.set_shader_parameter("motif", design.x)
+			gold.set_shader_parameter("border", design.y)
 		ring.material_override = gold
 		add_child(ring)
 		ring.position.z = (i - 1) * SPACING
@@ -51,6 +145,29 @@ func _ready() -> void:
 	hum.stream = _resonance()
 	add_child(hum)
 	_setup_motes()
+
+
+# Three closed sections keep the underside visible from below.
+static func _pyramid_mesh() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_smooth_group(-1)
+	for band: Vector2 in [Vector2(-15.0, -11.0), Vector2(-10.25, 7.0), Vector2(8.2, 15.0)]:
+		var bottom := (15.0 - band.x) * 0.54
+		var top := (15.0 - band.y) * 0.54
+		for side in 4:
+			var turn := Basis(Vector3.UP, side * PI / 2.0)
+			var a := turn * Vector3(-bottom, band.x, bottom)
+			var b := turn * Vector3(bottom, band.x, bottom)
+			var c := turn * Vector3(-top, band.y, top)
+			var d := turn * Vector3(top, band.y, top)
+			for point in [a, c, b, a, b, Vector3.UP * band.x]:
+				surface.add_vertex(point)
+			if top > 0.0:
+				for point in [b, c, d, c, Vector3.UP * band.y, d]:
+					surface.add_vertex(point)
+	surface.generate_normals()
+	return surface.commit()
 
 
 func _setup_motes() -> void:
@@ -108,7 +225,13 @@ func _lock(index: int) -> void:
 	accent.tween_property(hum, "pitch_scale", 1.85 if correct else 0.46, 0.32)
 	accent.tween_property(hum, "volume_linear", 0.0, 1.1)
 	motes.emitting = false
-	_result_caption(correct)
+	# The selected ring is overhead by now. Burst at riding height immediately.
+	var burst := MirageBurst.new()
+	add_child(burst)
+	var forward := Vector3(sin(rider.get_yaw()), 0, cos(rider.get_yaw()))
+	burst.global_position = rider.global_position + forward * 14.0 + Vector3.UP * 2.0
+	burst.rotation.y = rider.get_yaw()
+	burst.explode(correct)
 	if correct:
 		var dune := TerrainManager.JumpDune.new()
 		terrain.add_child(dune)
@@ -116,39 +239,9 @@ func _lock(index: int) -> void:
 		dune.setup(terrain, rider, entrance)
 		_send_energy(entrance)
 	else:
-		# The selected ring is overhead by now. Burst at riding height immediately.
-		var burst := MirageBurst.new()
-		add_child(burst)
-		var forward := Vector3(sin(rider.get_yaw()), 0, cos(rider.get_yaw()))
-		burst.global_position = rider.global_position + forward * 14.0 + Vector3.UP * 2.0
-		burst.rotation.y = rider.get_yaw()
-		burst.explode()
 		rings[odd_index].material_override.set_shader_parameter("charge", 1.0)
 	accent.tween_callback(hum.stop)
 	selected.emit(index)
-
-
-func _result_caption(correct: bool) -> void:
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	var label := Label.new()
-	layer.add_child(label)
-	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	label.offset_top = get_viewport().get_visible_rect().size.y * 0.18
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_override("font", preload("res://assets/fonts/Rajdhani-Bold.ttf"))
-	label.add_theme_font_size_override("font_size", 32)
-	label.add_theme_constant_override("outline_size", 6)
-	label.add_theme_color_override("font_outline_color", Color("27172a"))
-	label.modulate = Color("ffe393") if correct else Color("e3baff")
-	# Facing west, +Z is screen left.
-	var answer: String = ["RIGHT", "CENTRE", "LEFT"][odd_index]
-	label.text = "GREAT JUMP   •   FOLLOW THE LIGHT" if correct else "ILLUSION   •   TRUE RING: " + answer
-	var fade := layer.create_tween()
-	fade.tween_interval(2.0)
-	fade.tween_property(label, "modulate:a", 0.0, 0.55)
-	fade.tween_callback(layer.queue_free)
 
 
 func _dust(parent: Node3D, gold: bool, count: int) -> CPUParticles3D:
@@ -336,6 +429,18 @@ func _process(delta: float) -> void:
 		var pulse := 1.0 - smoothstep(LOCK_DISTANCE, 30.0, distance)
 		gold.set_shader_parameter("charge", glow)
 		gold.set_shader_parameter("pulse", pulse * glow)
-		gold.set_shader_parameter("phase", phase)
+		if trial == Trial.FALLEN_PYRAMID:
+			ring.rotation.y = 0.48 + elapsed * 0.22
+		elif trial == Trial.SLEEPLESS_EYE:
+			# Shared clock keeps the matching pair in sync, even after a pause.
+			var beat := fposmod(elapsed + (blink_offset if i == odd_index else 0.0), 2.0)
+			var shut := smoothstep(0.40, 0.57, beat) * (1.0 - smoothstep(0.74, 0.98, beat))
+			gold.set_shader_parameter("blink", shut)
+		elif trial == Trial.DEFIANT_CURRENT:
+			gold.set_shader_parameter("flow_time", elapsed * current_speed)
+		elif trial in [Trial.BROKEN_HOURGLASS, Trial.HOLLOW_SUN]:
+			gold.set_shader_parameter("flow_time", elapsed)
+		else:
+			gold.set_shader_parameter("phase", phase)
 		gold.set_shader_parameter("clarity", clarity)
 		gold.set_shader_parameter("opacity", 1.0 - smoothstep(245.0, 350.0, distance))
