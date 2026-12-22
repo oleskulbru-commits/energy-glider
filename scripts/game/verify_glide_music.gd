@@ -29,8 +29,12 @@ func _initialize() -> void:
 	world.get_node("EonDirector").terrain_manager_path = NodePath()
 	root.add_child(world)
 	var music := world.get_node("GameplayMusic") as GameplayMusic
-	var calm := music.get_node("Peaceful") as AudioStreamPlayer
-	var danger := music.get_node("Danger") as AudioStreamPlayer
+	var song := music.get_node("RunMusic") as AudioStreamPlayer
+	var playlist := song.stream as AudioStreamPlaylist
+	_check(playlist.loop and playlist.stream_count == 1
+			and playlist.get_list_stream(0).resource_path == "res://assets/audio/music/danger/Subsurface Howls.ogg",
+			"Gameplay should loop only Subsurface Howls")
+	_check(music._combat_timer == null and not music.has_node("Danger"), "Skip adaptive music during fixed playback")
 	var boss := world.get_node("BossDirector") as BossDirector
 	var theme := boss.get_node("SunEaterTheme") as AudioStreamPlayer
 	var pause_menu := world.get_node("PauseMenu") as PauseMenu
@@ -57,7 +61,7 @@ func _initialize() -> void:
 	selection.bind_world()
 	menu._on_play_pressed()
 	_check(paused and selection.is_open(), "The weapon selection menu should pause the game")
-	_check(not calm.playing and not danger.playing, "Music started before weapon selection")
+	_check(not song.playing, "Music started before weapon selection")
 	menu._theme_fade_tween.custom_step(menu.MENU_THEME_DELAY + menu.MENU_THEME_FADE_TIME + 0.1)
 	await create_timer(0.2).timeout
 	_check(intro.playing and not intro.stream_paused, "An early Play click must not cancel the menu theme")
@@ -73,39 +77,40 @@ func _initialize() -> void:
 		"Loadout and Back should keep the song moving")
 	selection._on_weapon_pressed(UpgradeCatalog.FAMILY_RIFLE)
 	selection._on_start_pressed()
-	_check(intro.playing and not calm.playing, "Wait for the world before fading the menu theme")
+	_check(intro.playing and not song.playing, "Wait for the world before fading the menu theme")
 	menu._loaded = true
 	menu._finish_launch()
 	await create_timer(0.6).timeout
-	_check(not paused and calm.playing and not danger.playing, "Weapon selection should start peaceful music")
+	_check(not paused and song.playing, "Weapon selection should start Subsurface Howls")
+	var playback := song.get_stream_playback()
 	_check(world.get_node("MarsAmbience") == ambience and ambience.is_processing()
 			and wind.get_stream_playback() == wind_playback and sand.get_stream_playback() == sand_playback,
 			"Launch must carry both playing loops into the world without restarting")
 	_check(absf(wind.volume_db) < 1.0 and absf(sand.volume_db) < 1.0, "Gameplay must resume mixing the desert")
 	_check(is_instance_valid(intro) and intro.playing and intro.volume_linear > 0.0
-		and intro.volume_linear < 1.0 and calm.volume_linear > 0.0, "Launch should crossfade the two songs")
+		and intro.volume_linear < 1.0 and song.volume_linear > 0.0, "Launch should crossfade the two songs")
 	await create_timer(GameplayMusic.CROSSFADE_SEC).timeout
 	_check(not is_instance_valid(intro), "Release the menu audio player after launch")
-	for player in [calm, danger, theme]:
+	for player in [song, theme]:
 		_check(player.bus == &"MusicUnderDialogue", "Music must duck under Eve's voice")
 	eon.eon_collected.emit()
-	_check(not danger.playing, "E.O.N. pickup should keep the peaceful playlist")
 	var audio := world.get_node("PlayerRig/EnemyAudio") as EnemyAudio
 	var health := world.get_node("PlayerRig/PlayerHealth") as PlayerHealth
 	audio.cue_started.emit(&"laser_warning", Vector3.ZERO)
 	health.take_damage(5)
-	music._tick_combat()
-	_check(music._active == danger, "An incoming attack and player damage should trigger danger")
+	await create_timer(GameplayMusic.COMBAT_TICK_SEC + 0.05).timeout
 	level.level_changed.emit(5)
-	_check(danger.playing and music._active == danger, "Changing levels must not replace the danger playlist")
+	_check(song.playing and not song.stream_paused and song.get_stream_playback() == playback,
+		"E.O.N. pickup, combat and level changes should keep the same song playing")
 
 	boss._play_theme()
+	_check(theme.playing and song.stream_paused, "The boss theme should take over during the fight")
 	pause_menu.open(null)
 	pause_menu._process(PauseMenu.FADE_SEC)
-	_check(theme.stream_paused and danger.stream_paused, "Pause should suspend both music sources")
+	_check(theme.stream_paused and song.stream_paused, "Pause should suspend both music sources")
 	pause_menu.close()
 	pause_menu._process(PauseMenu.FADE_SEC)
-	_check(not theme.stream_paused and danger.stream_paused, "Resume should leave only the boss audible")
+	_check(not theme.stream_paused and song.stream_paused, "Resume should leave only the boss audible")
 	boss._fade_theme()
 	var upgrades := world.get_node("UpgradeTowerMenu") as UpgradeTowerMenu
 	var tower := UpgradeTower.new()
@@ -116,14 +121,14 @@ func _initialize() -> void:
 	upgrades.open_for(tower, state, world.get_node("PlayerRig") as PlayerRig)
 	_check(paused and not theme.stream_paused, "The theme should fade through the upgrade menu")
 	boss._tick_theme_fade(BossDirector.THEME_FADE_SEC)
-	_check(not theme.playing and danger.playing and not danger.stream_paused,
-		"The score should return when the boss fade ends in the upgrade menu")
-	for i in 60:
-		music._tick_combat()
-	_check(music._active == danger, "Do not count time in an upgrade menu as time out of combat")
+	_check(not theme.playing and song.playing and not song.stream_paused and song.get_stream_playback() == playback,
+		"Subsurface Howls should resume in place when the boss fade ends in the upgrade menu")
 	upgrades._close()
-	_check(not paused and not danger.stream_paused, "Leaving the upgrade menu should keep the score playing")
+	_check(not paused and not song.stream_paused, "Leaving the upgrade menu should keep the score playing")
+	music.start_run_music()
+	_check(song.get_stream_playback() == playback, "Retry should keep the song playing in place")
 	music.stop_run_music()
+	_check(not song.playing, "Ending the run should stop the song")
 	world.queue_free()
 	await process_frame
 	await create_timer(0.8).timeout

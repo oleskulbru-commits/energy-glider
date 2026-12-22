@@ -100,6 +100,16 @@ const INSECT_CLIPS := {
 	],
 	&"leaper_spawn": [preload(SWARM_DIR + "leaper_spawn.wav")],
 	&"leaper_run": [preload(SWARM_DIR + "leaper_run.wav")],
+	&"leaper_charge": [
+		preload("res://assets/audio/enemies/leaper_charge.wav"),
+		preload("res://assets/audio/enemies/leaper_charge_2.wav"),
+		preload("res://assets/audio/enemies/leaper_charge_3.wav"),
+	],
+	&"leaper_jump": [
+		preload("res://assets/audio/enemies/leaper_jump.wav"),
+		preload("res://assets/audio/enemies/leaper_jump_2.wav"),
+		preload("res://assets/audio/enemies/leaper_jump_3.wav"),
+	],
 	&"leaper_hurt": [
 		preload(SWARM_DIR + "leaper_hurt_1.wav"),
 		preload(SWARM_DIR + "leaper_hurt_2.wav"),
@@ -351,7 +361,11 @@ func _process(delta: float) -> void:
 					var distance := _glider.global_position.distance_to(voice.global_position)
 					# Sweep into the strike based on remaining distance, even when chasing a boost.
 					voice.pitch_scale = lerpf(1.39, 0.80, smoothstep(0.0, 75.0, distance))
-				if voice.cue in [&"leaper_fly", &"rocket_incoming"]:
+				elif voice.cue == &"leaper_fly":
+					# Let the rush deepen only as the leaper closes in.
+					var distance := _glider.global_position.distance_to(voice.global_position)
+					voice.pitch_scale = lerpf(0.93, 1.04, smoothstep(0.0, 65.0, distance))
+				elif voice.cue == &"rocket_incoming":
 					# A falling whistle marks the final approach, even on a near miss.
 					var radius: float = CUES[voice.cue][1]
 					var range_m := _glider.global_position.distance_to(voice.global_position)

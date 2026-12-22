@@ -8,6 +8,7 @@ const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const PlayerDeathSequenceScript = preload("res://scripts/player/player_death_sequence.gd")
 const SandParticleVfxScript = preload("res://scripts/vfx/sand_particle_vfx.gd")
 const GliderSandScript = preload("res://scripts/player/glider_sand.gd")
+const SandWave = preload("res://scripts/vfx/sand_wave.gd")
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 
 enum State { GROUNDED, GLIDING }
@@ -140,6 +141,7 @@ var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
 var _impact_dust: GPUParticles3D
+@onready var _landing_wave := get_node_or_null("LandingSandWave") as SandWave
 var _contact_sparks: CPUParticles3D
 
 var _state: State = State.GROUNDED
@@ -1217,25 +1219,36 @@ func _land() -> void:
 	_smoothed_clearance = raw
 	_landing_stabilize_timer = LANDING_STABILIZE_DURATION
 	_grounded_lock_timer = GROUNDED_LOCK_DURATION
-	var keep: float = result.get("keep", 1.0)
-	if keep < 0.995:
+	var heavy: bool = result.keep < 0.995
+	if heavy:
 		_landing_feedback_timer = LANDING_FEEDBACK_DURATION
 		_landing_feedback_label = "HEAVY"
 	else:
-		_landing_feedback_timer = 0.0
-		_landing_feedback_label = ""
-	_play_touchdown_juice(result.approach, keep)
+		_clear_landing_feedback()
+	_play_touchdown_juice(result.approach, heavy)
 	landed.emit(result.approach)
 
 
-func _play_touchdown_juice(approach: float, keep: float) -> void:
-	if approach < 3.0 and keep >= 0.995:
+func _play_touchdown_juice(approach: float, heavy: bool) -> void:
+	if approach < 3.0 and not heavy:
 		return
 	if _impact_dust != null:
 		_impact_dust.visible = true
 		_impact_dust.restart()
 		_impact_dust.emitting = true
-	if keep < 0.995 and _contact_sparks != null:
+	if not heavy:
+		return
+	if _landing_wave and _terrain_manager:
+		var impact := smoothstep(3.0, 14.0, approach)
+		var radius := lerpf(2.4, 4.0, impact)
+		var strength := lerpf(0.65, 1.0, impact)
+		if GameSettings.preferences.get("reduced", false):
+			strength *= 0.5
+		var ground := global_position
+		ground.y = _terrain_manager.sample_height(ground.x, ground.z)
+		_landing_wave.scale = Vector3.ONE * (radius / SandWave.IMPACT_RADIUS)
+		_landing_wave.play(ground, _terrain_manager, radius, _yaw, strength)
+	if _contact_sparks != null:
 		_contact_sparks.restart()
 		_contact_sparks.emitting = true
 
@@ -1601,9 +1614,19 @@ func _update_brake_ramp(delta: float) -> void:
 		_brake_hold_time = 0.0
 
 
+func _clear_landing_feedback() -> void:
+	_landing_feedback_timer = 0.0
+	_landing_feedback_label = ""
+	if _landing_wave:
+		_landing_wave.hide()
+
+
 func _update_landing_feedback(delta: float) -> void:
 	if _landing_feedback_timer > 0.0:
 		_landing_feedback_timer = maxf(_landing_feedback_timer - delta, 0.0)
+		if _landing_wave and _landing_wave.visible:
+			var progress := 1.0 - _landing_feedback_timer / LANDING_FEEDBACK_DURATION
+			_landing_wave.set_age(progress * SandWave.IMPACT_SEC)
 	if _landing_stabilize_timer > 0.0:
 		_landing_stabilize_timer = maxf(_landing_stabilize_timer - delta, 0.0)
 	if _grounded_lock_timer > 0.0:
@@ -1789,6 +1812,7 @@ func end_run(reason: String = "") -> void:
 	if _run_ended:
 		return
 	_clear_jump_input()
+	_clear_landing_feedback()
 	_end_reason = reason
 	_run_ended = true
 	if reason == "death":
@@ -1811,6 +1835,7 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_clear_landing_feedback()
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
 	_death_physics_active = false
@@ -1826,7 +1851,6 @@ func reset_for_respawn() -> void:
 	_overheat_timer = 0.0
 	_coast_timer = 0.0
 	_brake_hold_time = 0.0
-	_landing_feedback_timer = 0.0
 	_landing_stabilize_timer = 0.0
 	_grounded_lock_timer = 0.0
 	_airborne_time = 0.0
@@ -1841,7 +1865,6 @@ func reset_for_respawn() -> void:
 	_was_brake_active = false
 	_air_hold_horizontal_speed = 0.0
 	_hull_integrity = 1.0
-	_landing_feedback_label = ""
 	if _terrain_manager != null:
 		var spawn_x := global_position.x
 		var spawn_z := global_position.z
@@ -1913,6 +1936,7 @@ func set_piloted(active: bool) -> void:
 		collision_layer = _saved_collision_layer
 	else:
 		_clear_jump_input()
+		_clear_landing_feedback()
 		_crest_jump_timer = 0.0
 		_saved_collision_layer = collision_layer
 		collision_layer = 0

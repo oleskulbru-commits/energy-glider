@@ -236,15 +236,16 @@ func _initialize() -> void:
 	EnemyAudio.follow(leaper, &"leaper_fly")
 	await create_timer(0.12).timeout
 	var flight := _active(&"leaper_fly")
-	_check(flight.size() == 1, "Missing flight whistle")
+	_check(flight.size() == 1, "Missing leaper air rush")
 	if not flight.is_empty():
 		var pitch: float = flight[0].pitch_scale
 		var gain: float = flight[0].volume_linear
 		leaper.global_position = from - right * 15.0
 		await create_timer(0.12).timeout
 		_check(flight[0].global_position.is_equal_approx(leaper.global_position)
-			and flight[0].pitch_scale < pitch and flight[0].volume_linear > gain,
-			"Flight sound should track the approach")
+			and flight[0].volume_linear > gain and flight[0].pitch_scale < pitch
+			and pitch - flight[0].pitch_scale < 0.15,
+			"Leaper approach should get louder with a subtle drop in pitch")
 	leaper.queue_free()
 	await create_timer(0.12).timeout
 	_check(_active(&"leaper_charge").is_empty() and _active(&"leaper_fly").is_empty(),

@@ -122,8 +122,23 @@ func _check_species() -> void:
 	_advance(2)
 	_check(_active(&"leaper_run").size() == 1, "Missing leaper movement")
 	leaper._begin_charge()
+	var warnings := _active(&"leaper_charge")
+	_check(warnings.size() == 1 and warnings[0].emitter == leaper,
+		"Leaper warning should follow the preparing leaper")
+	for take: AudioStreamWAV in EnemyAudio.INSECT_CLIPS[&"leaper_charge"]:
+		_check(take.loop_mode == AudioStreamWAV.LOOP_DISABLED and take.get_length() <= leaper._charge_duration,
+			"Leaper warning should finish before takeoff")
 	_advance(2)
 	_check(_active(&"leaper_run").is_empty(), "Leaper ground sound during jump preparation")
+	leaper._begin_leap()
+	var jumps := _active(&"leaper_jump")
+	_check(jumps.size() == 1 and not jumps[0].attached, "Takeoff should stay at the launch point")
+	_advance(2)
+	_check(_active(&"leaper_fly").size() == 1, "Missing airborne leaper sound")
+	leaper.repel_from_shield(_board.global_position)
+	leaper._physics_process(1.0 / 60.0)
+	_advance(2)
+	_check(_active(&"leaper_fly").is_empty(), "Flight sound continued after shield knockback")
 	for bug: SwarmPill in [charger, leaper]:
 		var species := "charger" if bug == charger else "leaper"
 		bug.take_damage(1)

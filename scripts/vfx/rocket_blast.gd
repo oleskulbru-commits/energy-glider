@@ -7,13 +7,12 @@ enum Kind { LAUNCH, IMPACT, DRONE_IMPACT, DRONE_DEATH }
 
 const NOISE := preload("res://assets/materials/vfx/sand_noise.tres")
 const FLASH := preload("res://shaders/rocket_flash.gdshader")
-const WAVE := preload("res://shaders/rocket_sand_wave.gdshader")
+const SandWave := preload("res://scripts/vfx/sand_wave.gd")
 const FRAGMENTS := preload("res://shaders/rocket_fragments.gdshader")
-const SPOKES := 32
 const SHARDS := 7
 const TRAIL_STEPS := 15
 const LIFT_CLEARANCE := 3.5
-const LAUNCH_SEC := 0.52
+const LAUNCH_SEC := SandWave.LAUNCH_SEC
 const DEBRIS_SEC := 1.65
 const BLAST_SEC := 2.4
 const BILLOWS := 14
@@ -23,14 +22,13 @@ const DRONE_PLUMES := &"drone_impact_plumes"
 const PLAYER_RESERVE := 8
 
 static var _flash_mesh: QuadMesh
-static var _wave_mesh: QuadMesh
 static var _fragment_batch: MultiMesh
 static var _smoke_batch: MultiMesh
 static var _presets: Dictionary[AerialExplosionPreset, AerialExplosionPreset] = {}
 
 var _pool: DebrisBudget.EffectPool
 var _flash := MeshInstance3D.new()
-var _sand := MultiMeshInstance3D.new()
+var _sand := SandWave.new()
 var _debris := MultiMeshInstance3D.new()
 var _smoke := MultiMeshInstance3D.new()
 var _wind: WindField
@@ -146,13 +144,11 @@ static func _make_fragments() -> MultiMesh:
 func _ready() -> void:
 	if not _flash_mesh:
 		_flash_mesh = _quad(FLASH, 3)
-		_wave_mesh = _quad(WAVE, 1)
 		_fragment_batch = _make_fragments()
 		_smoke_batch = _batch(RocketTrail.smoke_quad(BLAST_SEC, true), BILLOWS, 16.0)
 	top_level = true
 	_flash.mesh = _flash_mesh
 	_flash.extra_cull_margin = 5.0
-	_sand.multimesh = _batch(_wave_mesh, SPOKES, 10.0)
 	_debris.multimesh = _fragment_batch
 	_smoke.multimesh = _smoke_batch
 	for part in [_flash, _sand, _debris, _smoke]:
@@ -179,9 +175,6 @@ func _play(point: Vector3, terrain: TerrainManager, kind: Kind, critical: bool) 
 		_drift = Vector2.ZERO
 		_smoke.set_instance_shader_parameter(&"seed_phase", phase)
 	_place_wave(point, terrain, phase)
-	if _sand.visible:
-		var profile := SandParticleVfx.debris if kind == Kind.DRONE_DEATH else SandParticleVfx.rocket_wave
-		profile.apply_to(_sand)
 	_update_parts()
 	set_physics_process(true)
 
@@ -195,19 +188,8 @@ func _place_wave(point: Vector3, terrain: TerrainManager, phase: float) -> void:
 	if clearance > LIFT_CLEARANCE or clearance < -0.5:
 		return
 	var strength := 1.0 - smoothstep(1.2, LIFT_CLEARANCE, clearance)
-	var radius := (2.3 if _launch else 6.2) * scale.x * lerpf(0.62, 1.0, strength)
-	_sand.global_position = Vector3(point.x, y, point.z)
-	_sand.set_instance_shader_parameter(&"launch", _launch)
-	_sand.set_instance_shader_parameter(&"strength", strength)
-	# Sample once along each spoke. Interpolate the dune profile on the GPU
-	# as the dust rolls outwards, without terrain queries every frame.
-	for i in SPOKES:
-		var angle := TAU * float(i) / SPOKES + phase
-		var offset := Vector2(cos(angle), sin(angle)) * radius * (1.0 + 0.06 * sin(angle * 5.0))
-		var mid := terrain.sample_height(point.x + offset.x * 0.5, point.z + offset.y * 0.5)
-		var end := terrain.sample_height(point.x + offset.x, point.z + offset.y)
-		_sand.multimesh.set_instance_custom_data(i, Color(offset.x, offset.y, mid - y, end - y))
-	_sand.show()
+	var radius := (2.3 if _launch else SandWave.IMPACT_RADIUS) * scale.x * lerpf(0.62, 1.0, strength)
+	_sand.play(Vector3(point.x, y, point.z), terrain, radius, phase, strength, _launch)
 
 
 func _update_parts() -> void:
@@ -215,8 +197,7 @@ func _update_parts() -> void:
 		_flash.set_instance_shader_parameter(&"seconds", _age)
 		_flash.visible = _age < (0.12 if _launch else 0.38)
 	if _sand.visible:
-		_sand.set_instance_shader_parameter(&"seconds", _age)
-		_sand.visible = _age < (LAUNCH_SEC if _launch else 0.88)
+		_sand.set_age(_age)
 	if _debris.visible:
 		_debris.set_instance_shader_parameter(&"seconds", _age)
 		_debris.visible = _age < DEBRIS_SEC

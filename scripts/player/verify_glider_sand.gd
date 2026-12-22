@@ -18,6 +18,7 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
+	_verify_landing_wave()
 	var still := Vector3.ZERO
 	var cruise := Vector3.FORWARD * GliderPhysics.FLAT_MAX_SPEED
 	var low := GliderPhysics.BASE_HEIGHT
@@ -121,3 +122,70 @@ func _run() -> void:
 	if not _failed:
 		print("Glider sand verification passed.")
 	quit(1 if _failed else 0)
+
+
+class Dune extends TerrainManager:
+	var reach := 0.0
+
+	func _ready() -> void:
+		stream_chunks = false
+
+	func sample_height(x: float, z: float) -> float:
+		reach = maxf(reach, Vector2(x, z).length())
+		return 2.0 + 0.25 * x + 0.02 * z * z
+
+	func sample_normal(_x: float, z: float, _epsilon := 1.0) -> Vector3:
+		return Vector3(-0.25, 1.0, -0.04 * z).normalized()
+
+
+func _verify_landing_wave() -> void:
+	var dune := Dune.new()
+	root.add_child(dune)
+	var player := GLIDER.instantiate() as GliderPlayer
+	var controls := GliderInput.new()
+	controls.name = "GliderInput"
+	player.add_child(controls)
+	player.terrain_manager_path = dune.get_path()
+	root.add_child(player)
+	var wave := player._landing_wave
+	# The same slope is a normal touchdown downhill and a heavy one uphill.
+	player._state = GliderPlayer.State.GLIDING
+	player.velocity = Vector3(-8, -7, 0)
+	player._try_touchdown()
+	_check(player.is_grounded() and player._impact_dust.visible and not wave.visible,
+			"Ordinary touchdown should keep its dust without a wave")
+	player._state = GliderPlayer.State.GLIDING
+	player.velocity = Vector3(6, -1, 0)
+	player._try_touchdown()
+	_check(player.get_landing_feedback().label == "HEAVY" and wave.visible,
+			"Heavy touchdown should start a pressure wave")
+	_check(is_equal_approx(wave.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.rocket_wave.density)
+			and not wave.get_instance_shader_parameter(&"launch"), "Use the homing missile's impact wave")
+	var strength: float = wave.get_instance_shader_parameter(&"strength")
+	# The irregular edge reaches up to 6% beyond the nominal radius.
+	_check(dune.reach > 2.4 and dune.reach < 2.55, "Lightest heavy landing radius")
+	player._state = GliderPlayer.State.GLIDING
+	player.velocity = Vector3(24, -12, 0)
+	player._try_touchdown()
+	_check(dune.reach > 4.0 and dune.reach < 4.25 and wave.get_instance_shader_parameter(&"strength") > strength,
+			"A harder landing should spread farther and lift more sand")
+	if DisplayServer.get_name() != "headless":
+		var spoke := wave.multimesh.get_instance_custom_data(3)
+		_check(is_equal_approx(spoke.b, dune.sample_height(spoke.r * 0.5, spoke.g * 0.5) - 2.0)
+				and is_equal_approx(spoke.a, dune.sample_height(spoke.r, spoke.g) - 2.0),
+				"Wave must sample the dune at half and full radius")
+	player.global_position += Vector3(8, 2, 0)
+	player._update_landing_feedback(0.35)
+	_check(wave.global_position.is_equal_approx(Vector3(0, 2, 0)) and wave.visible,
+			"The wave should stay on the dune as the glider moves away")
+	player._update_landing_feedback(0.26)
+	_check(not wave.visible, "Expired waves must disappear")
+	player._state = GliderPlayer.State.GLIDING
+	player.global_position = Vector3(0, 2.8, 0)
+	player.velocity = Vector3(10, -6, 0)
+	player._try_touchdown()
+	_check(wave.visible, "The next heavy landing should reuse the wave")
+	player.set_piloted(false)
+	_check(not wave.visible, "Leaving the board must not freeze the wave on the dune")
+	player.free()
+	dune.free()

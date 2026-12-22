@@ -93,6 +93,9 @@ func _run(miss_recovery: bool) -> void:
 		else:
 			_check(director.integrity == 0 and director.awaiting_death_choice
 					and not sound.is_processing(), "Depleted core reactivated")
+	# Both the glider's destruction sound and the E.O.N. loss cue can still be playing.
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(world)
 	world.queue_free()
 	await process_frame
-	await process_frame
+	_check(await audio.wait_for_release(self), "E.O.N. audio survived teardown")

@@ -5,5 +5,5 @@
 [resource]
 render_priority = -1
 shader = ExtResource("1_shader")
-shader_parameter/warning_color = Color(0, 0, 0, 1)
-shader_parameter/imminent_color = Color(0, 0, 0, 1)
+shader_parameter/warning_color = Color(0.12, 0.91, 1.73, 1)
+shader_parameter/imminent_color = Color(1.35, 0.96, 0.23, 1)

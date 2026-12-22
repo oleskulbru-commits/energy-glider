@@ -11,8 +11,10 @@ const CALM_HOLD_SEC := 6.0
 
 # Relative to the menu and boss themes. The Music bus trims all three together.
 @export_range(-80.0, 24.0, 0.5) var music_volume_db := -4.0
+## Clear this track to restore the combat-driven playlists.
+@export var fixed_track: AudioStream
 
-var _peaceful: AudioStreamPlayer
+var _run_player: AudioStreamPlayer
 var _danger: AudioStreamPlayer
 var _active: AudioStreamPlayer
 var _fade: Tween
@@ -26,20 +28,25 @@ var _hold_left := 0.0
 func _ready() -> void:
 	add_to_group("gameplay_music")
 	process_mode = Node.PROCESS_MODE_PAUSABLE
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	_peaceful = _add_playlist("peaceful", rng)
-	_danger = _add_playlist("danger", rng)
-	_combat_timer = Timer.new()
-	_combat_timer.wait_time = COMBAT_TICK_SEC
-	_combat_timer.timeout.connect(_tick_combat)
-	add_child(_combat_timer)
-
 	var eon := $"../EonDirector" as EonDirector
 	# Try Again can skip weapon selection when the player keeps their weapons.
 	eon.attempt_started.connect(start_run_music)
 	var boss := $"../BossDirector" as BossDirector
 	boss.theme_playing_changed.connect(_on_boss_theme_changed)
+
+	if fixed_track != null:
+		_run_player = _add_playlist("RunMusic", [fixed_track])
+		return
+
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	_run_player = _add_folder_playlist("peaceful", rng)
+	_danger = _add_folder_playlist("danger", rng)
+	_combat_timer = Timer.new()
+	_combat_timer.wait_time = COMBAT_TICK_SEC
+	_combat_timer.timeout.connect(_tick_combat)
+	add_child(_combat_timer)
+
 	var stats := get_node_or_null("../RunDamageStats") as RunDamageStats
 	if stats != null:
 		stats.damage_recorded.connect(_add_pressure.bind(1.0))
@@ -52,7 +59,7 @@ func _ready() -> void:
 		enemies.cue_started.connect(_on_enemy_cue)
 
 
-func _add_playlist(folder: String, rng: RandomNumberGenerator) -> AudioStreamPlayer:
+func _add_folder_playlist(folder: String, rng: RandomNumberGenerator) -> AudioStreamPlayer:
 	var directory := MUSIC_DIR.path_join(folder)
 	var files := ResourceLoader.list_directory(directory)
 	files.sort()
@@ -63,20 +70,24 @@ func _add_playlist(folder: String, rng: RandomNumberGenerator) -> AudioStreamPla
 		var track := load(directory.path_join(file)) as AudioStream
 		if track != null:
 			tracks.append(track)
+	if tracks.is_empty():
+		push_warning("No music found in " + directory)
+	# Randomize the start once per run, then play every track before repeating.
+	var first := 0 if tracks.is_empty() else rng.randi_range(0, tracks.size() - 1)
+	return _add_playlist(folder.capitalize(), tracks, first)
+
+
+func _add_playlist(label: String, tracks: Array[AudioStream], first: int = 0) -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.bus = &"MusicUnderDialogue"
-	player.name = folder.capitalize()
+	player.name = label
 	if not tracks.is_empty():
-		# Randomize the start once per run, then play every track before repeating.
-		var first := rng.randi_range(0, tracks.size() - 1)
 		var playlist := AudioStreamPlaylist.new()
 		playlist.loop = true
 		playlist.stream_count = tracks.size()
 		for i in tracks.size():
 			playlist.set_list_stream(i, tracks[(first + i) % tracks.size()])
 		player.stream = playlist
-	else:
-		push_warning("No music found in " + directory)
 	add_child(player)
 	return player
 
@@ -92,7 +103,7 @@ func fade_out_menu(theme: AudioStreamPlayer) -> void:
 
 func start_run_music() -> void:
 	_reset_combat()
-	_play(_peaceful)
+	_play(_run_player)
 
 
 func _on_player_damaged(_amount: int) -> void:
@@ -123,7 +134,7 @@ func _tick_combat() -> void:
 		if _pressure > CALM_THRESHOLD:
 			_hold_left = QUIET_SEC
 		elif _hold_left <= 0.0:
-			_play(_peaceful)
+			_play(_run_player)
 			_hold_left = CALM_HOLD_SEC
 	elif _pressure >= DANGER_THRESHOLD and _hold_left <= 0.0:
 		_play(_danger)
@@ -135,7 +146,8 @@ func _tick_combat() -> void:
 
 
 func _reset_combat() -> void:
-	_combat_timer.stop()
+	if _combat_timer != null:
+		_combat_timer.stop()
 	_pressure = 0.0
 	_hold_left = 0.0
 
@@ -183,6 +195,7 @@ func stop_run_music() -> void:
 	_reset_combat()
 	if _fade != null:
 		_fade.kill()
-	_peaceful.stop()
-	_danger.stop()
+	_run_player.stop()
+	if _danger != null:
+		_danger.stop()
 	_active = null

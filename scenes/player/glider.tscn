@@ -10,6 +10,7 @@
 [ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="17_cam_attrs"]
 [ext_resource type="Script" uid="uid://bov25lxyrksu4" path="res://scripts/audio/hoverboard_audio.gd" id="18_audio"]
 [ext_resource type="Script" path="res://scripts/player/glider_sand.gd" id="19_sand"]
+[ext_resource type="Script" path="res://scripts/vfx/sand_wave.gd" id="20_wave"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_glider"]
 size = Vector3(0.8, 0.15, 2)
@@ -61,6 +62,11 @@ emitting = false
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0)
 visible = false
 emitting = false
+
+[node name="LandingSandWave" type="MultiMeshInstance3D" parent="."]
+top_level = true
+visible = false
+script = ExtResource("20_wave")
 
 [node name="PlayerHealthBar" parent="." unique_id=112739311 instance=ExtResource("13_hp_bar")]
 player_health_path = NodePath("../../PlayerHealth")

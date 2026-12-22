@@ -5,10 +5,12 @@ extends RefCounted
 var _playbacks: Array[WeakRef] = []
 
 
-func track(voice: Node) -> void:
-	# Both AudioStreamPlayer and AudioStreamPlayer3D expose the active playback.
-	if voice.playing:
-		_playbacks.append(weakref(voice.get_stream_playback()))
+func track(node: Node) -> void:
+	if node is AudioStreamPlayer or node is AudioStreamPlayer3D or node is AudioStreamPlayer2D:
+		if node.playing:
+			_playbacks.append(weakref(node.get_stream_playback()))
+	for child in node.get_children():
+		track(child)
 
 
 func wait_for_release(tree: SceneTree) -> bool:

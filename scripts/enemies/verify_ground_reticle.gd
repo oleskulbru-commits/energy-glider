@@ -135,6 +135,10 @@ func _verify_surface_fallback(terrain: TerrainManager) -> void:
 	_check(not reticle.has_node("ReticleProjector"), "Disabled shadow atlas needs a surface warning")
 	var mesh := reticle.get_node("ReticleQuad") as MeshInstance3D
 	_check(mesh.material_override == ReticleMaterial, "Volley markers should share one material")
+	_check(GroundReticle.WARNING.is_equal_approx(ReticleMaterial.get_shader_parameter(&"warning_color")),
+			"Fallback must use the projector's cyan warning color")
+	_check(GroundReticle.IMMINENT.is_equal_approx(ReticleMaterial.get_shader_parameter(&"imminent_color")),
+			"Fallback must use the projector's amber impact color")
 	_check(is_equal_approx(GroundReticle.MARKER_RADIUS_M, 2.5)
 			and mesh.mesh.get_aabb().size.x > 2.0 * GroundReticle.MARKER_RADIUS_M,
 			"Five-metre marker needs room for its pixel outline")

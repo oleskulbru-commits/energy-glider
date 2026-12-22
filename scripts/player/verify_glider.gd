@@ -2864,10 +2864,14 @@ func _verify_tower_five_crest() -> void:
 		"Tower 5 crest launched the board (peak %.1f m/s up, %.1f m above dunes)" % [peak_up, peak_clearance]
 	)
 	_fail_unless(airborne and glider.is_grounded(), "Crest jump should take off and land")
+	# This last fixture exits on the touchdown frame, while the landing cue is playing.
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(glider)
 	glider.queue_free()
 	upgrades.queue_free()
 	terrain.queue_free()
 	await process_frame
+	_fail_unless(await audio.wait_for_release(self), "Glider playback survived teardown")
 
 
 # Exercise actual input, body playback and touchdown on a repeatable surface.

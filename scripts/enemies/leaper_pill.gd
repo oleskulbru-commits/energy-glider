@@ -145,6 +145,8 @@ func _physics_process(delta: float) -> void:
 	_tick_hit_effect_cooldowns(delta)
 	_stun_left = maxf(_stun_left - delta, 0.0)
 	if _tick_shield_push(delta):
+		if leap_state == LeapState.LEAP:
+			EnemyAudio.stop(self, &"leaper_fly")
 		motion_mode = MOTION_MODE_GROUNDED
 		leap_state = LeapState.RECOVER
 		_recover_left = RECOVER_SEC
