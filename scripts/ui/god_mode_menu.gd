@@ -18,6 +18,7 @@ const SUPPORT := [&"glider_speed", &"glide", &"steering", &"hp_regen", &"health"
 var _elapsed := 0.0
 const MAX_WEAPONS := UpgradeCatalog.MAX_OWNED_WEAPONS
 
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _weapon_rows: VBoxContainer = %WeaponRows
 @onready var _upgrade_rows: VBoxContainer = %UpgradeRows
 @onready var _start_button: Button = %StartButton
@@ -31,6 +32,8 @@ func _ready() -> void:
 	z_index = 10
 	_style_action(_start_button, true)
 	_style_action(%BackButton, false)
+	_menu_audio.watch(%BackButton)
+	_menu_audio.watch(_start_button, &"equip")
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	%BackButton.pressed.connect(_on_back_pressed)
 	_start_button.pressed.connect(_on_start_pressed)
@@ -87,6 +90,8 @@ func _build_weapon_rows() -> void:
 		row.add_theme_constant_override("separation", 8)
 		row.custom_minimum_size.y = 84
 		var check := _make_toggle_button()
+		_menu_audio.watch(check)
+		check.pressed.connect(_weapon_sound.bind(check))
 		check.toggled.connect(_on_weapon_toggled.bind(family))
 		check.toggled.connect(_update_toggle_visual.bind(check))
 		var icon := TextureRect.new()
@@ -152,6 +157,7 @@ func _build_upgrade_rows() -> void:
 		row.add_theme_constant_override("separation", 8)
 		row.custom_minimum_size.y = 50
 		var check := _make_toggle_button()
+		_menu_audio.watch(check, &"toggle")
 		check.toggled.connect(_update_status)
 		check.toggled.connect(_update_toggle_visual.bind(check))
 		var icon := TextureRect.new()
@@ -237,6 +243,10 @@ func _refresh_start_button() -> void:
 	_start_button.disabled = _selected_weapon_count() <= 0
 
 
+func _weapon_sound(check: Button) -> void:
+	_menu_audio.play(&"select" if check.button_pressed else &"toggle")
+
+
 func _on_weapon_toggled(_pressed: bool, _family: StringName) -> void:
 	_refresh_weapon_limits()
 	_refresh_start_button()
@@ -300,6 +310,7 @@ func _collect_enabled_stats() -> Dictionary:
 
 
 func _on_back_pressed() -> void:
+	_menu_audio.play(&"back")
 	close()
 	back_requested.emit()
 

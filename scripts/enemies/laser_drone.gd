@@ -7,7 +7,7 @@ const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const LaserDroneTelegraphScript = preload("res://scripts/enemies/laser_drone_telegraph.gd")
 const LaserGroundReticleScript = preload("res://scripts/enemies/laser_ground_reticle.gd")
 const DroneLaserBlastScript = preload("res://scripts/enemies/drone_laser_blast.gd")
-const MuzzleFlashScript = preload("res://scripts/vfx/muzzle_flash.gd")
+const Optics := preload("res://scripts/vfx/drone_laser_optics.gd")
 
 const LASER_MAX_HEALTH := 15
 const TELEGRAPH_TOTAL_SEC := (
@@ -35,7 +35,7 @@ var _ground_reticle: Node3D
 var _reticle_power_off_left := 0.0
 var _active_blast: Node3D
 var _flare: Node3D
-var _muzzle_flash: MuzzleFlashScript
+var _optics: Optics
 
 
 func _ready() -> void:
@@ -44,7 +44,14 @@ func _ready() -> void:
 	_max_health = LASER_MAX_HEALTH
 	_hp = LASER_MAX_HEALTH
 	_flare = get_type_flare()
-	_ensure_muzzle_flash()
+	if _visual:
+		var socket := _visual.find_child("MuzzleFlash", true, false) as MuzzleFlash
+		var pivot := _visual.find_child("Weapon_Pivot", true, false) as Node3D
+		if socket and pivot:
+			_optics = Optics.new()
+			_optics.name = "LaserOptics"
+			add_child(_optics)
+			_optics.setup(socket, pivot)
 	add_to_group("laser_drone")
 
 
@@ -173,6 +180,8 @@ func _steer(delta: float) -> void:
 func _update_weapons(delta: float) -> void:
 	if _target == null or not is_instance_valid(_target) or _stun_left > 0.0:
 		_set_telegraph_cue(&"")
+		if _optics and _telegraph_armed and _reticle_power_off_left <= 0.0:
+			_optics.cancel()
 		return
 	if garrisoned and not _garrison_aggroed:
 		_tick_shield_siege(delta)
@@ -186,6 +195,8 @@ func _update_weapons(delta: float) -> void:
 
 
 func reset_garrison_weapons() -> void:
+	if _optics:
+		_optics.cancel()
 	_attack_phase = AttackPhase.CHARGE
 	_telegraph_armed = false
 	_telegraph_elapsed = 0.0
@@ -242,10 +253,13 @@ func _tick_charge(delta: float) -> void:
 			return
 		_telegraph_armed = true
 		_telegraph_elapsed = 0.0
+		EnemyAudio.follow(self, &"drone_lock")
 	_ensure_reticle()
 	_telegraph_elapsed += delta
 	_update_reticle(delta)
 	_update_flare()
+	if _optics:
+		_optics.focus(_target.global_position, _telegraph_elapsed)
 	# A stun freezes the countdown. Resume at the current point of the reticle animation.
 	if _telegraph_elapsed < LaserDroneTelegraphScript.SHRINK_SEC:
 		_set_telegraph_cue(&"laser_charge", _telegraph_elapsed)
@@ -339,17 +353,6 @@ func _update_flare() -> void:
 	_flare.set_charge_phase(true, ratio)
 
 
-func _ensure_muzzle_flash() -> void:
-	if _muzzle_flash != null and is_instance_valid(_muzzle_flash):
-		return
-	var visual := get_node_or_null("Visual") as Node3D
-	if visual == null:
-		visual = _visual
-	if visual == null:
-		return
-	_muzzle_flash = visual.find_child("MuzzleFlash", true, false) as MuzzleFlashScript
-
-
 func _fire_blast() -> bool:
 	return _fire_blast_at(_target)
 
@@ -365,7 +368,7 @@ func _fire_blast_at(aim: Node3D) -> bool:
 	_active_blast = DroneLaserBlastScript.fire(
 		tree, global_position, aim, _terrain, BLAST_DAMAGE
 	)
-	EnemyAudio.play(self, &"laser_fire", global_position)
+	_discharge(aim.global_position)
 	return true
 
 
@@ -376,8 +379,15 @@ func _fire_blast_at_point(impact: Vector3) -> bool:
 	if _active_blast != null and is_instance_valid(_active_blast):
 		_active_blast.queue_free()
 	_active_blast = DroneLaserBlastScript.fire_at_point(tree, global_position, impact, BLAST_DAMAGE)
-	EnemyAudio.play(self, &"laser_fire", global_position)
+	_discharge(impact)
 	return true
+
+
+func _discharge(at: Vector3) -> void:
+	if _optics:
+		_optics.discharge(at)
+	EnemyAudio.play(self, &"laser_fire", _optics.global_position if _optics else global_position)
+	EnemyAudio.follow(self, &"laser_cool")
 
 
 func _clear_reticle() -> void:
@@ -389,6 +399,10 @@ func _clear_reticle() -> void:
 
 
 func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
+	if _telegraph_armed and _reticle_power_off_left <= 0.0:
+		EnemyAudio.play(self, &"laser_abort", global_position)
+	if _optics:
+		_optics.cancel()
 	_clear_reticle()
 	_active_blast = null
 	super._die(from_pos, weapon_family)

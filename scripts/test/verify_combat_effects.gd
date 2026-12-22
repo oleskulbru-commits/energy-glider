@@ -1,18 +1,29 @@
 extends SceneTree
 
 ## Stress the caps, replay a pooled effect and check teardown during playback.
+const RunRandom := preload("res://scripts/game/run_random.gd")
+const CombatBonus := preload("res://scripts/game/combat_bonus.gd")
+
 var _failed := false
+var _bonus := CombatBonus.new()
+var _wallet := VestigeWallet.new()
+var _expected_combat := RandomNumberGenerator.new()
+var _expected_loot := RandomNumberGenerator.new()
 
 
 class TestDunes extends TerrainManager:
 	var samples := 0
 
+	func _ready() -> void:
+		add_to_group(&"terrain_manager")
+		set_process(false)
+
 	func sample_height(x: float, z: float) -> float:
 		samples += 1
 		return 0.15 * sin(x) + z * 0.03
 
-	func sample_normal(_x: float, _z: float, _epsilon := 1.0) -> Vector3:
-		return Vector3.UP
+	func sample_normal(x: float, _z: float, _epsilon := 1.0) -> Vector3:
+		return Vector3(-0.15 * cos(x), 1.0, -0.03).normalized()
 
 
 func _initialize() -> void:
@@ -25,36 +36,54 @@ func _check(ok: bool, message: String) -> void:
 		_failed = true
 
 
+# The controls never render anything. Check both the real outcomes and the
+# stream positions so equal outcomes by chance cannot hide an extra draw.
+func _check_gameplay_rolls(context: String) -> void:
+	for i in 64:
+		var extra := _expected_combat.randi_range(1, 100) <= 15
+		var dodge := _expected_combat.randi_range(1, 100) <= 15
+		var drop := VestigeDrop.should_drop(1, _wallet.dropped_count(1), _expected_loot.randf())
+		_check(_bonus.extra_attack() == extra, context + " changed Double Trouble")
+		_check((_bonus.incoming(10) == 0) == dodge, context + " changed Phantom")
+		_check(VestigeDrop.try_from_corpse(self, Vector3.ZERO, Vector3.LEFT, null) == drop,
+			context + " changed a Vestige drop")
+		if _failed:
+			return
+	_check(RunRandom.combat.state == _expected_combat.state, context + " shifted combat rolls")
+	_check(RunRandom.loot.state == _expected_loot.state, context + " shifted loot rolls")
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	current_scene = world
 	var budget := DebrisBudget.new()
 	world.add_child(budget)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 245
-	var label := DamageFloat.spawn_world(world, 123, rng, 1.0, true)
-	seed(1400)
+	world.add_child(_wallet)
+	_bonus.activate(&"double_trouble", 0)
+	_bonus.activate(&"phantom", 0)
+	RunRandom.reseed(245)
+	_expected_combat.state = RunRandom.combat.state
+	_expected_loot.state = RunRandom.loot.state
+	await _verify_warmup(budget)
+	var label := DamageFloat.spawn_world(world, 123, 1.0, true)
 	KillSparks.spawn(self, Vector3.ZERO)
-	var fresh_roll := randi()
-	seed(1400)
+	var active_effects := RunRandom.effects.state
 	KillSparks.spawn(self, Vector3.ZERO, true)
-	_check(randi() == fresh_roll, "Duplicate spark suppression shifted combat rolls")
-	seed(245)
+	_check(RunRandom.effects.state == active_effects, "Suppressed sparks spent an effect seed")
 	AerialExplosionVfx.spawn_chain_flash(self, Vector3.LEFT)
-	var full_roll := randi()
-	seed(245)
+	_check_gameplay_rolls("Fresh explosion and sparks")
 	AerialExplosionVfx.spawn_chain_flash(self, Vector3.LEFT * 1.2)
-	_check(randi() == full_roll, "Merged flash shifted combat rolls")
+	_check_gameplay_rolls("Merged flash")
 	var spark: KillSparks
 	var flash: AerialExplosionVfx
 	var embers: ExplosionSparkVfx
 	for child in world.get_children():
 		if child is KillSparks:
 			spark = child
-		if child is AerialExplosionVfx:
+		if child is AerialExplosionVfx and child.visible:
 			flash = child
-		if child is ExplosionSparkVfx:
+		if child is ExplosionSparkVfx and child.visible:
 			embers = child
 	_check(budget.chain_lights.active == 1, "Overlapping chain blasts should share one flash")
 	_check(flash._flash_light.light_energy > flash.preset.light_energy, "Merged flash lost its light")
@@ -65,40 +94,44 @@ func _run() -> void:
 	await create_timer(2.5).timeout
 	_check(not label.visible and not label.is_in_group(DamageFloat.GROUP), "Label stayed active")
 	_check(not spark.visible and not flash.visible and not flash.is_processing(), "VFX stayed active")
-	var next := DamageFloat.spawn_world(world, 7, rng, 0.5)
+	var next := DamageFloat.spawn_world(world, 7, 0.5)
 	_check(next == label and next.visible and next.text == "7", "Label was not reused")
 	_check(is_zero_approx(next.transparency), "Reused damage number stayed transparent")
 	_check(next.modulate == DamageFloat.COLOR and next.outline_size == DamageFloat.OUTLINE_SIZE,
 		"Critical styling leaked into a normal hit")
-	seed(1400)
 	KillSparks.spawn(self, Vector3.RIGHT)
-	_check(randi() == fresh_roll, "Replayed sparks shifted combat rolls")
-	seed(245)
 	AerialExplosionVfx.spawn_chain_flash(self, Vector3.RIGHT)
-	_check(randi() == full_roll, "Replayed explosion shifted combat rolls")
+	_check_gameplay_rolls("Reused explosion, sparks and label")
 	_check(flash._material == first_frame, "Reused chain flash did not return to the first frame")
 	_check(embers.visible and embers._burst.emitting and embers.global_position == Vector3.RIGHT,
 		"Reused explosion sparks did not restart at the new impact")
 	_check(spark.visible and spark.emitting and spark.global_position == Vector3.RIGHT, "Spark replay failed")
 	_check(flash.visible and flash.is_processing() and flash._frame == 0.0, "Flipbook did not reset")
 	_check(flash._flash_light.light_energy == flash.preset.light_energy, "Light did not reset")
+	var numbers: Array[Label3D] = []
 	for i in 200:
 		KillSparks.spawn(self, Vector3.LEFT * i)
-		DamageFloat.spawn_world(world, 1, rng, 1.0)
+		var number := DamageFloat.spawn_world(world, 100 + i, 1.0)
+		if number:
+			numbers.append(number)
+	_check(numbers.front().visible and not numbers.back().visible, "Large burst rebuilt all labels at once")
 	_check(budget.sparks.active == budget.sparks.limit, "Spark cap failed")
 	_check(budget.numbers.active < budget.numbers.limit, "Missing reserve for critical hits")
-	var control := RandomNumberGenerator.new()
-	control.state = rng.state
-	DamageFloat.spawn_world(world, 1, rng, 1.0)
-	DamageFloat.roll_path(Vector3.ZERO, control, true)
-	_check(rng.state == control.state, "Suppressed label changed the enemy RNG")
-	_check(DamageFloat.spawn_world(world, 2, rng, 1.0, true) != null, "Missing critical number")
+	active_effects = RunRandom.effects.state
+	_check(DamageFloat.spawn_world(world, 1, 1.0) == null, "Normal label bypassed the reserve")
+	_check(RunRandom.effects.state == active_effects, "Suppressed label rolled a path")
+	var critical := DamageFloat.spawn_world(world, 2, 1.0, true)
+	_check(critical != null and critical.visible and critical.text == "2", "Critical number was delayed")
+	await create_timer(0.18).timeout
+	for i in numbers.size():
+		_check(numbers[i].visible and numbers[i].text == str(100 + i), "Delayed damage number lost its hit")
 	for frame in 4:
 		for i in 40:
 			AerialExplosionVfx.spawn_chain_flash(self, Vector3(i * 4, 1, -20))
 		await process_frame
 	_check(budget.chain_lights.active == budget.chain_lights.limit, "Light budget failed")
 	_check(budget.chain_billboards.active == budget.chain_billboards.limit, "Billboard budget failed")
+	_check_gameplay_rolls("Saturated effect pools")
 	await _verify_ground_marks(budget)
 	await create_timer(2.5).timeout
 	_check(get_node_count_in_group(DamageFloat.GROUP) == 0, "Damage numbers failed to retire")
@@ -107,7 +140,9 @@ func _run() -> void:
 	await _verify_dust(world, budget)
 	_verify_tesla(world)
 	KillSparks.spawn(self, Vector3.UP)
-	DamageFloat.spawn_world(world, 1, rng, 1.0)
+	# Unload with outstanding reveals. No callback should touch a freed label.
+	for i in 32:
+		DamageFloat.spawn_world(world, 500 + i, 1.0)
 	AerialExplosionVfx.spawn_chain_flash(self, Vector3.RIGHT)
 	current_scene = null
 	world.free()
@@ -118,24 +153,74 @@ func _run() -> void:
 	quit(int(_failed))
 
 
+func _verify_warmup(budget: DebrisBudget) -> void:
+	const Warmup := preload("res://scripts/vfx/combat_warmup.gd")
+	var effects_state := RunRandom.effects.state
+	var camera := root.get_camera_3d()
+	await Warmup.run(root)
+	await process_frame
+	var count := get_node_count()
+	await Warmup.run(root)
+	await process_frame
+	_check(not root.has_node("CombatWarmup") and root.get_camera_3d() == camera,
+		"Warm-up changed the game camera or left a render target alive")
+	_check(get_node_count() == count, "Repeated warm-up allocated duplicate nodes")
+	var lights := budget.find_children("*", "OmniLight3D", true, false)
+	_check(lights.size() == DebrisBudget.ExplosionLights.LIMIT, "Missing preallocated blast lights")
+	for light in lights:
+		_check(not light.visible and not light.is_processing(), "Warm-up left a blast light active")
+	_check(get_node_count_in_group(&"drone_laser_light") == 0, "Warm-up lit the wind field")
+	_check(RunRandom.effects.state == effects_state, "Warm-up advanced the effects RNG")
+	for pool in [budget.goo, budget.numbers, budget.chain_embers, budget.chain_lights, budget.chain_billboards]:
+		_check(pool.active == 0 and not pool._idle.is_empty(), "Warm-up used an active slot")
+		for effect in pool._idle:
+			_check(not effect.visible and not effect.is_physics_processing() and not effect.is_processing(),
+				"A preallocated effect started before combat")
+			if effect is ExplosionSparkVfx:
+				_check(not effect._burst.emitting, "Prepared chain embers started before combat")
+	var first := budget.goo._idle.back() as CrawlerGoo
+	CrawlerGoo.spawn(current_scene, budget, Vector3.ZERO, Vector3.LEFT, null, 1.0)
+	_check(first.visible and first.is_physics_processing(), "Prepared spray did not start")
+	first._physics_process(CrawlerGoo.FLIGHT_SEC)
+	_check(not first.visible and budget.goo.active == 0, "Prepared spray did not retire")
+
+
 func _verify_dust(world: Node3D, budget: DebrisBudget) -> void:
-	var preset := SandParticleVfx.BurstPreset.HEAVY
+	var preset := SandParticleVfx.BurstPreset.MG
 	var pool := budget.dust_pool(preset)
-	seed(117)
-	SandImpactDust.spawn(self, Vector3.LEFT, null, preset, 2.0)
-	var fresh_roll := randi()
-	var first := world.get_child(-1) as SandImpactDust
+	var first := SandImpactDust.spawn(self, Vector3.LEFT, null, preset, 2.0,
+		0.0, 0.0, Vector3.ZERO, SandParticleVfx.charger)
+	var first_seed := first._burst.seed
+	_check_gameplay_rolls("Fresh charger dust")
+	_check(first._burst.get_instance_shader_parameter(&"sand_soil") == SandParticleVfx.charger.soil,
+		"Charger should override the bullet colours")
+	var charge_density: float = first._burst.get_instance_shader_parameter(&"density_scale")
+	_check(is_equal_approx(charge_density, SandParticleVfx.charger.density),
+		"Charger should override bullet density")
 	var amount := first._burst.amount
 	await create_timer(first._burst.lifetime + SandParticleVfx.FREE_BUFFER_SEC + 0.1).timeout
 	_check(not first.visible and pool.active == 0, "Dust emitter did not retire")
-	seed(117)
 	SandImpactDust.spawn(self, Vector3.RIGHT, null, preset)
-	_check(randi() == fresh_roll, "Dust replay shifted combat rolls")
+	_check_gameplay_rolls("Reused bullet dust")
+	_check(first._burst.seed != first_seed, "Reused dust repeated the same particle pattern")
 	_check(first.visible and first._burst.emitting and first._burst.amount == amount, "Dust replay lost particles")
+	_check(first._burst.get_instance_shader_parameter(&"sand_soil") == SandParticleVfx.bullet.soil
+		and first._burst.get_instance_shader_parameter(&"sand_fines") == SandParticleVfx.bullet.dust,
+		"Reused bullet dust kept the charger colours")
+	_check(is_equal_approx(first._burst.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.bullet.density)
+		and SandParticleVfx.bullet.density < charge_density,
+		"Reused bullet dust should be lighter than the charge")
 	_check(first.scale.is_equal_approx(Vector3.ONE) and is_equal_approx(first.global_position.x, 1.0),
 		"Reused dust kept the old position or scale")
 	SandImpactDust.spawn(self, Vector3.ZERO, null, SandParticleVfx.BurstPreset.CLIMB)
 	_check(world.get_child(-1) != first and first.visible, "Different presets stole a live dust emitter")
+	var landing := SandImpactDust.spawn(self, Vector3.ZERO, null, SandParticleVfx.BurstPreset.LEAP_LANDING)
+	var ring := landing._burst.process_material as ParticleProcessMaterial
+	_check(landing._burst.local_coords and ring.emission_shape == ParticleProcessMaterial.EMISSION_SHAPE_RING
+		and ring.radial_velocity_min > 0.0 and landing._burst.amount == 24
+		and is_equal_approx(landing._burst.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.leap_landing.density)
+		and landing._burst.get_instance_shader_parameter(&"sand_soil") == SandParticleVfx.leaper.soil,
+		"Leaper landings should expand along the surface using the heavy burst budget")
 
 
 func _verify_tesla(world: Node3D) -> void:
@@ -163,9 +248,40 @@ func _verify_ground_marks(budget: DebrisBudget) -> void:
 	var arrays := burn._mesh.mesh.surface_get_arrays(0)
 	_check(terrain.samples == 257, "Expected one center sample and a 16 x 16 height grid")
 	_check(arrays[Mesh.ARRAY_INDEX].size() == 1350, "Scorch mesh lost triangles")
+	var contact := Vector3(3.0, 2.0, 5.0)
+	var before := terrain.samples
+	var small := GroundBurnDecalVfx.spawn_from_preset(
+		self, contact, preset, AerialExplosionVfx.CHAIN_SCALE, terrain
+	)
+	await process_frame
+	var grid := small._mesh.mesh.surface_get_arrays(0)
+	_check(terrain.samples - before == 50, "Chain scorch should use a center and 7 x 7 height grid")
+	_check(grid[Mesh.ARRAY_INDEX].size() == 216, "Chain scorch lost triangles")
+	_check_slope(small, terrain)
+	# Player rockets hit a body above the sand and don't pass a terrain reference.
+	current_scene.add_child(terrain)
+	var count := budget._scorches.size()
+	var blast := AerialExplosionVfx.spawn(self, contact, RocketBlast.explosion_preset())
+	await process_frame
+	_check(blast.global_position.is_equal_approx(contact), "Fireball moved away from the missile hit")
+	_check(budget._scorches.size() == count + 1, "Near-ground rocket failed to leave a scorch")
+	var mark := budget._scorches.back() as GroundBurnDecalVfx
+	_check(mark._mesh.mesh is ArrayMesh, "Rocket mark did not conform to the dunes")
+	_check_slope(mark, terrain)
+	AerialExplosionVfx.spawn(self, contact + Vector3.UP * 8.0, RocketBlast.explosion_preset())
+	_check(budget._scorches.size() == count + 1, "An airborne hit burned the ground")
 	terrain.free()
 	for i in DebrisBudget.MAX_SCORCHES + 2:
 		GroundBurnDecalVfx.spawn_from_preset(self, Vector3.RIGHT * i, preset)
 	await process_frame
 	_check(not is_instance_valid(burn), "Oldest mark should be retired")
 	_check(budget._scorches.size() == DebrisBudget.MAX_SCORCHES, "Scorch cap failed")
+
+
+func _check_slope(mark: GroundBurnDecalVfx, terrain: TestDunes) -> void:
+	var lift := mark.global_basis.y * GroundBurnDecalVfx.GROUND_LIFT_M
+	for vertex: Vector3 in mark._mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		var point := mark._mesh.to_global(vertex) - lift
+		if not is_equal_approx(point.y, terrain.sample_height(point.x, point.z)):
+			_check(false, "Scorch did not follow the dune slope")
+			break

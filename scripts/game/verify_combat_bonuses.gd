@@ -1,5 +1,7 @@
 extends SceneTree
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
+
 var failed := false
 
 
@@ -139,7 +141,9 @@ func _run() -> void:
 	second_boss.apply_finger_hit(50, Vector3.ZERO, true, &"tesla")
 	check(health.current == before_boss + 9, "Vampirism on boss and redirected hits")
 	second_boss.free()
-	seed(841)
+	RunRandom.combat.seed = 841
+	var loot_state := RunRandom.loot.state
+	var effects_state := RunRandom.effects.state
 	for id in [&"double_trouble", &"phantom"]:
 		bonus.clear()
 		for tier in 3:
@@ -149,6 +153,8 @@ func _run() -> void:
 				if bonus.extra_attack() or bonus.incoming(10) == 0:
 					hits += 1
 			check(absf(hits / 100.0 - bonus.powers[id]) < 2.0, String(id))
+	check(RunRandom.loot.state == loot_state and RunRandom.effects.state == effects_state,
+		"Extra attacks and dodges should only advance the combat stream")
 	bonus.clear()
 	for tier in 3:
 		bonus.activate(&"chain_reaction", tier)
@@ -163,10 +169,18 @@ func _run() -> void:
 		enemy._hp = 15 if x == 0 else enemy._max_health
 		enemies.append(enemy)
 	var before_chain := health.current
+	var expected := RandomNumberGenerator.new()
+	expected.state = RunRandom.combat.state
+	# The primary kill and the secondary kill each roll Chain Reaction once.
+	for kill in 2:
+		expected.randi_range(1, 100)
 	enemies[0].take_damage(15, Vector3.ZERO, false, 0, &"rifle")
+	check(RunRandom.combat.state == expected.state, "Chain flashes changed the next combat roll")
 	check(health.current == before_chain + 7, "Vampirism on 83 damage including secondary blasts")
 	check(not enemies[1].is_alive() and enemies[2].get_health() == 72, "Secondary blast uses 40 max HP")
 	check(enemies[3].get_health() == 100, "Chain Reaction range")
+	_check_chain_survivors(expected, 200.0, 6)
+	_check_chain_survivors(expected, 400.0, WeaponTargeting.NearbyTargets.MIN_TARGETS + 5)
 	state._on_player_died(Vector3.ZERO)
 	check(bonus.powers.is_empty(), "Death did not clear bonus")
 	check(state.permanent_bonuses.get(&"vampirism") == 9, "Death removed permanent Vampirism")
@@ -175,3 +189,24 @@ func _run() -> void:
 	if not failed:
 		print("Combat bonus verification passed")
 	quit(1 if failed else 0)
+
+
+# The first blast kills both neighbors. Subsequent blasts travel down
+# the line, with enough survivors in the larger case to use the grid.
+func _check_chain_survivors(expected: RandomNumberGenerator, z: float, count: int) -> void:
+	var line: Array[SwarmPill] = []
+	for i in count:
+		var victim := SwarmPill.new()
+		root.add_child(victim)
+		victim.position = Vector3(i * 7, 0, z)
+		victim._max_health = 100
+		victim._hp = 10 if i < 5 else 100
+		line.append(victim)
+	line[1].take_damage(10, Vector3.ZERO, false, 0, &"rifle")
+	for i in 5:
+		check(not line[i].is_alive(), "Chain skipped enemy %d" % i)
+		expected.randi_range(1, 100)
+	check(line[5].get_health() == 30, "Last blast missed or double-hit the survivor")
+	for i in range(6, count):
+		check(line[i].get_health() == 100, "Chain reached a distant enemy")
+	check(RunRandom.combat.state == expected.state, "Expected one combat roll per chain kill")

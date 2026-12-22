@@ -3,6 +3,7 @@ extends Node3D
 
 ## Vertical sky bolt, or a hop arc between two aim points. World-parented.
 
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const AIM_UP_M := 0.7
 const HEIGHT_M := 12.0
 const LIFETIME_SEC := 0.12
@@ -16,7 +17,7 @@ static var _core_mesh := _rod_mesh(
 	CORE_RADIUS, Color(1.0, 0.96, 1.0, 1.0), Color(0.92, 0.82, 1.0, 1.0), 8.0
 )
 static var _glow_mesh := _rod_mesh(
-	GLOW_RADIUS, Color(0.72, 0.42, 1.0, 0.42), Color(0.62, 0.28, 1.0, 1.0), 3.8
+	GLOW_RADIUS, Color(0.72, 0.42, 1.0, 0.42 * VfxIntensity.TRAIL), Color(0.62, 0.28, 1.0, 1.0), 3.8
 )
 
 var _from := Vector3.ZERO

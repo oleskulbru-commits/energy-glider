@@ -21,7 +21,7 @@ func _run() -> void:
 		"Drone hit sparks should not use debris landing sand"
 	)
 
-	var drone: CharacterBody3D = LaserDroneScene.instantiate() as CharacterBody3D
+	var drone := LaserDroneScene.instantiate() as LaserDrone
 	var target := Node3D.new()
 	root.add_child(target)
 	root.add_child(drone)
@@ -95,11 +95,12 @@ func _run() -> void:
 	)
 
 	var fragment_bodies_before := _count_rigid_bodies(root)
-	_fail_unless(not drone.take_damage(5, Vector3(1.0, 0.0, 0.0)), "First laser drone hit should not kill")
+	# Only a critical hit chips metal off a surviving drone.
+	_fail_unless(not drone.take_damage(5, Vector3.RIGHT, true), "First laser drone hit should not kill")
 	await process_frame
 	_fail_unless(
-		_count_rigid_bodies(root) > fragment_bodies_before,
-		"Non-lethal drone hit should spawn hit fragment rigid bodies"
+		_count_rigid_bodies(root) == fragment_bodies_before + 1,
+		"A surviving drone should shed one chip on a critical hit"
 	)
 	var damage_sparks := drone.get_node_or_null("Visual/DamageSparks") as GPUParticles3D
 	_fail_unless(damage_sparks != null, "Wounded drone should spawn Visual/DamageSparks")
@@ -120,8 +121,11 @@ func _run() -> void:
 		"Damage sparks"
 	)
 
+	var piece_scale := drone.get_hit_fragment_scale_mult(true)
 	_fail_unless(drone.take_damage(999, Vector3(1.0, 0.0, 0.0)), "Lethal hit should kill wounded drone")
-	await process_frame
+	# Let the fresh debris clear the chip from the preceding critical hit.
+	for _tick in 4:
+		await physics_frame
 	_fail_unless(
 		not is_instance_valid(damage_sparks),
 		"Damage sparks should be freed on drone death"
@@ -144,7 +148,7 @@ func _run() -> void:
 		var quad := debris_sparks.draw_pass_1 as QuadMesh
 		_fail_unless(quad != null, "Kill fragment sparks should use a QuadMesh draw pass")
 		_fail_unless(
-			quad.size.y >= DroneDamageSparkVfxScript.debris_spark_length_for_chunk(7.0) * 0.9,
+			is_equal_approx(quad.size.y, DroneDamageSparkVfxScript.debris_spark_length_for_chunk(piece_scale)),
 			"Kill fragment spark quads should scale with chunk size (got %s)"
 			% quad.size
 		)

@@ -73,7 +73,9 @@ func _on_body_entered(other: Node) -> void:
 		preset,
 		1.0,
 		shake_strength,
-		shake_radius_m
+		shake_radius_m,
+		Vector3.ZERO,
+		SandParticleVfx.debris
 	)
 
 

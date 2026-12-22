@@ -120,7 +120,7 @@ transform = Transform3D(1.27, 0, 0, 0, 1.27, 0, 0, 0, 1.27, 0, -0.629, 0.07)
 transform = Transform3D(0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0.1235421, -0.08951825)
 
 [node name="MuzzleFlash" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule/Drone_Laser_Cannon" instance=ExtResource("8_muzzle")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.213, 0.605)
 
 [node name="MuzzlePlanes" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule/Drone_Laser_Cannon/MuzzleFlash" index="0"]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 0, 0, 0)

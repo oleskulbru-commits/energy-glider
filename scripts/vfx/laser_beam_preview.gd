@@ -11,7 +11,7 @@ const _CORE_MAT := preload("res://assets/materials/vfx/laser_beam_core.tres")
 @export var beam_end_path: NodePath = ^"../BeamEnd"
 
 @export_group("Beam Size")
-@export_range(0.05, 1.0, 0.01) var glow_width := 0.28:
+@export_range(0.05, 1.0, 0.01) var glow_width := 0.72:
 	set(value):
 		glow_width = value
 		_request_refresh()
@@ -54,7 +54,7 @@ const _CORE_MAT := preload("res://assets/materials/vfx/laser_beam_core.tres")
 		_request_refresh()
 
 @export_group("Look")
-@export var color_tint := Color(1.6, 0.21, 0.064, 1.0):
+@export var color_tint := Color(1.0, 0.30, 0.085, 1.0):
 	set(value):
 		color_tint = value
 		_request_refresh()
@@ -118,6 +118,7 @@ func _ensure_ribbons() -> void:
 	_glow_mesh.name = "GlowRibbon"
 	_glow_mesh.mesh = _glow_quad
 	_glow_mesh.material_override = _glow_mat
+	_glow_mesh.set_instance_shader_parameter(&"is_core", false)
 	_glow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_glow_mesh.top_level = true
 	add_child(_glow_mesh)
@@ -129,6 +130,7 @@ func _ensure_ribbons() -> void:
 	_core_mesh.name = "CoreRibbon"
 	_core_mesh.mesh = _core_quad
 	_core_mesh.material_override = _core_mat
+	_core_mesh.set_instance_shader_parameter(&"is_core", true)
 	_core_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_core_mesh.top_level = true
 	add_child(_core_mesh)

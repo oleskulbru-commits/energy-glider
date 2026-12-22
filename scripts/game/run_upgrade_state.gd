@@ -11,6 +11,7 @@ const VestigeWalletScript = preload("res://scripts/game/vestige_wallet.gd")
 
 signal extra_projectiles_changed(count: int)
 signal weapons_changed
+signal vampirism_healed(source: Vector3)
 
 var extra_projectiles := 0
 var attack_speed_reduction := 0.0
@@ -270,7 +271,7 @@ func _apply_guarantee(tower_index: int) -> void:
 		guarantee_summary += "   %d %s SAVED" % [saved.count, String(saved.rarity).to_upper()]
 
 
-func apply_vampirism(dealt: int) -> void:
+func apply_vampirism(dealt: int, source: SwarmPill) -> void:
 	var percent: int = permanent_bonuses.get(&"vampirism", 0)
 	if percent <= 0 or dealt <= 0:
 		return
@@ -282,7 +283,10 @@ func apply_vampirism(dealt: int) -> void:
 	_vampirism_remainder %= 100
 	var health := get_tree().get_first_node_in_group("player_health") as PlayerHealth
 	if health != null and health.current > 0:
+		var before := health.current
 		health.heal(healing)
+		if health.current > before and not source.is_in_group(&"boss"):
+			vampirism_healed.emit(source.hit_center())
 
 
 func permanent_damage(amount: int, hp: int, cap: int, boss: bool) -> int:

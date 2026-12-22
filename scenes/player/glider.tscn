@@ -9,6 +9,7 @@
 [ext_resource type="Script" uid="uid://bvbu4ji66w40i" path="res://scripts/player/speed_wind_streaks.gd" id="16_speed_streaks"]
 [ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="17_cam_attrs"]
 [ext_resource type="Script" uid="uid://bov25lxyrksu4" path="res://scripts/audio/hoverboard_audio.gd" id="18_audio"]
+[ext_resource type="Script" path="res://scripts/player/glider_sand.gd" id="19_sand"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_glider"]
 size = Vector3(0.8, 0.15, 2)
@@ -21,6 +22,8 @@ axis_lock_angular_z = true
 mass = 90.0
 gravity_scale = 0.0
 can_sleep = false
+continuous_cd = true
+max_contacts_reported = 4
 script = ExtResource("1_glider")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=983560550]
@@ -36,6 +39,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.12, 0)
 script = ExtResource("16_speed_streaks")
 hull_mode = true
 
+[node name="SandAccumulation" type="Node" parent="."]
+script = ExtResource("19_sand")
+
 [node name="Camera3D" type="Camera3D" parent="." unique_id=239739927]
 transform = Transform3D(1, 0, 0, 0, 0.9659258, 0.25881904, 0, -0.25881904, 0.9659258, 0, 4, 10)
 top_level = true
@@ -46,6 +52,9 @@ script = ExtResource("14_camera")
 script = ExtResource("9_hover_dust")
 
 [node name="Stream" type="GPUParticles3D" parent="HoverDust" unique_id=1847291051]
+emitting = false
+
+[node name="Wake" type="GPUParticles3D" parent="HoverDust"]
 emitting = false
 
 [node name="ImpactDust" type="GPUParticles3D" parent="." unique_id=131676693]

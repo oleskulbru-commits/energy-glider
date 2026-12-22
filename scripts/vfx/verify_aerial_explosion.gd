@@ -8,6 +8,7 @@ const DefaultPreset = preload("res://assets/vfx/explosions/presets/aerial_explod
 const DroneExplosionPreset = preload("res://assets/vfx/explosions/presets/aerial_explode_drone.tres")
 const ExplosionShaderPath := "res://assets/vfx/shaders/aerial_explosion.gdshader"
 const GroundBurnDecalVfxScript = preload("res://scripts/vfx/ground_burn_decal_vfx.gd")
+var _failed := false
 
 
 func _init() -> void:
@@ -17,9 +18,145 @@ func _init() -> void:
 func _run() -> void:
 	_verify_preset()
 	_verify_shader()
+	_verify_drone_kills()
+	await _verify_fire_exposure()
+	await _verify_impact_lighting()
 	await _verify_spawn()
-	print("Aerial explosion verification passed.")
-	quit(0)
+	if not _failed:
+		print("Aerial explosion verification passed.")
+	quit(int(_failed))
+
+
+func _verify_fire_exposure() -> void:
+	var presets: Array[AerialExplosionPreset] = [
+		DefaultPreset, RocketBlast.explosion_preset(), RocketBlast.explosion_preset(DroneExplosionPreset),
+		preload("res://assets/vfx/explosions/presets/drone_destruction.tres"),
+		AerialExplosionVfx.LaserStrikePreset,
+	]
+	for preset in presets:
+		_fail_unless(is_equal_approx(preset.emission_strength, 1.0)
+			and is_equal_approx(preset.alpha_scale, DefaultPreset.alpha_scale),
+			"Fire exposure should be shared across explosion presets")
+	if DisplayServer.get_name() == "headless":
+		return
+
+	# Render a known hot texel through each real material. Changing a uniform
+	# alone won't catch an unshaded shader that ignores its brightness control.
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(64 * (presets.size() + 1), 64)
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.0
+	camera.position.z = 30.0
+	camera.environment = preload("res://assets/environment/game_world_env.tres").duplicate()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color.BLACK
+	camera.environment.glow_enabled = false
+	camera.environment.fog_enabled = false
+	viewport.add_child(camera)
+	var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(Color.WHITE)
+	var hot := ImageTexture.create_from_image(image)
+	for i in presets.size() + 1:
+		var mat := AerialExplosionVfx.duplicate_material(presets[i % presets.size()])
+		AerialExplosionVfx.set_frame_texture(mat, hot)
+		if i == presets.size():
+			mat.set_shader_parameter(&"emission_strength", 0.5)
+		var plane := MeshInstance3D.new()
+		plane.mesh = QuadMesh.new()
+		plane.material_override = mat
+		plane.position.x = i - 0.5 * presets.size()
+		viewport.add_child(plane)
+	await RenderingServer.frame_post_draw
+	var result := viewport.get_texture().get_image()
+	var reference := result.get_pixel(32, 32)
+	# Hot gold reaches the shoulder of the game's tone map. The blue
+	# channel still distinguishes the brighter core from a clipped white disc.
+	_fail_unless(reference.r > 0.95 and reference.g > 0.93
+		and reference.b > 0.66 and reference.b < 0.8,
+		"Fire core should be hot gold with room for a brighter ignition")
+	for i in range(1, presets.size()):
+		var pixel := result.get_pixel(32 + i * 64, 32)
+		_fail_unless(absf(pixel.get_luminance() - reference.get_luminance()) < 0.025,
+			"Identical fire cores differ in brightness")
+	var dimmed := result.get_pixel(32 + presets.size() * 64, 32)
+	_fail_unless(dimmed.g < reference.g - 0.1, "Reducing fire exposure had no visible effect")
+	viewport.queue_free()
+
+
+func _verify_impact_lighting() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(64, 64)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	var budget := DebrisBudget.new()
+	view.add_child(budget)
+	var camera := Camera3D.new()
+	camera.position = Vector3(0.0, 10.0, 0.5)
+	camera.rotation.x = -PI * 0.5
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color.BLACK
+	view.add_child(camera)
+	var floor_mesh := MeshInstance3D.new()
+	floor_mesh.mesh = PlaneMesh.new()
+	floor_mesh.scale = Vector3.ONE * 10.0
+	view.add_child(floor_mesh)
+
+	var preset := RocketBlast.explosion_preset()
+	var hit := AerialExplosionVfx.new()
+	view.add_child(hit)
+	hit.configure(preset, 1.0, 0.0, true, 0.0)
+	hit._mesh.hide() # Measure only the light reflected by the ground.
+	var light := hit._flash_light
+	_fail_unless(light != null and not light.shadow_enabled and light.global_position.y > 0.0,
+		"A ground impact needs a raised, shadowless light")
+	if light == null:
+		view.free()
+		return
+	var pool := budget.explosion_lights
+	var shared := pool.flash(budget, light.global_position + Vector3.RIGHT, preset, 1.0, false)
+	_fail_unless(shared == light, "Adjacent impacts should share the same flash")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var pixel := view.get_texture().get_image().get_pixel(43, 32)
+		_fail_unless(pixel.r > 0.25 and pixel.r > pixel.b, "No warm spill on the ground")
+	await create_timer(0.55).timeout
+	_fail_unless(not light.visible and not light.is_processing() and is_zero_approx(light.light_energy),
+		"The light should stop before the billboard retires")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var unlit := view.get_texture().get_image().get_pixel(43, 32)
+		_fail_unless(unlit.r < 0.05, "Ground still lit after the flash")
+
+	var air := Vector3(0, 7, -2)
+	var airborne := AerialExplosionVfx.new()
+	view.add_child(airborne)
+	airborne.position = air
+	airborne.configure(preset, 1.0, 0.0, true, air.y)
+	_fail_unless(airborne._flash_light == light and light.global_position == air and light.visible
+		and is_equal_approx(light.light_energy, preset.light_energy), "Flash failed to restart in midair")
+	_fail_unless(pool.flash(budget, Vector3.FORWARD * 160.0, preset, 1.0, false) == null,
+		"A distant fireball should not consume a light")
+	budget.reset()
+	var drone := RocketBlast.explosion_preset(DroneExplosionPreset)
+	for i in 40:
+		var point := Vector3((i % 8 - 3.5) * 9.0, 0.0, -9.0 * (1 + i / 8))
+		var blast := AerialExplosionVfx.new()
+		view.add_child(blast)
+		blast.position = point
+		blast.configure(drone, RocketBlast.DRONE_IMPACT_SCALE, 0.0, true, 0.0)
+		_fail_unless(blast._mesh.visible, "Light limits must preserve every fireball")
+	var lights := view.find_children("*", "OmniLight3D", true, false)
+	_fail_unless(lights.size() == DebrisBudget.ExplosionLights.LIMIT, "Missile volley exceeded the light budget")
+	budget.reset()
+	for flash in lights:
+		_fail_unless(not flash.visible and not flash.is_processing(), "Reset left a live flash")
+	view.free()
 
 
 func _verify_preset() -> void:
@@ -47,11 +184,22 @@ func _verify_preset() -> void:
 		DroneExplosionPreset.frame_count,
 		DroneExplosionPreset.color_frame_offset
 	)
-	_fail_unless(
-		DroneExplosionPreset.color_prefix == "aerial_explode_3_v001_frame_",
-		"Drone preset should stay on aerial_explode_3_v001 flipbook"
-	)
-	_fail_unless(drone_colors.size() == 75, "Drone color sequence should load 75 frames (got %d)" % drone_colors.size())
+	_fail_unless(is_same(drone_colors, colors), "Drone and player missiles should reuse the cached explosion")
+	var player_fire := RocketBlast.explosion_preset()
+	var drone_fire := RocketBlast.explosion_preset(DroneExplosionPreset)
+	for preset in [player_fire, drone_fire]:
+		_fail_unless(preset.material.get_shader_parameter(&"fire_only") == true,
+				"Missiles should leave the smoke to the moving plume")
+		_fail_unless(preset.frame_count == 16 and not preset.spawn_ground_sand,
+				"Missiles should stop on the first cold frame and use a single sand wave")
+	_fail_unless(drone_fire.spark_color == DroneExplosionPreset.spark_color,
+			"Shared fireball must preserve the drone's cooler sparks")
+	_fail_unless(is_equal_approx(player_fire.spark_length_mult, 1.0)
+			and is_equal_approx(player_fire.material.get_shader_parameter(&"camera_fade_distance"), 6.5)
+			and is_equal_approx(player_fire.light_range_m, 17.0),
+			"Drone tuning must not change the player's homing missile preset")
+	_fail_unless(DefaultPreset.material.get_shader_parameter(&"fire_only") != true,
+			"Other explosions should retain the full Blender smoke")
 	_fail_unless(
 		DefaultPreset.material != null,
 		"Default preset should reference an editable aerial explosion material"
@@ -79,21 +227,11 @@ func _verify_preset() -> void:
 
 	var rifle_source := FileAccess.get_file_as_string("res://scripts/weapons/rifle_bullet.gd")
 	_fail_unless(
-		rifle_source.find("combat_drone") != -1
-		and rifle_source.find("AerialExplosionVfxScript.spawn") != -1,
-		"RifleBullet should spawn aerial explosion VFX on lethal drone kills"
-	)
-	_fail_unless(
 		rifle_source.find("KillSparks.spawn") != -1,
 		"RifleBullet should keep KillSparks for non-drone lethal kills"
 	)
 
 	var shotgun_source := FileAccess.get_file_as_string("res://scripts/weapons/auto_shotgun.gd")
-	_fail_unless(
-		shotgun_source.find("combat_drone") != -1
-		and shotgun_source.find("AerialExplosionVfxScript.spawn") != -1,
-		"AutoShotgun should spawn aerial explosion VFX on lethal drone kills"
-	)
 	_fail_unless(
 		shotgun_source.find("KillSparks.spawn") != -1,
 		"AutoShotgun should keep KillSparks for non-drone lethal kills"
@@ -255,6 +393,45 @@ func _verify_shader() -> void:
 	)
 
 
+func _verify_drone_kills() -> void:
+	for family in [UpgradeCatalog.FAMILY_RIFLE, UpgradeCatalog.FAMILY_SHOTGUN,
+			UpgradeCatalog.FAMILY_LASER, UpgradeCatalog.FAMILY_TESLA, UpgradeCatalog.FAMILY_ROCKET]:
+		var world := Node3D.new()
+		root.add_child(world)
+		current_scene = world
+		var drone := CombatDrone.new()
+		world.add_child(drone)
+		drone.position = Vector3(10, 8, 0)
+		var origin := Vector3.UP * 8.0
+		match family:
+			UpgradeCatalog.FAMILY_RIFLE:
+				var bullet := RifleBullet.new()
+				world.add_child(bullet)
+				bullet.launch(origin, drone, Vector3.RIGHT, 999)
+				bullet._on_body_entered(drone)
+			UpgradeCatalog.FAMILY_SHOTGUN:
+				var gun := AutoShotgun.new()
+				var blast := ShotgunPellet.new()
+				world.add_child(gun)
+				world.add_child(blast)
+				gun._hit_pill(origin, drone, 999, 0.0, 0.0, blast)
+			UpgradeCatalog.FAMILY_ROCKET:
+				var rocket := RocketMissile.new()
+				world.add_child(rocket)
+				rocket.launch(origin, drone, 999)
+				rocket.global_position = drone.global_position
+				rocket._on_body_entered(drone)
+			_:
+				drone.take_damage(999, Vector3.RIGHT, false, 0.0, family)
+		var explosions := world.find_children("*", "AerialExplosionVfx", true, false)
+		_fail_unless(not drone.is_alive() and explosions.size() == 1,
+				"%s should produce exactly one fireball on a drone kill" % family)
+		if explosions.size() == 1:
+			var expected := RocketBlast.explosion_preset() if family == UpgradeCatalog.FAMILY_ROCKET else CombatDrone.DESTRUCTION
+			_fail_unless(explosions[0]._preset == expected, "Unexpected fireball for %s" % family)
+		world.free()
+
+
 func _verify_spawn() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -345,5 +522,6 @@ func _count_ground_burn_decals(root: Node) -> int:
 func _fail_unless(condition: bool, message: String) -> void:
 	if condition:
 		return
+	_failed = true
 	push_error(message)
 	quit(1)

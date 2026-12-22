@@ -31,6 +31,11 @@ func _run() -> void:
 		push_error("Preview glow ribbon should be visible.")
 		quit(1)
 		return
+	if (preview._core_mesh.get_instance_shader_parameter(&"is_core") != true
+			or preview._glow_mesh.get_instance_shader_parameter(&"is_core") != false):
+		push_error("Preview must draw a hot core over a separate glow.")
+		quit(1)
+		return
 	var length := preview._beam_start().distance_to(preview._beam_end())
 	if length < 40.0:
 		push_error("Preview beam should be at least 40 m long (got %.1f)." % length)

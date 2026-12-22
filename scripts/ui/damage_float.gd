@@ -3,6 +3,7 @@ extends RefCounted
 
 ## Shared floating hit numbers for the player bar and enemies.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const GROUP := &"damage_float"
 const DURATION_SEC := 1.0
 const RISE_M := 0.85
@@ -149,10 +150,14 @@ static func _recycle(label: Label3D, pool: DebrisBudget.EffectPool) -> void:
 	pool.release(label)
 
 
+static func _reveal(label: Label3D, value: String) -> void:
+	label.text = value
+	label.show()
+
+
 static func spawn(
 	parent: Node,
 	amount: int,
-	rng: RandomNumberGenerator,
 	free_parent := false,
 	is_crit := false,
 	screen_path := false,
@@ -160,15 +165,10 @@ static func spawn(
 ) -> Label3D:
 	if parent == null or amount <= 0:
 		return null
-	if rng == null:
-		rng = RandomNumberGenerator.new()
-		rng.randomize()
-	# Always roll the path. Some enemies share this RNG with gameplay.
-	var origin := Vector3(0.0, 0.12, 0.02)
-	var path := roll_path(origin, rng, screen_path, is_crit)
 	var pool: DebrisBudget.EffectPool
+	var budget: DebrisBudget
 	if screen_path and not free_parent:
-		var budget := DebrisBudget.find_in_tree(parent.get_tree())
+		budget = DebrisBudget.find_in_tree(parent.get_tree())
 		if budget != null:
 			pool = budget.numbers
 	var label: Label3D
@@ -180,7 +180,16 @@ static func spawn(
 	else:
 		label = _make_label()
 		parent.add_child(label)
-	label.text = text_for(amount)
+	var origin := Vector3(0.0, 0.12, 0.02)
+	var path := roll_path(origin, RunRandom.effects, screen_path, is_crit)
+	var value := text_for(amount)
+	var delay := 0.0
+	if budget and not is_crit and label.text != value:
+		delay = budget.number_delay()
+	if delay > 0.0:
+		label.hide()
+	else:
+		label.text = value
 	label.modulate = CRIT_COLOR if is_crit else COLOR
 	label.outline_modulate = CRIT_OUTLINE_COLOR if is_crit else OUTLINE_COLOR
 	label.outline_size = CRIT_OUTLINE_SIZE if is_crit else OUTLINE_SIZE
@@ -196,6 +205,10 @@ static func spawn(
 		label.position = start
 	var tween := label.create_tween()
 	tween.set_parallel(true)
+	# Only defer the new glyphs. Motion, fade and retirement stay on the
+	# original hit clock, and the label-bound tween dies with its world.
+	if delay > 0.0:
+		tween.tween_callback(_reveal.bind(label, value)).set_delay(delay)
 	if screen_path:
 		tween.tween_method(
 			_apply_screen_path.bind(
@@ -219,14 +232,13 @@ static func spawn(
 	else:
 		tween.tween_property(label, "modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
 		tween.tween_property(label, "outline_modulate:a", 0.0, DURATION_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	var pop := label.create_tween()
 	var pop_scale := Vector3.ONE
 	if is_crit:
 		pop_scale *= CRIT_SCALE
 	elif not screen_path:
 		pop_scale *= PLAYER_SCALE
 	var pop_sec := CRIT_POP_IN_SEC if is_crit else POP_IN_SEC
-	pop.tween_property(label, "scale", pop_scale, pop_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "scale", pop_scale, pop_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	if pool != null:
 		tween.chain().tween_callback(_recycle.bind(label, pool))
 	elif free_parent:
@@ -239,7 +251,6 @@ static func spawn(
 static func spawn_world(
 	anchor: Node3D,
 	amount: int,
-	rng: RandomNumberGenerator,
 	height_m: float,
 	is_crit := false
 ) -> Label3D:
@@ -254,4 +265,4 @@ static func spawn_world(
 	if parent == null:
 		return null
 	var pos := anchor.global_position + Vector3(0.0, height_m, 0.0)
-	return spawn(parent, amount, rng, false, is_crit, true, pos)
+	return spawn(parent, amount, false, is_crit, true, pos)

@@ -3,8 +3,8 @@ extends Area3D
 
 ## Lofted hail rocket with drone missile mesh and energy streak VFX.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const DroneMissileProjectileScene = preload("res://scenes/enemies/rebel_drones/drone_missile_projectile.tscn")
-const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
 const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
 const DroneExplosionPreset := preload("res://assets/vfx/explosions/presets/aerial_explode_drone.tres")
 
@@ -20,8 +20,8 @@ const XFADE_SEC := 0.8
 const LOFT_PEAK_M := 8.0
 const PASS_THROUGH_SEC := 1.5
 const PASS_THROUGH_DISTANCE_M := 60.0
-const TRAIL_COLOR := Color(0.25, 0.55, 1.0, 1.0)
-const TRAIL_EMISSION := Color(0.15, 0.45, 1.0, 1.0)
+# The projectile mesh is 0.68 m long. Size it independently of the launcher.
+const MISSILE_SCALE := 1.75
 
 var _origin := Vector3.ZERO
 var _impact := Vector3.ZERO
@@ -40,7 +40,8 @@ var _xfade_left := 0.0
 var _launch_dir := Vector3.FORWARD
 var _straight_speed_mps := 0.0
 var _straight_ghost_pos := Vector3.ZERO
-var _smoke_trail: GPUParticles3D
+var _smoke_trail: RocketTrail
+var _nozzle: Node3D
 var _visual_scale := 1.0
 var _flight_sec := FLIGHT_SEC
 
@@ -51,7 +52,7 @@ func launch_from_drone(
 	terrain: TerrainManager = null,
 	spawn_transform: Transform3D = Transform3D.IDENTITY,
 	visual_template: Node = null,
-	visual_scale: float = 1.0
+	visual_scale: float = MISSILE_SCALE
 ) -> void:
 	_flight_mode = FlightMode.GROUND_ARC
 	_pass_through = false
@@ -65,10 +66,9 @@ func launch_from_drone(
 	_flight_t = 0.0
 	_spent = false
 	_launch_dir = Vector3.ZERO
-	_flight_sec = FLIGHT_SEC * randf_range(0.9, 1.12)
+	_flight_sec = FLIGHT_SEC * RunRandom.combat.randf_range(0.9, 1.12)
 	_apply_spawn_transform(spawn_transform, origin)
 	_attach_projectile_visual(visual_template)
-	_begin_smoke_trail()
 	_begin_straight_phase()
 
 
@@ -77,7 +77,7 @@ func launch_to_air_point(
 	impact_3d: Vector3,
 	spawn_transform: Transform3D = Transform3D.IDENTITY,
 	visual_template: Node = null,
-	visual_scale: float = 1.0
+	visual_scale: float = MISSILE_SCALE
 ) -> void:
 	_flight_mode = FlightMode.AIR_LINEAR
 	_pass_through = false
@@ -88,7 +88,7 @@ func launch_to_air_point(
 	_flight_t = 0.0
 	_spent = false
 	_launch_dir = Vector3.ZERO
-	_flight_sec = FLIGHT_SEC * randf_range(0.9, 1.12)
+	_flight_sec = FLIGHT_SEC * RunRandom.combat.randf_range(0.9, 1.12)
 	_apply_spawn_transform(spawn_transform, origin)
 	var travel := _impact - _origin
 	if travel.length_squared() < 0.0001:
@@ -96,7 +96,6 @@ func launch_to_air_point(
 	else:
 		_flight_speed_mps = travel.length() / _flight_sec
 	_attach_projectile_visual(visual_template)
-	_begin_smoke_trail()
 	_begin_straight_phase()
 
 
@@ -126,6 +125,13 @@ func _begin_straight_phase() -> void:
 	if _straight_speed_mps <= 0.0:
 		_straight_speed_mps = maxf(_origin.distance_to(_impact) / _flight_sec, 12.0)
 	_orient()
+	_nozzle = get_node("ProjectileVisual").find_child("Streak", true, false) as Node3D
+	if _nozzle:
+		_smoke_trail = RocketTrail.start(get_parent(), _nozzle.global_position, true)
+
+
+func flight_duration() -> float:
+	return STRAIGHT_SEC + _flight_sec
 
 
 func uses_drone_missile_visual() -> bool:
@@ -142,6 +148,12 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _spent:
 		return
+	_advance_flight(delta)
+	if is_instance_valid(_smoke_trail):
+		_smoke_trail.trace_to(_nozzle.global_position)
+
+
+func _advance_flight(delta: float) -> void:
 	if _pass_through:
 		_tick_pass_through(delta)
 		return
@@ -274,12 +286,12 @@ func _tick_pass_through(delta: float) -> void:
 	_pass_ttl -= delta
 	_orient()
 	if _pass_ttl <= 0.0 or _pass_traveled >= PASS_THROUGH_DISTANCE_M:
-		_stop_smoke_trail()
 		queue_free()
 
 
 func _begin_pass_through() -> void:
 	EnemyAudio.stop(self, &"rocket_incoming")
+	EnemyAudio.follow(self, &"rocket_flyby")
 	_pass_through = true
 	var dir := _dir
 	if dir.length_squared() < 0.0001:
@@ -302,7 +314,6 @@ func _try_air_hit_at(point: Vector3) -> bool:
 	if health != null and health.has_method("take_damage"):
 		health.take_damage(DAMAGE)
 	_spawn_explosion_at(point)
-	_stop_smoke_trail()
 	queue_free()
 	return true
 
@@ -358,7 +369,6 @@ func _detonate() -> void:
 				if health != null and health.has_method("take_damage"):
 					health.take_damage(DAMAGE)
 	_spawn_explosion_at(_impact)
-	_stop_smoke_trail()
 	queue_free()
 
 
@@ -370,29 +380,12 @@ func _spawn_explosion_at(point: Vector3) -> void:
 	AerialExplosionVfxScript.spawn(
 		tree,
 		point,
-		DroneExplosionPreset,
-		_visual_scale,
+		RocketBlast.explosion_preset(DroneExplosionPreset),
+		RocketBlast.DRONE_IMPACT_SCALE,
 		_terrain,
-		_dir,
-		null,
-		true
+		_dir
 	)
-
-
-func _begin_smoke_trail() -> void:
-	if _smoke_trail == null:
-		_smoke_trail = SandParticleVfxScript.create_missile_smoke_trail(
-			self,
-			SandParticleVfxScript.material_for_drone_missile_trail(),
-			SandParticleVfxScript.DRONE_TRAIL_COLOR,
-			_visual_scale
-		)
-	_smoke_trail.emitting = true
-
-
-func _stop_smoke_trail() -> void:
-	if _smoke_trail != null:
-		_smoke_trail.emitting = false
+	RocketBlast.spawn(get_parent(), point, RocketBlast.Kind.DRONE_IMPACT)
 
 
 func _find_player_body() -> Node3D:
@@ -416,17 +409,11 @@ func _attach_projectile_visual(visual_template: Node = null) -> void:
 	var visual_root := Node3D.new()
 	visual_root.name = "ProjectileVisual"
 	add_child(visual_root)
-	var from_template := false
-	if visual_template != null and _duplicate_template_visuals(visual_root, visual_template):
-		from_template = true
-		_tint_projectile_vfx(visual_root)
-		_align_projectile_visual(visual_root, from_template)
-		visual_root.scale = Vector3.ONE * _visual_scale
-		return
-	var fallback: Node3D = DroneMissileProjectileScene.instantiate()
-	visual_root.add_child(fallback)
-	_tint_projectile_vfx(visual_root)
-	_align_projectile_visual(visual_root, false)
+	if visual_template == null or not _duplicate_template_visuals(visual_root, visual_template):
+		visual_root.add_child(DroneMissileProjectileScene.instantiate())
+		# Centre the exhaust axis of the imported mesh on the flight path.
+		visual_root.position = Vector3(0.016, -0.089, 0.0) * _visual_scale
+	visual_root.rotation.y = PI
 	visual_root.scale = Vector3.ONE * _visual_scale
 
 
@@ -440,34 +427,6 @@ func _duplicate_template_visuals(visual_root: Node3D, visual_template: Node) -> 
 			visual_root.add_child(child.duplicate())
 			copied = true
 	return copied
-
-
-func _tint_projectile_vfx(root: Node) -> void:
-	var streak := root.find_child("Streak", true, false) as MeshInstance3D
-	if streak != null:
-		_tint_streak_blue(streak)
-
-
-func _tint_streak_blue(streak: MeshInstance3D) -> void:
-	var mat := streak.material_override
-	if mat is ShaderMaterial:
-		var shader_mat := (mat as ShaderMaterial).duplicate()
-		shader_mat.set_shader_parameter(
-			"ColorParameter",
-			Color(TRAIL_COLOR.r * 1.6, TRAIL_COLOR.g * 1.4, TRAIL_COLOR.b * 1.6, 0.85)
-		)
-		shader_mat.set_shader_parameter("GlowStrength", 3.0)
-		streak.material_override = shader_mat
-	elif mat is StandardMaterial3D:
-		var std_mat := (mat as StandardMaterial3D).duplicate()
-		std_mat.albedo_color = Color(TRAIL_COLOR.r, TRAIL_COLOR.g, TRAIL_COLOR.b, 0.65)
-		std_mat.emission = TRAIL_EMISSION
-		streak.material_override = std_mat
-
-
-func _align_projectile_visual(visual_root: Node3D, _from_template: bool) -> void:
-	# GLB missile meshes point +Z; DroneRocket travel forward is -Z (Basis.looking_at).
-	visual_root.basis = Basis.from_euler(Vector3(0.0, PI, 0.0))
 
 
 func _orient() -> void:

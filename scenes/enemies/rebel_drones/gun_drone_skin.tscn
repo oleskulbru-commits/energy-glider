@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" uid="uid://m6el2htscaob" path="res://scenes/effects/muzzle_flash.tscn" id="5_muzzle"]
 [ext_resource type="Texture2D" uid="uid://q0ilybhppgao" path="res://assets/vfx/effect_textures/muzzle_flash_2.png" id="7_8vy1p"]
 [ext_resource type="ArrayMesh" uid="uid://dlljgpkviwwp1" path="res://assets/vfx/meshes/muzzle_cone.obj" id="7_fvrwa"]
+[ext_resource type="Shader" path="res://shaders/muzzle_flash.gdshader" id="11_flash"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gun"]
 resource_name = "Autocannon_Materials"
@@ -27,8 +28,10 @@ texture_filter = 2
 metadata/_gltf_primary_texture_coord = 0
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_fqqya"]
-radius = 0.008300781
-height = 0.4074707
+radius = 0.028
+height = 1.05
+radial_segments = 8
+rings = 2
 
 [sub_resource type="Curve" id="Curve_3be1u"]
 _data = [Vector2(0, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), -2.9442136, 0.0, 0, 0]
@@ -70,15 +73,9 @@ alpha_curve = SubResource("CurveTexture_5wh4c")
 emission_curve = SubResource("CurveTexture_mllv2")
 turbulence_noise_strength = 6.55
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_fpjjk"]
-transparency = 1
-blend_mode = 1
-cull_mode = 2
-shading_mode = 0
-vertex_color_use_as_albedo = true
-vertex_color_is_srgb = true
-albedo_texture = ExtResource("7_8vy1p")
-texture_filter = 0
+[sub_resource type="ShaderMaterial" id="FlashCone"]
+shader = ExtResource("11_flash")
+shader_parameter/flash_tex = ExtResource("7_8vy1p")
 
 [node name="GunDroneSkin" type="Node3D" unique_id=672632487]
 
@@ -154,9 +151,10 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.039131522, 0.0109677315, -
 
 [node name="MuzzlePlanes" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule/tripo_node_2ed2b918/GunBarrel/MuzzleFlash" index="0" unique_id=1779938887]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 0, 0, 0)
-emitting = true
+emitting = false
 amount = 1
-lifetime = 0.1
+lifetime = 0.04
+one_shot = true
 randomness = 1.0
 fixed_fps = 60
 local_coords = true
@@ -164,9 +162,11 @@ process_material = SubResource("ParticleProcessMaterial_mllv2")
 
 [node name="MuzzleCone" type="GPUParticles3D" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule/tripo_node_2ed2b918/GunBarrel/MuzzleFlash" unique_id=762280675]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 0, 0, 0)
-material_override = SubResource("StandardMaterial3D_fpjjk")
+material_override = SubResource("FlashCone")
+emitting = false
 amount = 1
-lifetime = 0.1
+lifetime = 0.035
+one_shot = true
 randomness = 1.0
 fixed_fps = 60
 local_coords = true

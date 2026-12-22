@@ -1,12 +1,14 @@
 class_name MachineGunDrone
 extends "res://scripts/enemies/combat_drone.gd"
 
-## Green cube. Align: locked X, mirrors player Z. Charge: steers toward player with a turn cap.
+## Yellow strafing drone. Mirrors the rider's lane before committing to a low pass.
 
 const DroneLaserBlastScript = preload("res://scripts/enemies/drone_laser_blast.gd")
 const DroneMgRoundScript = preload("res://scripts/enemies/drone_mg_round.gd")
 
 const CHARGE_TRIGGER_M := 100.0
+const LOCK_RANGE_M := 125.0
+const SPIN_UP_SEC := 0.35
 const CHARGE_SPEED_MPS := 28.0
 const CHARGE_TURN_RATE_DEG := 72.0
 const MG_FIRE_INTERVAL_SEC := 0.05
@@ -30,8 +32,11 @@ var _charge_clearance_m := CRUISE_HEIGHT_M
 var _pass_damage_dealt := false
 var _exit_left := 0.0
 var _mg_cooldown := 0.0
+var _lock_announced := false
+var _spin_left := 0.0
 var _burst_playing := false
 var _gun_barrel: Node3D
+var _gun_pivot: Node3D
 var _muzzle_flash: MuzzleFlash
 var _tracer_size_ref: MeshInstance3D
 
@@ -52,6 +57,7 @@ func _cache_gun_barrel() -> void:
 	if visual == null:
 		return
 	_gun_barrel = visual.find_child("GunBarrel", true, false) as Node3D
+	_gun_pivot = visual.find_child("Weapon_Pivot", true, false) as Node3D
 	if _gun_barrel == null:
 		return
 	_muzzle_flash = _gun_barrel.get_node_or_null("MuzzleFlash") as MuzzleFlash
@@ -100,6 +106,9 @@ func _steer(delta: float) -> void:
 			)
 			velocity = Vector3.ZERO
 			_steer_heading_toward(-_lane_forward, FLIGHT_TURN_RATE_DEG, delta)
+			if not _lock_announced and xz_distance_to_target() <= LOCK_RANGE_M:
+				_lock_announced = true
+				EnemyAudio.follow(self, &"drone_lock")
 			if _should_begin_charge():
 				_begin_charge()
 		FlyPhase.CHARGE:
@@ -135,9 +144,15 @@ func _begin_charge() -> void:
 		_hold_x
 	)
 	_phase = FlyPhase.CHARGE
-	EnemyAudio.play(self, &"gun_spin", global_position)
 	_charge_heading = charge_heading_xz(global_position, _target.global_position)
 	_charge_clearance_m = terrain_clearance_m(global_position, _terrain)
+	_start_spin()
+
+
+func _start_spin() -> void:
+	_spin_left = SPIN_UP_SEC
+	_mg_cooldown = 0.0
+	EnemyAudio.follow(self, &"gun_spin")
 
 
 func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
@@ -197,24 +212,39 @@ func _deal_pass_damage() -> void:
 func _begin_exit() -> void:
 	_phase = FlyPhase.EXIT
 	_exit_left = EXIT_DESPAWN_SEC
-	EnemyAudio.play(self, &"gun_pass", global_position)
+	EnemyAudio.follow(self, &"gun_pass")
 
 
 func _update_weapons(delta: float) -> void:
-	_mg_cooldown = maxf(_mg_cooldown - delta, 0.0)
 	if _phase != FlyPhase.CHARGE or _stun_left > 0.0:
+		if _spin_left > 0.0:
+			EnemyAudio.stop(self, &"gun_spin")
+			_spin_left = 0.0
 		if _burst_playing:
 			EnemyAudio.stop(self, &"gun_burst")
 			_burst_playing = false
 		_stop_muzzle_flash()
 		return
-	if _mg_cooldown > 0.0:
+	if not _burst_playing and _spin_left <= 0.0:
+		_start_spin()
+	_spin_left = maxf(_spin_left - delta, 0.0)
+	if _gun_pivot:
+		# The imported barrel points along the pivot's local +Z.
+		var pitch := MG_AIM_PITCH_DEG * smoothstep(0.0, SPIN_UP_SEC, SPIN_UP_SEC - _spin_left)
+		var aim := straight_fire_direction(_charge_heading, pitch)
+		_gun_pivot.look_at(_gun_pivot.global_position + aim, Vector3.UP, true)
+	if _spin_left > 0.0:
+		return
+	if _burst_playing:
+		_mg_cooldown -= delta
+	if _mg_cooldown > 0.000001:
 		return
 	if not _burst_playing:
 		EnemyAudio.follow(self, &"gun_burst")
 		_burst_playing = true
 	_fire_mg_round()
-	_mg_cooldown = MG_FIRE_INTERVAL_SEC
+	# Carry fractional ticks forward so the tracer cadence stays on the 20 Hz belt.
+	_mg_cooldown += MG_FIRE_INTERVAL_SEC
 
 
 func _fire_mg_round() -> void:
@@ -225,7 +255,8 @@ func _fire_mg_round() -> void:
 		_terrain,
 		DroneMgRoundScript.SPEED_MPS,
 		_gun_barrel,
-		_tracer_size_ref
+		_tracer_size_ref,
+		_target
 	)
 	if _muzzle_flash != null:
 		_muzzle_flash.flash()

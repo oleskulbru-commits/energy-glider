@@ -28,6 +28,12 @@ func _run() -> void:
 	_verify_yawed_drone_does_not_orbit()
 	if _failed:
 		return
+	_verify_straight_tracer()
+	if _failed:
+		return
+	await _verify_shot_effects()
+	if _failed:
+		return
 	print("Rifle verification passed.")
 	quit(0)
 
@@ -153,6 +159,86 @@ func _verify_yawed_drone_does_not_orbit() -> void:
 	)
 	bullet.free()
 	drone.free()
+
+
+func _verify_straight_tracer() -> void:
+	# A crossing target moves exactly 3 m in the 24 m shot's flight time.
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var target := SwarmPillScript.new()
+	arena.add_child(target)
+	target.position = Vector3(-3.0, 0.0, -24.0)
+	target.velocity = Vector3.RIGHT * 7.5
+	var bullet := AutoRifle.RifleBulletScene.instantiate() as RifleBullet
+	arena.add_child(bullet)
+	bullet.launch(Vector3.ZERO, target, target.position)
+	var visual := bullet.get_node("Visual") as RifleBulletScript.RifleShotVfx
+	var muzzle := visual.global_position
+	var axis := muzzle.direction_to(Vector3.FORWARD * 24.0)
+	var previous := 0.0
+	for tick in 16:
+		target.position += target.velocity / 60.0
+		bullet._physics_process(1.0 / 60.0)
+		visual._physics_process(1.0 / 60.0)
+		var travel := visual.global_position - muzzle
+		_fail_unless(travel.cross(axis).length() < 0.001 and travel.dot(axis) > previous,
+				"Tracer must advance on the original muzzle-to-intercept line")
+		_fail_unless(is_zero_approx(visual.transparency), "Steady movement should retain the tracer")
+		previous = travel.dot(axis)
+	target.position += Vector3.RIGHT * 3.0
+	bullet._physics_process(1.0 / 60.0)
+	visual._physics_process(1.0 / 60.0)
+	_fail_unless(is_equal_approx(visual.transparency, 1.0), "A sharp dodge should end the tracer")
+	arena.free()
+
+
+func _verify_shot_effects() -> void:
+	var arena := Node3D.new()
+	root.add_child(arena)
+	arena.add_child(WindField.new())
+	var first := SwarmPillScript.new()
+	var second := SwarmPillScript.new()
+	arena.add_child(first)
+	arena.add_child(second)
+	first.position = Vector3.FORWARD * 5.0
+	second.position = first.position + Vector3.RIGHT * 7.0
+	var bullet := AutoRifle.RifleBulletScene.instantiate() as RifleBullet
+	arena.add_child(bullet)
+	bullet.launch(Vector3.ZERO, first, Vector3.FORWARD, 1, 60.0, 1.0, 0.0, 1, 10.0)
+	var visual := bullet.get_node("Visual") as RifleBulletScript.RifleShotVfx
+	var wake := visual._wake
+	_fail_unless(is_instance_valid(wake), "Firing in wind should start a sand wake")
+	if _failed:
+		return
+	_fail_unless(is_equal_approx(wake.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.RIFLE_WAKE_DENSITY),
+			"Rifle shots should use the lighter wake density")
+	_fail_unless(bullet.global_position == Vector3.ZERO, "Muzzle offset must be visual only")
+	_fail_unless(visual.global_position != bullet.global_position, "Flash should clear the rider")
+	for tick in 20:
+		bullet._physics_process(1.0 / 60.0)
+		visual._physics_process(1.0 / 60.0)
+		if tick == 3:
+			var tail: Vector3 = visual.get_instance_shader_parameter(&"tail_world")
+			_fail_unless(is_equal_approx(visual.global_position.distance_to(tail), 1.152),
+					"Base rifle should leave a short luminous streak")
+			_fail_unless(wake.global_position.distance_to(wake._previous) > 3.0,
+					"Sand should follow the entire path beyond the luminous streak")
+		if bullet._spent:
+			break
+	_fail_unless(bullet._spent and bullet._hit_ids.size() == 2, "Expected two hits and one bounce")
+	_fail_unless(wake.multimesh.visible_instance_count > 5, "Wake should follow the shot")
+	_fail_unless(wake._previous.is_equal_approx(second.position), "Wake should end at final contact")
+	_fail_unless(arena.find_children("*", "MeshInstance3D", false, false).size() == 3,
+			"Expected one muzzle flash and two impact flashes")
+	await process_frame
+	await process_frame
+	_fail_unless(not is_instance_valid(bullet) and is_instance_valid(wake),
+			"Dust should outlive the round")
+	await create_timer(0.65).timeout
+	_fail_unless(not is_instance_valid(wake), "Dust should dissipate after the last contact")
+	_fail_unless(arena.find_children("*", "MeshInstance3D", false, false).is_empty(),
+			"Flashes should expire")
+	arena.free()
 
 
 func _attach_crawler_hitbox(pill: SwarmPill) -> void:

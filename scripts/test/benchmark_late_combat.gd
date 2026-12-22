@@ -5,6 +5,7 @@ extends SceneTree
 ## streaming. Run with the same renderer and window size for comparisons.
 ## For a longer run past the first laser drone, append -- --sustained.
 ## Omit --fixed-fps 60 to measure with the normal simulation clock.
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const WORLD := preload("res://scenes/main.tscn")
 const START_X := -10210.0
 const WARMUP := 210
@@ -60,6 +61,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	seed(51927)
+	RunRandom.reseed(51927)
 	# Avoid writing the weapon history to the player's settings.
 	GameSettings.save_path = "user://benchmark_late_combat.cfg"
 	GameSettings.preferences.clear()

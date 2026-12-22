@@ -2,6 +2,7 @@ extends SceneTree
 
 ## Verify the actual game scene and menu handoff alongside the playlist tests.
 const World := preload("res://scenes/game_world.tscn")
+const MainMenu := preload("res://scenes/ui/main_menu.tscn")
 var _failed := false
 
 
@@ -13,34 +14,66 @@ func _check(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	await process_frame
+	GameSettings.save_path = OS.get_temp_dir().path_join("glide_music_%s.cfg" % OS.get_process_id())
 	var world := World.instantiate()
 	# Keep the real menu and audio connections without streaming the terrain.
 	for node in world.get_children():
 		if node.name not in [&"GameplayMusic", &"EveDialogue", &"EonDirector", &"LevelProgress",
 			&"PlayerRig", &"DayNightCycle", &"BossDirector", &"RunUpgradeState", &"RunDamageStats",
-			&"WeaponSelectMenu", &"UpgradeTowerMenu", &"PauseMenu"]:
+			&"UpgradeTowerMenu", &"PauseMenu", &"EonAudio", &"TowerAudio", &"BonusTowerGarrison", &"WindStreaks"]:
 			node.free()
 	root.add_child(world)
-	# WeaponSelectMenu binds its run state and opens on a deferred call.
-	await process_frame
 	var music := world.get_node("GameplayMusic") as GameplayMusic
 	var calm := music.get_node("Peaceful") as AudioStreamPlayer
 	var danger := music.get_node("Danger") as AudioStreamPlayer
 	var boss := world.get_node("BossDirector") as BossDirector
 	var theme := boss.get_node("SunEaterTheme") as AudioStreamPlayer
-	var selection := world.get_node("WeaponSelectMenu") as WeaponSelectMenu
 	var pause_menu := world.get_node("PauseMenu") as PauseMenu
 	var eon := world.get_node("EonDirector") as EonDirector
 	var level := world.get_node("LevelProgress") as LevelProgress
+	# Supply the staged world so Play can skip the expensive terrain load.
+	var menu := MainMenu.instantiate()
+	root.add_child(menu)
+	var selection := menu._picker as WeaponSelectMenu
+	var intro := menu.get_node("MenuTheme") as AudioStreamPlayer
+	menu._world = world
+	menu._bar = ProgressBar.new()
+	selection._root.add_child(menu._bar)
+	selection.bind_world()
+	menu._on_play_pressed()
 	_check(paused and selection.is_open(), "The weapon selection menu should pause the game")
 	_check(not calm.playing and not danger.playing, "Music started before weapon selection")
+	menu._theme_fade_tween.custom_step(menu.MENU_THEME_DELAY + menu.MENU_THEME_FADE_TIME + 0.1)
+	await create_timer(0.2).timeout
+	_check(intro.playing and not intro.stream_paused, "An early Play click must not cancel the menu theme")
+	var position := intro.get_playback_position()
+	selection._go_back()
+	await create_timer(0.1).timeout
+	menu._on_play_pressed()
+	await create_timer(menu.MENU_THEME_FADE_TIME + 0.1).timeout
+	_check(intro.playing and intro.get_playback_position() > position + 0.5,
+		"Loadout and Back should keep the song moving")
 	selection._on_weapon_pressed(UpgradeCatalog.FAMILY_RIFLE)
 	selection._on_start_pressed()
+	_check(intro.playing and not calm.playing, "Wait for the world before fading the menu theme")
+	menu._loaded = true
+	menu._finish_launch()
+	await create_timer(0.6).timeout
 	_check(not paused and calm.playing and not danger.playing, "Weapon selection should start peaceful music")
+	_check(is_instance_valid(intro) and intro.playing and intro.volume_linear > 0.0
+		and intro.volume_linear < 1.0 and calm.volume_linear > 0.0, "Launch should crossfade the two songs")
+	await create_timer(GameplayMusic.CROSSFADE_SEC).timeout
+	_check(not is_instance_valid(intro), "Release the menu audio player after launch")
 	for player in [calm, danger, theme]:
 		_check(player.bus == &"MusicUnderDialogue", "Music must duck under Eve's voice")
 	eon.eon_collected.emit()
-	_check(danger.playing, "E.O.N. pickup should start the danger playlist")
+	_check(not danger.playing, "E.O.N. pickup should keep the peaceful playlist")
+	var audio := world.get_node("PlayerRig/EnemyAudio") as EnemyAudio
+	var health := world.get_node("PlayerRig/PlayerHealth") as PlayerHealth
+	audio.cue_started.emit(&"laser_warning", Vector3.ZERO)
+	health.take_damage(5)
+	music._tick_combat()
+	_check(music._active == danger, "An incoming attack and player damage should trigger danger")
 	level.level_changed.emit(5)
 	_check(danger.playing and music._active == danger, "Changing levels must not replace the danger playlist")
 
@@ -63,12 +96,17 @@ func _initialize() -> void:
 	boss._tick_theme_fade(BossDirector.THEME_FADE_SEC)
 	_check(not theme.playing and danger.playing and not danger.stream_paused,
 		"The score should return when the boss fade ends in the upgrade menu")
+	for i in 60:
+		music._tick_combat()
+	_check(music._active == danger, "Do not count time in an upgrade menu as time out of combat")
 	upgrades._close()
 	_check(not paused and not danger.stream_paused, "Leaving the upgrade menu should keep the score playing")
 	music.stop_run_music()
 	world.queue_free()
 	await process_frame
-	await create_timer(0.5).timeout
+	await create_timer(0.8).timeout
+	if FileAccess.file_exists(GameSettings.save_path):
+		DirAccess.remove_absolute(GameSettings.save_path)
 	if not _failed:
 		print("Glide music verification passed")
 	quit(int(_failed))

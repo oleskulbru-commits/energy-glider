@@ -7,6 +7,16 @@ const ORIGIN := Vector3(0, 1.5, 0)
 var _failed := false
 
 
+class TestRig extends PlayerRig:
+	var aiming := false
+
+	func is_weapon_aiming() -> bool:
+		return aiming
+
+	func weapon_facing_xz() -> Vector3:
+		return Vector3.LEFT
+
+
 class AimedLaser extends AutoLaser:
 	func is_weapon_aiming() -> bool:
 		return true
@@ -23,6 +33,8 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
+	_verify_loadout()
+	_verify_freed_laser_lock()
 	var world := Node3D.new()
 	root.add_child(world)
 	current_scene = world
@@ -44,6 +56,143 @@ func _run() -> void:
 	if not _failed:
 		print("Combat targeting verification passed")
 	quit(int(_failed))
+
+
+func _verify_loadout() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var state := RunUpgradeState.new()
+	world.add_child(state)
+	state.has_rifle = true
+	state.has_shotgun = true
+	state.has_laser = true
+	state.has_tesla = true
+	state.has_rocket = true
+	var rig := TestRig.new()
+	world.add_child(rig)
+	var shotgun := AutoShotgun.new()
+	var laser := AutoLaser.new()
+	var tesla := AutoTesla.new()
+	var rocket := AutoRocket.new()
+	var rifle := AutoRifle.new()
+	for weapon in [shotgun, laser, tesla, rocket, rifle]:
+		rig.add_child(weapon)
+	var targets: Array[SwarmPill] = []
+	for pos in [Vector3(-2, 0, -7), Vector3(-8, 0, -9), Vector3(-12, 0, 6),
+			Vector3(-13, 0, 7), Vector3(-14, 0, 8), Vector3(-60, 0, 0)]:
+		var unit := SwarmPill.new()
+		unit.position = pos
+		unit._max_health = 1000
+		world.add_child(unit)
+		targets.append(unit)
+	targets[1]._max_health = 2000
+	var scan := rig.weapon_targeting.scan_for(self, Vector3.ZERO, Vector3.LEFT)
+	_check(scan == rig.weapon_targeting.scan_for(self, Vector3.ZERO, Vector3.LEFT), "Same muzzle should share a scan")
+	shotgun._recent_shots.record(targets[1])
+	var laser_family := UpgradeCatalog.FAMILY_LASER
+	_check(scan.pick(laser_family, 45, false) != targets[1], "Ignore another weapon's recent primary")
+	var other := WeaponTargeting.new().scan_for(self, Vector3.ZERO, Vector3.LEFT)
+	_check(other.pick(laser_family, 45, false) == targets[1], "Different players must not share claims")
+	shotgun._recent_shots.advance(WeaponTargeting.INSTANT_MARKER_SEC)
+	_check(scan.pick(laser_family, 45, false) == targets[1], "Expired hits must release their lock")
+
+	_check(shotgun._fire_volley(), "Shotgun did not fire")
+	_check(laser._spawn_beam(), "Laser did not fire")
+	_check(tesla._fire_one(), "Tesla did not fire")
+	_check(rocket._fire_one(), "Rocket did not fire")
+	_check(rifle._fire_at_current_target(), "Rifle did not fire")
+	laser._tick_beams(0.01)
+	var fired: Array[Node3D] = []
+	var missile: RocketMissile
+	var bullet: RifleBullet
+	for source in get_nodes_in_group(WeaponTargeting.RETICLE_SOURCES):
+		source.append_reticle_targets(fired)
+		if source is RocketMissile:
+			missile = source
+		if source is RifleBullet:
+			bullet = source
+	_check(fired.size() == 5, "Expected five active primary shots")
+	if missile == null or bullet == null or laser._beams.is_empty():
+		_check(false, "Failed to capture live shots")
+		current_scene = null
+		world.free()
+		return
+	for target in fired:
+		_check(fired.count(target) == 1, "Two weapons claimed the same available primary")
+	var instant: Array[Node3D] = []
+	shotgun.append_reticle_targets(instant)
+	tesla.append_reticle_targets(instant)
+	_check(instant == [targets[0], targets[2]], "Shotgun should cover close threats and Tesla a group")
+	_check(laser._beams[0]._target == targets[1], "Sustained laser lost the toughest target")
+	var newcomer := SwarmPill.new()
+	newcomer.position = Vector3(-30, 0, 3)
+	newcomer._max_health = 3000
+	world.add_child(newcomer)
+	laser._tick_beams(0.01)
+	_check(laser._beams[0]._target == targets[1], "An uncontested beam should sustain contact")
+	newcomer.free()
+	_check(missile._target in [targets[3], targets[4]], "Rocket ignored the cluster")
+	_check(bullet._target in [targets[3], targets[4], targets[5]], "Rifle took an occupied lock")
+
+	rig.aiming = true
+	for weapon in [shotgun, laser, tesla, rifle]:
+		_check(weapon.preview_lock() == targets[0], "Held aim should ignore other weapons' shots")
+	_check(rocket.preview_lock() == targets[5], "Rocket preview lost the forward aim bias")
+	missile.aimed_at_launch = true
+	missile._retarget()
+	_check(missile._target == targets[5], "Aimed missile should retain its launch preference")
+	laser._tick_beams(0.01)
+	_check(laser._beams[0]._target == targets[0], "Aimed beam did not follow its preview")
+	rig.aiming = false
+	targets[2].add_to_group(WeaponTargeting.BOSS_GROUP)
+	laser._tick_beams(0.01)
+	_check(laser._beams[0]._target == targets[2], "A boss should override another weapon's claim")
+	for family in [&"rifle", &"shotgun", &"laser", &"tesla", &"rocket"]:
+		_check(scan.pick(family, 45, false, rifle._rng) == targets[2], "Boss priority lost for %s" % family)
+	for i in range(1, targets.size()):
+		targets[i]._hp = 0
+	laser._tick_beams(0.01)
+	_check(laser._beams[0]._target == targets[0], "A lone enemy must remain available to all weapons")
+	missile._retarget()
+	_check(missile._target == targets[0], "Retargeting missile failed to share the last enemy")
+	_check(rifle._fire_at_current_target(), "Claims must not block a rifle shot on the last enemy")
+	var exclude := {targets[0].get_instance_id(): true}
+	_check(scan.pick(&"tesla", 20, false, null, exclude) == null, "Tesla repeated a volley target")
+	_check(not laser._spawn_beam(), "A second beam ignored the first beam's lock")
+	_check(laser._spawn_beam(true), "Double Trouble should allow another beam on one enemy")
+	current_scene = null
+	world.free()
+
+
+func _verify_freed_laser_lock() -> void:
+	var rig := TestRig.new()
+	rig.aiming = true
+	root.add_child(rig)
+	var laser := AutoLaser.new()
+	rig.add_child(laser)
+	var primary := SwarmPill.new()
+	var replacement := SwarmPill.new()
+	primary.position = Vector3.LEFT * 8.0
+	replacement.position = Vector3.LEFT * 16.0
+	rig.add_child(primary)
+	rig.add_child(replacement)
+	_check(laser._spawn_beam() and laser._spawn_beam(), "Aimed beams should share a lock")
+	for beam in laser._beams:
+		_check(beam._target == primary, "Both beams should start on the closer enemy")
+
+	# The enemy can be fully freed between physics ticks, even while aim stays held.
+	primary.free()
+	laser._tick_beams(0.1)
+	for beam in laser._beams:
+		_check(beam._target == replacement, "Aimed beam failed to replace a freed lock immediately")
+		_check(is_equal_approx(beam._next_tick, AutoLaser.TICK_SEC - 0.1), "Retargeting reset the damage clock")
+	replacement.free()
+	laser._tick_beams(0.1)
+	for beam in laser._beams:
+		_check(not beam.has_contact() and not beam.finished, "A beam without targets should keep searching")
+		_check(not beam._core_ribbon.mesh_instance.visible, "Lost lock left the beam visible")
+	rig.free()
 
 
 func _verify_rocket_ties(targets: Array) -> void:

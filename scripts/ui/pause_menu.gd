@@ -2,6 +2,7 @@ class_name PauseMenu
 extends CanvasLayer
 
 const UI := preload("res://scripts/ui/menu_style.gd")
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _options := preload("res://scripts/ui/options_panel.gd").new()
 var _report: VBoxContainer
 var _layout: PanelContainer
@@ -19,8 +20,7 @@ var _rig: PlayerRig
 var _fade_dir := 0
 var _amount := 0.0
 var _dim_color := Color(0.02, 0.02, 0.03, 0.72)
-var _master_bus := -1
-var _master_db := 0.0
+var _music_fade: AudioEffectAmplify
 var _holding_music := false
 
 
@@ -36,12 +36,18 @@ func _ready() -> void:
 	blur.shader = preload("res://shaders/pause_blur.gdshader")
 	_dim.material = blur
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, 0.0)
-	_master_bus = AudioServer.get_bus_index("Master")
-	if _master_bus >= 0:
-		_master_db = AudioServer.get_bus_volume_db(_master_bus)
+	# Eve ducks this bus's fader. Keep the pause envelope independent of it.
+	var bus := AudioServer.get_bus_index(&"MusicUnderDialogue")
+	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
+		_music_fade = AudioServer.get_bus_effect(bus, 0) as AudioEffectAmplify
 	_build_layout()
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_main_menu_button.pressed.connect(_on_main_menu_pressed)
+
+
+func _exit_tree() -> void:
+	if _amount > 0.0 and _music_fade != null:
+		_music_fade.volume_db = 0.0
 
 
 func _process(delta: float) -> void:
@@ -104,6 +110,9 @@ func toggle_for_rig(rig: PlayerRig) -> void:
 
 
 func open(rig: PlayerRig) -> void:
+	if is_open():
+		return
+	_menu_audio.play(&"pause")
 	if rig != null:
 		_rig = rig
 	_restart.text = "RESTART RUN"
@@ -113,7 +122,7 @@ func open(rig: PlayerRig) -> void:
 	_root.visible = true
 	_center.visible = true
 	_resume_button.grab_focus()
-	# Keep the theme audible while the tree is paused so the master fade can finish.
+	# Keep the theme playing until the fade finishes.
 	_hold_music(true)
 	get_tree().paused = true
 	var viewport := get_viewport()
@@ -132,6 +141,7 @@ func close() -> void:
 		return
 	if not is_open() and _fade_dir == 0 and _amount <= 0.0:
 		return
+	_menu_audio.play(&"resume")
 	_center.visible = false
 	_fade_dir = -1
 	# Unpause before releasing the music hold, so the stream does not click off.
@@ -160,14 +170,8 @@ func _complete_resume() -> void:
 func _apply_amount(amount: float) -> void:
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, _dim_color.a * amount)
 	_dim.material.set_shader_parameter("fade",amount)
-	if _master_bus < 0:
-		return
-	if amount <= 0.0:
-		AudioServer.set_bus_volume_db(_master_bus, _master_db)
-		return
-	var full := db_to_linear(_master_db)
-	var linear := lerpf(0.0, full, 1.0 - amount)
-	AudioServer.set_bus_volume_db(_master_bus, linear_to_db(maxf(linear, 0.0001)))
+	if _music_fade != null:
+		_music_fade.volume_db = linear_to_db(maxf(1.0 - amount, 0.0001))
 
 
 func _hold_music(hold: bool) -> void:
@@ -219,6 +223,7 @@ func _on_resume_pressed() -> void:
 
 
 func _on_main_menu_pressed() -> void:
+	_menu_audio.play(&"back")
 	_fade_dir = 0
 	_apply_amount(0.0)
 	_hold_music(false)
@@ -248,10 +253,13 @@ func _build_layout() -> void:
 	for b in [_resume_button, _main_menu_button]:
 		b.custom_minimum_size.y = 68
 		UI.style(b, b == _resume_button)
+		_menu_audio.watch(b)
 	_resume_button.text = "RESUME"
 	_main_menu_button.text = "MAIN MENU"
 	_options_button = UI.button(nav,"OPTIONS",_open_options)
 	_restart = UI.button(nav,"RESTART RUN",_restart_run)
+	_menu_audio.watch(_options_button)
+	_menu_audio.watch(_restart)
 	nav.move_child(_main_menu_button,-1)
 	var details := UI.stack(split,18)
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -264,12 +272,6 @@ func _build_layout() -> void:
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_center.add_child(_options)
 	_options.dismissed.connect(_return_to_pause)
-	_options.master_changed.connect(_adjust_master)
-
-
-func _adjust_master(linear: float) -> void:
-	_master_db = linear_to_db(maxf(linear,0.0001))
-	_apply_amount(_amount)
 
 
 func _open_options() -> void:
@@ -285,10 +287,12 @@ func _return_to_pause() -> void:
 
 func _restart_run() -> void:
 	if _restart.text != "CONFIRM RESTART":
+		_menu_audio.play(&"select")
 		_restart.text = "CONFIRM RESTART"
 		return
 	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
 	if director != null:
+		_menu_audio.play(&"confirm")
 		_fade_dir = 0
 		_apply_amount(0.0)
 		_hold_music(false)

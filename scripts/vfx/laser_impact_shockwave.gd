@@ -32,11 +32,7 @@ func play() -> void:
 
 
 func _ensure_material() -> ShaderMaterial:
-	var mat := material_override as ShaderMaterial
-	if mat == null and mesh is QuadMesh:
-		var quad := mesh as QuadMesh
-		if quad.material is ShaderMaterial:
-			mat = quad.material as ShaderMaterial
+	var mat := get_active_material(0) as ShaderMaterial
 	if mat == null:
 		return null
 	mat = mat.duplicate() as ShaderMaterial

@@ -3,33 +3,56 @@ extends Node
 
 signal cue_started(cue: StringName, at: Vector3)
 
+const SwarmApproach := preload("res://scripts/audio/swarm_approach.gd")
+
 ## Positional audio for one player rig. One-shots outlive their emitters.
 ## Each cue has a close gain (dB), audible radius (m) and optional retrigger gap (s).
 const CUES := {
+	&"swarm_rush": [-6.0, SwarmApproach.RUSH_RANGE],
+	&"swarm_detail": [-9.0, SwarmApproach.DETAIL_RANGE],
+	&"crawler_call": [-11.0, 48.0, 0.85],
 	&"crawler_spawn": [-12.0, 75.0, 0.18],
 	&"crawler_scuttle": [-14.0, 34.0],
 	&"crawler_bite": [-7.0, 42.0, 0.08],
 	&"bug_hit": [-13.0, 60.0, 0.08],
 	&"bug_death": [-9.0, 75.0, 0.083],
 	&"charger_run": [-11.0, 53.0],
+	&"charger_windup": [-5.5, 68.0, 0.24],
+	&"charger_hurt": [-9.0, 75.0, 0.085],
+	&"charger_death": [-7.5, 95.0, 0.11],
 	&"charger_charge": [-5.0, 78.0, 0.18],
 	&"charger_hit": [-4.0, 58.0, 0.12],
+	&"leaper_spawn": [-8.0, 335.0, 0.42],
+	&"leaper_run": [-13.0, 52.0],
+	&"leaper_hurt": [-10.0, 90.0, 0.085],
+	&"leaper_death": [-8.0, 110.0, 0.11],
 	&"leaper_charge": [-5.0, 400.0, 0.2],
 	&"leaper_jump": [-7.0, 385.0, 0.15],
 	&"leaper_fly": [-6.0, 145.0],
 	&"leaper_land": [-4.0, 107.0, 0.099],
 	&"scarab_chatter": [-13.0, 47.0],
 	&"drone_engine": [-13.0, 138.0],
+	&"drone_pursuit": [-11.0, 192.0],
+	&"drone_lock": [-8.5, 340.0, 0.28],
 	&"drone_hit": [-10.0, 142.0, 0.088],
 	&"drone_death": [-5.0, 225.0, 0.12],
+	&"drone_fall": [-10.0, 90.0, 0.16],
+	&"drone_debris_hit": [-12.0, 75.0, 0.11],
 	&"laser_charge": [-11.0, 405.0],
 	&"laser_warning": [-5.0, 420.0],
-	&"laser_fire": [-3.0, 410.0, 0.055],
+	&"laser_fire": [-4.5, 410.0, 0.055],
+	&"laser_travel": [-4.0, 154.0],
+	&"laser_impact": [-2.0, 150.0, 0.075],
+	&"laser_cool": [-9.0, 220.0, 0.16],
+	&"laser_abort": [-6.0, 265.0, 0.11],
 	&"gun_spin": [-7.0, 245.0, 0.11],
-	&"gun_burst": [-9.0, 224.0],
+	&"gun_burst": [-5.0, 224.0],
+	&"gun_flyby": [-6.5, 8.0, 0.14],
+	&"gun_sand": [-12.0, 45.0, 0.085],
 	&"gun_pass": [-5.0, 116.0, 0.15],
 	&"rocket_launch": [-10.0, 282.0, 0.15],
-	&"rocket_incoming": [-10.0, 120.0],
+	&"rocket_incoming": [-8.0, 120.0],
+	&"rocket_flyby": [-5.0, 46.0, 0.16],
 	&"rocket_impact": [-6.0, 150.0, 0.14],
 	&"boss_emerge": [-2.0, 850.0],
 	&"boss_breath": [-9.0, 445.0],
@@ -58,15 +81,69 @@ const SWARM_CLIPS := {
 	],
 }
 
+const INSECT_CLIPS := {
+	&"crawler_call": [
+		preload(SWARM_DIR + "crawler_call_1.wav"),
+		preload(SWARM_DIR + "crawler_call_2.wav"),
+		preload(SWARM_DIR + "crawler_call_3.wav"),
+	],
+	&"charger_windup": [preload(SWARM_DIR + "charger_windup.wav")],
+	&"charger_hurt": [
+		preload(SWARM_DIR + "charger_hurt_1.wav"),
+		preload(SWARM_DIR + "charger_hurt_2.wav"),
+		preload(SWARM_DIR + "charger_hurt_3.wav"),
+	],
+	&"charger_death": [
+		preload(SWARM_DIR + "charger_death_1.wav"),
+		preload(SWARM_DIR + "charger_death_2.wav"),
+		preload(SWARM_DIR + "charger_death_3.wav"),
+	],
+	&"leaper_spawn": [preload(SWARM_DIR + "leaper_spawn.wav")],
+	&"leaper_run": [preload(SWARM_DIR + "leaper_run.wav")],
+	&"leaper_hurt": [
+		preload(SWARM_DIR + "leaper_hurt_1.wav"),
+		preload(SWARM_DIR + "leaper_hurt_2.wav"),
+		preload(SWARM_DIR + "leaper_hurt_3.wav"),
+	],
+	&"leaper_death": [
+		preload(SWARM_DIR + "leaper_death_1.wav"),
+		preload(SWARM_DIR + "leaper_death_2.wav"),
+		preload(SWARM_DIR + "leaper_death_3.wav"),
+	],
+	&"swarm_rush": [preload(SWARM_DIR + "swarm_rush.wav")],
+	&"swarm_detail": [preload(SWARM_DIR + "swarm_detail.wav")],
+}
+
+const DRONE_DIR := "res://assets/audio/enemies/"
+const DRONE_CLIPS := {
+	&"gun_flyby": [
+		preload(DRONE_DIR + "gun_flyby.wav"), preload(DRONE_DIR + "gun_flyby_2.wav"),
+		preload(DRONE_DIR + "gun_flyby_3.wav"),
+	],
+	&"gun_sand": [preload(DRONE_DIR + "gun_sand.wav"), preload(DRONE_DIR + "gun_sand_2.wav")],
+	&"drone_death": [
+		preload(DRONE_DIR + "drone_death.wav"), preload(DRONE_DIR + "drone_death_2.wav"),
+		preload(DRONE_DIR + "drone_death_3.wav"),
+	],
+	&"drone_fall": [preload(DRONE_DIR + "drone_fall.wav"), preload(DRONE_DIR + "drone_fall_2.wav")],
+	&"drone_debris_hit": [
+		preload(DRONE_DIR + "drone_debris_hit.wav"), preload(DRONE_DIR + "drone_debris_hit_2.wav"),
+		preload(DRONE_DIR + "drone_debris_hit_3.wav"),
+	],
+}
+
 # A crowd shares a few voices. Only the nearest members of each group get one.
 const LOOP_CAPS := {
-	&"crawler_scuttle": 3, &"charger_run": 2, &"scarab_chatter": 2,
-	&"leaper_fly": 2, &"drone_engine": 2, &"gun_burst": 2,
+	&"crawler_scuttle": 3, &"charger_run": 2, &"leaper_run": 2, &"scarab_chatter": 2,
+	&"swarm_rush": 1, &"swarm_detail": 1,
+	&"leaper_fly": 2, &"drone_engine": 2, &"drone_pursuit": 2, &"gun_burst": 2,
 	&"rocket_incoming": 2, &"boss_breath": 1, &"portal_hum": 1,
+	&"laser_travel": 2,
 }
 const PRIORITY := [
-	&"leaper_charge", &"leaper_fly", &"charger_charge", &"laser_warning",
-	&"laser_fire", &"claw_warning", &"finger_slam", &"boss_death", &"boss_emerge",
+	&"rocket_incoming", &"rocket_impact", &"drone_lock",
+	&"leaper_charge", &"leaper_fly", &"charger_windup", &"charger_charge", &"laser_warning",
+	&"laser_fire", &"laser_impact", &"claw_warning", &"finger_slam", &"boss_death", &"boss_emerge",
 ]
 const MAX_VOICES := 28
 const RANGE_REFRESH := 0.07
@@ -81,12 +158,14 @@ class Voice extends AudioStreamPlayer3D:
 
 @onready var _glider := $"../Glider" as GliderPlayer
 var _clips: Dictionary[StringName, AudioStreamWAV] = {}
-var _last_swarm_take: Dictionary[StringName, int] = {}
+var _last_take: Dictionary[StringName, int] = {}
 var _voices: Array[Voice] = []
 var _next_play: Dictionary[StringName, float] = {}
 var _rng := RandomNumberGenerator.new()
 var _clock := 0.0
 var _refresh := 0.0
+var _swarm := SwarmApproach.new()
+var _next_call := 0.0
 
 
 func _ready() -> void:
@@ -94,7 +173,13 @@ func _ready() -> void:
 	# The pixel renderer puts the gameplay camera inside a SubViewport.
 	get_viewport().audio_listener_enable_3d = true
 	for cue: StringName in CUES:
-		_clips[cue] = load("res://assets/audio/enemies/%s.wav" % cue)
+		if INSECT_CLIPS.has(cue):
+			_clips[cue] = INSECT_CLIPS[cue][0]
+		else:
+			_clips[cue] = load("res://assets/audio/enemies/%s.wav" % cue)
+	add_child(_swarm)
+	_swarm.add_to_group(_group(&"swarm_rush"))
+	_swarm.add_to_group(_group(&"swarm_detail"))
 	_glider.run_ended.connect(_silence)
 
 
@@ -117,7 +202,7 @@ static func follow(source: Node3D, cue: StringName, offset_seconds := 0.0) -> vo
 	if LOOP_CAPS.has(cue):
 		# SceneTree automatically drops the emitter on despawn.
 		source.add_to_group(_group(cue))
-		if cue in [&"gun_burst", &"leaper_fly"]:
+		if cue in [&"gun_burst", &"leaper_fly", &"rocket_incoming", &"laser_travel"]:
 			mixer._refresh = 0.0
 	else:
 		mixer._start(cue, source.global_position, source, true, offset_seconds)
@@ -142,6 +227,9 @@ func _silence() -> void:
 	for voice in _voices:
 		_release(voice)
 	_next_play.clear()
+	_next_call = 0.0
+	_refresh = 0.0
+	_swarm.reset()
 
 
 func _release(voice: Voice) -> void:
@@ -173,20 +261,21 @@ func _acquire(cue: StringName) -> Voice:
 
 
 func _level(voice: Voice) -> float:
+	if voice.emitter == _swarm:
+		return voice.gain * _swarm.gain_for(voice.cue)
 	var radius: float = CUES[voice.cue][1]
 	var distance := _glider.global_position.distance_to(voice.global_position)
 	return voice.gain * (1.0 - smoothstep(radius * 0.08, radius, distance))
 
 
-func _swarm_clip(cue: StringName) -> AudioStreamWAV:
-	var takes: Array = SWARM_CLIPS[cue]
+func _select_take(cue: StringName, takes: Array) -> AudioStreamWAV:
 	if takes.size() == 1:
 		return takes[0]
-	var previous: int = _last_swarm_take.get(cue, -1)
+	var previous: int = _last_take.get(cue, -1)
 	var index := _rng.randi_range(0, takes.size() - 1)
 	if index == previous:
 		index = (index + _rng.randi_range(1, takes.size() - 1)) % takes.size()
-	_last_swarm_take[cue] = index
+	_last_take[cue] = index
 	return takes[index]
 
 
@@ -203,9 +292,13 @@ func _start(cue: StringName, at: Vector3, source: Node, attach := false, offset 
 		_next_play[cue] = _clock + settings[2]
 	var swarm := source.is_in_group(&"swarm_crawler") and SWARM_CLIPS.has(cue)
 	voice.cue = cue
-	voice.stream = _swarm_clip(cue) if swarm else _clips[cue]
-	# Keep the sand and breath detail, and reset the filter when the voice is reused.
-	voice.attenuation_filter_db = -3.0 if swarm else voice.default_filter_db
+	var takes: Array = SWARM_CLIPS[cue] if swarm else INSECT_CLIPS.get(cue, DRONE_CLIPS.get(cue, []))
+	voice.stream = _clips[cue] if takes.is_empty() else _select_take(cue, takes)
+	# Preserve fine sand and metal detail, and reset the filter when the voice is reused.
+	var detailed := not takes.is_empty() or cue in [
+		&"gun_burst", &"gun_spin", &"drone_lock", &"laser_fire", &"laser_travel", &"laser_impact"
+	]
+	voice.attenuation_filter_db = -3.0 if detailed else voice.default_filter_db
 	voice.emitter = source as Node3D if attach else null
 	voice.attached = attach
 	voice.fading = false
@@ -221,9 +314,14 @@ func _start(cue: StringName, at: Vector3, source: Node, attach := false, offset 
 		voice.pitch_scale = _rng.randf_range(0.94, 1.06)
 	if looped:
 		offset = _rng.randf() * voice.stream.get_length()
-	if cue == &"gun_burst":
+	if cue == &"laser_travel":
+		voice.pitch_scale = 0.8
+		offset = 0.0
+	elif cue == &"gun_burst":
 		voice.pitch_scale = 1.0
 		offset = 0.0
+	if cue in [&"charger_windup", &"charger_charge", &"leaper_charge", &"laser_warning", &"rocket_incoming"]:
+		_swarm.warn()
 	voice.play(offset)
 	cue_started.emit(cue, at)
 
@@ -237,6 +335,8 @@ func _process(delta: float) -> void:
 		_refresh = RANGE_REFRESH
 		for cue: StringName in LOOP_CAPS:
 			_select_loops(cue)
+		_swarm.finish_sample(_glider.global_position)
+	_swarm.advance(delta)
 	for voice in _voices:
 		if voice.cue == &"":
 			continue
@@ -245,6 +345,12 @@ func _process(delta: float) -> void:
 				voice.fading = true
 			else:
 				voice.global_position = voice.emitter.global_position
+				if voice.cue == &"drone_pursuit":
+					_update_pursuit(voice, delta)
+				if voice.cue == &"laser_travel":
+					var distance := _glider.global_position.distance_to(voice.global_position)
+					# Sweep into the strike based on remaining distance, even when chasing a boost.
+					voice.pitch_scale = lerpf(1.39, 0.80, smoothstep(0.0, 75.0, distance))
 				if voice.cue in [&"leaper_fly", &"rocket_incoming"]:
 					# A falling whistle marks the final approach, even on a near miss.
 					var radius: float = CUES[voice.cue][1]
@@ -256,6 +362,16 @@ func _process(delta: float) -> void:
 			_release(voice)
 
 
+func _update_pursuit(voice: Voice, delta: float) -> void:
+	var drone := voice.emitter as CharacterBody3D
+	var to_rider := drone.global_position.direction_to(_glider.global_position)
+	var closing := (drone.velocity - _glider.linear_velocity).dot(to_rider)
+	var thrust := smoothstep(1.0, 26.0, drone.velocity.length())
+	var pitch := 0.84 + 0.21 * thrust + clampf(closing / 225.0, -0.18, 0.22)
+	voice.pitch_scale = move_toward(voice.pitch_scale, pitch, delta * 2.5)
+	voice.gain = db_to_linear(CUES[&"drone_pursuit"][0]) * sqrt(thrust)
+
+
 func _select_loops(cue: StringName) -> void:
 	var nearest: Array[Node3D] = []
 	var distances: Array[float] = []
@@ -263,12 +379,21 @@ func _select_loops(cue: StringName) -> void:
 	var radius: float = CUES[cue][1]
 	var position := _glider.global_position
 	for node: Node3D in get_tree().get_nodes_in_group(_group(cue)):
+		if node == _swarm and _swarm.gain_for(cue) < 0.002:
+			continue
 		var d := node.global_position.distance_squared_to(position)
+		if cue in SwarmApproach.GROUND_LOOPS:
+			if node.is_stunned() or not node.is_alive() or node.is_queued_for_deletion():
+				continue
+			if cue != &"crawler_scuttle" or node.is_in_group(&"swarm_crawler"):
+				if node.velocity.is_zero_approx() or (node.garrisoned and not node.is_garrison_aggroed()):
+					continue
+				_swarm.collect(node, d)
 		if d >= radius * radius or (nearest.size() == limit and d >= distances.back()):
 			continue
-		if cue in [&"crawler_scuttle", &"charger_run", &"scarab_chatter"] and node.is_stunned():
+		if cue == &"scarab_chatter" and node.is_stunned():
 			continue
-		if cue == &"crawler_scuttle" and node.is_in_group(&"swarm_crawler") and node.velocity.is_zero_approx():
+		if cue == &"drone_pursuit" and (not node is CharacterBody3D or node.velocity.length_squared() < 4.0):
 			continue
 		var idx := distances.bsearch(d)
 		distances.insert(idx, d)
@@ -276,6 +401,11 @@ func _select_loops(cue: StringName) -> void:
 		if nearest.size() > limit:
 			distances.pop_back()
 			nearest.pop_back()
+	if cue == &"crawler_scuttle" and _clock >= _next_call and not nearest.is_empty():
+		var caller := nearest[_rng.randi_range(0, nearest.size() - 1)]
+		if caller.is_in_group(&"swarm_crawler"):
+			_start(&"crawler_call", caller.global_position, caller, true)
+			_next_call = _clock + _rng.randf_range(2.2, 4.3)
 	for voice in _voices:
 		if voice.cue != cue:
 			continue

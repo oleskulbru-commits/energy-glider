@@ -3,6 +3,7 @@ extends Node3D
 
 ## Detached hero ragdoll spawned on player death.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const SKIN_SCENE := preload(
 	"res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin.glb"
 )
@@ -220,6 +221,12 @@ func _build_from_skin() -> void:
 func _apply_skeleton_pose(source: Skeleton3D) -> void:
 	if _skeleton == null or source == null:
 		return
+	# The detached rider keeps the run's sand coating through the death shot.
+	for path in [^"Body", ^"Head", ^"mixamorig_Head/Goggles"]:
+		var worn := source.get_node_or_null(path) as MeshInstance3D
+		var detached := _skeleton.get_node_or_null(path) as MeshInstance3D
+		if worn and detached and worn.get_surface_override_material(0):
+			detached.set_surface_override_material(0, worn.get_surface_override_material(0))
 	for bone_idx in _skeleton.get_bone_count():
 		var bone_name := _skeleton.get_bone_name(bone_idx)
 		if bone_name.is_empty():
@@ -397,7 +404,7 @@ func _configure_bone_joint(pb: PhysicalBone3D, bone_name: String) -> void:
 
 
 func get_bone_lowest_y(pb: PhysicalBone3D) -> float:
-	var lowest := pb.global_position.y
+	var lowest := INF
 	for child in pb.get_children():
 		if not child is CollisionShape3D:
 			continue
@@ -406,16 +413,18 @@ func get_bone_lowest_y(pb: PhysicalBone3D) -> float:
 			continue
 		var cap := col.shape as CapsuleShape3D
 		var shape_xf := pb.global_transform * col.transform
-		var half_h := cap.height * 0.5
-		var end_a := shape_xf * Vector3(0.0, half_h, 0.0)
-		var end_b := shape_xf * Vector3(0.0, -half_h, 0.0)
+		# Capsule height includes both caps. Measure from their centres.
+		var half_segment := cap.height * 0.5 - cap.radius
+		var end_a := shape_xf * Vector3(0.0, half_segment, 0.0)
+		var end_b := shape_xf * Vector3(0.0, -half_segment, 0.0)
 		lowest = minf(lowest, minf(end_a.y, end_b.y) - cap.radius)
-	return lowest
+	return pb.global_position.y if is_inf(lowest) else lowest
 
 
 func _apply_launch(velocity: Vector3, impulse: Vector3) -> void:
 	if _skeleton == null or not _simulating:
 		return
+	var rng := RunRandom.effects
 	var launch := velocity + impulse * IMPULSE_STRENGTH * IMPULSE_BLEND
 	if _root_physical_bone == null:
 		_cache_root_physical_bone()
@@ -425,9 +434,9 @@ func _apply_launch(velocity: Vector3, impulse: Vector3) -> void:
 		var pb := child as PhysicalBone3D
 		pb.linear_velocity = launch
 		pb.angular_velocity = Vector3(
-			randf_range(-2.0, 2.0),
-			randf_range(-2.0, 2.0),
-			randf_range(-2.0, 2.0)
+			rng.randf_range(-2.0, 2.0),
+			rng.randf_range(-2.0, 2.0),
+			rng.randf_range(-2.0, 2.0)
 		)
 
 

@@ -4,6 +4,11 @@ const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
 
 
+class HomePeak extends TerrainManager:
+	func sample_height(world_x: float, world_z: float) -> float:
+		return -Vector2(world_x, world_z).distance_to(run_origin)
+
+
 func _init() -> void:
 	call_deferred("_run_tests")
 
@@ -15,6 +20,7 @@ func _fail_unless(condition: bool, message: String) -> void:
 
 
 func _run_tests() -> void:
+	_verify_home_tower_clearance()
 	_verify_integrity_loss()
 	_verify_try_again_gate()
 	_verify_difficulty_bonus()
@@ -28,6 +34,23 @@ func _run_tests() -> void:
 	_verify_retry_pickup_heal()
 	print("E.O.N verification passed.")
 	quit(0)
+
+
+func _verify_home_tower_clearance() -> void:
+	var terrain := HomePeak.new()
+	terrain.run_origin = Vector2(120.0, 45.0)
+	var director := EonDirectorScript.new()
+	director._terrain = terrain
+	# Place the highest point under the tower, both at the center and on the search ring.
+	var home := Vector3(terrain.run_origin.x, 0, terrain.run_origin.y)
+	for offset in [0.0, EonDirectorScript.EON_RIDGE_SAMPLE_RADIUS_M]:
+		var pickup := director._pick_ridge_xz(home + Vector3.LEFT * offset)
+		_fail_unless(
+			pickup.distance_to(terrain.run_origin) >= EonDirectorScript.EON_HOME_CLEARANCE_M,
+			"The first E.O.N must stay outside the home tower"
+		)
+	director.free()
+	terrain.free()
 
 
 func _verify_integrity_loss() -> void:

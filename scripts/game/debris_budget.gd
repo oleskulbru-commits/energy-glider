@@ -6,6 +6,8 @@ extends Node
 enum Priority { NORMAL, CRIT, KILL, DEATH_BURST }
 enum Flash { MERGED, BILLBOARD, FULL }
 
+const ExplosionLights := preload("res://scripts/vfx/explosion_lights.gd")
+
 ## A secondary explosion is 6.6 m wide. Only combine substantially overlapping flashes.
 const MERGE_RADIUS := 2.5
 const FULL_FLASHES := 4
@@ -30,17 +32,25 @@ class EffectPool:
 	func _init(capacity: int) -> void:
 		limit = capacity
 
-	func has_idle() -> bool:
-		return not _idle.is_empty()
+	func _create(parent: Node, make: Callable) -> Node3D:
+		var effect: Node3D = make.call()
+		parent.add_child(effect)
+		effect.tree_exiting.connect(_discard.bind(effect), CONNECT_ONE_SHOT)
+		return effect
+
+	# Only for effects that stay dormant until explicitly started.
+	func prefill(parent: Node, make: Callable, count: int) -> void:
+		while active + _idle.size() < mini(count, limit):
+			var effect := _create(parent, make)
+			effect.hide()
+			_idle.append(effect)
 
 	func acquire(parent: Node, make: Callable, reserve := 0) -> Node3D:
 		if active >= limit - reserve:
 			return null
 		var effect: Node3D
 		if _idle.is_empty():
-			effect = make.call()
-			parent.add_child(effect)
-			effect.tree_exiting.connect(_discard.bind(effect), CONNECT_ONE_SHOT)
+			effect = _create(parent, make)
 		else:
 			effect = _idle.pop_back()
 			effect.show()
@@ -60,7 +70,13 @@ class EffectPool:
 
 
 var sparks := EffectPool.new(64)
+var goo := EffectPool.new(48)
+var rocket_trails := EffectPool.new(32)
+# A full hail must not consume the player's exhaust budget.
+var drone_trails := EffectPool.new(32)
+var rocket_blasts := EffectPool.new(24)
 var numbers := EffectPool.new(128)
+var explosion_lights := ExplosionLights.new()
 var chain_lights := EffectPool.new(12)
 var chain_billboards := EffectPool.new(32)
 # These limits only bound retained emitters. Overflow still plays once.
@@ -71,10 +87,10 @@ var _entries: Array[Dictionary] = []
 var _spawned_this_frame := 0
 var _spawned_this_second := 0
 var _second_timer := 0.0
+var _number_frame := -1
+var _new_numbers := 0
 var _flash_frame := -1
 var _flashes: Array[Vector3] = []
-var _chain_lights: Array[OmniLight3D] = []
-var _base_energy := 0.0
 var _scorches: Array[Node3D] = []
 
 
@@ -110,7 +126,7 @@ func active_count() -> int:
 
 func reset() -> void:
 	_flashes.clear()
-	_chain_lights.clear()
+	explosion_lights.reset()
 	_entries.clear()
 	_spawned_this_frame = 0
 	_spawned_this_second = 0
@@ -123,7 +139,6 @@ func request_chain_flash(center: Vector3) -> Flash:
 	if frame != _flash_frame:
 		_flash_frame = frame
 		_flashes.clear()
-		_chain_lights.clear()
 	if _flashes.size() >= MAX_FLASHES:
 		return Flash.MERGED
 	for other in _flashes:
@@ -133,20 +148,19 @@ func request_chain_flash(center: Vector3) -> Flash:
 	return Flash.FULL if _flashes.size() <= FULL_FLASHES else Flash.BILLBOARD
 
 
-func register_chain_light(light: OmniLight3D) -> void:
-	_base_energy = light.light_energy
-	_chain_lights.append(light)
-
-
-## Redirect some of a secondary blast's light to nearby flashes from the
-## same frame. Cap the peak to avoid washing out the sand under a dense pack.
-func share_chain_light(center: Vector3) -> void:
-	for light in _chain_lights:
-		if not is_instance_valid(light):
-			continue
-		var dist_sq := center.distance_squared_to(light.global_position)
-		var falloff := maxf(0.0, 1.0 - dist_sq / 100.0)
-		light.light_energy = minf(_base_energy * 2.5, light.light_energy + _base_energy * 0.25 * falloff)
+## Changing Label3D text rebuilds its glyph mesh. Keep the first eight
+## immediate, then spread a swarm's new numbers over the start of the pop.
+func number_delay() -> float:
+	var frame := Engine.get_process_frames()
+	if _number_frame != frame:
+		_number_frame = frame
+		_new_numbers = 0
+	_new_numbers += 1
+	if _new_numbers <= 8:
+		return 0.0
+	# Leave one 60 Hz tick clear, then space the rest a millisecond apart.
+	# Even at the normal label cap this finishes within the 220 ms pop.
+	return 1.0 / 60.0 + (_new_numbers - 8) * 0.001
 
 
 func register_scorch(effect: Node3D) -> void:

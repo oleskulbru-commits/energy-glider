@@ -725,10 +725,6 @@ func _verify_speed_wind_streaks() -> void:
 		"SpeedWindStreaks should use mode speed cap"
 	)
 	_fail_unless(
-		streak_source.find("radial_smoke_puff.png") != -1,
-		"Speed streaks should use the sand puff texture"
-	)
-	_fail_unless(
 		streak_source.find("particle_flag_align_y") != -1,
 		"Hull streaks should align along travel"
 	)
@@ -747,6 +743,14 @@ func _verify_speed_wind_streaks() -> void:
 	root.add_child(glider)
 	var streaks := glider.get_node("Visual/HullSpeedStreaks") as SpeedWindStreaksScript
 	var particles := streaks.get_node("Streaks") as CPUParticles3D
+	var streak_material := (particles.mesh as QuadMesh).material as ShaderMaterial
+	var sand := SandParticleVfx.material_for_emitter()
+	_fail_unless(
+		streak_material != null and streak_material.shader == sand.shader
+		and streak_material.get_shader_parameter("puff") == sand.get_shader_parameter("puff")
+		and streak_material.get_shader_parameter("align_to_motion") == true,
+		"Hull streaks should use the sand puff and retain their direction"
+	)
 	_fail_unless(not particles.visible and not particles.emitting, "Hull streaks visible at spawn")
 	for speed: float in [cap * 0.2, cap, 0.0, cap * 0.5]:
 		glider.velocity = Vector3.LEFT * speed

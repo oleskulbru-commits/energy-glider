@@ -15,10 +15,13 @@ const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
 const MENU_THEME_DELAY := 2.0
 const MENU_THEME_FADE_TIME := 1.0
+const ACTION_ART_SIZE := Vector2(760, 126)
+const TITLE_SIZE := 60
 
 
 var vestiges: int = 0
 
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _buttons_box: VBoxContainer = %Buttons
 @onready var _play_button: TextureButton = %PlayButton
 @onready var _unlocks_button: TextureButton = %UnlocksButton
@@ -49,8 +52,10 @@ func _ready() -> void:
 	get_tree().root.size_changed.connect(_cover_window)
 	_buttons = [_play_button, _unlocks_button, _options_button, _quit_button]
 	add_child(_brand)
+	# Keep drifting dust behind the menu controls.
+	move_child(_brand, $Background.get_index() + 1)
 	_wordmark.base_font = UI.BODY
-	_wordmark.spacing_glyph = 11
+	_wordmark.spacing_glyph = 8
 	_brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_brand.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_brand.draw.connect(_paint_brand)
@@ -72,6 +77,7 @@ func _ready() -> void:
 	_caption.spacing_glyph = 8
 	for i in _buttons.size():
 		var b := _buttons[i]
+		_menu_audio.watch(b)
 		b.mouse_entered.connect(b.grab_focus)
 		b.mouse_exited.connect(b.release_focus)
 		b.focus_entered.connect(_ignite.bind(i))
@@ -106,14 +112,9 @@ func _cover_window() -> void:
 func _on_play_pressed() -> void:
 	if _starting_game or _options.visible:
 		return
+	_menu_audio.play(&"confirm")
 	_starting_game = true
 	_play_button.disabled = true
-	if _theme_fade_tween != null and _theme_fade_tween.is_valid():
-		_theme_fade_tween.kill()
-	if _menu_theme.playing:
-		_theme_fade_tween = create_tween()
-		_theme_fade_tween.tween_method(_set_theme_linear_volume, db_to_linear(_menu_theme.volume_db), 0.0, MENU_THEME_FADE_TIME)
-		_theme_fade_tween.tween_callback(_menu_theme.stop)
 	for b in _buttons:
 		b.disabled = true
 	if _game != null:
@@ -165,12 +166,6 @@ func _back_to_main() -> void:
 		b.disabled = false
 	_play_button.grab_focus()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	if _theme_fade_tween != null:
-		_theme_fade_tween.kill()
-	if not _menu_theme.playing:
-		_begin_menu_theme()
-	_theme_fade_tween = create_tween()
-	_theme_fade_tween.tween_method(_set_theme_linear_volume,db_to_linear(_menu_theme.volume_db),1.0,0.4)
 
 
 func _cover_game() -> void:
@@ -278,6 +273,11 @@ func _finish_launch() -> void:
 	var pause := PauseMenu.find_menu(get_tree())
 	if pause:
 		pause.set_process_input(true)
+	# Keep the theme through loading, even if Start Run was pressed early.
+	_theme_fade_tween.kill()
+	if _menu_theme.playing:
+		var music := _world.get_node("GameplayMusic") as GameplayMusic
+		music.fade_out_menu(_menu_theme)
 	_picker.launch()
 	queue_free()
 
@@ -328,14 +328,8 @@ func _play_menu_theme() -> void:
 	_set_theme_linear_volume(0.0)
 	_theme_fade_tween = create_tween()
 	_theme_fade_tween.tween_interval(MENU_THEME_DELAY)
-	_theme_fade_tween.tween_callback(_begin_menu_theme)
+	_theme_fade_tween.tween_callback(_menu_theme.play)
 	_theme_fade_tween.tween_method(_set_theme_linear_volume, 0.0, 1.0, MENU_THEME_FADE_TIME)
-
-
-func _begin_menu_theme() -> void:
-	if _starting_game or _menu_theme.playing:
-		return
-	_menu_theme.play()
 
 
 func _focus_play() -> void:
@@ -347,11 +341,13 @@ func _ignite(i: int) -> void:
 
 
 func _draw_action(b: TextureButton, i: int) -> void:
+	# Fit the animated artwork to the button's actual hit area.
+	b.draw_set_transform(Vector2.ZERO, 0.0, b.size / ACTION_ART_SIZE)
 	var t: float = _strength[i]
 	var still: bool = GameSettings.preferences.get("reduced",false)
 	var motion := 0.0 if still else t
-	var y := b.size.y * 0.5
-	var end := b.size.x - 46 + motion * 38
+	var y := ACTION_ART_SIZE.y * 0.5
+	var end := ACTION_ART_SIZE.x - 46 + motion * 38
 	var edge := Color("c29a69").lerp(Color("ffe8a3"),t)
 	var rim := PackedVector2Array([Vector2(8,y),Vector2(57,y-49),Vector2(end-49,y-49),
 		Vector2(end,y),Vector2(end-49,y+49),Vector2(57,y+49)])
@@ -404,25 +400,27 @@ func _process(delta: float) -> void:
 
 
 func _paint_balance() -> void:
-	var width := _vestiges_label.size.x + 165
-	var bounds := Rect2(_vestiges.size.x - width, 0, width, _vestiges.size.y)
-	_vestiges.draw_style_box(UI.box(Color("10192dda"), UI.GOLD), bounds.grow_individual(0, 8, 14, 8))
+	var bounds := Rect2(Vector2.ZERO, _vestiges.size)
+	_vestiges.draw_style_box(UI.box(Color("10192dda"), UI.GOLD), bounds.grow_individual(16, 8, 12, 8))
 
 
 func _paint_brand() -> void:
-	var pos := Vector2(89, _buttons_box.size.y * 0.5 - 354)
+	var pos := _buttons_box.position + Vector2(10, -64)
+	var rule_width := _buttons_box.size.x - 52.0
+	var rule_start := pos + Vector2(0, 21)
 	var title := ProjectSettings.get_setting("application/config/name","Energy Glider") as String
 	title = title.replace("_"," ").to_upper()
-	_brand.draw_string(_wordmark,pos + Vector2(1,3),title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("231910b0"))
-	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,84,Color("fff0c4"))
-	_brand.draw_line(pos + Vector2(0,28),pos + Vector2(660,28),Color("ffe399"),3,true)
+	_brand.draw_string(_wordmark,pos + Vector2(1,2),title,HORIZONTAL_ALIGNMENT_LEFT,-1,TITLE_SIZE,Color("231910b0"))
+	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,TITLE_SIZE,Color("fff0c4"))
+	_brand.draw_line(rule_start,rule_start + Vector2(rule_width,0),Color("ffe399"),2,true)
 	var version: String = ProjectSettings.get_setting("application/config/version","")
-	_brand.draw_string(UI.BOLD,Vector2(70,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,24,Color("fff0ce"))
+	_brand.draw_string(UI.BOLD,Vector2(pos.x,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,22,Color("fff0ce"))
 	if GameSettings.preferences.get("reduced",false):
 		return
 	var phase := fmod(_time, 5.0) / 5.0
-	_brand.draw_circle(pos + Vector2(660*phase,28),5,Color.WHITE)
+	_brand.draw_circle(rule_start + Vector2(rule_width*phase,0),3.5,Color.WHITE)
 	for i in 75:
 		var t := fmod(_time * (0.04 + i%5 * 0.008) + i*0.618,1.0)
 		var point := Vector2(fmod(i * 419.0 + t * 330, size.x),size.y * (1.0 - 0.55*t))
-		_brand.draw_circle(point,1.2 + i%3,Color(UI.GOLD,0.68*sin(t*PI)))
+		var grain := Vector2.ONE * (2 + 2 * (i % 3))
+		_brand.draw_rect(Rect2((point - grain * 0.5).round(), grain), Color(UI.GOLD, 0.68 * sin(t * PI)))

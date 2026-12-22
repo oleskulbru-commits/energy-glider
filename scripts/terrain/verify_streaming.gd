@@ -26,6 +26,7 @@ func _run_test() -> void:
 	terrain.set_track_node(player)
 
 	await _await_chunks_ready(terrain, EXPECTED_INITIAL_CHUNKS)
+	_verify_crests(terrain)
 
 	var dunes := terrain.get_node_or_null("DistantDunes") as MeshInstance3D
 	assert(dunes != null and dunes.mesh is PlaneMesh, "Missing distant desert")
@@ -47,6 +48,8 @@ func _run_test() -> void:
 	await _verify_far_west_coarse_collision(terrain, player)
 	# The first collision can finish with most of the new window still building.
 	await _await_chunks_ready(terrain, EXPECTED_INITIAL_CHUNKS)
+	_verify_crests(terrain)
+	assert(not terrain.dune_crests.has(Vector2i.ZERO), "Unloaded chunks must release their crests")
 	await _await_all_collisions(terrain)
 	var step := grid.size.x / float(grid.subdivide_width + 1)
 	player.position += Vector3(0.3, 1.0, 0.8) * step
@@ -56,8 +59,73 @@ func _run_test() -> void:
 	var center := Vector3(snappedf(player.position.x, step), 0.0, snappedf(player.position.z, step))
 	assert(dunes.global_position == center, "Backdrop should follow in whole cells and stay grounded")
 
+	if DisplayServer.get_name() != "headless":
+		if not await _verify_dune_horizon():
+			quit(1)
+			return
 	print("Collision and streaming verification passed with %d chunk nodes." % terrain.get_child_count())
 	quit(0)
+
+
+func _verify_crests(terrain: TerrainManager) -> void:
+	assert(terrain.dune_crests.size() == terrain._active_chunks.size())
+	var count := 0
+	for key in terrain.dune_crests:
+		var points := terrain.dune_crests[key]
+		assert(points.size() <= ChunkBuilderScript.CRESTS_PER_SIDE ** 2)
+		for p in points:
+			assert(terrain._world_to_chunk(p) == key)
+			assert(is_equal_approx(p.y, terrain.sample_height(p.x, p.z)))
+			var x := maxf(terrain.sample_height(p.x - 16, p.z), terrain.sample_height(p.x + 16, p.z))
+			var z := maxf(terrain.sample_height(p.x, p.z - 16), terrain.sample_height(p.x, p.z + 16))
+			assert(p.y > minf(x, z), "Sand should lift off a local ridge")
+			count += 1
+	assert(count > 0, "Missing crest plume anchors")
+
+
+# A neutral sky and no lights leave no legitimate white highlights. These
+# grazing views used to bloom for single frames in the temporal jitter cycle.
+func _verify_dune_horizon() -> bool:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.size = Vector2i(1280, 720)
+	viewport.msaa_3d = Viewport.MSAA_8X
+	viewport.use_taa = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var camera := Camera3D.new()
+	camera.fov = 78.0
+	camera.far = 4000.0
+	camera.position = Vector3(-109.1311, 72.18859, 45.0)
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color(0.38, 0.4, 0.45)
+	camera.environment.glow_enabled = true
+	camera.environment.fog_enabled = true
+	viewport.add_child(camera)
+	var dunes := TerrainManagerScript.DistantDunes.new(42, SandMaterial)
+	viewport.add_child(dunes)
+	dunes.follow(Vector3(-115, 70, 45))
+	var relief := dunes.material_override.get_shader_parameter(&"relief") as NoiseTexture2D
+	if not relief.get_image():
+		await relief.changed
+	for direction in [Vector3(-1, -0.02526, 0.148), Vector3(-1, -0.02415, 0.37)]:
+		camera.look_at(camera.position + direction)
+		dunes.material_override.set_shader_parameter(&"dust_flow", Vector3.ZERO)
+		for frame in 32:
+			if frame == 16:
+				dunes.material_override.set_shader_parameter(&"dust_flow", Vector3(72.0, -40.0, 0.7))
+			await RenderingServer.frame_post_draw
+			var image := viewport.get_texture().get_image()
+			for y in range(300, 400, 5):
+				for x in range(0, viewport.size.x, 6):
+					var pixel := image.get_pixel(x, y)
+					if minf(pixel.r, minf(pixel.g, pixel.b)) > 0.95:
+						push_error("Dune glare at (%d, %d) on frame %d, view %s" % [x, y, frame, direction])
+						viewport.queue_free()
+						return false
+	viewport.queue_free()
+	return true
 
 
 func _await_chunks_ready(terrain: Node3D, expected_count: int) -> void:

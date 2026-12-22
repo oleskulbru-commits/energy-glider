@@ -20,13 +20,17 @@ static func request(
 		return
 	if strength <= FOOTSTEP_STRENGTH_THRESHOLD and not _footstep_cooldown_ready(tree):
 		return
-	var player_pos := _find_player_position(tree)
-	var dist := player_pos.distance_to(world_pos)
-	var trauma := compute_trauma(strength, dist, radius_m)
-	if trauma < MIN_TRAUMA:
-		return
-	var camera := _find_camera(tree)
+	# GliderCamera registers itself on ready. Worlds without a rider should
+	# never walk the entire scene for each casualty in a chain reaction.
+	var rig := tree.get_first_node_in_group(&"player_rig") as PlayerRig
+	var camera := rig.get_follow_camera() if rig else null
 	if camera == null:
+		camera = tree.get_first_node_in_group(&"glider_camera") as GliderCamera
+	if camera == null:
+		return
+	var player_pos := rig.get_tracking_position() if rig else _standalone_position(tree)
+	var trauma := compute_trauma(strength, player_pos.distance_to(world_pos), radius_m)
+	if trauma < MIN_TRAUMA:
 		return
 	camera.add_impact_trauma(trauma)
 	if strength <= FOOTSTEP_STRENGTH_THRESHOLD:
@@ -52,22 +56,7 @@ static func _tree_time_sec(tree: SceneTree) -> float:
 	return float(Time.get_ticks_msec()) * 0.001
 
 
-static func _find_camera(tree: SceneTree) -> GliderCamera:
-	var rig := tree.get_first_node_in_group("player_rig") as PlayerRig
-	if rig != null:
-		var rig_cam := rig.get_follow_camera()
-		if rig_cam != null:
-			return rig_cam
-	for node in tree.get_nodes_in_group("glider_camera"):
-		if node is GliderCamera:
-			return node as GliderCamera
-	return tree.root.find_child("GliderCamera", true, false) as GliderCamera
-
-
-static func _find_player_position(tree: SceneTree) -> Vector3:
-	var rig := tree.get_first_node_in_group("player_rig") as PlayerRig
-	if rig != null:
-		return rig.get_tracking_position()
+static func _standalone_position(tree: SceneTree) -> Vector3:
 	var glider := tree.root.find_child("Glider", true, false) as Node3D
 	if glider != null:
 		return glider.global_position

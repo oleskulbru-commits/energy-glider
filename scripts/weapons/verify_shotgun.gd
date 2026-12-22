@@ -2,6 +2,8 @@ extends SceneTree
 
 const AutoRifleScript = preload("res://scripts/weapons/auto_rifle.gd")
 const AutoShotgunScript = preload("res://scripts/weapons/auto_shotgun.gd")
+const SandWake = preload("res://scripts/vfx/rifle_sand_wake.gd")
+const RIG = preload("res://scenes/player/player_rig.tscn")
 
 var _failed := false
 
@@ -18,6 +20,9 @@ func _run() -> void:
 	if _failed:
 		return
 	_verify_airborne_aim()
+	if _failed:
+		return
+	await _verify_volley()
 	if _failed:
 		return
 	print("Shotgun verification passed.")
@@ -160,6 +165,99 @@ func _verify_airborne_aim() -> void:
 	)
 	below.free()
 	under.free()
+
+
+func _verify_volley() -> void:
+	var game := SubViewportContainer.new()
+	var viewport := SubViewport.new()
+	viewport.name = "SubViewport"
+	var world := Node3D.new()
+	game.add_child(viewport)
+	viewport.add_child(world)
+	root.add_child(game)
+	current_scene = game
+	world.add_child(WindField.new())
+	var upgrades := RunUpgradeState.new()
+	world.add_child(upgrades)
+	upgrades.grant_starter(UpgradeCatalog.FAMILY_SHOTGUN)
+	var rig := RIG.instantiate() as PlayerRig
+	world.add_child(rig)
+	var board := rig.get_glider()
+	board.freeze = true
+	board.set_physics_process(false)
+	var gun := rig.get_node("AutoShotgun") as AutoShotgun
+	gun.set_physics_process(false)
+	# PlayerRig defers its initial teleport and facing until the world is ready.
+	await process_frame
+	await physics_frame
+	var sound := gun.get_node("ShotgunAudio") as AudioStreamPlayer
+	var cues: Array[Vector2i] = []
+	gun.fired.connect(func(follow: bool, crit: bool):
+		cues.append(Vector2i(int(follow), int(crit)))
+	)
+	_fail_unless(not gun._fire_volley() and not sound.playing, "No sound without a target")
+	var targets: Array[SwarmPill] = []
+	for distance in [8.0, 11.0]:
+		var pill := SwarmPill.new()
+		pill._max_health = 200
+		world.add_child(pill)
+		pill.set_physics_process(false)
+		pill.global_position = board.global_position + rig.weapon_facing_xz() * distance
+		targets.append(pill)
+	var bus := AudioServer.get_bus_index(&"Weapons")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 1.0
+	var slot := AudioServer.get_bus_effect_count(bus)
+	AudioServer.add_bus_effect(bus, capture)
+	upgrades.add_extra_projectile(1)
+	_fail_unless(gun._try_start_burst(), "Expected the opening volley")
+	_fail_unless(sound.bus == &"Weapons" and sound.playing and cues == [Vector2i.ZERO],
+			"The whole cone should play one shot through Weapons")
+	for target in targets:
+		_fail_unless(target.get_health() == 168, "Each target should take exactly one instant hit")
+	var pellets := world.get_node_or_null("ShotgunPellets") as ShotgunPellet
+	var wake: SandWake
+	for child in world.get_children():
+		if child is SandWake:
+			wake = child
+	_fail_unless(pellets != null and pellets.multimesh.instance_count == 16,
+			"All pellets should share one batch inside the world viewport")
+	_fail_unless(wake != null and wake.multimesh.visible_instance_count == 25,
+			"Expected five delayed sand wakes in one batch")
+	_fail_unless(world.find_children("*", "MeshInstance3D", false, false).size() == 3,
+			"Expected one muzzle flash and two hit flashes")
+	# The mixer runs on wall time even when the scene runs with --fixed-fps.
+	OS.delay_msec(180)
+	var peak := 0.0
+	for sample in capture.get_buffer(capture.get_frames_available()):
+		peak = maxf(peak, maxf(absf(sample.x), absf(sample.y)))
+	AudioServer.remove_bus_effect(bus, slot)
+	_fail_unless(peak > 0.01 and peak < 1.0, "Missing or clipped shotgun audio")
+	paused = true
+	await process_frame
+	_fail_unless(sound.stream_paused, "Pausing should suspend the shotgun")
+	paused = false
+	# Both effects advance on physics ticks. The first idle frame after the
+	# mixer wait can include time spent paused, before either effect advanced.
+	for tick in ceili(0.32 * Engine.physics_ticks_per_second):
+		await physics_frame
+	_fail_unless(not is_instance_valid(pellets) and is_instance_valid(wake),
+			"Sand should linger briefly after the pellets")
+	upgrades.crit_chance = 1.0
+	gun._tick_burst()
+	_fail_unless(cues == [Vector2i.ZERO, Vector2i.ONE], "Expected one critical follow-up cue")
+	await create_timer(0.7).timeout
+	for target in targets:
+		_fail_unless(target.get_health() == 104, "Visual pellets must never deal extra damage")
+	_fail_unless(world.find_children("*", "MultiMeshInstance3D", false, false).is_empty()
+			and world.find_children("*", "MeshInstance3D", false, false).is_empty(),
+			"All volley effects should expire")
+	board.end_run("test")
+	_fail_unless(not sound.playing, "Run end should stop the shotgun")
+	current_scene = null
+	game.queue_free()
+	await process_frame
+	OS.delay_msec(200) # Let the real-time mixer release its playback references.
 
 
 func _marker_at(pos: Vector3) -> Node3D:

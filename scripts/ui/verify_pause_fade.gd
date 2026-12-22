@@ -3,8 +3,8 @@ extends SceneTree
 const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
 
 var _failed := false
-var _master_bus := -1
 var _master_db := 0.0
+var _ui_db := 0.0
 
 
 func _init() -> void:
@@ -12,18 +12,15 @@ func _init() -> void:
 
 
 func _run() -> void:
-	_master_bus = AudioServer.get_bus_index("Master")
-	if _master_bus >= 0:
-		_master_db = AudioServer.get_bus_volume_db(_master_bus)
+	_master_db = AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Master"))
+	_ui_db = AudioServer.get_bus_volume_db(AudioServer.get_bus_index("UI"))
 	_verify_pause_waits_for_fade()
 	_verify_resume_waits_for_fade()
 	_verify_escape_reverses_the_fade()
 	_verify_music_fades_through_the_pause()
-	if _master_bus >= 0:
-		AudioServer.set_bus_volume_db(_master_bus, _master_db)
-	# Let the audio thread release playlist playback before the test exits.
+	# Let the final resume cue and playlist playback finish before exiting.
 	await process_frame
-	await create_timer(0.5).timeout
+	await create_timer(0.8).timeout
 	if _failed:
 		push_error("Pause fade verification failed")
 		quit(1)
@@ -41,15 +38,15 @@ func _verify_pause_waits_for_fade() -> void:
 	menu._process(PauseMenu.FADE_SEC * 0.5)
 	_fail_unless(paused, "The game should stay paused while the music fades")
 	_fail_unless(dim.color.a > 0.2 and dim.color.a < 0.6, "The pause dim should be partway in")
-	_fail_unless(_master_db_now() < -6.0, "Sound should be quieter halfway through the pause fade")
+	_check_fade(0.5)
 	menu._process(PauseMenu.FADE_SEC * 0.5)
 	_fail_unless(paused, "The game should still be paused when the fade finishes")
 	_fail_unless(menu.is_open(), "The pause controls should stay up after the fade")
 	_fail_unless(is_equal_approx(dim.color.a, 0.72), "The pause dim should be fully in")
+	_check_fade(0.0001)
 	menu.free()
 	paused = false
-	if _master_bus >= 0:
-		AudioServer.set_bus_volume_db(_master_bus, _master_db)
+	_check_fade(1.0)
 
 
 func _verify_resume_waits_for_fade() -> void:
@@ -66,7 +63,7 @@ func _verify_resume_waits_for_fade() -> void:
 	menu._process(PauseMenu.FADE_SEC * 0.5)
 	_fail_unless(not paused, "The game should still be running when the fade finishes")
 	_fail_unless(not menu.visible, "The pause menu should hide after resuming")
-	_fail_unless(is_equal_approx(_master_db_now(), _master_db), "Sound should be back after resuming")
+	_check_fade(1.0)
 	menu.free()
 
 
@@ -100,14 +97,14 @@ func _verify_music_fades_through_the_pause() -> void:
 	_fail_unless(paused, "The game should pause before the music fade finishes")
 	_fail_unless(player.playing and not player.stream_paused, "Glide music should keep playing while it fades out")
 	menu._process(PauseMenu.FADE_SEC * 0.5)
-	_fail_unless(_master_db_now() < -6.0, "Glide music should be quieter halfway through the pause fade")
+	_check_fade(0.5)
 	menu._process(PauseMenu.FADE_SEC * 0.5)
 	_fail_unless(player.stream_paused, "Glide music should be suspended once the pause fade finishes")
 	menu.close()
 	_fail_unless(not paused, "The game should resume before the music fades back in")
 	menu._process(PauseMenu.FADE_SEC * 0.25)
 	_fail_unless(player.playing and not player.stream_paused, "Glide music should be playing during the resume fade")
-	_fail_unless(_master_db_now() < -6.0, "Glide music should still be quiet early in the resume fade")
+	_check_fade(0.25)
 	menu._process(PauseMenu.FADE_SEC)
 	_fail_unless(not player.stream_paused, "Glide music should be playing again after resume")
 	menu.free()
@@ -122,10 +119,13 @@ func _make_menu() -> PauseMenu:
 	return menu
 
 
-func _master_db_now() -> float:
-	if _master_bus < 0:
-		return 0.0
-	return AudioServer.get_bus_volume_db(_master_bus)
+func _check_fade(expected: float) -> void:
+	var bus := AudioServer.get_bus_index("MusicUnderDialogue")
+	var fade := AudioServer.get_bus_effect(bus, 0) as AudioEffectAmplify
+	_fail_unless(fade != null and AudioServer.is_bus_effect_enabled(bus, 0) and
+			is_equal_approx(db_to_linear(fade.volume_db), expected), "Incorrect pause music gain")
+	_fail_unless(AudioServer.get_bus_volume_db(0) == _master_db, "Pause changed Master volume")
+	_fail_unless(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("UI")) == _ui_db, "Pause changed UI volume")
 
 
 func _fail_unless(ok: bool, message: String) -> void:

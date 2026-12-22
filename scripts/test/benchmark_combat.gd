@@ -2,6 +2,7 @@ extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/benchmark_combat.gd
 ## Wall time for synchronous combat work only. Excludes setup, rendering and frame cleanup.
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const CRAWLER := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const SAMPLES := 11
 const ORIGIN := Vector3(0, 1.5, 0)
@@ -113,6 +114,7 @@ func _targeting() -> void:
 		laser.add_child(beam)
 		beam.begin(100, units[i], 0, 0, rng, 4, 22.5, units, 45)
 		laser._beams.append(beam)
+		laser._targeting.track(beam, UpgradeCatalog.FAMILY_LASER)
 	var timings := {"four beams": [], "one rocket lock": [], "four hops": []}
 	for i in 61:
 		await physics_frame
@@ -120,12 +122,14 @@ func _targeting() -> void:
 		# Measure tracking, including beam visuals, separate from periodic damage ticks.
 		laser._tick_beams(0.0001)
 		var after_beams := Time.get_ticks_usec()
-		var target := AutoRocket.pick_best_target(units, ORIGIN, Vector3.LEFT, AutoRocket.RANGE_M)
+		var scan := laser._targeting.scan_for(self, ORIGIN, Vector3.LEFT)
+		var target := scan.pick(UpgradeCatalog.FAMILY_ROCKET, AutoRocket.RANGE_M, false)
 		var after_rocket := Time.get_ticks_usec()
 		var hops := AutoRifle.build_bounce_chain(units[0], units, 4, 22.5, rng)
 		var end := Time.get_ticks_usec()
-		if target == null or hops.size() != 4 or laser._claimed_lock_ids().size() != 4:
-			push_error("Expected four unique beams, a rocket lock and four hops")
+		var locks := laser._claimed_lock_ids()
+		if target == null or locks.has(target.get_instance_id()) or hops.size() != 4 or locks.size() != 4:
+			push_error("Expected four unique beams, a separate rocket lock and four hops")
 			_failed = true
 			break
 		if i > 0:
@@ -140,6 +144,7 @@ func _targeting() -> void:
 
 func _run() -> void:
 	seed(227303)
+	RunRandom.reseed(227303)
 	var ground := StaticBody3D.new()
 	var collider := CollisionShape3D.new()
 	var box := BoxShape3D.new()

@@ -12,11 +12,11 @@ const LOCAL_OFFSET := Vector3(0.0, 0.35, 0.0)
 const VISUAL_SCALE_COMPENSATION := 0.25
 const PARTICLE_AMOUNT := SparkParticleVfxScript.LOOPING_AMOUNT
 const PARTICLE_LIFETIME := SparkParticleVfxScript.LOOPING_LIFETIME
-const DEBRIS_PARTICLE_LIFETIME := 2.0
-const DEBRIS_PARTICLE_AMOUNT := 24
-const DEBRIS_GLOW_STRENGTH := 8.0
+const DEBRIS_PARTICLE_LIFETIME := 0.85
+const DEBRIS_PARTICLE_AMOUNT := 12
+const DEBRIS_GLOW_STRENGTH := 3.0
 const DEBRIS_VISIBILITY_AABB := AABB(Vector3(-8.0, -8.0, -8.0), Vector3(16.0, 16.0, 16.0))
-const DEBRIS_SPARK_LENGTH_SCALE := 0.65
+const DEBRIS_SPARK_LENGTH_SCALE := 0.30
 
 
 static func attach(visual: Node3D, spark_color: Color = DEFAULT_EMBER_COLOR) -> GPUParticles3D:
@@ -54,6 +54,7 @@ static func build_looping_sparks(
 	initial_velocity_max: float = -1.0
 ) -> GPUParticles3D:
 	var mat := SparkParticleVfxScript.tinted_material(spark_color, glow_strength)
+	mat.set_shader_parameter(&"lingering", true)
 
 	var length_m := spark_length_m
 	if length_m <= 0.0:
@@ -98,4 +99,4 @@ static func debris_spark_length_for_chunk(chunk_scale: float) -> float:
 
 
 static func debris_emission_radius_for_chunk(chunk_scale: float) -> float:
-	return clampf(chunk_scale * 0.18, 0.6, 2.5)
+	return clampf(chunk_scale * 0.06, 0.14, 0.55)

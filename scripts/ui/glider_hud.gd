@@ -1,6 +1,11 @@
 class_name GliderHUD
 extends CanvasLayer
 
+signal bonus_radar_changed(phase: int, failed: bool)
+signal aim_engaged
+signal aim_locked
+signal aim_released
+
 const POWER_LOW_THRESHOLD := 0.20
 const BONUS_RADAR_DELAY_SEC := 2.0
 const BONUS_RADAR_PING_SEC := 1.0
@@ -27,8 +32,7 @@ const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const LaserTargetReticleUIScript = preload("res://scripts/ui/laser_target_reticle_ui.gd")
 const DeathStatsPanelScript = preload("res://scripts/ui/death_stats_panel.gd")
 const RunDamageStatsScript = preload("res://scripts/game/run_damage_stats.gd")
-const AimReticleShader := preload("res://assets/vfx/shaders/aim_lock_reticle_3d.gdshader")
-const AimReticleTexture := preload("res://assets/ui/player_aim_reticle.png")
+const AimBracket := preload("res://scripts/ui/aim_bracket.gd")
 
 const DAMAGE_FLASH_COLOR := Color(0.92, 0.1, 0.06, 1.0)
 const DAMAGE_FLASH_HEAVY_THRESHOLD := 10
@@ -40,11 +44,9 @@ const AIM_BORDER_IDLE := Color(0.85, 0.72, 0.55, 0.35)
 const AIM_BORDER_ACTIVE := Color(0.45, 0.92, 0.55, 1.0)
 const AIM_BORDER_IDLE_PX := 1
 const AIM_BORDER_ACTIVE_PX := 2
-const AIM_RETICLE_TINT := Color(0.35, 1.15, 0.45, 0.5)
-const AIM_RETICLE_GLOW := 1.6
-const AIM_RETICLE_SIZE_M := 4.5
-const AIM_RETICLE_LIFT_M := 0.5
+const AIM_LOCK_REARM_SEC := 0.35
 
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _power_label: Label = %PowerLabel
 @onready var _power_percent_label: Label = %PowerPercent
 @onready var _boost_chip: PanelContainer = %BoostChip
@@ -113,7 +115,6 @@ const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 @onready var _weapon_tray: HBoxContainer = %WeaponTray
 @onready var _aim_chip: PanelContainer = %AimChip
 @onready var _aim_reticle_layer: Control = %AimReticleLayer
-@onready var _aim_reticle_template: TextureRect = %AimReticle
 @onready var _laser_target_reticle: LaserTargetReticleUIScript = %LaserTargetReticle
 
 var _rig: PlayerRig
@@ -128,8 +129,10 @@ var _day_night: DayNightCycle
 var _power_fill: StyleBoxFlat
 var _battery_fill: StyleBoxFlat
 var _aim_panel: StyleBoxFlat
-var _aim_reticle_material: ShaderMaterial
-var _aim_reticle_pool: Array[MeshInstance3D] = []
+var _aim_active := false
+var _manual_aim_sec := 0.0
+var _lock_linger := 0.0
+var _aim_reticle_pool: Array[AimBracket] = []
 var _solar_pulse_time := 0.0
 var _day_summary_timer := 0.0
 var _night_warning_timer := 0.0
@@ -184,6 +187,7 @@ func _ready() -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.draw.connect(_draw_embers.bind(shade))
 	for b in [_try_again_button,_restart_button,_main_menu_button]:
+		_menu_audio.watch(b)
 		MenuUI.style(b, b == _try_again_button)
 		b.custom_minimum_size = Vector2(342,72)
 	_death_buttons.add_theme_constant_override("separation",22)
@@ -271,7 +275,6 @@ func _ready() -> void:
 	if _aim_chip != null:
 		_aim_panel = _make_aim_panel_style()
 		_aim_chip.add_theme_stylebox_override("panel", _aim_panel)
-	_setup_aim_reticle()
 	if _stop_chip != null:
 		_stop_chip.visible = false
 		_stop_chip.gui_input.connect(_on_stop_chip_gui_input)
@@ -385,7 +388,7 @@ func _process(delta: float) -> void:
 	_update_power_meter(delta)
 	_update_landing_feedback()
 	_update_stop_chip()
-	_update_aim_chip()
+	_update_aim_chip(delta)
 	_update_compass()
 	_update_outpost_board()
 	_update_night_warning(delta)
@@ -555,6 +558,8 @@ func _hide_fail_fade() -> void:
 
 
 func _on_try_again_pressed() -> void:
+	if _director != null and _director.awaiting_death_choice and _director.can_try_again():
+		_menu_audio.play(&"retry")
 	# Clear the black fail fade before resetting lighting so dawn isn't
 	# revealed from under a night-tinted death screen.
 	_hide_fail_fade()
@@ -566,11 +571,13 @@ func _on_try_again_pressed() -> void:
 
 func _on_restart_pressed() -> void:
 	if _director != null:
+		_menu_audio.play(&"confirm")
 		_director.request_restart()
 
 
 func _on_main_menu_pressed() -> void:
 	if _director != null:
+		_menu_audio.play(&"back")
 		_director.request_main_menu()
 
 
@@ -743,6 +750,7 @@ func _clear_bonus_radar_pings() -> void:
 
 func _clear_bonus_radar() -> void:
 	_bonus_radar_phase = RADAR_IDLE
+	bonus_radar_changed.emit(RADAR_IDLE, false)
 	_bonus_radar_phase_t = 0.0
 	_bonus_radar_typed = 0.0
 	if _bonus_radar_panel != null:
@@ -790,6 +798,7 @@ func _update_bonus_radar(delta: float) -> void:
 			_set_bonus_radar_text("%s\n\n%s" % [_bonus_radar_ping_line, _scanning_line(_bonus_radar_phase_t)])
 			if _bonus_radar_phase_t >= BONUS_RADAR_SCAN_SEC:
 				_bonus_radar_phase = RADAR_TYPE
+				bonus_radar_changed.emit(RADAR_TYPE, _bonus_radar_failed)
 				_bonus_radar_phase_t = 0.0
 				_bonus_radar_typed = 0.0
 		RADAR_TYPE:
@@ -812,6 +821,7 @@ func _begin_bonus_radar_scan() -> void:
 	_bonus_radar_report = BonusTowerPlanner.scan_report_text(world_seed, _bonus_radar_entry, _bonus_radar_failed)
 	_bonus_radar_phase = RADAR_SCAN
 	_bonus_radar_phase_t = 0.0
+	bonus_radar_changed.emit(RADAR_SCAN, false)
 
 
 func _scanning_line(elapsed: float) -> String:
@@ -892,6 +902,7 @@ func _try_show_bonus_radar(level: int) -> void:
 	_bonus_radar_report = ""
 	_bonus_radar_failed = false
 	_bonus_radar_phase = RADAR_PING
+	bonus_radar_changed.emit(RADAR_PING, false)
 	_bonus_radar_phase_t = 0.0
 	_bonus_radar_typed = 0.0
 	_set_bonus_radar_text(_bonus_radar_ping_line)
@@ -961,10 +972,7 @@ func _update_stopped_overlay() -> void:
 func _update_compass() -> void:
 	if _compass_bar == null:
 		return
-	if _camera == null and _rig != null:
-		_camera = _rig.get_node_or_null("Glider/GliderCamera") as GliderCamera
-		if _camera == null:
-			_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
+	_ensure_camera()
 	if _camera == null:
 		return
 
@@ -1109,45 +1117,96 @@ func _update_stop_chip() -> void:
 		_stop_label.remove_theme_color_override("font_color")
 
 
-func _update_aim_chip() -> void:
+func _update_aim_chip(delta: float) -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
-	if _aim_panel != null:
+	if _aim_panel != null and aiming != _aim_active:
 		_apply_aim_border(aiming)
-	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming)
+	_aim_active = aiming
+	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming, delta)
 
 
-func _setup_aim_reticle() -> void:
-	_aim_reticle_material = ShaderMaterial.new()
-	_aim_reticle_material.shader = AimReticleShader
-	_aim_reticle_material.set_shader_parameter("albedo_tex", AimReticleTexture)
-	_aim_reticle_material.set_shader_parameter("color_tint", AIM_RETICLE_TINT)
-	_aim_reticle_material.set_shader_parameter("glow_strength", AIM_RETICLE_GLOW)
-	if _aim_reticle_layer != null:
-		_aim_reticle_layer.visible = false
-		_aim_reticle_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if _aim_reticle_template != null:
-		_aim_reticle_template.visible = false
+func _update_manual_aim(active: bool, playing: bool, delta: float) -> void:
+	# Camera aim and auto-fire can show the same brackets without a button
+	# press. Track the hold across physics and render frames, even on an empty sky.
+	var pressed := Input.is_action_pressed(&"aim")
+	if active and pressed:
+		if _manual_aim_sec == 0.0:
+			aim_engaged.emit()
+		_manual_aim_sec += delta
+	elif _manual_aim_sec > 0.0:
+		_manual_aim_sec = 0.0
+		_lock_linger = 0.0
+		if playing and not pressed and _rig != null and _rig.is_look_input_enabled():
+			aim_released.emit()
 
 
-func _update_aim_lock_reticles(show_reticle: bool, aiming: bool) -> void:
-	if not show_reticle:
-		_hide_aim_reticle_pool()
+func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -> void:
+	if not show_reticle and not _aim_reticle_layer.visible:
 		return
 	_ensure_camera()
-	var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
-	_ensure_aim_reticle_pool(locks.size())
-	var muzzle := _aim_muzzle_origin()
-	var shown := 0
-	for lock in locks:
-		var world_pos := WeaponTargeting.lock_point(lock, muzzle) + Vector3.UP * AIM_RETICLE_LIFT_M
-		if _camera != null and _camera.is_position_behind(world_pos):
+	var playing := _camera != null and visible and (_player == null or not _player.is_run_ended())
+	var enabled := show_reticle and playing
+	_update_manual_aim(enabled and aiming, playing, delta)
+	if enabled != is_in_group(WeaponTargeting.RETICLE_OBSERVERS):
+		if enabled:
+			add_to_group(WeaponTargeting.RETICLE_OBSERVERS)
+		else:
+			remove_from_group(WeaponTargeting.RETICLE_OBSERVERS)
+	var active := enabled
+	if enabled:
+		var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
+		for target in locks:
+			_bracket_for(target, aiming).tracked = true
+	if _aim_reticle_pool.is_empty():
+		_aim_reticle_layer.visible = active
+		return
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	var pixels := _aim_reticle_layer.get_viewport_transform().get_scale()
+	var locked := false
+	for marker in _aim_reticle_pool:
+		if marker.target_id == 0:
 			continue
-		var marker := _aim_reticle_pool[shown]
-		_place_aim_reticle(marker, world_pos)
-		marker.visible = true
-		shown += 1
-	for i in range(shown, _aim_reticle_pool.size()):
-		_aim_reticle_pool[i].visible = false
+		if not playing:
+			marker.release()
+		else:
+			if not enabled:
+				marker.tracked = false
+			marker.advance(_camera, delta, aiming, reduced, pixels)
+			if _manual_aim_sec >= AimBracket.LOCK_SEC and not locked:
+				locked = marker.has_visible_lock()
+			active = active or marker.target_id != 0
+	_aim_reticle_layer.visible = active
+	# Treat simultaneous locks and rapid handoffs within a swarm as one cue.
+	if locked:
+		if _lock_linger <= 0.0:
+			aim_locked.emit()
+		_lock_linger = AIM_LOCK_REARM_SEC
+	elif _lock_linger > 0.0:
+		_lock_linger = maxf(0.0, _lock_linger - delta)
+
+
+## Watch for a hit before the shot is polled. Only current locks stay marked.
+func watch_primary_shot(target: Node3D) -> void:
+	if target.get_viewport() == get_viewport():
+		_bracket_for(target, _aim_active).tracked = true
+
+
+func _bracket_for(target: Node3D, aiming: bool) -> AimBracket:
+	# Pooled slots follow identity, so reordering a volley never moves a
+	# hit flash to another enemy. Fading slots keep their last world point.
+	var id := target.get_instance_id()
+	var available: AimBracket
+	for marker in _aim_reticle_pool:
+		if marker.target_id == id:
+			return marker
+		if marker.target_id == 0:
+			available = marker
+	if available == null:
+		available = AimBracket.new()
+		_aim_reticle_layer.add_child(available)
+		_aim_reticle_pool.append(available)
+	available.acquire(target, aiming)
+	return available
 
 
 func _collect_fired_targets() -> Array[Node3D]:
@@ -1187,12 +1246,6 @@ func _collect_aim_lock_targets() -> Array[Node3D]:
 	return out
 
 
-func _aim_muzzle_origin() -> Vector3:
-	if _player == null or not is_instance_valid(_player):
-		return Vector3.ZERO
-	return _player.global_position + Vector3.UP * AutoRifle.MUZZLE_UP_M
-
-
 func _ensure_camera() -> void:
 	if _camera != null:
 		return
@@ -1203,88 +1256,10 @@ func _ensure_camera() -> void:
 		_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
 
 
-func _ensure_aim_reticle_pool(count: int) -> void:
-	_ensure_camera()
-	while _aim_reticle_pool.size() < count:
-		_aim_reticle_pool.append(_make_aim_reticle_marker())
-
-
-func _make_aim_reticle_marker() -> MeshInstance3D:
-	var marker := MeshInstance3D.new()
-	marker.name = "AimLockReticle3D"
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var quad := QuadMesh.new()
-	quad.size = Vector2(AIM_RETICLE_SIZE_M, AIM_RETICLE_SIZE_M)
-	marker.mesh = quad
-	marker.material_override = _aim_reticle_material
-	## Face the camera every frame via billboard flag on a StandardMaterial fallback path;
-	## ShaderMaterial quads need manual facing in _place_aim_reticle.
-	marker.visible = false
-	var host := _aim_world_host()
-	host.add_child(marker)
-	return marker
-
-
-func _aim_world_host() -> Node:
-	if _rig != null and is_instance_valid(_rig):
-		return _rig
-	var tree := get_tree()
-	if tree != null and tree.current_scene != null:
-		return tree.current_scene
-	return self
-
-
-func _place_aim_reticle(marker: MeshInstance3D, world_pos: Vector3) -> void:
-	var quad := marker.mesh as QuadMesh
-	if quad != null:
-		quad.size = Vector2(AIM_RETICLE_SIZE_M, AIM_RETICLE_SIZE_M)
-	marker.global_position = world_pos
-	_ensure_camera()
-	if _camera == null:
-		return
-	var to_cam := _camera.global_position - world_pos
-	if to_cam.length_squared() < 0.0001:
-		return
-	## QuadMesh faces +Z; looking_at aims -Z at the camera, then flip 180°.
-	marker.global_basis = Basis.looking_at(to_cam, Vector3.UP).rotated(Vector3.UP, PI)
-
-
-func _hide_aim_reticle_pool() -> void:
-	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker):
-			marker.visible = false
-
-
-func _clear_aim_reticle_pool() -> void:
-	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker):
-			marker.queue_free()
-	_aim_reticle_pool.clear()
-
-
-func _exit_tree() -> void:
-	_clear_aim_reticle_pool()
-
-
-## Test helper: show/hide pooled 3D markers at explicit world positions.
-func set_aim_lock_reticles_for_test(world_positions: Array) -> void:
-	_setup_aim_reticle()
-	if world_positions.is_empty():
-		_hide_aim_reticle_pool()
-		return
-	_ensure_aim_reticle_pool(world_positions.size())
-	for i in world_positions.size():
-		var marker := _aim_reticle_pool[i]
-		_place_aim_reticle(marker, world_positions[i] as Vector3)
-		marker.visible = true
-	for i in range(world_positions.size(), _aim_reticle_pool.size()):
-		_aim_reticle_pool[i].visible = false
-
-
 func visible_aim_lock_reticle_count() -> int:
 	var n := 0
 	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker) and marker.visible:
+		if marker.visible:
 			n += 1
 	return n
 

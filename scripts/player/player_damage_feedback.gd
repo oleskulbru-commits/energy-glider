@@ -1,9 +1,10 @@
 class_name PlayerDamageFeedback
 extends Node
 
-## Camera shake, HUD flash, land reaction, and body flash when PlayerHealth takes damage.
+## Camera shake, HUD flash, blood spray and heavy hit reactions on health loss.
 
 const CameraImpactShakeScript := preload("res://scripts/player/camera_impact_shake.gd")
+const PlayerBlood := preload("res://scripts/vfx/player_blood.gd")
 
 const HEAVY_DAMAGE_THRESHOLD := 10
 const SHAKE_STRENGTH_HEAVY := 0.85
@@ -22,6 +23,7 @@ const FLASH_LIGHT_FADE_SEC := 0.2
 var _health: PlayerHealth
 var _glider: GliderPlayer
 var _hud: GliderHUD
+var _blood: PlayerBlood
 var _flash_light: OmniLight3D
 var _flash_tween: Tween
 
@@ -30,6 +32,9 @@ func _ready() -> void:
 	_health = get_node_or_null(health_path) as PlayerHealth
 	_glider = get_node_or_null(glider_path) as GliderPlayer
 	_hud = get_node_or_null(hud_path) as GliderHUD
+	if _glider != null:
+		_blood = PlayerBlood.new(_glider)
+		add_child(_blood)
 	if _health != null and not _health.damaged.is_connected(_on_damaged):
 		_health.damaged.connect(_on_damaged)
 
@@ -44,7 +49,10 @@ func _on_damaged(amount: int) -> void:
 	_request_shake(tree, amount, world_pos)
 	if _hud != null:
 		_hud.play_damage_flash(amount)
-	if amount >= HEAVY_DAMAGE_THRESHOLD:
+	var heavy := amount >= HEAVY_DAMAGE_THRESHOLD
+	if _blood != null:
+		_blood.splash(heavy)
+	if heavy:
 		if _glider != null:
 			_glider.play_hit_reaction()
 		_flash_character()

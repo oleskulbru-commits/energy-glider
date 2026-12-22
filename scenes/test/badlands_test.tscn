@@ -12,6 +12,8 @@
 [ext_resource type="PackedScene" path="res://scenes/player/glider.tscn" id="10_glider"]
 [ext_resource type="Script" path="res://scripts/input/glider_input.gd" id="11_input"]
 
+[ext_resource type="Script" path="res://scripts/audio/mars_ambience.gd" id="12_mars"]
+
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_present"]
 shader = ExtResource("2_pixel")
 shader_parameter/present_dither_strength = 0.12
@@ -89,6 +91,9 @@ terrain_manager_path = NodePath("../../TerrainManager")
 script = ExtResource("11_input")
 
 [node name="HUD" type="CanvasLayer" parent="SubViewport/Course"]
+
+[node name="MarsAmbience" type="Node" parent="SubViewport/Course"]
+script = ExtResource("12_mars")
 
 [node name="Info" type="PanelContainer" parent="SubViewport/Course/HUD"]
 offset_left = 28.0

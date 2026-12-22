@@ -50,6 +50,145 @@ func _check_swarm_clips(crawler: SwarmPill, other: SwarmPill) -> void:
 	_mixer._silence()
 
 
+func _check_drone_attack(board: GliderPlayer) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	_mixer._silence()
+	var drone := MachineGunDrone.new()
+	world.add_child(drone)
+	drone.global_position = board.global_position + Vector3.LEFT * 115.0
+	drone.configure(null, board)
+	drone._steer(1.0 / 60.0)
+	_mixer._process(0.12)
+	_check(_active(&"drone_lock").size() == 1 and _active(&"drone_engine").size() == 1
+		and _active(&"drone_pursuit").is_empty(), "Hovering gun drone should acquire without thrust")
+	drone._begin_charge()
+	drone._update_weapons(0.05)
+	_check(_active(&"gun_spin").size() == 1 and _active(&"gun_burst").is_empty(),
+		"Machine gun should spin up before firing")
+	drone.velocity = Vector3.RIGHT * 28.0
+	_mixer._process(0.2)
+	var drive := _active(&"drone_pursuit")
+	_check(drive.size() == 1, "Moving drone should engage pursuit sound")
+	if not drive.is_empty():
+		var pitch: float = drive[0].pitch_scale
+		drone.velocity *= -1.0
+		_mixer._process(0.2)
+		_check(drive[0].pitch_scale < pitch, "Pitch should fall as the drone recedes")
+	drone.velocity = Vector3.ZERO
+	_mixer._process(0.2)
+	_check(_active(&"drone_pursuit").is_empty(), "Pursuit layer continued in hover")
+	drone.free()
+
+	for scene in [LaserDrone, MissileDrone]:
+		_mixer._silence()
+		var attacker: CombatDrone = scene.new()
+		world.add_child(attacker)
+		attacker.global_position = board.global_position + Vector3.LEFT * 31.0
+		attacker.configure(null, board)
+		attacker._update_weapons(1.55)
+		_check(_active(&"drone_lock").size() == 1, "Expected acquisition when arming a drone attack")
+		if attacker is LaserDrone:
+			_check(_active(&"laser_charge").size() == 1, "Missing capacitor charge")
+			attacker.apply_stun(0.2)
+			attacker._update_weapons(0.1)
+			_check(_active(&"laser_charge").is_empty(), "Stun should silence charging")
+			attacker._stun_left = 0.0
+			attacker._update_weapons(6.5)
+			_check(_active(&"laser_warning").size() == 1, "Missing final laser warning")
+			attacker.take_damage(999)
+			_check(_active(&"laser_warning").is_empty() and _active(&"laser_abort").size() == 1,
+				"Destroyed emitter should end its warning with a charge collapse")
+		attacker.free()
+
+	_mixer._silence()
+	var laser := LaserDrone.new()
+	world.add_child(laser)
+	laser.global_position = board.global_position + Vector3.LEFT * 60.0
+	laser._fire_blast_at_point(board.global_position)
+	_mixer._process(0.05)
+	_check(_active(&"laser_fire").size() == 1 and _active(&"laser_travel").size() == 1
+		and _active(&"laser_cool").size() == 1, "Missing laser discharge, travel or cooling")
+	var pulse := laser._active_blast as DroneLaserBlast
+	laser.free()
+	var travel := _active(&"laser_travel")
+	if not travel.is_empty():
+		var pitch: float = travel[0].pitch_scale
+		pulse.advance(0.35)
+		_mixer._process(0.05)
+		_check(travel[0].global_position.is_equal_approx(pulse.global_position)
+			and travel[0].pitch_scale > pitch, "Laser travel should track and rise toward the rider")
+	pulse.advance(0.55)
+	pulse.advance(0.02)
+	_check(_active(&"laser_travel").is_empty() and _active(&"laser_impact").size() == 1,
+		"Pulse must end with a single impact even if the emitter is gone")
+
+	for distance: float in [5.0, 1.0]:
+		_mixer._silence()
+		var round := DroneMgRound.new()
+		world.add_child(round)
+		round.configure(Vector3.RIGHT, null)
+		round._rider = board
+		var closest := board.global_position + Vector3.UP + Vector3.BACK * distance
+		round.global_position = closest + Vector3.RIGHT
+		round._check_flyby(closest - Vector3.RIGHT)
+		var near := _active(&"gun_flyby")
+		_check(near.size() == int(distance < DroneMgRound.FLYBY_RADIUS_M),
+			"Only rounds passing close to the rider should snap")
+		if not near.is_empty():
+			_check(near.front().global_position.is_equal_approx(closest), "Wrong flyby position")
+		round._impact()
+		_check(_active(&"gun_sand").size() == 1 and _active(&"gun_pass").is_empty(),
+			"Bullet impacts should use sand audio, separate from the aircraft")
+	_mixer._silence()
+	current_scene = null
+	world.free()
+
+
+func _check_drone_wreckage(at: Vector3) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var ground := StaticBody3D.new()
+	world.add_child(ground)
+	var previous := {}
+	for i in 3:
+		_mixer._silence()
+		var drone := CombatDrone.new()
+		world.add_child(drone)
+		drone.global_position = at + Vector3.UP * 8.0
+		drone.take_damage(999, Vector3.RIGHT)
+		var falling := _active(&"drone_fall")
+		_check(falling.size() == 1 and _active(&"drone_debris_hit").is_empty(),
+			"Expected a single falling turbine and no premature ground impacts")
+		if falling.is_empty():
+			continue
+		var shard := falling[0].emitter as RigidBody3D
+		_check(shard != null, "Falling sound should follow a piece of wreckage")
+		if shard == null:
+			continue
+		shard.global_position = at + Vector3.RIGHT * 9.0
+		shard.linear_velocity = Vector3.DOWN * 8.0
+		shard.body_entered.emit(ground)
+		_check(_active(&"drone_fall").is_empty(), "Falling turbine continued on the ground")
+		for cue: StringName in [&"drone_death", &"drone_fall", &"drone_debris_hit"]:
+			var voices := falling if cue == &"drone_fall" else _active(cue)
+			_check(voices.size() == 1, "Expected one %s sound" % cue)
+			if voices.is_empty():
+				continue
+			var voice: EnemyAudio.Voice = voices.front()
+			_check(EnemyAudio.DRONE_CLIPS[cue].has(voice.stream) and voice.stream != previous.get(cue),
+				"Wrong or repeated recording for %s" % cue)
+			previous[cue] = voice.stream
+			if cue == &"drone_debris_hit":
+				_check(not voice.attached and voice.global_position.is_equal_approx(shard.global_position),
+					"Landing should play at the actual impact point")
+	_mixer._silence()
+	current_scene = null
+	world.free()
+
+
 func _initialize() -> void:
 	# Reproduce the gameplay viewport and its camera, without loading terrain.
 	var viewport := SubViewport.new()
@@ -110,6 +249,26 @@ func _initialize() -> void:
 	await create_timer(0.12).timeout
 	_check(_active(&"leaper_charge").is_empty() and _active(&"leaper_fly").is_empty(),
 		"Warning continued after death")
+
+	var missile := DroneRocket.new()
+	viewport.add_child(missile)
+	missile.set_physics_process(false)
+	missile.global_position = from + right * 20.0
+	EnemyAudio.follow(missile, &"rocket_incoming")
+	await create_timer(0.1).timeout
+	_check(_active(&"rocket_incoming").size() == 1, "Missing drone missile whistle")
+	missile._begin_pass_through()
+	missile.global_position = from - right * 5.0
+	await create_timer(0.1).timeout
+	var flyby := _active(&"rocket_flyby")
+	_check(flyby.size() == 1 and flyby[0].global_position.is_equal_approx(missile.global_position)
+			and _active(&"rocket_incoming").is_empty() and _active(&"rocket_impact").is_empty(),
+			"A drone miss should fly past the listener without exploding")
+	missile.queue_free()
+	await create_timer(0.12).timeout
+	_check(_active(&"rocket_flyby").is_empty(), "Flyby continued after missile removal")
+	_check_drone_attack(board)
+	_check_drone_wreckage(from)
 
 	var bugs: Array[SwarmPill] = []
 	for i in 24:

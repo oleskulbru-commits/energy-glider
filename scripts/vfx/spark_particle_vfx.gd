@@ -3,6 +3,7 @@ extends RefCounted
 
 ## Shared ember spark look — mask/scroll parity enforced via apply_spark_look().
 
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const SPARK_PARTICLE_MATERIAL := preload("res://assets/materials/vfx/spark_particle.tres")
 const SPARKS_TEXTURE_PATH := "res://assets/vfx/effect_textures/sparks_texture.png"
 
@@ -31,19 +32,15 @@ const LOOPING_INHERIT_VELOCITY_RATIO := 0.22
 const LOOPING_TRANSFORM_ALIGN := GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD
 
 
-## Godot 4.7 CPU and GPU emitters draw a global seed on construction and
-## again on restart. Combat bonuses and Vestige drops use that same stream.
-static func skip_burst_seeds() -> void:
-	randi()
-	randi()
-
-
 ## A small round silhouette is enough for these unshaded, glowing particles.
 ## Each emitter type shares one immutable mesh and material across all its bursts.
 static func round_spark(radius: float, albedo: Color, emission: Color, energy: float) -> SphereMesh:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = albedo
+	# These opaque unshaded sparks use albedo. Scale their light in linear
+	# space once on the shared mesh, keeping hue and depth coverage intact.
+	var light := albedo.srgb_to_linear() * VfxIntensity.IMPACT
+	mat.albedo_color = Color(light.linear_to_srgb(), albedo.a)
 	mat.emission_enabled = true
 	mat.emission = emission
 	mat.emission_energy_multiplier = energy

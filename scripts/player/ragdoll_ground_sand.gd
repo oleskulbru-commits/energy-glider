@@ -78,5 +78,5 @@ func _physics_process(delta: float) -> void:
 			tree,
 			pb.global_position,
 			_terrain,
-			preset
+			preset, 1.0, 0.0, 0.0, Vector3.ZERO, SandParticleVfx.debris
 		)

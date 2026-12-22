@@ -94,7 +94,9 @@ func _spawn_at_marker(marker: Node3D) -> void:
 		_get_walk_dust_preset(),
 		_get_walk_dust_scale_mult(),
 		_get_walk_dust_shake_strength(),
-		_get_walk_dust_shake_radius_m()
+		_get_walk_dust_shake_radius_m(),
+		Vector3.ZERO,
+		SandParticleVfx.charger_step if _host is ChargerPill else SandParticleVfx.crawler
 	)
 
 

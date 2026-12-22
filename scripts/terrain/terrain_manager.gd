@@ -7,6 +7,8 @@ const UNLOAD_RADIUS := 3
 const INITIAL_LOAD_RADIUS := LOAD_RADIUS
 const MAX_MESH_FINALIZE_PER_FRAME := 1
 const MAX_COLLISION_FINALIZE_PER_FRAME := 1
+# Keep the normal camera layer and opt the sand into ground-only projectors.
+const GROUND_LIGHT_MASK := 1 << 19
 const DistantDunes = preload("res://scripts/terrain/distant_dunes.gd")
 const LevelRunScript = preload("res://scripts/game/level_run.gd")
 const RUN_SESSION_PATH := "user://run_session.cfg"
@@ -17,6 +19,8 @@ const RUN_SESSION_PATH := "user://run_session.cfg"
 @export var stream_chunks := true
 
 var run_origin: Vector2 = Vector2.ZERO
+var dune_crests: Dictionary[Vector2i, PackedVector3Array] = {}
+var crest_revision := 0
 var _height_sampler: DuneHeight
 var _active_chunks: Dictionary = {}
 var _pending_chunks: Dictionary = {}
@@ -52,7 +56,7 @@ func _apply_session_seed() -> void:
 	cfg.load(RUN_SESSION_PATH)
 	if OS.has_feature("editor"):
 		# F5 / editor play should roll a fresh run so tower shops vary while iterating.
-		world_seed = randi()
+		world_seed = LevelRunScript.roll_world_seed()
 	elif cfg.has_section_key("terrain", "world_seed"):
 		world_seed = int(cfg.get_value("terrain", "world_seed"))
 	cfg.set_value("terrain", "world_seed", world_seed)
@@ -84,6 +88,11 @@ func _request_initial_chunks() -> void:
 
 func set_track_node(node: Node3D) -> void:
 	_track_node = node
+
+
+func set_dust_flow(flow: Vector3) -> void:
+	if _distant_dunes != null:
+		_distant_dunes.material_override.set_shader_parameter(&"dust_flow", flow)
 
 
 func ensure_loaded_at(world_pos: Vector3) -> void:
@@ -154,6 +163,8 @@ func _update_streaming() -> void:
 	for key in keys_to_remove:
 		var chunk: Node3D = _active_chunks[key]
 		_active_chunks.erase(key)
+		if dune_crests.erase(key):
+			crest_revision += 1
 		_remove_collision_pending_for_chunk(chunk)
 		chunk.queue_free()
 
@@ -179,6 +190,7 @@ func _build_chunk_async(key: Vector2i) -> void:
 	var payload := {
 		"chunk_key": key,
 		"mesh_arrays": build_result["mesh_arrays"],
+		"crests": ChunkBuilder.crest_points(build_result),
 		"collision_faces": ChunkBuilder.collision_faces(build_result),
 	}
 	call_deferred("_on_chunk_built", payload)
@@ -221,6 +233,9 @@ func _finalize_meshes() -> void:
 
 		var chunk := _finalize_mesh(payload)
 		_active_chunks[key] = chunk
+		if payload.has("crests"):
+			dune_crests[key] = payload.crests
+			crest_revision += 1
 		add_child(chunk)
 		_collision_pending.append({
 			"chunk": chunk,
@@ -239,6 +254,7 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, payload["mesh_arrays"])
 
 	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.layers |= GROUND_LIGHT_MASK
 	mesh_instance.mesh = mesh
 	if sand_material != null:
 		mesh_instance.material_override = sand_material

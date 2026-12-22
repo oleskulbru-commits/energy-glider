@@ -7,6 +7,7 @@ const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const PlayerDeathSequenceScript = preload("res://scripts/player/player_death_sequence.gd")
 const SandParticleVfxScript = preload("res://scripts/vfx/sand_particle_vfx.gd")
+const GliderSandScript = preload("res://scripts/player/glider_sand.gd")
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 
 enum State { GROUNDED, GLIDING }
@@ -126,8 +127,13 @@ const HOVER_IDLE_SETTLE_SPEED := 0.35
 @export var use_jump_hold_release := false
 
 signal run_ended
+signal boost_unlocked
 signal jumped
 signal landed(approach_speed: float)
+signal ground_contact(inward_speed: float, sliding_speed: float)
+signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+
+var _tower_impact_cooldown := 0.0
 
 var _terrain_manager: TerrainManager
 var _input: GliderInputScript
@@ -296,6 +302,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _piloted and not _run_ended:
+		_check_tower_impact(state)
 	if _run_ended and _death_physics_active:
 		_apply_pending_knockback(state)
 		return
@@ -341,6 +349,27 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
 	_apply_strafe(state, delta)
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
+
+
+func _check_tower_impact(state: PhysicsDirectBodyState3D) -> void:
+	_tower_impact_cooldown = maxf(0.0, _tower_impact_cooldown - state.step)
+	if _tower_impact_cooldown > 0.0:
+		return
+	# Jolt reports the pre-solve velocity at each contact. Use only motion into
+	# the steel, and combine the contacts along the board into one hit.
+	var best := -1
+	var speed := 3.0
+	for i in state.get_contact_count():
+		var body := state.get_contact_collider_object(i) as StaticBody3D
+		if body == null or not body.is_in_group(&"tower_structure"):
+			continue
+		var inward := -state.get_contact_local_velocity_at_position(i).dot(state.get_contact_local_normal(i))
+		if inward > speed:
+			speed = inward
+			best = i
+	if best >= 0:
+		_tower_impact_cooldown = 0.22
+		tower_impact.emit(state.get_contact_collider_position(best), state.get_contact_local_normal(best), speed)
 
 
 func _apply_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
@@ -843,6 +872,13 @@ func _enforce_floor_contact(state: PhysicsDirectBodyState3D) -> void:
 	min_clearance = _live_board_min_clearance_at(origin, false)
 	if climbing:
 		min_clearance = minf(min_clearance, _live_board_min_clearance_at(origin, true))
+	# Sample the actual deck before the floor correction removes inward velocity.
+	if min_clearance < GliderPhysicsScript.TOUCH_CLEARANCE:
+		var velocity_at_contact := state.linear_velocity
+		ground_contact.emit(
+			maxf(0.0, -velocity_at_contact.dot(_ground_normal)),
+			velocity_at_contact.slide(_ground_normal).length()
+		)
 	var clip_max := (
 		BOOST_CLIMB_CLIP_MAX
 		if boost_climb or climbing
@@ -1286,7 +1322,7 @@ func _align_air_attitude() -> Vector3:
 	return up
 
 
-func _deck_world_up() -> Vector3:
+func get_unbanked_deck_up() -> Vector3:
 	if _state == State.GROUNDED:
 		if _predictive_pitch_normal.length_squared() > 0.0001:
 			return _slerp_normal(
@@ -1366,7 +1402,7 @@ func _update_visual_tilt(delta: float) -> void:
 			if absf(misalign_angle) >= deg_to_rad(SLIDE_BANK_MIN_MISALIGN_DEG):
 				bank += clampf(misalign_angle / PI, -1.0, 1.0) * deg_to_rad(SLIDE_BANK_ANGLE)
 
-	var target_world := _build_deck_world_basis(_deck_world_up(), bank)
+	var target_world := _build_deck_world_basis(get_unbanked_deck_up(), bank)
 	var target_basis := Basis.from_euler(Vector3(0.0, -_yaw, 0.0)) * target_world
 	var rise_lead := _ahead_rise_lead() if _state == State.GROUNDED else 0.0
 	var tilt_rate := lerpf(VISUAL_TILT_RATE, VISUAL_TILT_RATE * 1.75, rise_lead)
@@ -1824,6 +1860,12 @@ func reset_for_respawn() -> void:
 	_reset_animation_controllers()
 
 
+func clear_accumulated_sand() -> void:
+	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
+	if sand != null:
+		sand.clear()
+
+
 func _reset_animation_controllers() -> void:
 	var skin := get_node_or_null("Visual/GliderSkin")
 	if skin == null:
@@ -1838,6 +1880,7 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_tower_impact_cooldown = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
 	_turn_rate = 0.0
@@ -1996,9 +2039,12 @@ func is_boost_unlocked() -> bool:
 
 
 func set_boost_unlocked(enabled: bool) -> void:
+	var unlocked := enabled and not _boost_unlocked
 	_boost_unlocked = enabled
 	if _input != null:
 		_input.set_boost_input_enabled(enabled)
+	if unlocked:
+		boost_unlocked.emit()
 
 
 func is_boost_available() -> bool:

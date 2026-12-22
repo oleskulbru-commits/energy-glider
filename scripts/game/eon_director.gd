@@ -19,6 +19,8 @@ const EON_FIRST_SPAWN_MIN_M := 80.0
 const EON_FIRST_SPAWN_MAX_M := 150.0
 const EON_RIDGE_SAMPLE_RADIUS_M := 80.0
 const EON_RIDGE_SAMPLE_STEPS := 8
+## Leave room for the home tower's outer piers and the glider.
+const EON_HOME_CLEARANCE_M := 20.0
 const OBJECTIVE_RETRIEVE := "Retrieve the E.O.N"
 ## Heal applied when re-collecting the E.O.N after a death / Try Again.
 const RETRY_PICKUP_HEAL := 50
@@ -98,12 +100,8 @@ func _boot() -> void:
 		_track_weapons(upgrades)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
-	const LaserReticle := preload("res://scripts/enemies/laser_ground_reticle.gd")
-	# The first lock-on otherwise loads all 60 textures inside a combat tick.
-	LaserReticle.warmup()
-	CrawlerDeathBurst.warmup()
-	await AerialExplosionVfxScript.warmup(get_tree())
+	const CombatWarmup := preload("res://scripts/vfx/combat_warmup.gd")
+	await CombatWarmup.run(get_viewport())
 	_capture_spawn_pose()
 	_connect_player()
 	_connect_level_progress()
@@ -274,7 +272,7 @@ func request_restart() -> void:
 	_save_distance()
 	_deposit_vestige_run()
 	var cfg := ConfigFile.new()
-	cfg.set_value("terrain", "world_seed", randi())
+	cfg.set_value("terrain", "world_seed", LevelRun.roll_world_seed())
 	cfg.save(RUN_SESSION_PATH)
 	get_tree().reload_current_scene()
 
@@ -493,22 +491,24 @@ func _despawn_eon() -> void:
 
 
 func _pick_ridge_xz(approx: Vector3) -> Vector2:
-	var best := Vector2(approx.x, approx.z)
+	var center := Vector2(approx.x, approx.z)
 	if _terrain == null:
-		return best
-	var best_h := _terrain.sample_height(best.x, best.y)
+		return center
+	var best := center
+	var best_h := -INF
 	var steps := maxi(EON_RIDGE_SAMPLE_STEPS, 1)
-	for i in steps:
-		var angle := float(i) / float(steps) * TAU
-		var x := approx.x + cos(angle) * EON_RIDGE_SAMPLE_RADIUS_M
-		var z := approx.z + sin(angle) * EON_RIDGE_SAMPLE_RADIUS_M
-		var h := _terrain.sample_height(x, z)
+	# Try the original position first so it wins ties with the surrounding ridge.
+	for i in steps + 1:
+		var candidate := center
+		if i > 0:
+			var angle := float(i - 1) / float(steps) * TAU
+			candidate += Vector2.from_angle(angle) * EON_RIDGE_SAMPLE_RADIUS_M
+		if candidate.distance_to(_terrain.run_origin) < EON_HOME_CLEARANCE_M:
+			continue
+		var h := _terrain.sample_height(candidate.x, candidate.y)
 		if h > best_h:
 			best_h = h
-			best = Vector2(x, z)
-	var center_h := _terrain.sample_height(approx.x, approx.z)
-	if center_h >= best_h:
-		return Vector2(approx.x, approx.z)
+			best = candidate
 	return best
 
 

@@ -4,6 +4,7 @@ const OutpostSpawnerScript = preload("res://scripts/world/outpost_spawner.gd")
 const TerrainManagerScript = preload("res://scripts/terrain/terrain_manager.gd")
 const LevelLayoutScript = preload("res://scripts/game/level_layout.gd")
 const SandMaterial = preload("res://assets/materials/sand.tres")
+const GliderScene = preload("res://scenes/player/glider.tscn")
 
 
 func _init() -> void:
@@ -63,6 +64,7 @@ func _run() -> void:
 		buried_core and buried_legs.size() == 4,
 		"All four legs and the center shaft should extend below the distant sand"
 	)
+	await _verify_tower_collision(tower)
 
 	# Drop live terrain before the 41-tower layout check. Chunk workers race the
 	# static dune cache and can abort the headless process.
@@ -170,6 +172,59 @@ func _run() -> void:
 
 	print("Outpost spawner verification passed.")
 	quit(0)
+
+
+func _verify_tower_collision(tower: UpgradeTower) -> void:
+	# Without input the real glider can coast at a controlled speed and height.
+	var glider := GliderScene.instantiate() as GliderPlayer
+	glider.get_node("HoverboardAudio").free()
+	root.add_child(glider)
+	tower.tower_index = 1
+	var approach := Vector3(26.0, GliderPhysics.BASE_HEIGHT, 0.0)
+	var speed := GliderPhysics.BOOST_ABSOLUTE_MAX
+	var nearest := await _coast_at_tower(glider, tower, approach, GliderPhysics.FLAT_MAX_SPEED)
+	_fail_unless(nearest > 6.7 and nearest < 8.5, "Glider should stop or slide at the tower core")
+	_fail_unless(
+		TowerVisitController.find_visit_tower(self, glider.global_position) == tower,
+		"Glider should be able to reach the upgrade menu"
+	)
+
+	tower.is_bonus = true
+	BonusTowerShield.ensure_on(tower).set_shield_active(false)
+	nearest = await _coast_at_tower(glider, tower, approach, speed)
+	_fail_unless(nearest > 6.7 and nearest < 8.5, "Full boost should hit a cleared bonus tower")
+	var leg := approach.rotated(Vector3.UP, deg_to_rad(-20.0))
+	nearest = await _coast_at_tower(glider, tower, leg, speed)
+	_fail_unless(nearest > 16.0 and nearest < 20.0, "Outer legs should block the glider")
+	nearest = await _coast_at_tower(glider, tower, Vector3(26, 50, 0), speed)
+	_fail_unless(nearest > 8.0 and nearest < 12.0, "Airborne gliders should hit the control room")
+
+	glider.teleport_to(tower.global_position + approach + Vector3.BACK * 10.0, PlayerRig.SPAWN_YAW_WEST)
+	glider.linear_velocity = Vector3.LEFT * speed
+	for i in ceili(60.0 / speed * Engine.physics_ticks_per_second):
+		await physics_frame
+	_fail_unless(glider.global_position.x < tower.global_position.x - 20.0, "Gap between legs should stay open")
+
+	# Simulate a snap to a high ridge with more than 20 m of exposed piers.
+	tower.global_position = Vector3(250, 42, -180)
+	nearest = await _coast_at_tower(glider, tower, Vector3(26, -37, 0), speed)
+	_fail_unless(nearest > 6.6 and nearest < 8.5, "Exposed foundations should follow the terrain snap")
+	leg.y = -37.0
+	nearest = await _coast_at_tower(glider, tower, leg, speed)
+	_fail_unless(nearest > 17.0 and nearest < 20.0, "Exposed outer piers should block the glider")
+	glider.queue_free()
+
+
+func _coast_at_tower(glider: GliderPlayer, tower: UpgradeTower, offset: Vector3, speed: float) -> float:
+	var direction := -MathUtil.horizontal(offset).normalized()
+	glider.teleport_to(tower.global_position + offset, atan2(direction.x, direction.z))
+	glider.linear_velocity = direction * speed
+	var nearest := INF
+	# Travel far enough to enter the target, allowing for a glancing deflection.
+	for i in ceili(24.0 / speed * Engine.physics_ticks_per_second):
+		await physics_frame
+		nearest = minf(nearest, MathUtil.horizontal_distance(glider.global_position, tower.global_position))
+	return nearest
 
 
 func _fail_unless(condition: bool, message: String) -> void:

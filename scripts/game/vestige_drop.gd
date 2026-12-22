@@ -8,6 +8,7 @@ const CHANCE_PLACE_1 := 0.125
 const CHANCE_PLACE_8 := 0.06
 const PITY_CHANCE := 0.005
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const VestigeWalletScript := preload("res://scripts/game/vestige_wallet.gd")
 const PickupScript := preload("res://scripts/game/vestige_pickup.gd")
 
@@ -60,7 +61,7 @@ static func try_from_corpse(
 		return false
 	var level := current_level(tree)
 	var dropped: int = wallet.dropped_count(level)
-	var sample := roll if roll >= 0.0 else randf()
+	var sample := roll if roll >= 0.0 else RunRandom.loot.randf()
 	if not should_drop(level, dropped, sample):
 		return false
 	wallet.note_drop(level)

@@ -2,9 +2,8 @@
 
 [ext_resource type="Texture2D" uid="uid://5n5nvtt2tupy" path="res://assets/3dmodels/enemies/drones/drone_rocket_module_v001_drone_rocket_module_basecolor.jpg" id="1_basecolor"]
 [ext_resource type="Texture2D" uid="uid://to1unl6rjglb" path="res://assets/3dmodels/enemies/drones/drone_rocket_module_v001_drone_rocket_module_metallic.JPEG-drone_rocket_module_roughness.png" id="2_metallic_roughness"]
-[ext_resource type="Shader" uid="uid://b3lteo6es52vm" path="res://scenes/enemies/rebel_drones/drone_missile_streak.gdshader" id="2_shader"]
+[ext_resource type="Shader" uid="uid://cb70wb20qgjb" path="res://shaders/rocket_motor.gdshader" id="2_shader"]
 [ext_resource type="Texture2D" uid="uid://ng2hobb0kqmu" path="res://assets/3dmodels/enemies/drones/drone_rocket_module_v001_drone_rocket_module_normal.jpg" id="3_normal"]
-[ext_resource type="Texture2D" uid="uid://bx1nlmtb8xbbw" path="res://assets/vfx/effect_textures/full_smoke_puff.png" id="3_tex"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_je2tt"]
 resource_name = "Rocket_Materials"
@@ -82,27 +81,15 @@ _surfaces = [{
 blend_shape_mode = 0
 shadow_mesh = SubResource("ArrayMesh_7iibd")
 
-[sub_resource type="Gradient" id="Gradient_tite5"]
-
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_v2cnl"]
-gradient = SubResource("Gradient_tite5")
-fill_from = Vector2(0.97720796, 0.23646724)
-
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_tite5"]
-render_priority = 0
+render_priority = -5
 shader = ExtResource("2_shader")
-shader_parameter/ColorParameter = Color(0.45483235, 0.7983809, 1.5999943, 1)
-shader_parameter/GlowStrength = 3.0
-shader_parameter/SpeedXY = Vector2(0, -1)
-shader_parameter/Base_Texture = ExtResource("3_tex")
-shader_parameter/Streak_Mask = SubResource("GradientTexture2D_v2cnl")
+shader_parameter/flame_color = Vector3(0.085, 0.66, 3.4)
+shader_parameter/core_color = Vector3(1.65, 3.15, 4.0)
+shader_parameter/edge_color = Vector3(0.015, 0.075, 0.31)
 
-[sub_resource type="CylinderMesh" id="CylinderMesh_f1myi"]
-top_radius = 0.032226563
-bottom_radius = 0.032226563
-height = 2.5680237
-cap_top = false
-cap_bottom = false
+[sub_resource type="QuadMesh" id="QuadMesh_motor"]
+material = SubResource("ShaderMaterial_tite5")
 
 [node name="DroneMissileProjectile" type="Node3D" unique_id=916184410]
 
@@ -110,12 +97,13 @@ cap_bottom = false
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 0.775, 0.12023613, 0, 0)
 mesh = SubResource("ArrayMesh_tite5")
 
-[node name="Streak" type="MeshInstance3D" parent="Missile_Projectile_1" unique_id=15868403]
-transform = Transform3D(-1, -1.5099579e-07, -6.6002357e-15, 0, -4.3711385e-08, 0.99999994, -2.475341e-07, 1.6393441, 7.165801e-08, -0.111, 0.086, -2.49)
-material_override = SubResource("ShaderMaterial_tite5")
+[node name="Streak" type="MeshInstance3D" parent="." unique_id=15868403]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0.016, 0.089, -0.315)
 cast_shadow = 0
-mesh = SubResource("CylinderMesh_f1myi")
+extra_cull_margin = 2.0
+mesh = SubResource("QuadMesh_motor")
 
-[node name="OmniLight3D" type="OmniLight3D" parent="Missile_Projectile_1/Streak" unique_id=1822887048]
-transform = Transform3D(1, 7.29906e-08, 2.5112486e-15, 0, 0.7870969, -1.6631253e-08, 0, 0, 1.0000001, 6.519258e-09, 1.0988033, 5.2154064e-08)
-light_color = Color(0.455, 0.798, 1.6, 1)
+[node name="OmniLight3D" type="OmniLight3D" parent="Streak" unique_id=1822887048]
+light_color = Color(0.34, 0.64, 1.0, 1)
+light_energy = 0.85
+omni_range = 1.65

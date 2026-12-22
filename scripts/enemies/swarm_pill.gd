@@ -2,6 +2,7 @@ class_name SwarmPill
 extends CharacterBody3D
 
 signal died
+signal damage_confirmed(critical: bool, lethal: bool)
 
 ## Stream enemy: animated crawler that chases the player and deals contact damage.
 
@@ -29,6 +30,10 @@ const CRAWLER_FRACTURED_BURST_MULT := 1.0
 const GROUND_CLEARANCE_M := 0.02
 const TERRAIN_NORMAL_EPSILON := 2.0
 const TERRAIN_ALIGN_BLEND := 0.25
+# Keep full slope precision around the rider. Beyond that, reuse a slope
+# for less than half a metre of travel across the four-metre sampling span.
+const DETAILED_SLOPE_RANGE_M := 32.0
+const SLOPE_REFRESH_M := 0.35
 const BEHIND_MARGIN_M := 50.0
 const MAX_DESPAWN_DISTANCE_M := 1000.0
 const KNOCKBACK_SPEED := 10.0
@@ -69,6 +74,11 @@ var contact_max_above_m := CONTACT_MAX_ABOVE_M
 
 var _target: Node3D
 var _terrain: TerrainManager
+var _height_at := Vector2.INF
+var _ground_height := 0.0
+var _slope_at := Vector2.INF
+var _slope_step := SLOPE_REFRESH_M
+var _ground_normal := Vector3.UP
 var _in_contact := false
 var _damage_timer := 0.0
 var _last_seek_dir := Vector3.ZERO
@@ -94,15 +104,21 @@ var _garrison_aggroed := false
 var _garrison_shield: Node3D
 var _lock_dot: Sprite3D
 var _hit_fragment_cooldown_left := 0.0
+var _goo_cooldown_left := 0.0
 var death_sparks_emitted := false
 var _sand_marker_base_positions: Dictionary = {}
 # Drones and boss parts also use SwarmPill's damage model. Only insects opt in.
 var _insect_loop: StringName
 var _contact_sound := &"crawler_bite"
+var _spawn_sound := &"crawler_spawn"
+var _hurt_sound := &"bug_hit"
+var _death_sound := &"bug_death"
 
 
 func _ready() -> void:
 	add_to_group("swarm_pill")
+	# The garrison marker is the only work outside the physics tick.
+	set_process(garrisoned)
 	motion_mode = MOTION_MODE_GROUNDED
 	_hp = get_max_health()
 	_apply_visual_scale()
@@ -124,12 +140,14 @@ func _process(_delta: float) -> void:
 
 func configure(terrain: TerrainManager, target: Node3D, speed: float = DEFAULT_SPEED) -> void:
 	_terrain = terrain
+	_height_at = Vector2.INF
+	_slope_at = Vector2.INF
 	_target = target
 	move_speed = speed
 	_configure_sand_vfx()
 	_snap_to_terrain()
 	if _is_spawn_active():
-		EnemyAudio.play(self, &"crawler_spawn", global_position)
+		EnemyAudio.play(self, _spawn_sound, global_position)
 
 
 func _configure_sand_vfx() -> void:
@@ -149,6 +167,7 @@ func set_move_speed(speed: float) -> void:
 
 func bind_garrison(anchor: Vector3, tower_index: int = -1, shield: Node3D = null) -> void:
 	garrisoned = true
+	set_process(true)
 	garrison_anchor = Vector3(anchor.x, 0.0, anchor.z)
 	garrison_home = Vector3(global_position.x, 0.0, global_position.z)
 	garrison_tower_index = tower_index
@@ -388,16 +407,23 @@ func take_damage(
 		if stats != null:
 			stats.record(weapon_family, dealt)
 	_hp = maxi(_hp - amount, 0)
+	if dealt > 0:
+		damage_confirmed.emit(is_crit, _hp == 0)
 	if state != null:
-		state.apply_vampirism(dealt)
+		state.apply_vampirism(dealt, self)
 	# Show rolled hit damage (incl. crit / overkill), not HP remaining.
 	_spawn_damage_float(amount, is_crit)
 	if garrisoned:
 		_alert_garrison_pack()
 	var is_lethal := _hp <= 0
 	if _insect_loop != &"":
-		EnemyAudio.play(self, &"bug_death" if is_lethal else &"bug_hit", global_position)
+		EnemyAudio.play(self, _death_sound if is_lethal else _hurt_sound, global_position)
 	if not is_lethal:
+		if dealt > 0 and _goo_cooldown_left <= 0.0:
+			var blood_scale := _blood_scale()
+			if blood_scale > 0.0:
+				CrawlerGoo.spawn_hit(self, hit_dir, blood_scale)
+				_goo_cooldown_left = HIT_FRAGMENT_COOLDOWN_SEC
 		_try_spawn_hit_fragments(hit_dir, is_crit, weapon_family, false)
 	_try_spawn_hit_sparks(hit_dir, is_crit, weapon_family, is_lethal)
 	if is_lethal:
@@ -428,10 +454,11 @@ func is_stunned() -> bool:
 
 
 func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
-	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_HEIGHT_M, is_crit)
+	DamageFloat.spawn_world(self, amount, DAMAGE_FLOAT_HEIGHT_M, is_crit)
 
 
-func _tick_hit_fragment_cooldown(delta: float) -> void:
+func _tick_hit_effect_cooldowns(delta: float) -> void:
+	_goo_cooldown_left = maxf(_goo_cooldown_left - delta, 0.0)
 	_hit_fragment_cooldown_left = maxf(_hit_fragment_cooldown_left - delta, 0.0)
 
 
@@ -460,13 +487,12 @@ func _tick_shield_push(delta: float, grounded := true) -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	_tick_hit_effect_cooldowns(delta)
 	if _tick_shield_push(delta):
 		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
 		return
-
-	_tick_hit_fragment_cooldown(delta)
 
 	if not _blocks_behind_despawn() and should_despawn_enemy(
 		_target.global_position, _target_facing_xz(), global_position
@@ -641,6 +667,13 @@ func get_climb_dust_shake_radius_m() -> float:
 
 func _get_crawler_visual_scale_mult() -> float:
 	return 1.0
+
+
+func _blood_scale() -> float:
+	# Other damage recipients (drones, bosses, etc.) share this base class.
+	if is_in_group(&"swarm_crawler") or is_in_group(&"charger_pill"):
+		return _get_crawler_visual_scale_mult()
+	return 0.0
 
 
 func _apply_visual_scale() -> void:
@@ -874,24 +907,48 @@ func _compute_collision_bottom_y() -> float:
 func _snap_to_terrain() -> void:
 	if _terrain == null:
 		return
-	var ground_y := _terrain.sample_height(global_position.x, global_position.z)
-	global_position.y = ground_y - _collision_bottom_y + GROUND_CLEARANCE_M
+	# Dunes are static for the run. Reuse height only at identical XZ,
+	# including when a stationary unit has been moved vertically.
+	var pos := global_position
+	var at := Vector2(pos.x, pos.z)
+	if at != _height_at:
+		_ground_height = _terrain.sample_height(pos.x, pos.z)
+		_height_at = at
+	pos.y = _ground_height - _collision_bottom_y + GROUND_CLEARANCE_M
+	if pos != global_position:
+		global_position = pos
+
+
+func _terrain_normal() -> Vector3:
+	var pos := global_position
+	var at := Vector2(pos.x, pos.z)
+	if at == _slope_at:
+		return _ground_normal
+	var travel_sq := at.distance_squared_to(_slope_at)
+	if travel_sq < _slope_step * _slope_step and is_instance_valid(_target):
+		var rider := _target.global_position
+		if at.distance_squared_to(Vector2(rider.x, rider.z)) > DETAILED_SLOPE_RANGE_M * DETAILED_SLOPE_RANGE_M:
+			return _ground_normal
+	# Stagger the first refresh after spawning or teleporting a pack.
+	# Position keeps this deterministic without consuming a gameplay roll.
+	_slope_step = SLOPE_REFRESH_M
+	if travel_sq > TERRAIN_NORMAL_EPSILON * TERRAIN_NORMAL_EPSILON:
+		_slope_step *= (1 + posmod(hash(at), 4)) * 0.25
+	_ground_normal = _terrain.sample_normal(pos.x, pos.z, TERRAIN_NORMAL_EPSILON)
+	_slope_at = at
+	return _ground_normal
 
 
 func _align_to_terrain(flat_forward: Vector3) -> void:
 	if _terrain == null:
 		return
-	var normal := _terrain.sample_normal(
-		global_position.x,
-		global_position.z,
-		TERRAIN_NORMAL_EPSILON
-	)
 	var forward := flat_forward
 	if forward.length_squared() < 0.0001:
 		forward = -global_transform.basis.z
 	forward.y = 0.0
 	if forward.length_squared() > 0.0001:
 		forward = forward.normalized()
+	var normal := _terrain_normal()
 	forward = forward.slide(normal)
 	if forward.length_squared() < 0.0001:
 		return

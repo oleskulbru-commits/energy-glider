@@ -4,18 +4,115 @@
 [ext_resource type="PackedScene" path="res://scenes/effects/laser_impact_fire_gpu.tscn" id="2_fire_burst"]
 [ext_resource type="Material" path="res://assets/materials/vfx/laser_impact_shockwave.tres" id="3_shockwave_mat"]
 [ext_resource type="Script" path="res://scripts/vfx/laser_impact_shockwave.gd" id="4_shockwave_script"]
+[ext_resource type="Shader" path="res://shaders/drone_laser_ejecta.gdshader" id="5_spray"]
+[ext_resource type="Texture2D" path="res://assets/materials/vfx/sand_noise.tres" id="6_noise"]
+[ext_resource type="Shader" path="res://shaders/drone_laser_plasma.gdshader" id="7_plasma"]
 
-[sub_resource type="QuadMesh" id="QuadMesh_shockwave"]
-size = Vector2(3.75, 3.75)
+[sub_resource type="ParticleProcessMaterial" id="Stationary"]
+gravity = Vector3(0, 0, 0)
+
+[sub_resource type="ShaderMaterial" id="PlasmaMaterial"]
+render_priority = 2
+shader = ExtResource("7_plasma")
+shader_parameter/sand_noise = ExtResource("6_noise")
+
+[sub_resource type="QuadMesh" id="PlasmaJet"]
+material = SubResource("PlasmaMaterial")
+
+[sub_resource type="ShaderMaterial" id="SandMaterial"]
+shader = ExtResource("5_spray")
+shader_parameter/sand_noise = ExtResource("6_noise")
+
+[sub_resource type="QuadMesh" id="SandFan"]
+material = SubResource("SandMaterial")
+
+[sub_resource type="BoxMesh" id="BoxMesh_shockwave"]
+size = Vector3(4.2, 0.85, 4.2)
 material = ExtResource("3_shockwave_mat")
+
+[sub_resource type="Gradient" id="Cooling"]
+offsets = PackedFloat32Array(0, 0.18, 0.74, 1)
+colors = PackedColorArray(3.8, 2.7, 1.6, 1, 3.0, 0.83, 0.17, 1, 1.6, 0.12, 0.01, 0.52, 0.5, 0.01, 0.0, 0)
+
+[sub_resource type="GradientTexture1D" id="EmberRamp"]
+gradient = SubResource("Cooling")
+
+[sub_resource type="Curve" id="SparkScale"]
+_data = [Vector2(0, 1), 0.0, 0.0, 0, 0, Vector2(0.32, 0.74), -1.2, -1.2, 0, 0, Vector2(1, 0.06), 0.0, 0.0, 0, 0]
+point_count = 3
+
+[sub_resource type="CurveTexture" id="SparkSize"]
+curve = SubResource("SparkScale")
+
+[sub_resource type="ParticleProcessMaterial" id="Ejecta"]
+direction = Vector3(0, 1, 0)
+spread = 78.0
+initial_velocity_min = 6.0
+initial_velocity_max = 16.0
+gravity = Vector3(0, -16, 0)
+damping_min = 7.0
+damping_max = 18.0
+scale_min = 0.34
+scale_curve = SubResource("SparkSize")
+lifetime_randomness = 0.38
+color_ramp = SubResource("EmberRamp")
+
+[sub_resource type="StandardMaterial3D" id="Ember"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+cull_mode = 2
+
+[sub_resource type="QuadMesh" id="EmberMesh"]
+size = Vector2(0.024, 0.25)
+material = SubResource("Ember")
 
 [node name="SandImpactDust" type="Node3D"]
 script = ExtResource("1_script")
 
 [node name="BurstRoot" parent="." instance=ExtResource("2_fire_burst")]
 
-[node name="ShockwaveRing" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0)
+[node name="PlasmaJets" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 14
+lifetime = 0.88
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 60
+local_coords = true
+visibility_aabb = AABB(-12, -1, -12, 24, 6, 24)
 cast_shadow = 0
-mesh = SubResource("QuadMesh_shockwave")
+process_material = SubResource("Stationary")
+draw_pass_1 = SubResource("PlasmaJet")
+
+[node name="SandFan" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 55
+lifetime = 0.92
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 60
+local_coords = true
+visibility_aabb = AABB(-5, -1, -5, 10, 6, 10)
+cast_shadow = 0
+process_material = SubResource("Stationary")
+draw_pass_1 = SubResource("SandFan")
+
+[node name="CoolingEmbers" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 36
+lifetime = 1.08
+fixed_fps = 60
+transform_align = 3
+one_shot = true
+explosiveness = 1.0
+visibility_aabb = AABB(-6, -3, -6, 12, 9, 12)
+cast_shadow = 0
+process_material = SubResource("Ejecta")
+draw_pass_1 = SubResource("EmberMesh")
+
+[node name="ShockwaveRing" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("BoxMesh_shockwave")
 script = ExtResource("4_shockwave_script")
