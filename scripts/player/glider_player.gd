@@ -8,7 +8,7 @@ const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const PlayerDeathSequenceScript = preload("res://scripts/player/player_death_sequence.gd")
 const SandParticleVfxScript = preload("res://scripts/vfx/sand_particle_vfx.gd")
 const GliderSandScript = preload("res://scripts/player/glider_sand.gd")
-const SandWave = preload("res://scripts/vfx/sand_wave.gd")
+const LandingSandWave = preload("res://scripts/player/landing_sand_wave.gd")
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 
 enum State { GROUNDED, GLIDING }
@@ -141,7 +141,7 @@ var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
 var _impact_dust: GPUParticles3D
-@onready var _landing_wave := get_node_or_null("LandingSandWave") as SandWave
+@onready var _landing_wave := get_node_or_null("LandingSandWave") as LandingSandWave
 var _contact_sparks: CPUParticles3D
 
 var _state: State = State.GROUNDED
@@ -1239,15 +1239,7 @@ func _play_touchdown_juice(approach: float, heavy: bool) -> void:
 	if not heavy:
 		return
 	if _landing_wave and _terrain_manager:
-		var impact := smoothstep(3.0, 14.0, approach)
-		var radius := lerpf(2.4, 4.0, impact)
-		var strength := lerpf(0.65, 1.0, impact)
-		if GameSettings.preferences.get("reduced", false):
-			strength *= 0.5
-		var ground := global_position
-		ground.y = _terrain_manager.sample_height(ground.x, ground.z)
-		_landing_wave.scale = Vector3.ONE * (radius / SandWave.IMPACT_RADIUS)
-		_landing_wave.play(ground, _terrain_manager, radius, _yaw, strength)
+		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw)
 	if _contact_sparks != null:
 		_contact_sparks.restart()
 		_contact_sparks.emitting = true
@@ -1626,7 +1618,7 @@ func _update_landing_feedback(delta: float) -> void:
 		_landing_feedback_timer = maxf(_landing_feedback_timer - delta, 0.0)
 		if _landing_wave and _landing_wave.visible:
 			var progress := 1.0 - _landing_feedback_timer / LANDING_FEEDBACK_DURATION
-			_landing_wave.set_age(progress * SandWave.IMPACT_SEC)
+			_landing_wave.set_age(progress * LandingSandWave.IMPACT_SEC)
 	if _landing_stabilize_timer > 0.0:
 		_landing_stabilize_timer = maxf(_landing_stabilize_timer - delta, 0.0)
 	if _grounded_lock_timer > 0.0:

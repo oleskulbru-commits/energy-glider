@@ -10,7 +10,7 @@
 [ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="17_cam_attrs"]
 [ext_resource type="Script" uid="uid://bov25lxyrksu4" path="res://scripts/audio/hoverboard_audio.gd" id="18_audio"]
 [ext_resource type="Script" path="res://scripts/player/glider_sand.gd" id="19_sand"]
-[ext_resource type="Script" path="res://scripts/vfx/sand_wave.gd" id="20_wave"]
+[ext_resource type="Script" uid="uid://borf1s4q5ujmw" path="res://scripts/player/landing_sand_wave.gd" id="20_wave"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_glider"]
 size = Vector3(0.8, 0.15, 2)
