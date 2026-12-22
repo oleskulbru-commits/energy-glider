@@ -19,9 +19,14 @@ func _initialize() -> void:
 	# Keep the real menu and audio connections without streaming the terrain.
 	for node in world.get_children():
 		if node.name not in [&"GameplayMusic", &"EveDialogue", &"EonDirector", &"LevelProgress",
-			&"PlayerRig", &"DayNightCycle", &"BossDirector", &"RunUpgradeState", &"RunDamageStats",
+			&"PlayerRig", &"DayNightCycle", &"TerrainManager", &"WindField", &"BossDirector",
+			&"RunUpgradeState", &"RunDamageStats",
 			&"UpgradeTowerMenu", &"PauseMenu", &"EonAudio", &"TowerAudio", &"BonusTowerGarrison", &"WindStreaks"]:
 			node.free()
+	world.get_node("TerrainManager").stream_chunks = false
+	# Keep the audio's surface sampler without requesting spawn chunks.
+	world.get_node("PlayerRig").terrain_manager_path = NodePath()
+	world.get_node("EonDirector").terrain_manager_path = NodePath()
 	root.add_child(world)
 	var music := world.get_node("GameplayMusic") as GameplayMusic
 	var calm := music.get_node("Peaceful") as AudioStreamPlayer
@@ -36,6 +41,16 @@ func _initialize() -> void:
 	root.add_child(menu)
 	var selection := menu._picker as WeaponSelectMenu
 	var intro := menu.get_node("MenuTheme") as AudioStreamPlayer
+	var ambience := menu.get_node("MarsAmbience")
+	var wind := ambience.get_node("Wind") as AudioStreamPlayer
+	var sand := ambience.get_node("Sand") as AudioStreamPlayer
+	var opening_db := wind.volume_db
+	var wind_playback := wind.get_stream_playback()
+	var sand_playback := sand.get_stream_playback()
+	_check(not intro.playing, "Keep the opening delay before the menu theme")
+	for voice: AudioStreamPlayer in [wind, sand]:
+		_check(voice.playing and not voice.stream_paused and voice.volume_linear > 0.0
+				and voice.bus == &"Ambience", "Desert loop missing at menu open: " + voice.name)
 	menu._world = world
 	menu._bar = ProgressBar.new()
 	selection._root.add_child(menu._bar)
@@ -46,6 +61,9 @@ func _initialize() -> void:
 	menu._theme_fade_tween.custom_step(menu.MENU_THEME_DELAY + menu.MENU_THEME_FADE_TIME + 0.1)
 	await create_timer(0.2).timeout
 	_check(intro.playing and not intro.stream_paused, "An early Play click must not cancel the menu theme")
+	_check(not wind.stream_paused and not sand.stream_paused, "Desert sounds must continue in loadout")
+	_check(wind.volume_db < opening_db and sand.volume_db < opening_db,
+			"The desert should recede as the menu music fades in")
 	var position := intro.get_playback_position()
 	selection._go_back()
 	await create_timer(0.1).timeout
@@ -60,6 +78,10 @@ func _initialize() -> void:
 	menu._finish_launch()
 	await create_timer(0.6).timeout
 	_check(not paused and calm.playing and not danger.playing, "Weapon selection should start peaceful music")
+	_check(world.get_node("MarsAmbience") == ambience and ambience.is_processing()
+			and wind.get_stream_playback() == wind_playback and sand.get_stream_playback() == sand_playback,
+			"Launch must carry both playing loops into the world without restarting")
+	_check(absf(wind.volume_db) < 1.0 and absf(sand.volume_db) < 1.0, "Gameplay must resume mixing the desert")
 	_check(is_instance_valid(intro) and intro.playing and intro.volume_linear > 0.0
 		and intro.volume_linear < 1.0 and calm.volume_linear > 0.0, "Launch should crossfade the two songs")
 	await create_timer(GameplayMusic.CROSSFADE_SEC).timeout

@@ -20,6 +20,10 @@ func _ready() -> void:
 		_visual_base_y = _visual.position.y
 
 
+func set_integrity(percent: int) -> void:
+	$Visual/Body.set_instance_shader_parameter(&"integrity", percent / 100.0)
+
+
 func _process(delta: float) -> void:
 	if _visual == null:
 		return

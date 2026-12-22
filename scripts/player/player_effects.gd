@@ -6,12 +6,12 @@ const Absorption := preload("res://scripts/vfx/energy_absorption.gd")
 const FIELD := preload("res://assets/vfx/shaders/defense_field.gdshader")
 
 @onready var _board := $"../Glider" as GliderPlayer
-var _audio := Audio.new()
-var _energy := Absorption.new()
-var _field := MeshInstance3D.new()
+@onready var _audio := Audio.new()
+@onready var _energy := Absorption.new()
+@onready var _field := MeshInstance3D.new()
+@onready var _sparks := CPUParticles3D.new()
 var _phantom: Tween
 var _protected := false
-var _sparks := CPUParticles3D.new()
 
 
 func _ready() -> void:

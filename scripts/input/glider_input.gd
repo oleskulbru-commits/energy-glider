@@ -5,7 +5,6 @@ extends Node
 
 var _locomotion_enabled := true
 var _boost_input_enabled := true
-var _brake_ui_held := false
 var _sail_deployed := false
 
 
@@ -24,7 +23,7 @@ func is_boost_held() -> bool:
 func is_brake_held() -> bool:
 	if not _locomotion_enabled:
 		return false
-	return _brake_ui_held or Input.is_action_pressed("brake")
+	return Input.is_action_pressed("brake")
 
 
 func is_sail_deployed() -> bool:
@@ -47,10 +46,6 @@ func is_locomotion_enabled() -> bool:
 
 func set_boost_input_enabled(enabled: bool) -> void:
 	_boost_input_enabled = enabled
-
-
-func set_brake_ui_hold(active: bool) -> void:
-	_brake_ui_held = active
 
 
 func get_steer() -> float:

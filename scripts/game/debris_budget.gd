@@ -71,6 +71,7 @@ class EffectPool:
 
 var sparks := EffectPool.new(64)
 var goo := EffectPool.new(48)
+var scarab_bursts := EffectPool.new(24)
 var rocket_trails := EffectPool.new(32)
 # A full hail must not consume the player's exhaust budget.
 var drone_trails := EffectPool.new(32)

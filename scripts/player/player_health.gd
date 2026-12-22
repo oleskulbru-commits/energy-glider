@@ -168,7 +168,8 @@ func heal(amount: int) -> void:
 	var restored := next - current
 	current = next
 	health_changed.emit(current, cap)
-	healed.emit(restored)
+	if restored > 0:
+		healed.emit(restored)
 
 
 func _is_run_ended() -> bool:

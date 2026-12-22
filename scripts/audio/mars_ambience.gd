@@ -4,13 +4,16 @@ extends Node
 const WIND := preload("res://assets/audio/mars/wind.wav")
 const SAND := preload("res://assets/audio/mars/sand.wav")
 const BUS := &"Ambience"
+const MENU_OPEN_DB := 12.0
+const MENU_UNDER_MUSIC_DB := 5.0
 
-@onready var _board: GliderPlayer = $"../PlayerRig/Glider"
-@onready var _clock: DayNightCycle = $"../DayNightCycle"
-@onready var _terrain: TerrainManager = $"../TerrainManager"
-@onready var _field := get_node_or_null("../WindField") as WindField
-@onready var _streaks := get_node_or_null("../WindStreaks") as WindStreaks
+@export var menu_mode := false
 
+var _board: GliderPlayer
+var _clock: DayNightCycle
+var _terrain: TerrainManager
+var _field: WindField
+var _streaks: WindStreaks
 var _wind: AudioStreamPlayer
 var _sand: AudioStreamPlayer
 var _panner: AudioEffectPanner
@@ -18,12 +21,32 @@ var _elapsed := 0.0
 
 
 func _ready() -> void:
-	var bus := AudioServer.get_bus_index(BUS)
-	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
-		_panner = AudioServer.get_bus_effect(bus, 0) as AudioEffectPanner
 	# Start at the same points as the audition. Keep both loops running through fades.
 	_wind = _loop("Wind", WIND, 2.25)
 	_sand = _loop("Sand", SAND, 3.0)
+	if menu_mode:
+		set_process(false)
+	else:
+		bind_world()
+
+
+func bind_world() -> void:
+	menu_mode = false
+	_board = $"../PlayerRig/Glider"
+	_clock = $"../DayNightCycle"
+	_terrain = $"../TerrainManager"
+	_field = get_node_or_null("../WindField") as WindField
+	_streaks = get_node_or_null("../WindStreaks") as WindStreaks
+	var bus := AudioServer.get_bus_index(BUS)
+	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
+		_panner = AudioServer.get_bus_effect(bus, 0) as AudioEffectPanner
+	set_process(true)
+
+
+func mix_under_theme(theme_gain: float) -> void:
+	var level := lerpf(MENU_OPEN_DB, MENU_UNDER_MUSIC_DB, theme_gain)
+	_wind.volume_db = level
+	_sand.volume_db = level
 
 
 func _loop(label: String, clip: AudioStreamWAV, offset: float) -> AudioStreamPlayer:
@@ -31,7 +54,8 @@ func _loop(label: String, clip: AudioStreamWAV, offset: float) -> AudioStreamPla
 	voice.name = label
 	voice.stream = clip
 	voice.bus = BUS
-	voice.volume_db = -80.0
+	# The menu is audible immediately, even while the 3D background is loading.
+	voice.volume_db = MENU_OPEN_DB if menu_mode else -80.0
 	add_child(voice)
 	voice.play(offset)
 	return voice

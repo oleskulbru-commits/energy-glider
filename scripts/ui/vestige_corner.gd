@@ -7,12 +7,26 @@ var _pulse: Tween
 
 
 func _ready() -> void:
-	var skin := preload("res://scripts/ui/flight_hud_style.gd")
-	var panel := skin.plate(skin.GOLD)
-	panel.border_width_right = 3
-	$Cluster.draw.connect(func(): $Cluster.draw_style_box(panel, Rect2(Vector2.ZERO, $Cluster.size)))
+	add_to_group("preferences_listener")
+	get_viewport().size_changed.connect(apply_preferences)
+	apply_preferences()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	call_deferred("_bind_wallet")
+
+
+func apply_preferences() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var unit := minf(screen.x / 1280.0, screen.y / 720.0)
+	var factor := float(GameSettings.preferences.get("hud_size", 100)) / 100.0
+	var cluster := $Cluster as HBoxContainer
+	cluster.alignment = BoxContainer.ALIGNMENT_END
+	cluster.offset_right = -38.0 * unit
+	cluster.offset_left = cluster.offset_right - 240.0 * unit * factor
+	cluster.offset_top = 50.0 * unit - 25.0 * unit * factor
+	cluster.offset_bottom = cluster.offset_top + 50.0 * unit * factor
+	$Cluster/Title.add_theme_font_size_override("font_size", roundi(19 * unit * factor))
+	_count.add_theme_font_size_override("font_size", roundi(32 * unit * factor))
+	$Cluster/Icon.custom_minimum_size = Vector2(44, 43) * unit * factor
 
 
 func _bind_wallet() -> void:

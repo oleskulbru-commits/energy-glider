@@ -480,6 +480,8 @@ func _spawn_eon_at(world_pos: Vector3, snap_to_ridge: bool = true) -> void:
 
 	_eon = EonPickupScene.instantiate() as EonPickupScript
 	add_child(_eon)
+	_eon.set_integrity(integrity)
+	integrity_changed.connect(_eon.set_integrity)
 	_eon.global_position = spawn_pos
 	eon_spawned.emit(spawn_pos)
 

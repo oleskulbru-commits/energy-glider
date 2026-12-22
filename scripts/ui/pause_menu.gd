@@ -5,6 +5,7 @@ const UI := preload("res://scripts/ui/menu_style.gd")
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _options := preload("res://scripts/ui/options_panel.gd").new()
 var _report: VBoxContainer
+var _report_scroll: ScrollContainer
 var _layout: PanelContainer
 var _restart: Button
 var _options_button: Button
@@ -264,11 +265,15 @@ func _build_layout() -> void:
 	var details := UI.stack(split,18)
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UI.label(details,"EXPEDITION",38,UI.GOLD)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	details.add_child(scroll)
-	_report = UI.stack(scroll,12)
+	_report_scroll = ScrollContainer.new()
+	_report_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_report_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(_report_scroll)
+	var inset := MarginContainer.new()
+	inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inset.add_theme_constant_override("margin_right", 18)
+	_report_scroll.add_child(inset)
+	_report = UI.stack(inset,12)
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_center.add_child(_options)
 	_options.dismissed.connect(_return_to_pause)
@@ -304,7 +309,7 @@ func _populate_report() -> void:
 	for child in _report.get_children():
 		_report.remove_child(child)
 		child.queue_free()
-	_report.get_parent().scroll_vertical = 0
+	_report_scroll.scroll_vertical = 0
 	var tree := get_tree()
 	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
 	var director := tree.get_first_node_in_group("eon_director") as EonDirector
@@ -351,6 +356,7 @@ func _populate_report() -> void:
 			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			UI.label(line,"LV %d" % level,25,UI.ICE)
 			UI.label(line,"+%d%% damage     %d%% crit" % [roundi(state.damage_bonus_for(family)*100),roundi(minf(1,state.crit_chance_for(family))*100)],24)
+	_add_permanent_rewards(state)
 	UI.label(_report,"UPGRADES",28,UI.GOLD)
 	var entries: Array = state.death_upgrade_summary() if state else []
 	if entries.is_empty():
@@ -363,6 +369,29 @@ func _populate_report() -> void:
 		var line := UI.row(grid)
 		_add_icon(line,entry.icon,42)
 		UI.label(line,entry.label,24)
+
+
+func _add_permanent_rewards(state: RunUpgradeState) -> void:
+	if state == null or state.permanent_bonuses.is_empty():
+		return
+	var grid: GridContainer
+	for id in KeepGoingRewards.PERMANENT:
+		var total: int = state.permanent_bonuses.get(id, 0)
+		# Critical Eye is already included in the displayed crit chance.
+		if total <= 0 or id == &"critical_eye":
+			continue
+		if grid == null:
+			UI.label(_report, "PERMANENT RUN REWARDS", 28, UI.GOLD)
+			grid = GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 40)
+			_report.add_child(grid)
+		var line := UI.row(grid, 12)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_add_icon(line, state.keep_going_rewards.icon_for(id), 42)
+		var title := UI.label(line, String(id).capitalize(), 24)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UI.label(line, "+%d%%" % total, 24, UI.ICE)
 
 
 func _add_icon(parent: Control, texture: Texture2D, side: int) -> void:

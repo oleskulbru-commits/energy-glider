@@ -21,6 +21,7 @@ func _fail_unless(condition: bool, message: String) -> void:
 
 func _run_tests() -> void:
 	_verify_home_tower_clearance()
+	_verify_pickup_model()
 	_verify_integrity_loss()
 	_verify_try_again_gate()
 	_verify_difficulty_bonus()
@@ -34,6 +35,31 @@ func _run_tests() -> void:
 	_verify_retry_pickup_heal()
 	print("E.O.N verification passed.")
 	quit(0)
+
+
+func _verify_pickup_model() -> void:
+	var director := EonDirectorScript.new()
+	root.add_child(director)
+	director.integrity = 66
+	director._spawn_eon_at_ground(Vector3.ZERO)
+	var pickup := director._eon
+	var body := pickup.get_node("Visual/Body") as MeshInstance3D
+	var far := pickup.get_node("Visual/FarBody") as MeshInstance3D
+	_fail_unless(body.get_node(body.visibility_parent) == far and far.visibility_range_begin > 0.0,
+		"The distant E.O.N. should replace the detailed mesh")
+	_fail_unless(body.get_active_material(1) is ShaderMaterial and
+		is_equal_approx(body.get_instance_shader_parameter(&"integrity"), 0.66),
+		"The dropped E.O.N. should show its remaining integrity")
+	director.integrity_changed.emit(32)
+	_fail_unless(is_equal_approx(body.get_instance_shader_parameter(&"integrity"), 0.32),
+		"Missing a recovery should update the existing pickup")
+	var rider := Node3D.new()
+	director.add_child(rider)
+	rider.position = Vector3(7.1, 0.0, 0.0)
+	_fail_unless(not pickup.try_collect(rider), "The orbit ring should not expand pickup range")
+	rider.position = Vector3(7.0, 5.0, 0.0)
+	_fail_unless(pickup.try_collect(rider), "The pickup should still use horizontal distance")
+	director.free()
 
 
 func _verify_home_tower_clearance() -> void:

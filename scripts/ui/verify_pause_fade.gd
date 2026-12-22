@@ -20,7 +20,7 @@ func _run() -> void:
 	_verify_music_fades_through_the_pause()
 	# Let the final resume cue and playlist playback finish before exiting.
 	await process_frame
-	await create_timer(0.8).timeout
+	await create_timer(MenuAudioPlayer.CLIPS[&"resume"].get_length() + 0.5).timeout
 	if _failed:
 		push_error("Pause fade verification failed")
 		quit(1)

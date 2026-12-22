@@ -23,10 +23,12 @@ void fragment() {
 	// A short sideways ripple through the rider for Phantom. Leave the scene
 	// untouched in reduced effects mode and during sustained protection.
 	float ripple = sin(24.0 * y + TIME * 45.0) + 0.5 * sin(y * 53.0 - TIME * 19.0);
-	float offset = ripple * 0.005 * phantom * (1.0 - reduced);
+	float falloff = 1.0 - smoothstep(0.25, 0.87, rim);
+	float offset = ripple * 0.007 * phantom * (1.0 - reduced) * falloff;
 	vec3 scene = textureLod(scene_color, SCREEN_UV + vec2(offset, 0.0), 0.0).rgb;
-	vec3 phase = vec3(0.42, 0.17, 1.0) * (edge + line * 0.25) * phantom;
+	float streak = smoothstep(0.68, 1.35, abs(ripple));
+	vec3 phase = vec3(0.42, 0.17, 1.0) * (0.045 + streak * 0.52) * falloff * phantom;
 	vec3 guard = vec3(0.06, 0.72, 1.0) * (0.027 + 1.35 * edge + 0.14 * line) * protocol;
 	ALBEDO = scene + (phase * VFX_IMPACT + guard * VFX_RESIDUAL) * (1.0 - reduced * 0.52);
-	ALPHA = max(phantom, protocol * 0.78);
+	ALPHA = max(phantom * falloff, protocol * 0.78);
 }

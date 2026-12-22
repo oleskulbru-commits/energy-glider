@@ -7,6 +7,7 @@ const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const AIM_UP_M := 0.7
 const HEIGHT_M := 12.0
 const LIFETIME_SEC := 0.12
+const SPARK_SEC := 0.28
 const CORE_RADIUS := 0.13
 const GLOW_RADIUS := 0.30
 
@@ -44,27 +45,24 @@ static func aim_point_for(target: Node3D, from: Vector3 = Vector3.INF) -> Vector
 static func _spawn_at(tree: SceneTree, from: Vector3, to: Vector3, is_link: bool) -> void:
 	if tree == null:
 		return
-	var parent := tree.current_scene
-	if parent == null:
-		parent = tree.root
+	var parent := SceneUtil.world_parent(tree)
 	if parent == null:
 		return
 	var bolt := TeslaStrike.new()
 	bolt._from = from
 	bolt._to = to
 	bolt._is_link = is_link
+	_burst_sparks(parent, to if is_link else from)
 	parent.add_child(bolt)
 
 
 func _ready() -> void:
 	if _is_link:
 		_build_link()
-		_burst_sparks(_to)
 	else:
 		global_position = _from
 		_build_rod(HEIGHT_M)
-		_burst_sparks(_from)
-	var timer := get_tree().create_timer(LIFETIME_SEC)
+	var timer := get_tree().create_timer(LIFETIME_SEC, false)
 	timer.timeout.connect(queue_free)
 
 
@@ -115,13 +113,14 @@ static func _rod_mesh(radius: float, albedo: Color, emission: Color, energy: flo
 	return mesh
 
 
-func _burst_sparks(at: Vector3) -> void:
+static func _burst_sparks(parent: Node, at: Vector3) -> void:
 	var sparks := CPUParticles3D.new()
+	sparks.name = "TeslaSparks"
 	sparks.emitting = false
 	sparks.one_shot = true
 	sparks.explosiveness = 1.0
 	sparks.amount = 28
-	sparks.lifetime = 0.28
+	sparks.lifetime = SPARK_SEC
 	sparks.randomness = 0.7
 	sparks.direction = Vector3(0.0, 1.0, 0.0)
 	sparks.spread = 180.0
@@ -135,7 +134,9 @@ func _burst_sparks(at: Vector3) -> void:
 	sparks.local_coords = false
 	sparks.top_level = true
 	sparks.mesh = _spark_mesh
-	add_child(sparks)
+	# A top-level transform alone still tears down the sparks with the bolt.
+	parent.add_child(sparks)
 	sparks.global_position = at
 	sparks.restart()
 	sparks.emitting = true
+	parent.get_tree().create_timer(SPARK_SEC + 0.05, false).timeout.connect(sparks.queue_free)

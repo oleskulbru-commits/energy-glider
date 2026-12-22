@@ -19,6 +19,7 @@ var _fill: MeshInstance3D
 var _fill_mesh: QuadMesh
 var _float_root: Node3D
 var _shown := false
+var _projected := false
 var _heal_pulse: Tween
 
 
@@ -29,6 +30,13 @@ func _ready() -> void:
 	_float_root.name = "DamageFloats"
 	add_child(_float_root)
 	call_deferred("_connect_health")
+
+
+## The flight HUD replaces the two meshes. Keep damage floats in world space.
+func set_projected(active: bool) -> void:
+	_projected = active
+	set_process(not active)
+	_show_bar()
 
 
 func _process(_delta: float) -> void:
@@ -75,6 +83,8 @@ func _on_health_changed(current: int, max_health: int) -> void:
 
 
 func _on_healed(_amount: int) -> void:
+	if not _fill.visible:
+		return
 	var mat := _fill.material_override as StandardMaterial3D
 	var base := mat.albedo_color
 	mat.albedo_color = base.lerp(Color(0.38, 1.24, 0.64), 0.42 if GameSettings.preferences.get("reduced", false) else 0.75)
@@ -88,7 +98,7 @@ func apply_fill_ratio(ratio: float) -> void:
 		_fill_mesh.size = fill_size(clamped)
 	if _fill != null:
 		_fill.position.x = fill_offset_x(clamped)
-		_fill.visible = _shown and clamped > 0.001
+		_fill.visible = not _projected and _shown and clamped > 0.001
 		var mat := _fill.material_override as StandardMaterial3D
 		if mat != null:
 			mat.albedo_color = Color(
@@ -116,13 +126,11 @@ func get_fill_width() -> float:
 
 
 func _show_bar() -> void:
-	if _shown:
-		return
 	_shown = true
 	if _bg != null:
-		_bg.visible = true
+		_bg.visible = not _projected
 	if _fill != null and _fill_mesh != null:
-		_fill.visible = _fill_mesh.size.x > BAR_WIDTH * 0.001
+		_fill.visible = not _projected and _fill_mesh.size.x > BAR_WIDTH * 0.001
 
 
 func _billboard_local() -> void:

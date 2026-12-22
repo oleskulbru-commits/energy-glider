@@ -1,0 +1,164 @@
+extends SceneTree
+
+## godot --headless --script res://scripts/ui/verify_flight_projection.gd
+const RIG := preload("res://scenes/player/player_rig.tscn")
+
+var _failed := false
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _check(ok: bool, message: String) -> void:
+	if not ok:
+		_failed = true
+		push_error(message)
+
+
+func _run() -> void:
+	var rig := RIG.instantiate() as PlayerRig
+	rig.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(rig)
+	await process_frame
+	var hud := rig.get_node("GliderHUD") as GliderHUD
+	var gauges := hud._projection
+	var board := rig.get_glider()
+	var camera := rig.get_follow_camera()
+	var health := rig.get_node("PlayerHealth") as PlayerHealth
+	var bar := board.get_node("PlayerHealthBar") as PlayerHealthBar
+	gauges.preferences(1.0, false)
+	camera.global_transform = Transform3D(Basis.IDENTITY, board.global_position + Vector3(0, 1, 6))
+	hud._update_instruments(0.1)
+	_check(gauges.visible and gauges._hp == health.current and gauges._hp_ratio == 1.0, "Health on spawn")
+	_check(hud._readouts._battery == roundi(board.get_battery_ratio() * 100), "Battery on spawn")
+
+	var rest := gauges.position
+	var normal_scale := gauges.scale.x
+	var height := rest.y / gauges.get_viewport_rect().size.y
+	_check(height > 0.69 and height < 0.72, "Projection should start at the lower riding height")
+	camera.global_position.y += 2.0
+	hud._aim_active = true
+	hud._update_instruments(0.5)
+	_check(gauges.position.y == rest.y, "Vertical camera travel and aiming must not lift or dip the gauges")
+	hud._aim_active = false
+	camera.global_position.y -= 2.0
+	var alpha := gauges.modulate.a
+	health.invulnerable = true
+	health.take_damage(3)
+	_check(gauges._hit == 0.0 and gauges._hp == health.current, "Blocked damage must not disturb instruments")
+	health.invulnerable = false
+	health.take_damage(health.current - 8)
+	hud._update_instruments(0.04)
+	_check(gauges._hp == 8 and gauges._hp_ratio == health.get_ratio(), "Hit updates projected health")
+	_check(gauges._left.get_shader_parameter("tint") == gauges.CORAL, "Critical health tint")
+	_check(gauges._left.get_shader_parameter("hit") > 0.0 and gauges.modulate.a == alpha,
+		"Only the holographic arcs should flicker on damage")
+	_check(gauges.position.y == rest.y, "Taking damage must not lower the projection")
+	health.heal(28)
+	_check(gauges._hp == 36 and gauges._heal > 0.0, "Healing restores health and pulses")
+	_check(not bar._bg.visible and not bar._fill.visible, "Old health meshes must stay hidden")
+	hud._update_instruments(2.0)
+	_check(gauges._heal == 0 and gauges._left.get_shader_parameter("hit") == 0.0 and gauges.modulate.a == alpha, "Feedback expires")
+	_check(gauges._left.get_shader_parameter("tint") == gauges.MINT, "Recovery clears critical tint")
+
+	rig.get_node("GliderInput").set_locomotion_enabled(true)
+	_verify_energy(hud, board)
+	Input.action_press("brake")
+	hud._update_instruments(0.1)
+	_check(board.is_braking() and gauges._mode == "BRAKE", "The brake action must still work without STOP")
+	Input.action_release("brake")
+	_check(not board.is_braking(), "Releasing the brake should resume riding")
+	Input.action_press("steer_right")
+	hud._update_instruments(0.1)
+	_check(gauges.position.x > rest.x and gauges.position.y == rest.y and gauges.rotation == 0, "Right sway only")
+	Input.action_release("steer_right")
+	Input.action_press("steer_left")
+	hud._update_instruments(0.2)
+	_check(gauges.position.x < rest.x and gauges.position.y == rest.y and gauges.rotation == 0, "Left sway only")
+	gauges.preferences(1.4, true)
+	health.take_damage(2)
+	hud._update_instruments(0.1)
+	Input.action_release("steer_left")
+	_check(gauges._hp == 34 and gauges._hit == 0 and gauges.position.is_equal_approx(rest),
+		"Reduced motion keeps live values without flicker or sway")
+	_check(is_equal_approx(gauges.scale.x, normal_scale * 1.4), "HUD size preference")
+	_verify_radar(hud)
+
+	rig.queue_free()
+	await process_frame
+	await process_frame
+	if not _failed:
+		print("Flight projection and bonus tower verification passed.")
+	quit(int(_failed))
+
+
+func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
+	var gauges := hud._projection
+	var drive := gauges._right
+	var cycle := DayNightCycle.new()
+	board._day_night = cycle
+	board._charge = 0.17
+	board._overheat_timer = board.THRUSTER_OVERHEAT_DURATION
+	hud._update_instruments(0.1)
+	_check(gauges._charge == 17 and gauges._mode == "COOLING", "Thruster charge and cooldown")
+	_check(drive.get_shader_parameter("cooling") == 0.0, "Cooldown starts empty")
+	board._update_overheat(board.THRUSTER_OVERHEAT_DURATION * 0.5)
+	hud._update_instruments(0.1)
+	_check(drive.get_shader_parameter("cooling") == 0.5 and drive.get_shader_parameter("solar_head") == -1.0,
+		"Overheat takes priority over sunlight")
+	_check(is_equal_approx(drive.get_shader_parameter("fill"), 0.17), "Cooling must not inflate charge")
+	board._update_overheat(board.THRUSTER_OVERHEAT_DURATION * 0.5)
+	hud._update_instruments(0.3)
+	var head: float = drive.get_shader_parameter("solar_head")
+	hud._update_instruments(0.3)
+	_check(drive.get_shader_parameter("cooling") == -1.0 and head > 0 and drive.get_shader_parameter("solar_head") > head,
+		"The solar glint should advance even between charge percentage changes")
+	Input.action_press("boost")
+	hud._update_instruments(0.1)
+	_check(gauges._mode == "BOOST" and drive.get_shader_parameter("solar_head") == -1.0, "No sunlight while boosting")
+	Input.action_release("boost")
+	cycle.time_normalized = 0.9
+	board._battery = 1.0
+	board._update_charge(0.2)
+	hud._update_instruments(0.2)
+	_check(board.get_charge_ratio() > 0.17 and drive.get_shader_parameter("solar_head") == -1.0,
+		"Night battery transfer must not look like solar charging")
+	cycle.time_normalized = 0.2
+	gauges.preferences(1.0, true)
+	hud._update_instruments(0.2)
+	_check(is_equal_approx(drive.get_shader_parameter("solar_head"), board.get_charge_ratio()),
+		"Reduced motion holds the glint at the charge level")
+	gauges.preferences(1.0, false)
+	board._charge = board.CHARGE_MAX
+	hud._update_instruments(0.1)
+	_check(hud._readouts._solar and drive.get_shader_parameter("solar_head") == -1.0,
+		"A full thruster passes solar charging to the battery")
+	board._battery = board.BATTERY_MAX
+	hud._update_instruments(0.1)
+	_check(not hud._readouts._solar and drive.get_shader_parameter("solar_head") == -1.0, "Both stores full")
+	board._day_night = null
+	cycle.free()
+
+
+func _verify_radar(hud: GliderHUD) -> void:
+	var radar := hud._radar
+	var entry := BonusTowerPlanner.plan(42)[0]
+	hud._bonus_radar_entry = entry
+	radar.ping(false)
+	_check(radar.visible and not radar._north and radar._range.is_empty(), "Ping reveals only the bearing")
+	hud._begin_bonus_radar_scan()
+	hud._bonus_radar_failed = false
+	hud._update_bonus_radar(GliderHUD.BONUS_RADAR_SCAN_SEC)
+	_check(not radar._range.is_empty() and not radar._attacker.is_empty() and not radar._reward.is_empty(),
+		"Successful scan should reveal range, attacker and upgrade count")
+	hud._update_bonus_radar(GliderHUD.BONUS_RADAR_HOLD_SEC)
+	_check(radar.visible and radar._pinned and hud._bonus_objective_index == entry.tower_index,
+		"Results collapse to the matching objective")
+	hud._clear_bonus_radar_pings()
+	_check(not radar.visible and hud._bonus_objective_index < 0, "Retry must clear a pinned result")
+	radar.ping(true)
+	radar.report(42, entry, true)
+	radar.pin()
+	_check(radar._north and radar._range.is_empty() and radar._attacker.is_empty() and radar._reward.is_empty(),
+		"Failed scans must not disclose the previous tower's information")

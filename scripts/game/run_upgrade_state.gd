@@ -271,7 +271,7 @@ func _apply_guarantee(tower_index: int) -> void:
 		guarantee_summary += "   %d %s SAVED" % [saved.count, String(saved.rarity).to_upper()]
 
 
-func apply_vampirism(dealt: int, source: SwarmPill) -> void:
+func apply_vampirism(dealt: int, source: SwarmPill = null) -> void:
 	var percent: int = permanent_bonuses.get(&"vampirism", 0)
 	if percent <= 0 or dealt <= 0:
 		return
@@ -285,7 +285,7 @@ func apply_vampirism(dealt: int, source: SwarmPill) -> void:
 	if health != null and health.current > 0:
 		var before := health.current
 		health.heal(healing)
-		if health.current > before and not source.is_in_group(&"boss"):
+		if health.current > before and is_instance_valid(source) and not source.is_in_group(&"boss"):
 			vampirism_healed.emit(source.hit_center())
 
 

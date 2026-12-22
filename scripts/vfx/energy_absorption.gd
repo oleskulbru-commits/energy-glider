@@ -56,8 +56,8 @@ func _process(delta: float) -> void:
 	_used = 0
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	if _pickup_age < PICKUP_SEC:
-		_swirl(_pickup_age / PICKUP_SEC, SWIRL / 2 if reduced else SWIRL)
 		_pickup_age += delta
+		_swirl(_pickup_age / PICKUP_SEC, SWIRL / 2 if reduced else SWIRL)
 	for i in range(_ages.size() - 1, -1, -1):
 		_ages[i] += delta
 		if _ages[i] >= DRAIN_SEC:
@@ -92,7 +92,7 @@ func _return_energy(source: Vector3, t: float, count: int) -> void:
 		var tangent := bend * (PI * cos(PI * u)) - source
 		var fade := (1.0 - float(i) / count) * smoothstep(0.0, 0.07, u) * (1.0 - smoothstep(0.9, 1.0, u))
 		_shard(pos, tangent, 0.09 * fade, clampf(tangent.length() * 0.032, 0.12, 0.85) * fade,
-			Color(1.0, 0.025 + 0.16 * fade, 0.065))
+			Color(0.80, 0.003 + 0.01 * fade, 0.012))
 
 
 func _shard(pos: Vector3, dir: Vector3, width: float, length: float, tint: Color) -> void:

@@ -10,6 +10,7 @@ const RANGE_M := 20.0
 const FIRE_INTERVAL_SEC := 3.5
 const BURST_GAP_SEC := 0.12
 const STUN_SEC := 1.0
+const StunArcs := preload("res://scripts/vfx/stun_arcs.gd")
 
 
 var _rig: PlayerRig
@@ -147,6 +148,7 @@ func _hurt(target: Node3D, bonus: float, crit: float) -> bool:
 	var died := pill.take_damage(amount, Vector3.ZERO, is_crit, 0.0, UpgradeCatalog.FAMILY_TESLA)
 	if not died:
 		pill.apply_stun(STUN_SEC)
+		StunArcs.attach(pill)
 	return is_crit
 
 

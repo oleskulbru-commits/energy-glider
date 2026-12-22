@@ -11,6 +11,7 @@ var _game: SubViewportContainer
 var _reveal: Tween
 
 const GAME_SCENE := "res://scenes/main.tscn"
+const SUNSET_SCENE := "res://scenes/ui/menu_sunset.tscn"
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
 const MENU_THEME_DELAY := 2.0
@@ -30,12 +31,16 @@ var vestiges: int = 0
 @onready var _vestiges: HBoxContainer = %Vestiges
 @onready var _vestiges_label: Label = %VestigesLabel
 @onready var _menu_theme: AudioStreamPlayer = %MenuTheme
+@onready var _ambience := $MarsAmbience
 const UI := preload("res://scripts/ui/menu_style.gd")
 var _options := preload("res://scripts/ui/options_panel.gd").new()
 var _brand := Control.new()
 var _wordmark := FontVariation.new()
 var _time := 0.0
 var _archive_open := false
+var _sunset: SubViewport
+var _sunset_requested := false
+var _sunset_mix := 0.0
 
 var _buttons: Array[TextureButton] = []
 var _theme_fade_tween: Tween
@@ -45,14 +50,17 @@ var _strength := [0.0,0.0,0.0,0.0]
 var _age := [1.0,1.0,1.0,1.0]
 
 
-func _ready() -> void:
+func _enter_tree() -> void:
+	# Apply saved mute and volume before the ambience starts in its _ready().
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	GameSettingsScript.apply()
+
+
+func _ready() -> void:
 	_cover_window()
 	get_tree().root.size_changed.connect(_cover_window)
 	_buttons = [_play_button, _unlocks_button, _options_button, _quit_button]
 	add_child(_brand)
-	# Keep drifting dust behind the menu controls.
 	move_child(_brand, $Background.get_index() + 1)
 	_wordmark.base_font = UI.BODY
 	_wordmark.spacing_glyph = 8
@@ -107,6 +115,54 @@ func _cover_window() -> void:
 	if window == null:
 		return
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	if _sunset != null:
+		_resize_sunset()
+
+
+func _resize_sunset() -> void:
+	var extent := get_viewport_rect().size
+	if extent.x <= 0.0 or extent.y <= 0.0:
+		return
+	_sunset.size = Vector2i((extent * minf(1.0, 1080.0 / extent.y)).round())
+
+
+func _load_sunset() -> void:
+	# Present the still and interactive buttons first. Even if the 3D resources
+	# fail to load, the title screen and Play remain usable.
+	_sunset_requested = true
+	await RenderingServer.frame_post_draw
+	if ResourceLoader.load_threaded_request(SUNSET_SCENE, "PackedScene") != OK:
+		return
+	while ResourceLoader.load_threaded_get_status(SUNSET_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		await get_tree().process_frame
+	var packed := ResourceLoader.load_threaded_get(SUNSET_SCENE) as PackedScene
+	if packed == null:
+		return
+	# Play may already have been pressed. Wait for Back rather than building
+	# a hidden 3D scene alongside the loading game.
+	while _starting_game or GameSettings.preferences.get("reduced", false):
+		await get_tree().process_frame
+	_sunset = packed.instantiate() as SubViewport
+	_resize_sunset()
+	add_child(_sunset)
+	$Background.material.set_shader_parameter("sunset", _sunset.get_texture())
+
+
+func _update_sunset(delta: float, reduced: bool) -> void:
+	if not _sunset_requested and not _starting_game and not reduced and DisplayServer.get_name() != "headless":
+		_load_sunset()
+	if _sunset == null:
+		return
+	var running := not reduced and not _starting_game
+	if running != _sunset.is_processing():
+		_sunset.set_running(running)
+	var previous := _sunset_mix
+	if reduced:
+		_sunset_mix = 0.0
+	elif running and _sunset.has_frame:
+		_sunset_mix = move_toward(_sunset_mix, 1.0, delta * 2.0)
+	if previous != _sunset_mix:
+		$Background.material.set_shader_parameter("live_mix", _sunset_mix)
 
 
 func _on_play_pressed() -> void:
@@ -176,6 +232,7 @@ func _cover_game() -> void:
 
 func _set_theme_linear_volume(linear: float) -> void:
 	_menu_theme.volume_db = linear_to_db(maxf(linear, 0.0001))
+	_ambience.mix_under_theme(linear)
 
 
 func _load_world() -> void:
@@ -203,6 +260,8 @@ func _load_world() -> void:
 		_load_failed()
 		return
 	_world = game.get_node("SubViewport/GameWorld")
+	# The menu's wind and sand will keep playing into the run.
+	_world.get_node("MarsAmbience").free()
 	# Reuse the live menu, including any unconfirmed God Mode edits.
 	_world.get_node("WeaponSelectMenu").free()
 	_bar.value = 0.74
@@ -279,6 +338,8 @@ func _finish_launch() -> void:
 		var music := _world.get_node("GameplayMusic") as GameplayMusic
 		music.fade_out_menu(_menu_theme)
 	_picker.launch()
+	_ambience.reparent(_world, false)
+	_ambience.bind_world()
 	queue_free()
 
 
@@ -380,20 +441,20 @@ func _draw_action(b: TextureButton, i: int) -> void:
 
 
 func _process(delta: float) -> void:
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	_update_sunset(delta, reduced)
 	if _starting_game:
 		if _queued and not _loaded:
 			_loading_time += delta
 			var b := _picker._god_mode_menu._start_button if _picker._god_mode_menu.visible else _picker._start_button
 			b.text = "LOADING" + ".".repeat(1 + int(_loading_time * 3) % 3)
 		return
-	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	for i in _buttons.size():
 		var b := _buttons[i]
 		var target := 1.0 if b.has_focus() else 0.0
 		_age[i] += delta
 		_strength[i] = target if reduced else move_toward(_strength[i],target,delta*5.5)
 		b.queue_redraw()
-	$Background.material.set_shader_parameter("motion", not reduced)
 	if _brand.visible and not reduced:
 		_time += delta
 		_brand.queue_redraw()
@@ -410,8 +471,9 @@ func _paint_brand() -> void:
 	var rule_start := pos + Vector2(0, 21)
 	var title := ProjectSettings.get_setting("application/config/name","Energy Glider") as String
 	title = title.replace("_"," ").to_upper()
-	_brand.draw_string(_wordmark,pos + Vector2(1,2),title,HORIZONTAL_ALIGNMENT_LEFT,-1,TITLE_SIZE,Color("231910b0"))
+	_brand.draw_string_outline(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,TITLE_SIZE,3,Color("391c24ef"))
 	_brand.draw_string(_wordmark,pos,title,HORIZONTAL_ALIGNMENT_LEFT,-1,TITLE_SIZE,Color("fff0c4"))
+	_brand.draw_line(rule_start,rule_start + Vector2(rule_width,0),Color("391c2490"),4,true)
 	_brand.draw_line(rule_start,rule_start + Vector2(rule_width,0),Color("ffe399"),2,true)
 	var version: String = ProjectSettings.get_setting("application/config/version","")
 	_brand.draw_string(UI.BOLD,Vector2(pos.x,size.y-40),"BUILD  " + (version if version != "" else "DEV"),HORIZONTAL_ALIGNMENT_LEFT,-1,22,Color("fff0ce"))
@@ -419,8 +481,3 @@ func _paint_brand() -> void:
 		return
 	var phase := fmod(_time, 5.0) / 5.0
 	_brand.draw_circle(rule_start + Vector2(rule_width*phase,0),3.5,Color.WHITE)
-	for i in 75:
-		var t := fmod(_time * (0.04 + i%5 * 0.008) + i*0.618,1.0)
-		var point := Vector2(fmod(i * 419.0 + t * 330, size.x),size.y * (1.0 - 0.55*t))
-		var grain := Vector2.ONE * (2 + 2 * (i % 3))
-		_brand.draw_rect(Rect2((point - grain * 0.5).round(), grain), Color(UI.GOLD, 0.68 * sin(t * PI)))
