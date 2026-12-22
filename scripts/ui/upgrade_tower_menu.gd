@@ -51,7 +51,7 @@ var _state: RunUpgradeState
 var _rig: PlayerRig
 var _selected_slots: Array[int] = []
 var _pick_limit := 1
-var _pick_hint := Label.new()
+@onready var _pick_hint := Label.new()
 var _card_buttons: Array[Button] = []
 var _card_frames: Array[Control] = []
 var _button_style := StyleBoxEmpty.new()
@@ -73,8 +73,8 @@ const FOLD_TIME := 0.48
 var _action_time := 0.0
 var _elapsed := 0.0
 var _paid_slot := -1
-var _sparks := Control.new()
-var _reroll := Button.new()
+@onready var _sparks := Control.new()
+@onready var _reroll := Button.new()
 var _reels := {}
 var _spin_time := 0.0
 var _completed_row: Array[Texture2D] = []

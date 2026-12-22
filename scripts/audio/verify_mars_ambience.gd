@@ -15,9 +15,11 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
 	var bus := AudioServer.get_bus_index(&"Ambience")
 	_check(bus >= 0 and AudioServer.get_bus_send(bus) == &"SFX", "Ambience must follow the SFX slider")
 	for scene in ["game_world", "test/badlands_test", "test/fractured_wasteland_test"]:
+		var orphans := Node.get_orphan_node_ids().size()
 		var world: Node = load("res://scenes/" + scene + ".tscn").instantiate()
 		var course := world if scene == "game_world" else world.get_node("SubViewport/Course")
 		# Exercise the real terrain samplers and audio without streaming meshes or running combat.
@@ -43,6 +45,7 @@ func _run() -> void:
 		var wind := sound.get_node("Wind") as AudioStreamPlayer
 		var sand := sound.get_node("Sand") as AudioStreamPlayer
 		for voice: AudioStreamPlayer in [wind, sand]:
+			audio.track(voice)
 			var stream := voice.stream as AudioStreamWAV
 			_check(voice.playing and voice.bus == &"Ambience" and stream.stereo
 				and stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "Stereo loop " + voice.name)
@@ -90,6 +93,8 @@ func _run() -> void:
 		_check(not sound.is_processing() and not wind.playing and not sand.playing, "Cleanup")
 		fixture.free()
 		await process_frame
+		_check(Node.get_orphan_node_ids().size() == orphans, "Orphan nodes after freeing " + scene)
+	_check(await audio.wait_for_release(self), "Ambience playback survived teardown")
 	if not failed:
 		print("Mars ambience passed")
 	quit(int(failed))

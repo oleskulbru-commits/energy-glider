@@ -65,13 +65,17 @@ func _run() -> void:
 	var rider := scene.get_node("Rider") as Node3D
 	var playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var animation_start := playback.get_current_play_position()
+	var sail := tree.get("parameters/sail/playback") as AnimationNodeStateMachinePlayback
+	var sail_start := sail.get_current_play_position()
 	var clock := scene.get_node("DayNightCycle") as DayNightCycle
 	var wind_start := clock._wind_seconds
 	var camera_pose := camera.transform
 	for i in 30:
 		scene._process(1.0 / 60.0)
-	_check(is_equal_approx(playback.get_current_play_position() - animation_start, 0.5),
-			"The rider's idle must play in real time")
+	_check(is_equal_approx(playback.get_current_play_position() - animation_start, 0.25),
+			"The menu rider's idle must play at half speed")
+	_check(is_equal_approx(sail.get_current_play_position() - sail_start, 0.5),
+			"The deployed sail must keep playing in real time")
 	_check(is_equal_approx(clock._wind_seconds - wind_start, 0.5), "Clouds must move in real time")
 	var min_yaw := rider.rotation.y
 	var max_yaw := min_yaw
@@ -93,8 +97,10 @@ func _run() -> void:
 	_check(camera.transform.is_equal_approx(camera_pose), "Idle motion must leave the camera fixed")
 	menu._update_sunset(0.1, true)
 	_check(not scene.is_processing() and menu._sunset_mix == 0.0, "Reduced motion needs a still")
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
 	for voice: AudioStreamPlayer in menu.get_node("MarsAmbience").get_children():
 		_check(voice.playing and not voice.stream_paused, "Reduced motion must keep the desert audible")
+		audio.track(voice)
 	menu._starting_game = true
 	menu._update_sunset(0.1, false)
 	_check(not scene.is_processing(), "Loadout must suspend the background")
@@ -104,8 +110,7 @@ func _run() -> void:
 	menu.free()
 	_check(not is_instance_valid(scene), "The menu must own and release its viewport")
 	_check(Engine.time_scale == original_speed and not paused, "Menu must not change the gameplay clock")
-	# Give the audio thread a mix cycle to release the menu's stopped loops.
-	await create_timer(0.1).timeout
+	_check(await audio.wait_for_release(self), "Menu ambience survived teardown")
 	if not _failed:
 		print("Menu sunset verification passed")
 	quit(int(_failed))

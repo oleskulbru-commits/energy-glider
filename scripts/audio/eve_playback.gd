@@ -20,8 +20,8 @@ const FIRST := {
 	&"tower_4": [preload(DIR + "/tower_4_1.wav")],
 }
 
-var speech := AudioStreamPlayer.new()
-var reaction := AudioStreamPlayer.new()
+@onready var speech := AudioStreamPlayer.new()
+@onready var reaction := AudioStreamPlayer.new()
 var clock := 0.0
 var rng := RandomNumberGenerator.new()
 var _pools: Dictionary = {}

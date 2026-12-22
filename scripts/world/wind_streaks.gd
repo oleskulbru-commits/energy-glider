@@ -32,12 +32,12 @@ const LASER_LAYERS := [&"laser_primary_light", &"drone_laser_light", &"laser_bou
 var _wind_field: WindField
 var _track_node: Node3D
 var _terrain: TerrainManager
-var _sand := MultiMeshInstance3D.new()
+@onready var _sand := MultiMeshInstance3D.new()
 var _material := ShaderMaterial.new()
 var _dust_material := ShaderMaterial.new()
 var _far_material := ShaderMaterial.new()
-var _far_sand := MultiMeshInstance3D.new()
-var _plumes := MultiMeshInstance3D.new()
+@onready var _far_sand := MultiMeshInstance3D.new()
+@onready var _plumes := MultiMeshInstance3D.new()
 var _plume_material := ShaderMaterial.new()
 var _crest_revision := -1
 var _crest_center: Vector2i

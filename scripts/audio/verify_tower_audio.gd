@@ -155,10 +155,12 @@ func _initialize() -> void:
 	_check(_heard.size() == count and not sound._ui.playing and not sound._world.playing, "Old cues leaked into retry")
 	for key in sound.CLIPS:
 		_check(_heard.has(key), "Unused tower cue " + key)
-	if not _failed:
-		print("Tower audio OK, %d cues, UI peak %.1f dBFS" % [sound.CLIPS.size() + 1, linear_to_db(peak)])
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(sound._hum)
 	paused = false
 	world.queue_free()
 	await process_frame
-	await process_frame
+	_check(await audio.wait_for_release(self), "Tower hum survived teardown")
+	if not _failed:
+		print("Tower audio OK, %d cues, UI peak %.1f dBFS" % [TowerAudio.CLIPS.size() + 1, linear_to_db(peak)])
 	quit(int(_failed))

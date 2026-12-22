@@ -15,7 +15,7 @@ const POWER_CRITICAL := 0.10
 @onready var _level := $"../LevelProgress" as LevelProgress
 @onready var _eon := $"../EonDirector" as EonDirector
 
-var voice := Playback.new()
+@onready var voice := Playback.new()
 var _active := false
 var _visited := {}
 var _crawler_seen := false

@@ -37,6 +37,14 @@ func _enter_tree() -> void:
 	board.get_node("ThrusterSocket/ThrusterVfxPivot").free()
 	$Rider/SailAnimController.free()
 	_fix_idle_mast_loop($Rider/Model/AnimationPlayer)
+	# Give only the rider a speed control. Leave the sail branch and gameplay tree alone.
+	var tree := $Rider/AnimationTree as AnimationTree
+	var blend := tree.tree_root.duplicate() as AnimationNodeBlendTree
+	blend.disconnect_node(&"blend", 0)
+	blend.add_node(&"idle_speed", AnimationNodeTimeScale.new())
+	blend.connect_node(&"idle_speed", 0, &"body")
+	blend.connect_node(&"blend", 0, &"idle_speed")
+	tree.tree_root = blend
 
 
 func _fix_idle_mast_loop(player: AnimationPlayer) -> void:
@@ -68,6 +76,7 @@ func _ready() -> void:
 	_animation.get("parameters/sail/playback").start("sail_up")
 	_animation.advance(0.0)
 	_animation.advance(1.2)
+	_animation.set("parameters/idle_speed/scale", 0.5)
 	get_node(SKELETON).add_child(_look)
 	var towers := TitleTowers.new()
 	towers.name = "Towers"
@@ -163,10 +172,10 @@ class IdleLook extends SkeletonModifier3D:
 		var skeleton := get_skeleton()
 		if neck < 0 or head < 0:
 			return
-		var t := fposmod(seconds, 10.5)
-		var glance := smoothstep(1.2, 2.1, t) - smoothstep(5.9, 7.0, t)
-		var settle := smoothstep(2.1, 2.6, t) - smoothstep(5.9, 7.0, t)
-		var dip := smoothstep(1.25, 1.55, t) - smoothstep(1.6, 2.1, t)
+		var t := fposmod(seconds, 21.0)
+		var glance := smoothstep(2.4, 3.5, t) - smoothstep(11.8, 13.1, t)
+		var settle := smoothstep(3.5, 4.1, t) - smoothstep(11.8, 13.1, t)
+		var dip := smoothstep(2.45, 2.85, t) - smoothstep(2.9, 3.5, t)
 		var turn := -35.0 + 50.0 * glance - 3.5 * settle + 0.9 * sin(seconds * 1.4)
 		var lift := 7.5 - 6.0 * glance + 1.1 * sin(seconds * 1.2) - 2.2 * dip
 		var tilt := 1.2 - 3.1 * glance + 0.35 * sin(seconds * 1.8)

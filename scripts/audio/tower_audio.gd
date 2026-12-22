@@ -48,8 +48,8 @@ const SHIELD_RADIUS := 70.0
 @onready var _ui := _polyphonic("Console", &"UI")
 @onready var _world := _polyphonic("Relay", &"SFX")
 
-var _radar := AudioStreamPlayer.new()
-var _hum := AudioStreamPlayer3D.new()
+@onready var _radar := AudioStreamPlayer.new()
+@onready var _hum := AudioStreamPlayer3D.new()
 var _nearest: UpgradeTower
 var _refresh := 0.0
 var _approached := {}

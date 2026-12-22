@@ -25,9 +25,9 @@ const FIELD_GAIN := sqrt(2.0)
 
 @onready var _director := $"../EonDirector" as EonDirector
 @onready var _board := $"../PlayerRig/Glider" as GliderPlayer
-var _field := AudioStreamPlayer3D.new()
-var _contact := AudioStreamPlayer.new()
-var _result := AudioStreamPlayer.new()
+@onready var _field := AudioStreamPlayer3D.new()
+@onready var _contact := AudioStreamPlayer.new()
+@onready var _result := AudioStreamPlayer.new()
 var _carrying := false
 
 
