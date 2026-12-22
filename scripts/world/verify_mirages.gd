@@ -1,0 +1,113 @@
+extends SceneTree
+
+const Field := preload("res://scripts/world/mirage_field.gd")
+const Sand := preload("res://scripts/world/quicksand_field.gd")
+var failed := false
+
+
+# No worker jobs during the synchronous fixture's teleport and teardown.
+class TestTerrain extends TerrainManager:
+	func ensure_loaded_at(_world_pos: Vector3) -> void:
+		pass
+
+
+func _initialize() -> void:
+	call_deferred("_verify")
+
+
+func _check(ok: bool, message: String) -> void:
+	if not ok:
+		failed = true
+		push_error(message)
+
+
+func _verify() -> void:
+	var world := TerrainManager.new()
+	for n in [0, 1, 13, 34, 40, 41, 99]:
+		world.world_seed = n
+		LevelRun.ensure(n)
+		world._height_sampler = DuneHeight.new(n)
+		var holes := Sand.plan(world).values()
+		var sites := Field.plan(world, holes)
+		var repeat := Field.plan(world, holes)
+		_check(sites.size() >= 14 and sites.size() == repeat.size(), "Expected stable layout and at least two bags")
+		var bag := {}
+		var previous := -1
+		var last := 0.0
+		for i in sites.size():
+			var site := sites[i]
+			var west := -site.center.x
+			var gap := Field.FIRST if i == 0 else Field.GAP
+			_check(west - last >= gap.x and west - last <= gap.y, "Trial spacing outside expected range")
+			_check(site.center == repeat[i].center and site.trial == repeat[i].trial, "Layout changed on retry")
+			if i % Field.Mirage.Trial.size() == 0:
+				bag.clear()
+			_check(not bag.has(site.trial) and site.trial != previous, "Trial repeated in bag or at boundary")
+			bag[site.trial] = true
+			previous = site.trial
+			last = west
+			for hole in holes:
+				var ahead: float = site.center.x - hole.center.x
+				_check(absf(ahead) > hole.radius, "Mirage overlaps a sinkhole")
+				_check(ahead < Field.Jump.APPROACH - hole.radius or ahead > Field.RAMP_END + hole.radius, "Ramp overlaps a sinkhole")
+	world.free()
+	await _lifecycle()
+	if not failed:
+		print("Mirage verification passed.")
+	quit(1 if failed else 0)
+
+
+func _lifecycle() -> void:
+	var game := preload("res://scenes/game_world.tscn").instantiate()
+	game.get_node("TerrainManager").set_script(TestTerrain)
+	game.get_node("TerrainManager").stream_chunks = false
+	root.add_child(game)
+	# Drive the attempt signals and proximity checks without the weapon menu.
+	paused = true
+	var field := game.get_node("MirageField") as Field
+	var director := field.director
+	var rider := field.rider
+	director.phase = EonDirector.Phase.RUNNING
+	director.attempt_started.emit()
+	_check(field.live == null and field.sites.is_empty(), "Normal runs have no trials")
+	director.phase = EonDirector.Phase.RESCUE
+	director._spawn_eon_at_ground(Vector3(-20000, 0, 0))
+	director.attempt_started.emit()
+	var site := field.sites[0]
+	var center := Vector3(site.center.x, 10.0, site.center.y)
+	rider.teleport_to(center + Vector3.RIGHT * 800.0, -PI / 2.0)
+	field._process(0.0)
+	if field.live == null:
+		_check(false, "Recovery did not load an eligible trial")
+		return
+	field.live._process(0.0)
+	_check(field.live.gathering[0].emitting, "Particles precede the reveal")
+	rider.global_position = center + Vector3.LEFT * 50.0
+	field._process(0.0)
+	rider.global_position = center + Vector3.RIGHT * 500.0
+	field._process(0.0)
+	_check(field.live == null and not site.consumed, "Backtracking cannot replay an ignored trial")
+	director.attempt_started.emit()
+	field._process(0.0)
+	_check(field.live != null, "Ignored trial did not return on retry")
+	var wrong := (field.live.odd_index + 1) % 3
+	rider.global_position = field.live.rings[wrong].global_position
+	field.live._process(0.0)
+	_check(site.consumed and field.terrain.jump_dune == null, "Wrong choice must consume without a jump")
+	director.attempt_started.emit()
+	field._process(0.0)
+	_check(field.live == null, "Consumed trial returned")
+	var next := field.sites[1]
+	rider.global_position = Vector3(next.center.x + 400.0, 10.0, next.center.y)
+	field._process(0.0)
+	rider.global_position = field.live.rings[field.live.odd_index].global_position
+	field.live._process(0.0)
+	_check(next.consumed and field.terrain.jump_dune != null, "Correct choice must consume and raise a jump")
+	director.phase = EonDirector.Phase.RUNNING
+	director.eon_collected.emit()
+	_check(field.live == null and not field.is_processing(), "Collection must stop trials")
+	paused = false
+	# Give the audio mixer time to release the just-triggered effects.
+	game.queue_free()
+	for i in 30:
+		await process_frame

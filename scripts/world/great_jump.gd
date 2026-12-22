@@ -31,7 +31,7 @@ var terrain: TerrainManager
 
 static func has_clearance(director: EonDirector, ring_x: float) -> bool:
 	if director == null or not director.is_rescuing_eon():
-		return true
+		return false
 	var eon := director.get_eon_position()
 	return eon != Vector3.ZERO and ring_x - eon.x > MIN_RECOVERY_DISTANCE
 

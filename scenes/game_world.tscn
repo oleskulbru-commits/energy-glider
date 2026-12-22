@@ -30,7 +30,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/vestige_corner.tscn" id="28_vestige_corner"]
 
 [ext_resource type="Script" path="res://scripts/world/wind_tunnel_spawner.gd" id="29_wind"]
-[ext_resource type="Script" path="res://scripts/world/false_reflection.gd" id="31_reflection"]
+[ext_resource type="Script" path="res://scripts/world/mirage_field.gd" id="31_reflection"]
 [ext_resource type="Script" path="res://scripts/world/quicksand_field.gd" id="30_quicksand"]
 
 [node name="GameWorld" type="Node3D"]
@@ -58,9 +58,8 @@ track_node_path = NodePath("../PlayerRig/Glider")
 [node name="QuicksandField" type="Node" parent="."]
 script = ExtResource("30_quicksand")
 
-[node name="FalseReflection" type="Node3D" parent="."]
+[node name="MirageField" type="Node3D" parent="."]
 script = ExtResource("31_reflection")
-trial = 5
 
 [node name="WindTunnels" type="Node3D" parent="."]
 script = ExtResource("29_wind")
