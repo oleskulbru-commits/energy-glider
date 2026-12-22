@@ -5,7 +5,7 @@ const Jump := TerrainManager.JumpDune
 const FIRST := Vector2(2500, 4000)
 const GAP := Vector2(5000, 9000)
 const RAMP_END := Jump.APPROACH + Jump.LENGTH + Jump.BACK
-const ANNOUNCE := 1000.0
+const ANNOUNCE := 1500.0
 
 @onready var terrain: TerrainManager = $"../TerrainManager"
 @onready var director: EonDirector = $"../EonDirector"

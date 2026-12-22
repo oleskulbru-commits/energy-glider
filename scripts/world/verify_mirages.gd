@@ -75,13 +75,20 @@ func _lifecycle() -> void:
 	director.attempt_started.emit()
 	var site := field.sites[0]
 	var center := Vector3(site.center.x, 10.0, site.center.y)
-	rider.teleport_to(center + Vector3.RIGHT * 800.0, -PI / 2.0)
+	rider.teleport_to(center + Vector3.RIGHT * 1501.0, -PI / 2.0)
+	field._process(0.0)
+	_check(field.live == null, "No announcement beyond 1500 m")
+	rider.global_position = center + Vector3.RIGHT * 1500.0
 	field._process(0.0)
 	if field.live == null:
 		_check(false, "Recovery did not load an eligible trial")
 		return
 	field.live._process(0.0)
-	_check(field.live.gathering[0].emitting, "Particles precede the reveal")
+	_check(not field.live.gathering[0].emitting, "Announcement precedes gathering")
+	rider.global_position = center + Vector3.RIGHT * 1000.0
+	field.live._process(0.0)
+	_check(field.live.gathering[0].emitting, "Particles gather at 1000 m")
+	_check(absf(field.live.rings[0].position.y) <= 0.6, "No distant height boost")
 	rider.global_position = center + Vector3.LEFT * 50.0
 	field._process(0.0)
 	rider.global_position = center + Vector3.RIGHT * 500.0

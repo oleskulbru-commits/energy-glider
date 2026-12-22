@@ -2921,16 +2921,14 @@ func _verify_quicksand() -> void:
 	root.add_child(sand)
 	var repeated := sand.plan(terrain)
 	_fail_unless(sand.sites.size() > 0 and repeated.size() == sand.sites.size(), "Seeded quicksand field")
-	var starter = sand.sites.get(Vector2i(-1, 0))
-	_fail_unless(starter != null and starter.center.x <= -72.0 and starter.center.x >= -184.0
-		and absf(starter.center.y - 72.0) < 1.0 and starter.radius == 60.0,
-		"The largest sinkhole sits in the opening stretch")
 	for key in sand.sites:
 		var site = sand.sites[key]
 		_fail_unless(site.center == repeated[key].center and site.radius == repeated[key].radius
 			and site.travel_m == repeated[key].travel_m, "Vortex properties persist across visits")
 		_fail_unless(site.radius >= 24 and site.radius <= 60 and site.travel_m >= 300 and site.travel_m <= 600,
 			"Vortex size and shortcut bounds")
+		_fail_unless(absf(site.center.y) <= sand.LATERAL_LIMIT_M,
+			"Sinkholes stay within 150 m north or south of the trail")
 	var giant := sand.Site.new(Vector2(-128, 128), 60.0, 0.5)
 	sand.sites[Vector2i(-1, 0)] = giant
 	_fail_unless(giant.travel_m > sand.Site.new(giant.center, 24.0, 0.5).travel_m, "Size favors longer shortcuts")

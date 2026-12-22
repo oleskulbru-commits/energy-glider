@@ -132,6 +132,18 @@ func is_defeated(tower_index: int) -> bool:
 	return bool(_defeated.get(tower_index, false))
 
 
+func prepare_god_mode_start(start_index: int) -> void:
+	# Skip earlier encounters without granting rewards or replaying death effects.
+	for index in BOSS_TOWER_INDEXES:
+		if index >= start_index:
+			break
+		_defeated[index] = true
+		if _eon != null and (_eon.checkpoint_tower == null or _eon.checkpoint_tower.tower_index < index):
+			var tower := _tower_by_index(index)
+			if tower != null:
+				_eon.checkpoint_tower = tower
+
+
 func living_boss() -> SunEater:
 	if has_living_boss():
 		return _living

@@ -5,6 +5,7 @@ signal selected(index: int)
 const BURST_TIME := 1.18 # Ground travel ends at 1.0, followed by the vertical ascent.
 const MirageBurst := preload("res://scripts/vfx/mirage_burst.gd")
 const REACH := 100.0
+const GATHER_DISTANCE := 1000.0
 const LOCK_DISTANCE := 15.0
 const MIRAGE := preload("res://shaders/false_reflection.gdshader")
 const HOURGLASS := preload("res://shaders/broken_hourglass.gdshader")
@@ -436,16 +437,14 @@ func _process(delta: float) -> void:
 	var local := rider.global_position - global_position
 	var nearest := clampi(roundi(local.z / SPACING) + 1, 0, rings.size() - 1)
 	var distance := Vector2(local.x, local.z - rings[nearest].position.z).length()
-	visible = distance < 1000.0
-	# Lift the distant projection over ridges, then settle at the original
-	# world height and scale before the rider reaches the selection zone.
+	visible = distance <= GATHER_DISTANCE
+	# Keep distant symbols readable without moving them vertically.
 	var projection := smoothstep(140.0, 700.0, distance)
-	var forming := distance <= 900.0 and distance > 635.0
+	var forming := visible and distance > 635.0
 	for sparks in gathering:
 		if sparks.emitting != forming:
 			sparks.emitting = forming
 		sparks.visible = forming
-		sparks.position.y = 95.0 * projection
 	var active := rider.is_piloted() and not rider.is_run_ended() and not rider.freeze
 	var charge := 1.0 - smoothstep(LOCK_DISTANCE, REACH, distance) if active else 0.0
 	if active and distance < 30.0:
@@ -473,7 +472,7 @@ func _process(delta: float) -> void:
 	phase = wrapf(phase + delta * lerpf(0.18, 0.78, clarity), 0.0, TAU)
 	for i in rings.size():
 		var ring := rings[i]
-		ring.position.y = 95.0 * projection + 0.6 * sin(elapsed * 1.3 + i * 0.8)
+		ring.position.y = 0.6 * sin(elapsed * 1.3 + i * 0.8)
 		ring.scale = Vector3.ONE * (1.0 + 1.6 * projection)
 		var gold := ring.material_override as ShaderMaterial
 		var glow := charge if i == nearest else 0.0

@@ -100,9 +100,18 @@ theme_override_constants/separation = 6
 unique_name_in_owner = true
 offset_left = 140
 offset_top = 891
-offset_right = 460
+offset_right = 340
 offset_bottom = 967
 text = "BACK"
+
+[node name="TowerPicker" type="OptionButton" parent="Center/Content"]
+unique_name_in_owner = true
+offset_left = 360
+offset_top = 891
+offset_right = 645
+offset_bottom = 967
+fit_to_longest_item = false
+tooltip_text = "Choose where to start. Tower starts include the E.O.N. on a fresh run."
 
 [node name="StartButton" type="Button" parent="Center/Content"]
 unique_name_in_owner = true

@@ -79,6 +79,11 @@ func _verify_toggle_checkmark_from_signal() -> void:
 	root.add_child(menu)
 	await process_frame
 	menu.open()
+	var picker := menu._tower_picker
+	_fail_unless(picker.get_selected_id() == 0, "Normal start should be the default")
+	_fail_unless(picker.item_count == LevelRunGenerator.SEGMENT_COUNT + 1, "Include all main towers")
+	picker.select(picker.item_count - 1)
+	_fail_unless(picker.get_selected_id() == LevelRunGenerator.SEGMENT_COUNT, "Last tower should be selectable")
 	var weapon_rows: VBoxContainer = menu.get_node("%WeaponRows")
 	var upgrade_rows: VBoxContainer = menu.get_node("%UpgradeRows")
 	_fail_unless(weapon_rows.get_child_count() > 0, "God mode should build weapon rows")
@@ -106,6 +111,7 @@ func _verify_toggle_checkmark_from_signal() -> void:
 	_fail_unless(upgrade_check.button_pressed, "Decreasing a value should re-enable the upgrade")
 	menu.close()
 	menu.open()
+	_fail_unless(picker.get_selected_id() == 0, "Reopening should reset the tower")
 	_fail_unless(not upgrade_check.button_pressed and spin.value == 0, "Reopening should clear upgrades")
 	menu.queue_free()
 

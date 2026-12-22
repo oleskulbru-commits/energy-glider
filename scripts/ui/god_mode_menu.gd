@@ -21,6 +21,7 @@ const MAX_WEAPONS := UpgradeCatalog.MAX_OWNED_WEAPONS
 @onready var _weapon_rows: VBoxContainer = %WeaponRows
 @onready var _upgrade_rows: VBoxContainer = %UpgradeRows
 @onready var _start_button: Button = %StartButton
+@onready var _tower_picker: OptionButton = %TowerPicker
 
 var _state: RunUpgradeState
 var _weapon_checks: Dictionary = {}
@@ -31,6 +32,12 @@ func _ready() -> void:
 	z_index = 10
 	_style_action(_start_button, true)
 	_style_action(%BackButton, false)
+	_style_action(_tower_picker, false)
+	_tower_picker.add_item("NORMAL START", 0)
+	for index in range(1, LevelRunGenerator.SEGMENT_COUNT + 1):
+		_tower_picker.add_item("START AT TOWER %d" % index, index)
+	_tower_picker.get_popup().max_size.y = 480
+	_tower_picker.add_theme_font_size_override("font_size", 24)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	%BackButton.pressed.connect(_on_back_pressed)
 	_start_button.pressed.connect(_on_start_pressed)
@@ -63,6 +70,7 @@ func close() -> void:
 
 
 func _reset_defaults() -> void:
+	_tower_picker.select(0)
 	for family in _weapon_checks.keys():
 		var check: Button = _weapon_checks[family]
 		check.button_pressed = false
@@ -300,6 +308,8 @@ func _collect_enabled_stats() -> Dictionary:
 
 
 func _on_back_pressed() -> void:
+	if process_mode == Node.PROCESS_MODE_DISABLED:
+		return
 	close()
 	back_requested.emit()
 
@@ -312,8 +322,36 @@ func _on_start_pressed() -> void:
 		return
 	if _state != null:
 		_state.apply_god_mode_loadout(_collect_weapons(), _collect_enabled_stats())
+	if _tower_picker.get_selected_id() > 0:
+		var previous_mode := process_mode
+		process_mode = Node.PROCESS_MODE_DISABLED
+		_start_button.text = "LOADING TOWER..."
+		await _start_at_tower(_tower_picker.get_selected_id())
+		_start_button.text = "START RUN"
+		process_mode = previous_mode
 	close()
 	started.emit()
+
+
+func _start_at_tower(index: int) -> void:
+	var rig := get_tree().get_first_node_in_group("player_rig") as PlayerRig
+	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
+	var terrain := get_tree().get_first_node_in_group("terrain_manager") as TerrainManager
+	if rig == null:
+		return
+	for tower in get_tree().get_nodes_in_group("upgrade_tower"):
+		if tower is UpgradeTower and tower.tower_index == index and not tower.is_bonus:
+			var bosses := get_tree().get_first_node_in_group("boss_director") as BossDirector
+			if bosses != null:
+				bosses.prepare_god_mode_start(index)
+			rig.teleport_in_front_of(tower.global_position)
+			# Keep the run paused while the destination terrain streams in.
+			var deadline := Time.get_ticks_msec() + 10000
+			while terrain != null and terrain.spawn_progress() < 1.0 and Time.get_ticks_msec() < deadline:
+				await get_tree().process_frame
+			if director != null and director.phase == EonDirector.Phase.AWAITING_EON:
+				director._on_eon_collected()
+			return
 
 
 func _process(delta: float) -> void:

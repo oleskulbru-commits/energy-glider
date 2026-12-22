@@ -4,8 +4,8 @@ const VORTEX := preload("res://shaders/quicksand.gdshader")
 const CHUNK := ChunkBuilder.CHUNK_SIZE
 const BASE_RADIUS := 24.0
 const MAX_RADIUS := 60.0
-## West of home, inside the opening stretch, so a sinkhole is reachable from spawn.
-const STARTER_WEST_M := 160.0
+## Farthest a sinkhole center may sit north or south of the westbound trail.
+const LATERAL_LIMIT_M := 150.0
 
 
 class Site:
@@ -88,7 +88,9 @@ static func plan(terrain: TerrainManager) -> Dictionary[Vector2i, Site]:
 			if near_tower:
 				continue
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
-			var z := side * rng.randi_range(margin, floori(125.0 / cell)) * cell
+			# The replacement mesh must share the cutout's grid on both axes.
+			var lateral := rng.randf_range(margin * cell, LATERAL_LIMIT_M)
+			var z := side * minf(roundf(lateral / cell), floorf(LATERAL_LIMIT_M / cell)) * cell
 			var h := terrain.sample_height(x, z)
 			var score := 0.0
 			for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
@@ -101,37 +103,7 @@ static func plan(terrain: TerrainManager) -> Dictionary[Vector2i, Site]:
 			column -= rng.randi_range(4, 8)
 		else:
 			column -= 1
-	var starter := _starter_site(terrain)
-	result[Vector2i((starter.center / CHUNK).floor())] = starter
 	return result
-
-
-static func _starter_site(terrain: TerrainManager) -> Site:
-	# Largest bowl, set against the trail in the chunk just west of home.
-	# The mesh is cut into one chunk, and the trail sits on that chunk's seam.
-	var radius := MAX_RADIUS
-	var chunk_x := floori((terrain.run_origin.x - STARTER_WEST_M) / CHUNK)
-	var verts := ChunkBuilder.verts_per_side_for_chunk(chunk_x)
-	var cell := CHUNK / (verts - 1)
-	var reach := ceili(radius * 1.125 / cell)
-	var inset := reach + 1
-	var key_y := floori(terrain.run_origin.y / CHUNK)
-	var x := float(chunk_x) * CHUNK + inset * cell
-	var x_end := float(chunk_x) * CHUNK + float(verts - 1 - inset) * cell
-	var z := float(key_y) * CHUNK + inset * cell
-	var best := INF
-	var candidate := Vector2(clampf(terrain.run_origin.x - STARTER_WEST_M, x, x_end), z)
-	var step := x
-	while step <= x_end:
-		var height := terrain.sample_height(step, z)
-		var score := 0.0
-		for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-			score += absf(terrain.sample_height(step + dir.x * radius, z + dir.y * radius) - height)
-		if score < best:
-			best = score
-			candidate = Vector2(step, z)
-		step += cell * 8.0
-	return Site.new(candidate, radius, 0.35)
 
 
 func site_at(point: Vector2) -> Site:
@@ -202,12 +174,15 @@ func _prepare(key: Vector2i, arrays: Array, chunk: Node3D) -> void:
 	var faces := PackedInt32Array()
 	for z in count:
 		for x in count:
-			var offset := Vector2(x, z) * (cell / subdivisions) - Vector2.ONE * half_extent
-			var point := site.center + offset
 			# Match the original triangle planes exactly along the outer seam.
 			var grid := Vector2(origin) + Vector2(x, z) / subdivisions
 			var f := grid - grid.floor()
 			var a := int(grid.y) * width + int(grid.x)
+			var point := Vector2(
+				lerpf(source[a].x, source[a + 1].x, f.x),
+				lerpf(source[a].z, source[a + width].z, f.y)
+			)
+			var offset := point - site.center
 			var b := source[a + 1].y
 			var c := source[a + width].y
 			var h := b * f.x + c * f.y + source[a].y * (1.0 - f.x - f.y)
