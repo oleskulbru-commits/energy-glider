@@ -126,16 +126,17 @@ func _run() -> void:
 
 class Dune extends TerrainManager:
 	var reach := 0.0
+	var slope := 0.25
 
 	func _ready() -> void:
 		stream_chunks = false
 
 	func sample_height(x: float, z: float) -> float:
 		reach = maxf(reach, Vector2(x, z).length())
-		return 2.0 + 0.25 * x + 0.02 * z * z
+		return 2.0 + slope * x + 0.02 * z * z
 
 	func sample_normal(_x: float, z: float, _epsilon := 1.0) -> Vector3:
-		return Vector3(-0.25, 1.0, -0.04 * z).normalized()
+		return Vector3(-slope, 1.0, -0.04 * z).normalized()
 
 
 func _verify_landing_wave() -> void:
@@ -187,5 +188,14 @@ func _verify_landing_wave() -> void:
 	_check(wave.visible, "The next heavy landing should reuse the wave")
 	player.set_piloted(false)
 	_check(not wave.visible, "Leaving the board must not freeze the wave on the dune")
+	# With zero yaw the two spokes along X reach exactly the nominal radius.
+	dune.slope = 2.0
+	for radius: float in [2.4, 4.0]:
+		var approach := 3.0 if radius == 2.4 else 14.0
+		wave.play_landing(Vector3.ZERO, dune, approach, 0.0)
+		var bounds := wave.global_transform * wave.multimesh.custom_aabb
+		for x: float in [-radius, radius]:
+			_check(bounds.has_point(Vector3(x, dune.sample_height(x, 0.0), 0.0)),
+					"Landing wave culling must include the dune at x = %.1f" % x)
 	player.free()
 	dune.free()
