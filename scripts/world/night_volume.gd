@@ -15,8 +15,7 @@ var fade := 0.0
 var radius_m := RADIUS_M
 var follow_host := true
 
-var _mesh: MeshInstance3D
-var _mat: ShaderMaterial
+var _mesh: Haze
 var _fade_t := 0.0
 var _fade_duration := 0.0
 var _self_fading := false
@@ -28,7 +27,6 @@ func _ready() -> void:
 	add_to_group("night_volume")
 	top_level = true
 	_ensure_mesh()
-	_apply_shader_params()
 
 
 func _process(_delta: float) -> void:
@@ -40,7 +38,6 @@ func configure(p_radius_m: float, p_follow_host: bool) -> void:
 	radius_m = maxf(p_radius_m, 0.01)
 	follow_host = p_follow_host
 	_ensure_mesh()
-	_apply_shader_params()
 
 
 func begin_self_fade(duration_sec: float) -> void:
@@ -71,8 +68,6 @@ func set_fade(value: float) -> void:
 	if fade >= 1.0:
 		_formed = true
 	_apply_mesh_visibility()
-	if _mat != null:
-		_mat.set_shader_parameter("alpha_mul", fade)
 
 
 func set_visuals_enabled(on: bool) -> void:
@@ -142,8 +137,8 @@ func blend_at_world(world_pos: Vector3) -> float:
 	return smoothstep(0.0, -EDGE_FADE_M, sdf) * fade
 
 
-func camera_night_blend() -> float:
-	if not _visuals_enabled:
+func camera_night_blend(include_hidden := false) -> float:
+	if not _visuals_enabled and not include_hidden:
 		return 0.0
 	var camera := _current_camera()
 	if camera == null:
@@ -168,40 +163,44 @@ func _current_camera() -> Camera3D:
 
 
 func _ensure_mesh() -> void:
-	_mesh = get_node_or_null("Mesh") as MeshInstance3D
 	if _mesh == null:
-		_mesh = MeshInstance3D.new()
+		_mesh = Haze.new()
 		_mesh.name = "Mesh"
 		add_child(_mesh)
-	var sphere := SphereMesh.new()
-	sphere.radius = radius_m
-	sphere.height = radius_m * 2.0
-	sphere.radial_segments = 64
-	sphere.rings = 32
-	_mesh.mesh = sphere
-	_mesh.position = Vector3.ZERO
-	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	if _mat == null:
-		_mat = ShaderMaterial.new()
-		# Dummy renderer (--script / headless tests) cannot compile screen-depth builtins.
-		if RenderingServer.get_rendering_device() != null:
-			_mat.shader = _SHADER
-	_mesh.material_override = _mat
+	_mesh.set_radius(radius_m)
 	_apply_mesh_visibility()
 
 
 func _apply_mesh_visibility() -> void:
-	if _mesh == null:
-		return
-	_mesh.visible = _visuals_enabled and fade > 0.01
+	if _mesh != null:
+		_mesh.set_opacity(fade if _visuals_enabled else 0.0)
 
 
-func _apply_shader_params() -> void:
-	if _mat == null:
-		return
-	_mat.set_shader_parameter("radius_m", radius_m)
-	_mat.set_shader_parameter("density", DENSITY)
-	_mat.set_shader_parameter("edge_fade_m", EDGE_FADE_M)
-	_mat.set_shader_parameter("night_color", NIGHT_COLOR)
-	_mat.set_shader_parameter("alpha_mul", fade)
+## Shared by the boss and the clock. The mesh alone never registers a gameplay volume.
+class Haze extends MeshInstance3D:
+	var _sphere := SphereMesh.new()
+	var _mat := ShaderMaterial.new()
+
+	func _init() -> void:
+		_sphere.radial_segments = 64
+		_sphere.rings = 32
+		mesh = _sphere
+		cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		# The dummy renderer cannot compile screen-depth builtins.
+		if RenderingServer.get_rendering_device() != null:
+			_mat.shader = _SHADER
+		_mat.set_shader_parameter("density", DENSITY)
+		_mat.set_shader_parameter("edge_fade_m", EDGE_FADE_M)
+		_mat.set_shader_parameter("night_color", NIGHT_COLOR)
+		material_override = _mat
+		set_radius(RADIUS_M)
+
+	func set_radius(radius: float) -> void:
+		_sphere.radius = radius
+		_sphere.height = radius * 2.0
+		_mat.set_shader_parameter("radius_m", radius)
+
+	func set_opacity(opacity: float) -> void:
+		visible = opacity > 0.01
+		_mat.set_shader_parameter("alpha_mul", opacity)

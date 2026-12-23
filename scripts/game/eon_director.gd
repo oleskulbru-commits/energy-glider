@@ -483,6 +483,8 @@ func _spawn_eon_at(world_pos: Vector3, snap_to_ridge: bool = true) -> void:
 	_eon.set_integrity(integrity)
 	integrity_changed.connect(_eon.set_integrity)
 	_eon.global_position = spawn_pos
+	var normal := _terrain.sample_normal(spawn_pos.x, spawn_pos.z) if _terrain else Vector3.UP
+	_eon.align_deposit(_spawn_position, normal)
 	eon_spawned.emit(spawn_pos)
 
 

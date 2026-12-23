@@ -85,10 +85,6 @@ func _run() -> void:
 		"CombatDrone death should not spawn body/weapon DroneDeathBurst debris"
 	)
 	_fail_unless(
-		combat_source.find("CameraImpactShakeScript.request") != -1,
-		"CombatDrone death should request camera shake"
-	)
-	_fail_unless(
 		EnemyHitFragmentVfxScript.get_kit_mesh_count(DRONE_FRAGMENT_KIT) == 6,
 		"Drone fragment kit should cache 6 meshes (got %d)"
 		% EnemyHitFragmentVfxScript.get_kit_mesh_count(DRONE_FRAGMENT_KIT)

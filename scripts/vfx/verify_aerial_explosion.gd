@@ -19,6 +19,7 @@ func _run() -> void:
 	_verify_preset()
 	_verify_shader()
 	_verify_drone_kills()
+	_verify_explosion_shake()
 	await _verify_fire_exposure()
 	await _verify_impact_lighting()
 	await _verify_spawn()
@@ -403,6 +404,12 @@ func _verify_drone_kills() -> void:
 		world.add_child(drone)
 		drone.position = Vector3(10, 8, 0)
 		var origin := Vector3.UP * 8.0
+		var camera := GliderCamera.new()
+		world.add_child(camera)
+		var player := Node3D.new()
+		player.name = "Glider"
+		world.add_child(player)
+		player.position = origin
 		match family:
 			UpgradeCatalog.FAMILY_RIFLE:
 				var bullet := RifleBullet.new()
@@ -429,7 +436,40 @@ func _verify_drone_kills() -> void:
 		if explosions.size() == 1:
 			var expected := RocketBlast.explosion_preset() if family == UpgradeCatalog.FAMILY_ROCKET else CombatDrone.DESTRUCTION
 			_fail_unless(explosions[0]._preset == expected, "Unexpected fireball for %s" % family)
+			var kick := CameraImpactShake.compute_trauma(expected.shake_strength, 10.0, expected.shake_radius_m)
+			_fail_unless(kick > 0.45 and is_equal_approx(camera.get_impact_trauma(), kick),
+					"%s drone kill should deliver one explosion kick at 10 m" % family)
 		world.free()
+
+
+func _verify_explosion_shake() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var camera := GliderCamera.new()
+	world.add_child(camera)
+	# With no rig, the standalone camera measures distance from the origin.
+	var nearby := Vector3.RIGHT * 10.0
+	var missile := RocketBlast.explosion_preset()
+	var drone := RocketBlast.explosion_preset(DroneExplosionPreset)
+	AerialExplosionVfxScript.spawn(self, nearby, missile)
+	_fail_unless(camera.get_impact_trauma() > 0.70, "Weak homing missile impact at 10 m")
+	camera.reset_follow_state()
+	AerialExplosionVfxScript.spawn(self, nearby, drone)
+	_fail_unless(camera.get_impact_trauma() > 0.50, "Weak drone rocket impact at 10 m")
+	camera.reset_follow_state()
+	AerialExplosionVfxScript.spawn_chain_flash(self, nearby)
+	_fail_unless(camera.get_impact_trauma() > 0.70, "Chain reaction lost its camera kick")
+	AerialExplosionVfxScript.spawn(self, Vector3.ZERO, missile)
+	_fail_unless(is_equal_approx(camera.get_impact_trauma(), camera.max_impact_trauma),
+			"Overlapping explosions must respect the camera shake limit")
+	camera.reset_follow_state()
+	AerialExplosionVfxScript.spawn(self, Vector3.RIGHT * 60.0, missile)
+	_fail_unless(camera.get_impact_trauma() == 0.0, "Distant blasts should leave the camera steady")
+	camera.impact_shake_enabled = false
+	AerialExplosionVfxScript.spawn(self, nearby, drone)
+	_fail_unless(camera.get_impact_trauma() == 0.0, "Explosions must respect the camera shake toggle")
+	world.free()
 
 
 func _verify_spawn() -> void:

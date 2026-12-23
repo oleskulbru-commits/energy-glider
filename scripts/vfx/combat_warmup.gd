@@ -55,6 +55,10 @@ static func run(view: Viewport) -> void:
 
 
 static func _draw_samples(holder: Node3D) -> void:
+	var heart := preload("res://scripts/vfx/eon_transfer.gd").new()
+	holder.add_child(heart)
+	heart.start(Vector3.RIGHT * 2.0)
+	heart._process(0.15)
 	AerialExplosionVfx.warmup_draw(holder)
 	var drops := CrawlerGoo.new()
 	holder.add_child(drops)

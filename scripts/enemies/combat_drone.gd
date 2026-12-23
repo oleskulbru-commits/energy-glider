@@ -5,7 +5,6 @@ extends SwarmPill
 
 const RunRandom := preload("res://scripts/game/run_random.gd")
 const AutoRifleScript = preload("res://scripts/weapons/auto_rifle.gd")
-const CameraImpactShakeScript := preload("res://scripts/player/camera_impact_shake.gd")
 const DroneHitSparkVfxScript := preload("res://scripts/vfx/drone_hit_spark_vfx.gd")
 const DroneDamageSparkVfxScript := preload("res://scripts/vfx/drone_damage_spark_vfx.gd")
 const DroneStreakVfxScript := preload("res://scripts/enemies/drone_streak_vfx.gd")
@@ -549,7 +548,7 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	EnemyAudio.play(self, &"drone_death", global_position)
 	var hit_dir := global_position - from_pos
 	_try_spawn_hit_fragments(hit_dir, false, weapon_family, true)
-	# A homing rocket already supplies its own fireball and pressure wave.
+	# A homing rocket already supplies its own fireball, pressure wave and camera kick.
 	if weapon_family != UpgradeCatalog.FAMILY_ROCKET:
 		AerialExplosionVfx.spawn(get_tree(), global_position, DESTRUCTION, 1.0, _terrain, hit_dir, self)
 		RocketBlast.spawn(SceneUtil.world_parent(get_tree()), global_position, RocketBlast.Kind.DRONE_DEATH)
@@ -558,7 +557,6 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
 		collision.disabled = true
-	CameraImpactShakeScript.request(get_tree(), global_position, 0.25, 15.0)
 	if _visual != null:
 		var streak_vfx := _visual.get_node_or_null("Body") as DroneStreakVfx
 		if streak_vfx != null:

@@ -29,7 +29,9 @@ void fragment() {
 	#endif
 	vec4 local = view_to_box * INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	vec3 surface = local.xyz / local.w;
-	vec2 centered = vfx_offset(surface.xz, vec2(length(MODEL_MATRIX[0].xyz)), VFX_FINE_TEXELS_PER_M) / 2.1;
+	// Sample the whole wave on the ground reticle grid, including the flame and noise.
+	vec2 metres_per_unit = vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz));
+	vec2 centered = vfx_offset(surface.xz, metres_per_unit, VFX_TEXELS_PER_M) / 2.1;
 	float radius = length(centered);
 	if (radius > 1.0 || abs(surface.y) >= 0.425) {
 		discard;

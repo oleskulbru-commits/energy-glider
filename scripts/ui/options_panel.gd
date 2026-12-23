@@ -4,7 +4,7 @@ signal dismissed
 const UI := preload("res://scripts/ui/menu_style.gd")
 const Settings := preload("res://scripts/game/game_settings.gd")
 const TABS := ["Gameplay", "Controls", "Audio", "Graphics", "Accessibility"]
-const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440)]
+const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440), Vector2i(3840,2160)]
 var _page: VBoxContainer
 var _tabs: VBoxContainer
 var _capture := ""
@@ -139,8 +139,12 @@ func show_tab(tab: String) -> void:
 			var fps := [0, 30, 60, 90, 120, 144, 165, 240]
 			var limit := _pick("Frame limit", ["Unlimited","30","60","90","120","144","165","240"], maxi(0,fps.find(Engine.max_fps)))
 			limit.item_selected.connect(func(i: int): _save_option(fps[i], "fps"))
-			var quality := _pick("3D render quality", ["Performance · 60%", "Balanced · 80%", "Native · 100%"], Settings.preferences.get("quality", 2))
+			var quality := _pick("3D render quality", [
+				"Performance · 60%", "Balanced · 80%", "Standard · 100%",
+				"Native · Unfiltered", "Native · TAA"
+			], Settings.preferences.get("quality", 2))
 			quality.item_selected.connect(_save_option.bind("quality"))
+			UI.label(_page, "Native uses the full window resolution. TAA reduces shimmer in motion.", 23, UI.ICE)
 		"Accessibility":
 			_toggle("Camera shake", "shake", true)
 			_toggle("Reduce menu motion", "reduced", false)

@@ -58,6 +58,7 @@ func _run() -> void:
 
 
 func _check_effect_shaders() -> void:
+	var ground := ["assets/vfx/shaders/laser_impact_shockwave"]
 	var soft := [
 		"shaders/fire_particle", "shaders/rocket_flash", "shaders/muzzle_flash",
 		"shaders/rocket_smoke", "shaders/drone_debris_smoke", "assets/vfx/shaders/aerial_explosion",
@@ -66,12 +67,13 @@ func _check_effect_shaders() -> void:
 	var fine := [
 		"assets/vfx/shaders/drone_hit_spark", "shaders/rifle_tracer", "shaders/drone_mg_tracer",
 		"assets/vfx/shaders/laser_tracer", "assets/vfx/shaders/laser_beam", "assets/vfx/shaders/laser_contact",
-		"assets/vfx/shaders/laser_impact_shockwave", "shaders/drone_laser_head", "shaders/drone_laser_plasma",
-		"assets/vfx/shaders/leaper_wake",
+		"shaders/drone_laser_head", "shaders/drone_laser_plasma", "assets/vfx/shaders/leaper_wake",
 	]
 	var mixed := ["shaders/rocket_fragments", "shaders/rifle_flash"]
-	for path in soft + fine + mixed:
+	for path in ground + soft + fine + mixed:
 		var shader := load("res://%s.gdshader" % path) as Shader
+		if path in ground:
+			_check(shader.code.contains("VFX_TEXELS_PER_M"), path + " needs the ground grid")
 		if path in soft or path in mixed:
 			_check(shader.code.contains("VFX_SOFT_TEXELS_PER_M"), path + " needs the soft grid")
 		if path in fine or path in mixed:

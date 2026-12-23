@@ -63,6 +63,18 @@ func _run() -> void:
 		var sun_x := camera.unproject_position(camera.global_position + sun_dir * 1000.0).x
 		_check(tower_x < sun_x and sun_x - tower_x < resolution.y * 0.035, "Sun must peek past the tower")
 	var rider := scene.get_node("Rider") as Node3D
+	var board := rider.get_node("Model/GliderRoot/GliderBoard") as Node3D
+	for path in [GliderFootIk.LEG_IK_LEFT, GliderFootIk.LEG_IK_RIGHT]:
+		_check(not rider.get_node(path).active, "The title must not pull either leg into the riding stance")
+	# In board space the deck is at y = 0.044. With the boots flat, the
+	# ankle joints sit 0.065 above it and the toe joints just 0.006 above it.
+	var foot_heights := {
+		skeleton.find_bone("mixamorig_LeftFoot"): 0.109,
+		skeleton.find_bone("mixamorig_RightFoot"): 0.109,
+		skeleton.find_bone("mixamorig_LeftToeBase"): 0.050,
+		skeleton.find_bone("mixamorig_RightToeBase"): 0.050,
+	}
+	var max_foot_error := 0.0
 	var playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var animation_start := playback.get_current_play_position()
 	var sail := tree.get("parameters/sail/playback") as AnimationNodeStateMachinePlayback
@@ -89,9 +101,14 @@ func _run() -> void:
 		previous = pivot.quaternion
 		min_yaw = minf(min_yaw, rider.rotation.y)
 		max_yaw = maxf(max_yaw, rider.rotation.y)
+		var to_board := board.global_transform.affine_inverse() * skeleton.global_transform
+		for joint in foot_heights:
+			var point := to_board * skeleton.get_bone_global_pose(joint).origin
+			max_foot_error = maxf(max_foot_error, absf(point.y - foot_heights[joint]))
 		var body := skeleton.to_global(skeleton.get_bone_global_pose(neck).origin)
 		var screen := camera.unproject_position(body) / Vector2(scene.size)
 		_check(absf(screen.x - 2.0 / 3.0) < 0.01, "Idle turn moved the rider off the right third")
+	_check(max_foot_error < 0.004, "Boots lost contact with the deck during idle (error %s)" % max_foot_error)
 	_check(largest_step < deg_to_rad(2.0), "Mast snapped when the rider's idle looped")
 	_check(max_yaw - min_yaw > deg_to_rad(15.0), "The glider must visibly turn as it hovers")
 	_check(camera.transform.is_equal_approx(camera_pose), "Idle motion must leave the camera fixed")

@@ -26,6 +26,8 @@ func _run() -> void:
 	_verify_aimed_fire_matches_reticle()
 	_verify_aim_lock_reticles_hud()
 	_verify_bracket_feedback()
+	if DisplayServer.get_name() != "headless":
+		await _verify_lock_pixels()
 	await _verify_terrain_cover()
 	if _failed:
 		quit(1)
@@ -95,7 +97,8 @@ func _verify_aim_chip_border() -> void:
 		"Held Aim border should turn green"
 	)
 	var layer := hud.get_node("%AimReticleLayer") as Control
-	_fail_unless(layer.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Crisp aim layer")
+	_fail_unless(layer.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Reticles must not intercept aim input")
+	_fail_unless(layer.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Keep the lock layer pixel sharp")
 	hud.queue_free()
 
 
@@ -190,7 +193,7 @@ func _verify_aim_lock_reticles_hud() -> void:
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Shared lock draws only once")
 	var original := hud._aim_reticle_pool[0]
-	_fail_unless(original._ink == Bracket.AUTO, "Automatic fire should use muted green")
+	_fail_unless(original.self_modulate == Bracket.AUTO, "Automatic fire should use muted mint")
 	missile._target = near
 	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
@@ -238,14 +241,43 @@ func _verify_bracket_feedback() -> void:
 	view.add_child(drone)
 	drone.global_position = Vector3(3, 2, -60)
 	var marker := hud._bracket_for(drone, true)
-	_fail_unless(marker.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Nearest bracket filtering")
+	_fail_unless(marker.material is ShaderMaterial and marker.material.shader == Bracket.RETICLE,
+			"Draw the lock with the targeting shader")
+	_fail_unless(marker.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Lock icons use nearest sampling")
 	marker.tracked = true
 	hud._update_aim_lock_reticles(true, true, 0.01)
 	var start := marker._half_px
+	var acquiring: Vector2 = marker.get_instance_shader_parameter(&"cues")
+	_fail_unless(acquiring.x > 0.0 and acquiring.x < 1.0 and not marker.has_visible_lock(),
+			"The diamond should close before the centre lights up")
 	marker.tracked = true
 	hud._update_aim_lock_reticles(true, true, 0.12)
-	_fail_unless(marker._ink == Bracket.MINT and marker._half_px.x < start.x, "Mint lock contracts over 130 ms")
-	_fail_unless(marker.position == camera.unproject_position(drone.hit_center()).round(), "Frame drone center")
+	_fail_unless(marker.self_modulate == Bracket.MINT and marker._half_px.x < start.x, "Mint lock contracts over 130 ms")
+	_fail_unless(marker.position.is_equal_approx(camera.unproject_position(drone.hit_center()).round()),
+			"Snap the target projection to display pixels")
+	_fail_unless(marker.get_instance_shader_parameter(&"hud_scale") == 1.0,
+			"Use the native HUD grid at 1080p")
+	_fail_unless(marker.get_instance_shader_parameter(&"cues") == Vector2.RIGHT, "Manual lock confirms acquisition")
+	var distant := CombatDrone.new()
+	view.add_child(distant)
+	distant.global_position = Vector3(-3, 2, -200)
+	var other := Bracket.new()
+	hud.get_node("%AimReticleLayer").add_child(other)
+	other.acquire(distant, true)
+	other.tracked = true
+	other.advance(camera, Bracket.LOCK_SEC, true, false, Vector2.ONE)
+	_fail_unless(marker.material == other.material
+			and marker.get_instance_shader_parameter(&"half_size") != other.get_instance_shader_parameter(&"half_size"),
+			"Simultaneous locks should share a shader but keep independent sizes")
+	var stretch := Vector2.ONE * (2.0 / 3.0)
+	other.tracked = true
+	other.advance(camera, 0.016, true, false, stretch)
+	_fail_unless(is_equal_approx(other.get_instance_shader_parameter(&"hud_scale"), stretch.y)
+			and (other.position * stretch).is_equal_approx((camera.unproject_position(distant.hit_center()) * stretch).round()),
+			"Scale the 720p icon while keeping its centre on whole pixels")
+	other.release()
+	other.free()
+	distant.free()
 	for distance in [5.0, 200.0]:
 		drone.position.z = -distance
 		marker.tracked = true
@@ -271,11 +303,19 @@ func _verify_bracket_feedback() -> void:
 	_fail_unless(marker.target == pill and hud._aim_reticle_pool.size() == 1, "Reuse the inactive slot")
 	pill.take_damage(1)
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(marker._ink == Color.WHITE, "Confirmed damage flashes white")
+	_fail_unless(marker.self_modulate == Color.WHITE and marker.get_instance_shader_parameter(&"cues") == Vector2.DOWN,
+			"Auto hit flashes white and moves the side marks without retaining a manual lock")
 	var impact := marker._half_px
 	hud._update_aim_lock_reticles(true, false, Bracket.HIT_SEC)
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(marker._half_px.x > impact.x and marker._ink == Bracket.AUTO, "Recover after hit twitch")
+	_fail_unless(marker._half_px.x > impact.x and marker.self_modulate == Bracket.AUTO, "Recover after hit twitch")
+	var settled := marker._half_px
+	pill.take_damage(1)
+	marker.tracked = true
+	marker.advance(camera, 0.016, false, true, Vector2.ONE)
+	_fail_unless(marker._half_px == settled and marker.self_modulate == Color.WHITE
+			and marker.get_instance_shader_parameter(&"cues") == Vector2.ZERO,
+			"Reduced motion keeps hit color without moving the reticle or side marks")
 	pill.free()
 	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
 
@@ -287,12 +327,41 @@ func _verify_bracket_feedback() -> void:
 	pill.take_damage(100, Vector3.ZERO, true)
 	pill.free()
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(marker.visible and marker._ink.is_equal_approx(Bracket.GOLD), "Lethal critical survives target deletion")
+	_fail_unless(marker.visible and marker.self_modulate.is_equal_approx(Bracket.GOLD), "Lethal critical survives target deletion")
 	var burst := marker._half_px
 	hud._update_aim_lock_reticles(true, false, 0.09)
 	_fail_unless(marker._half_px.x > burst.x and marker.modulate.a < 1.0, "Destroyed lock expands and fades")
 	hud._update_aim_lock_reticles(true, false, 0.08)
 	_fail_unless(not marker.visible and marker.target_id == 0, "Death animation releases the slot")
+	view.free()
+
+
+func _verify_lock_pixels() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(160, 80)
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	root.add_child(view)
+	var camera := Camera3D.new()
+	var target := Node3D.new()
+	var marker := Bracket.new()
+	view.add_child(camera)
+	view.add_child(target)
+	view.add_child(marker)
+	target.position = Vector3.FORWARD * 100.0
+	marker.acquire(target, true)
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC, true, false, Vector2.ONE)
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	# The minimum diamond has an 18 px radius. Its diagonal should move
+	# one pixel inward per row, even where the two tips have joined.
+	var center := view.size / 2
+	for y in range(4, 12):
+		var edge := center + Vector2i(17 - y, y)
+		var core := image.get_pixelv(edge).a
+		_fail_unless(core > image.get_pixelv(edge + Vector2i.RIGHT).a and core > image.get_pixelv(edge + Vector2i.LEFT).a,
+				"Lock should step by one HUD pixel at row %d" % y)
 	view.free()
 
 

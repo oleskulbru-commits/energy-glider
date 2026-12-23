@@ -2,6 +2,8 @@ extends SceneTree
 
 const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
+const Transfer := preload("res://scripts/vfx/eon_transfer.gd")
+var _failed := false
 
 
 class HomePeak extends TerrainManager:
@@ -16,12 +18,13 @@ func _init() -> void:
 func _fail_unless(condition: bool, message: String) -> void:
 	if not condition:
 		push_error(message)
-		quit(1)
+		_failed = true
 
 
 func _run_tests() -> void:
 	_verify_home_tower_clearance()
 	_verify_pickup_model()
+	_verify_transfer()
 	_verify_integrity_loss()
 	_verify_try_again_gate()
 	_verify_difficulty_bonus()
@@ -33,8 +36,9 @@ func _run_tests() -> void:
 	_verify_sticky_integrity_after_first_collect()
 	_verify_eon_tracker_always_while_awaiting()
 	_verify_retry_pickup_heal()
-	print("E.O.N verification passed.")
-	quit(0)
+	if not _failed:
+		print("E.O.N verification passed.")
+	quit(int(_failed))
 
 
 func _verify_pickup_model() -> void:
@@ -51,15 +55,56 @@ func _verify_pickup_model() -> void:
 		is_equal_approx(body.get_instance_shader_parameter(&"integrity"), 0.66),
 		"The dropped E.O.N. should show its remaining integrity")
 	director.integrity_changed.emit(32)
-	_fail_unless(is_equal_approx(body.get_instance_shader_parameter(&"integrity"), 0.32),
-		"Missing a recovery should update the existing pickup")
+	for mesh: MeshInstance3D in [body, far, pickup.get_node("Visual/SkyBeam")]:
+		_fail_unless(is_equal_approx(mesh.get_instance_shader_parameter(&"integrity"), 0.32),
+			"Missing a recovery should update both heart models and the halo")
 	var rider := Node3D.new()
 	director.add_child(rider)
 	rider.position = Vector3(7.1, 0.0, 0.0)
-	_fail_unless(not pickup.try_collect(rider), "The orbit ring should not expand pickup range")
+	_fail_unless(not pickup.try_collect(rider), "The halo should not expand pickup range")
+	_fail_unless(not rider.has_node("EonTransfer"), "A near miss should not trigger the pickup effect")
 	rider.position = Vector3(7.0, 5.0, 0.0)
 	_fail_unless(pickup.try_collect(rider), "The pickup should still use horizontal distance")
 	director.free()
+
+
+func _verify_transfer() -> void:
+	var original := GameSettings.preferences
+	GameSettings.preferences = original.duplicate()
+	for reduced in [false, true]:
+		GameSettings.preferences.reduced = reduced
+		var pickup := EonDirectorScript.EonPickupScene.instantiate() as EonPickup
+		var rider := Node3D.new()
+		root.add_child(pickup)
+		root.add_child(rider)
+		pickup.position = Vector3(12, 1, -7)
+		rider.position = Vector3(12, 1, 0)
+		var heart := pickup.get_node("Visual/Body") as MeshInstance3D
+		var source := heart.global_position
+		_fail_unless(pickup.try_collect(rider), "Missing pickup on approach")
+		_fail_unless(not pickup.try_collect(rider), "One heart should trigger only one transfer")
+		pickup.free()
+		var fx := rider.get_node_or_null("EonTransfer") as Transfer
+		_fail_unless(fx != null, "Transfer must outlive the core")
+		if fx != null:
+			rider.position.z -= 3.0
+			rider.rotation.y = 0.7
+			fx._process(0.14)
+			var start: Vector3 = fx.get_instance_shader_parameter(&"source")
+			_fail_unless(heart.global_position.is_equal_approx(source) and fx.to_global(start).is_equal_approx(source),
+				"The flying ribbons must start at the heart even as the player moves")
+			_fail_unless(heart.get_instance_shader_parameter(&"harvest") > 0.0, "Missing release animation")
+			_fail_unless(fx.multimesh.instance_count == (1 if reduced else 3)
+					and fx._sparks.get_instance_shader_parameter(&"reduced") == reduced,
+				"Reduced effects should keep one trail and suppress the flashes")
+			rider.position.z -= 19.0
+			fx._process(0.05)
+			_fail_unless(fx._age >= Transfer.TRAILS_END and heart.is_queued_for_deletion(),
+				"At full boost only the rider's orbit and sparks should remain")
+			fx._process(Transfer.DURATION)
+			_fail_unless(fx.is_queued_for_deletion(), "The pickup must release its effect")
+		rider.free()
+	GameSettings.preferences = original
 
 
 func _verify_home_tower_clearance() -> void:

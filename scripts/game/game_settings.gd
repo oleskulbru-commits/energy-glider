@@ -7,6 +7,8 @@ extends RefCounted
 const SAVE_PATH := "user://settings.cfg"
 const DEFAULT_VOLUME := 1.0
 const SILENT_DB := -80.0
+const NATIVE_UNFILTERED := 3
+const NATIVE_TAA := 4
 
 static var save_path := SAVE_PATH
 

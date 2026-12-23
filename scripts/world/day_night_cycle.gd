@@ -18,6 +18,10 @@ signal time_changed(normalized: float)
 @export var sun_max_elevation_deg := 32.0
 
 const TRANSITION_BLEND := 0.04
+## Fraction of the night spent fading through blue hour at either end.
+const TWILIGHT_FRACTION := 0.06
+# Sky rays from the center travel one radius through night_volume.gdshader.
+const NIGHT_SKY_TRANSMISSION := exp(-NightVolume.DENSITY * NightVolume.RADIUS_M)
 const SUN_NIGHT_ELEVATION_DEG := -25.0
 
 # Each half has its own clock so changes to day length preserve the lighting cues.
@@ -35,10 +39,10 @@ const SKY_KEYS := [
 	[0.76, [Color("215ca5"), Color("e9e1d3"), Color("b5a8aa"), Color("8b91af"), Color("fff1cf"), Color("ffdbad"), 1.48]],
 	[0.91, [Color("46498e"), Color("ffb564"), Color("da8865"), Color("88607f"), Color("ffbd65"), Color("ffa14d"), 1.85]],
 	[1.00, [Color("372667"), Color("fa6263"), Color("a44663"), Color("582850"), Color("ff6841"), Color("ff5730"), 0.18]],
-	[1.10, [Color("101e66"), Color("7376ce"), Color("454c8c"), Color("292955"), Color("af74a2"), Color("94a6ff"), 0.15]],
-	[1.27, MIDNIGHT],
-	[1.73, MIDNIGHT],
-	[1.90, [Color("12296c"), Color("798ed9"), Color("4c598e"), Color("303467"), Color("a197cb"), Color("9dbaff"), 0.15]],
+	[1.0 + TWILIGHT_FRACTION * 0.5, [Color("101e66"), Color("7376ce"), Color("454c8c"), Color("292955"), Color("af74a2"), Color("94a6ff"), 0.15]],
+	[1.0 + TWILIGHT_FRACTION, MIDNIGHT],
+	[2.0 - TWILIGHT_FRACTION, MIDNIGHT],
+	[2.0 - TWILIGHT_FRACTION * 0.5, [Color("12296c"), Color("798ed9"), Color("4c598e"), Color("303467"), Color("a197cb"), Color("9dbaff"), 0.15]],
 	[2.00, SUNRISE],
 ]
 
@@ -47,6 +51,7 @@ var time_normalized := 0.0
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
 var _sky_material: Material
+var _night_haze: NightVolume.Haze
 var _wind_seconds := 0.0
 var _was_night := false
 var _base_day_phase_sec := -1.0
@@ -220,11 +225,23 @@ func _apply_time_visuals() -> void:
 	var a: Array = SKY_KEYS[i - 1][1]
 	var b: Array = SKY_KEYS[i][1]
 	var weight := smoothstep(SKY_KEYS[i - 1][0], SKY_KEYS[i][0], phase)
-	var local_night := _volume_night_blend()
+	var clock_night := smoothstep(0.0, TWILIGHT_FRACTION, minf(phase - 1.0, 2.0 - phase))
+	var visible_night := _volume_night_blend()
+	var local_night := visible_night
+	if is_night() and clock_night < 1.0:
+		# The boss hides its spheres at dusk. Keep their interiors dark through
+		# twilight so a player already inside one doesn't see a bright flash.
+		local_night = _volume_night_blend(true)
+	var darkness := maxf(local_night, clock_night)
+	var haze_opacity := darkness - visible_night
+	_update_night_haze(haze_opacity)
 	var sunlight := _sky_color(a, b, weight, SUNLIGHT, local_night)
 	if _sun != null:
-		# At night the same light provides cool fill from above the horizon.
 		var light_dir := Vector3(sun_dir.x, absf(sun_dir.y), sun_dir.z)
+		if clock_night > 0.0:
+			# Keep the cool fill above the dune crests even just after sunset.
+			var elevation := lerpf(asin(light_dir.y), deg_to_rad(-SUN_NIGHT_ELEVATION_DEG), clock_night)
+			light_dir = _sun_pos_from_angles(atan2(light_dir.x, light_dir.z), elevation)
 		_sun.basis = Basis.looking_at(-light_dir, Vector3.UP)
 		_sun.light_energy = lerpf(lerpf(a[ENERGY], b[ENERGY], weight), MIDNIGHT[ENERGY], local_night)
 		_sun.light_color = sunlight
@@ -239,7 +256,12 @@ func _apply_time_visuals() -> void:
 		sky.set_shader_parameter("cloud_light", _sky_color(a, b, weight, CLOUD_LIGHT, local_night))
 		sky.set_shader_parameter("sun_color", sunlight)
 		sky.set_shader_parameter("sun_direction", sun_dir)
-		sky.set_shader_parameter("local_night", local_night)
+		sky.set_shader_parameter("local_night", darkness)
+		# Cancel only the clock haze on starlight, including its twilight fade.
+		var star_gain := 1.0
+		if _night_haze != null and _night_haze.visible:
+			star_gain = 1.0 / lerpf(1.0, NIGHT_SKY_TRANSMISSION, minf(clock_night, haze_opacity))
+		sky.set_shader_parameter("star_gain", star_gain)
 		sky.set_shader_parameter("wind_seconds", _wind_seconds)
 	elif _sky_material is ProceduralSkyMaterial:
 		_sky_material.sky_top_color = top
@@ -247,8 +269,23 @@ func _apply_time_visuals() -> void:
 
 	if _environment != null and _environment.environment != null and animate_fog:
 		_environment.environment.fog_light_color = _sky_color(a, b, weight, HAZE, local_night)
-		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - local_night)
+		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - darkness)
 		_environment.environment.fog_density = lerpf(0.0022, 0.00085, daylight)
+
+
+func _update_night_haze(opacity: float) -> void:
+	# At the center of the Sun Eater's sphere every direction has the same depth.
+	var camera := get_viewport().get_camera_3d() if opacity > 0.0 and _environment != null else null
+	if camera == null:
+		if _night_haze != null:
+			_night_haze.hide()
+		return
+	if _night_haze == null:
+		_night_haze = NightVolume.Haze.new()
+		_night_haze.name = "NightHaze"
+		add_child(_night_haze)
+	_night_haze.global_position = camera.global_position
+	_night_haze.set_opacity(opacity)
 
 
 func _sky_color(a: Array, b: Array, weight: float, channel: int, local_night: float) -> Color:
@@ -281,13 +318,15 @@ func _visual_daylight_blend() -> float:
 	return _daylight_blend() * (1.0 - _volume_night_blend())
 
 
-func _volume_night_blend() -> float:
+func _volume_night_blend(include_hidden := false) -> float:
 	var tree := get_tree()
 	if tree == null:
 		return 0.0
 	var peak := 0.0
 	for node in tree.get_nodes_in_group("night_volume"):
-		if node.has_method("camera_night_blend"):
+		if include_hidden and node is NightVolume:
+			peak = maxf(peak, node.camera_night_blend(true))
+		elif node.has_method("camera_night_blend"):
 			peak = maxf(peak, float(node.call("camera_night_blend")))
 	return clampf(peak, 0.0, 1.0)
 

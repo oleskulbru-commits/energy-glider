@@ -1,19 +1,19 @@
 extends Control
 
-## One pooled HUD marker. Only the silhouette is framed here. Weapons still
-## shoot at their own closest point on the target's collision shape.
+## One pooled lock icon per enemy. The diamond marks the visual centre.
+## Weapons still aim at their closest point on the target's collision shape.
 const LOCK_SEC := 0.13
 const HIT_SEC := 0.10
 const RELEASE_SEC := 0.10
 const DESTROY_SEC := 0.18
 const MIN_HALF := Vector2(28, 19)
 const MAX_HALF := Vector2(86, 62)
-const MINT := Color("76ffac")
-const AUTO := Color("7fc79b")
-const TICK := Color("e6ffec")
-const OUTLINE := Color("142731de")
-const GOLD := Color("ffd638")
-const SIDES := [-1, 1]
+const RETICLE := preload("res://shaders/aim_bracket.gdshader")
+const MINT := Color("8affd3")
+const AUTO := Color("9fe4d2")
+const GOLD := Color("ffcf80")
+
+static var _shared_material: ShaderMaterial
 
 var target_id := 0
 var target: Node3D
@@ -28,15 +28,17 @@ var _critical := false
 var _destroyed := false
 var _aimed := false
 var _half_px := Vector2.ZERO
-var _ink := MINT
-var _tick := Color.WHITE
-var _tick_length := 0
-var _stroke := 3
+var _hud_scale := 0.0
+var _cues := Vector2.ZERO
 
 
 func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_NEAREST
+	if not _shared_material:
+		_shared_material = ShaderMaterial.new()
+		_shared_material.shader = RETICLE
+	material = _shared_material
 	hide()
 
 
@@ -146,8 +148,7 @@ func _project(camera: Camera3D, pixels: Vector2, hit: float, reduced: bool) -> v
 		extent *= 1.0 + 0.28 * entry * entry - hit * (0.10 if _critical else 0.06)
 		if _destroyed:
 			extent *= 1.0 + 0.34 * fade
-	# Canvas stretch is fractional at 720p. Snap the strokes in actual
-	# display pixels so the outline doesn't blink as the camera moves.
+	# Keep the reticle in display pixels under fractional canvas stretch.
 	scale = Vector2.ONE / pixels
 	position = (center * pixels).round() * scale
 	var opacity := 1.0 - (fade * fade if _destroyed else fade)
@@ -157,38 +158,25 @@ func _project(camera: Camera3D, pixels: Vector2, hit: float, reduced: bool) -> v
 
 
 func _update_style(extent: Vector2, density: float, hit: float, reduced: bool) -> void:
-	var flash := GOLD if _critical else Color.WHITE
-	var strength := minf(1.0, hit * 1.75)
-	var ink := (MINT if _aimed else AUTO).lerp(flash, strength)
-	var tick := (TICK if _aimed else AUTO).lerp(flash, strength)
-	var stroke := maxi(2, roundi(2.5 * density))
-	var length := 0 if reduced else roundi(hit * (3 if _critical else 2) * stroke)
-	if extent != _half_px or ink != _ink or tick != _tick or length != _tick_length or stroke != _stroke:
+	# One small quad per pooled marker. Tracking only moves the Control.
+	if extent != _half_px:
 		_half_px = extent
-		_stroke = stroke
-		_ink = ink
-		_tick = tick
-		_tick_length = length
+		set_instance_shader_parameter(&"half_size", extent)
+	if density != _hud_scale:
+		_hud_scale = density
+		set_instance_shader_parameter(&"hud_scale", density)
 		queue_redraw()
+	var flash := GOLD if _critical else Color.WHITE
+	self_modulate = (MINT if _aimed else AUTO).lerp(flash, minf(1.0, hit * 1.75))
+	var kick := 0.0 if reduced else hit * (1.5 if _critical else 1.0)
+	var progress := 1.0 if reduced else _age / LOCK_SEC
+	var cues := Vector2(progress if _aimed else 0.0, kick)
+	if cues != _cues:
+		_cues = cues
+		set_instance_shader_parameter(&"cues", cues)
 
 
 func _draw() -> void:
-	# Integer rectangles batch together. Moving a settled lock only changes
-	# the Control transform, so it doesn't need to rebuild its drawing.
-	var steps := 3 if _half_px.y >= 9 * _stroke else 2
-	var arm := minf(5 * _stroke, _half_px.y - (steps + 2) * _stroke)
-	var outline := maxi(1, roundi(_stroke / 3.0))
-	for layer in 2:
-		var border := outline if layer == 0 else 0
-		var color := OUTLINE if border else _ink
-		for x in SIDES:
-			for y in SIDES:
-				var sign_xy := Vector2(x, y)
-				for step in steps + 1:
-					var corner := (_half_px - Vector2(step, steps - step) * _stroke) * sign_xy
-					var segment := Vector2(arm if step == steps else _stroke, arm if step == 0 else _stroke)
-					var rect := Rect2(corner, -segment * sign_xy).abs()
-					draw_rect(rect.grow(border), color)
-			var edge := Vector2(x * (_half_px.x + 2), -floorf(_stroke * 0.5))
-			var dash := Rect2(edge, Vector2(-x * (_stroke * 3 + _tick_length), _stroke)).abs()
-			draw_rect(dash.grow(border), OUTLINE if border else _tick)
+	# Leave room for the open chevrons and their fringe at any HUD scale.
+	var bounds := (Vector2(76, 36) * _hud_scale).ceil()
+	draw_rect(Rect2(-bounds, bounds * 2.0), Color.WHITE)

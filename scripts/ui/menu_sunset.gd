@@ -72,18 +72,35 @@ func _ready() -> void:
 	_wind.set_physics_process(false)
 	_sand.set_process(false)
 	$Rider/GliderAnimController.set_process(false)
+	# Both legs should follow Eve_Idle. The riding targets are much farther apart.
+	for path in [GliderFootIk.LEG_IK_LEFT, GliderFootIk.LEG_IK_RIGHT]:
+		_rider.get_node(path).active = false
 	_animation.get("parameters/body/playback").start("grounded")
 	_animation.get("parameters/sail/playback").start("sail_up")
 	_animation.advance(0.0)
 	_animation.advance(1.2)
 	_animation.set("parameters/idle_speed/scale", 0.5)
-	get_node(SKELETON).add_child(_look)
+	var skeleton := get_node(SKELETON) as Skeleton3D
+	_level_idle_feet(skeleton)
+	skeleton.add_child(_look)
 	var towers := TitleTowers.new()
 	towers.name = "Towers"
 	add_child(towers)
 	_frame_rider()
 	size_changed.connect(_frame_rider)
 	_advance(1.2)
+
+
+func _level_idle_feet(skeleton: Skeleton3D) -> void:
+	# The left sole rests on the deck, but the right sits about 2 cm inside it.
+	# Eve_Idle only keys ankle rotations, so this position correction lasts the loop.
+	var board := $Rider/Model/GliderRoot/GliderBoard as Node3D
+	var up := (skeleton.global_basis.inverse() * board.global_basis.y).normalized()
+	var left := skeleton.find_bone("mixamorig_LeftFoot")
+	var right := skeleton.find_bone("mixamorig_RightFoot")
+	var pose := skeleton.get_bone_global_pose(right)
+	pose.origin += (skeleton.get_bone_global_pose(left).origin - pose.origin).project(up)
+	skeleton.set_bone_global_pose(right, pose)
 
 
 func apply_preferences() -> void:
