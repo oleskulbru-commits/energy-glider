@@ -7,6 +7,7 @@ const SAND_PATH := "res://assets/materials/sand.tres"
 const TEXTURE_128_PREFIX := "res://assets/materials/textures/Desert_Texture/128/"
 const MARS_TINT := Color(1.15, 0.78, 0.58, 1)
 const TINT_EPSILON := 0.02
+var _failed := false
 
 
 func _init() -> void:
@@ -45,12 +46,13 @@ func _init() -> void:
 	_fail_unless(sand.uv1_triplanar, "Sand UV1 triplanar must be enabled")
 	_fail_unless(sand.uv1_world_triplanar, "Sand UV1 world triplanar must be enabled")
 	_fail_unless(
-		is_equal_approx(sand.uv1_scale.x, 0.2) and is_equal_approx(sand.uv1_scale.y, 0.2),
-		"Sand UV1 scale should be 0.2 (got %s)" % sand.uv1_scale
+		sand.uv1_scale.is_equal_approx(Vector3.ONE * 0.1),
+		"World triplanar sand should repeat every 10 m on all axes (got %s)" % sand.uv1_scale
 	)
 
-	print("Sand material verification passed.")
-	quit(0)
+	if not _failed:
+		print("Sand material verification passed.")
+	quit(int(_failed))
 
 
 func _assert_texture_path(texture: Texture2D, filename: String) -> void:
@@ -67,4 +69,4 @@ func _fail_unless(condition: bool, message: String) -> void:
 	if condition:
 		return
 	push_error(message)
-	quit(1)
+	_failed = true

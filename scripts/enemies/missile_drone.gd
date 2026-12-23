@@ -17,10 +17,14 @@ const AIR_VOLLEY_CENTER_JITTER_MIN_M := 2.0
 const AIR_VOLLEY_CENTER_JITTER_MAX_M := 4.0
 const HAIL_COOLDOWN_SEC := 7.0
 const SIEGE_ROCKET_COUNT := 8
-const FALL_TELEGRAPH_SEC := DroneRocketScript.STRAIGHT_SEC + DroneRocketScript.FLIGHT_SEC
 const STAGGER_SEC := 0.1
 const SPAWN_SLOT_COUNT := 6
 const AIM_FACE_XFADE_SEC := 0.4
+# Leave room for the luminous edges and the projection on a slope.
+const LANDING_GAP_M := 2.0 * GroundReticleScript.MARKER_RADIUS_M + 1.0
+const GOLDEN_ANGLE := 2.39996323
+# Alternate opposite sides and rows of the six-tube launcher.
+const GROUND_BARRELS := [0, 5, 1, 3, 2, 4]
 
 var _cooldown_left := 1.5
 var _rng_hail := RandomNumberGenerator.new()
@@ -87,6 +91,8 @@ func _begin_hail(count_override: int = 0) -> void:
 	)
 	_hail_center_bias = Vector3(cos(bias_angle) * bias_dist, 0.0, sin(bias_angle) * bias_dist)
 	_firing_hail = true
+	if not garrisoned or _garrison_aggroed:
+		EnemyAudio.follow(self, &"drone_lock")
 	_stagger_left = AIM_FACE_XFADE_SEC
 	_hail_rockets_fired = 0
 	_begin_aim_face_xfade()
@@ -110,50 +116,65 @@ func _fire_next_rocket() -> void:
 	var parent := SceneUtilScript.world_parent(get_tree(), self)
 	var rocket = DroneRocketScript.new()
 	parent.add_child(rocket)
+	var siege := garrisoned and not _garrison_aggroed
+	var ground_shot := not siege and not uses_air_targeting()
 	var slot_index := _hail_rockets_fired % SPAWN_SLOT_COUNT
+	if ground_shot:
+		slot_index = GROUND_BARRELS[slot_index]
 	var spawn_transform := _get_spawn_slot_transform(slot_index)
 	_hail_rockets_fired += 1
-	if garrisoned and not _garrison_aggroed:
+	if siege:
 		var impact := _shield_siege_aim()
 		impact += offset * 0.12
-		rocket.launch_to_air_point(
-			spawn_transform.origin,
-			impact,
-			spawn_transform,
-			null,
-			DRONE_SIZE_MULT
-		)
-	elif uses_air_targeting():
+		rocket.launch_to_air_point(spawn_transform.origin, impact, spawn_transform)
+	elif not ground_shot:
 		var lead := _lead_point_3d()
 		var air_offset := air_offset_from_ground(offset, _rng_hail)
 		var impact := lead + _hail_center_bias + air_offset
-		rocket.launch_to_air_point(
-			spawn_transform.origin,
-			impact,
-			spawn_transform,
-			null,
-			DRONE_SIZE_MULT
-		)
+		rocket.launch_to_air_point(spawn_transform.origin, impact, spawn_transform)
 	else:
-		var lead := _lead_point()
-		var impact := lead + offset
-		var ground := impact
-		if _terrain != null:
-			ground.y = _terrain.sample_height(impact.x, impact.z)
+		var impact := _clear_landing(_lead_point(), offset)
+		# Fan the outer tubes apart and send the upper row over the lower one.
+		var yaw := deg_to_rad(15.0) * (slot_index % 3 - 1)
+		var pitch := deg_to_rad(-32.0 if slot_index < 3 else -2.0)
+		var fan := Basis.from_euler(Vector3(pitch, yaw, 0.0))
+		spawn_transform.basis = spawn_transform.basis.orthonormalized() * fan
+		rocket.launch_from_drone(spawn_transform.origin, impact, _terrain, spawn_transform)
+		# A top-level marker stays on the dune and exits with its own rocket.
 		var reticle = GroundReticleScript.new()
-		parent.add_child(reticle)
-		reticle.place(ground, FALL_TELEGRAPH_SEC, _terrain)
-		rocket.launch_from_drone(
-			spawn_transform.origin,
-			ground,
-			_terrain,
-			spawn_transform,
-			null,
-			DRONE_SIZE_MULT
-		)
+		rocket.add_child(reticle)
+		reticle.place(impact, rocket.flight_duration(), _terrain)
 	_stagger_left = STAGGER_SEC
 	if _pending_offsets.is_empty():
 		_firing_hail = false
+
+
+func _clear_landing(lead: Vector3, offset: Vector3) -> Vector3:
+	# Check all drones in this world, including missiles outliving their launcher.
+	var occupied := PackedVector2Array()
+	var world := get_world_3d()
+	for marker: GroundReticle in get_tree().get_nodes_in_group(GroundReticleScript.ACTIVE_GROUP):
+		if marker.get_world_3d() == world and not marker.is_queued_for_deletion():
+			var p := marker.global_position
+			occupied.append(Vector2(p.x, p.z))
+	var center := Vector2(lead.x, lead.z)
+	var aim := Vector2(offset.x, offset.z)
+	# Keep the original shot if free. On conflict, spiral out from the
+	# predicted position until the first opening in the active warnings.
+	var phase := aim.angle()
+	var i := 0
+	while not _has_room(center + aim, occupied):
+		var radius := GroundReticleScript.MARKER_RADIUS_M * 0.5 * sqrt(float(i))
+		aim = Vector2.from_angle(phase + i * GOLDEN_ANGLE) * radius
+		i += 1
+	return lead + Vector3(aim.x, 0.0, aim.y)
+
+
+static func _has_room(point: Vector2, occupied: PackedVector2Array) -> bool:
+	for p in occupied:
+		if point.distance_squared_to(p) < LANDING_GAP_M * LANDING_GAP_M:
+			return false
+	return true
 
 
 func _get_spawn_slot(slot_index: int) -> Node3D:

@@ -1,11 +1,14 @@
-[gd_scene load_steps=7 format=3 uid="uid://cglider_hud001"]
+[gd_scene load_steps=10 format=3 uid="uid://cglider_hud001"]
 
 [ext_resource type="Script" path="res://scripts/ui/glider_hud.gd" id="1_hud"]
 [ext_resource type="Theme" path="res://themes/hud_theme.tres" id="2_theme"]
 [ext_resource type="Script" path="res://scripts/ui/compass_bar.gd" id="3_compass"]
 [ext_resource type="Script" path="res://scripts/ui/laser_target_reticle_ui.gd" id="4_laser_reticle"]
 [ext_resource type="PackedScene" path="res://scenes/ui/death_stats_panel.tscn" id="5_death_stats"]
-[ext_resource type="Texture2D" uid="uid://bbbb8k71nevng" path="res://assets/ui/player_aim_reticle.png" id="6_aim_reticle"]
+
+[ext_resource type="Script" path="res://scripts/ui/flight_projection.gd" id="6_projection"]
+[ext_resource type="Script" path="res://scripts/ui/flight_readouts.gd" id="7_readouts"]
+[ext_resource type="Script" path="res://scripts/ui/bonus_tower_readout.gd" id="8_bonus"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_night"]
 
@@ -14,13 +17,28 @@ layer = 10
 script = ExtResource("1_hud")
 theme = ExtResource("2_theme")
 
+[node name="FlightReadouts" type="Control" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("7_readouts")
+
+[node name="BonusTower" type="Control" parent="FlightReadouts"]
+visible = false
+mouse_filter = 2
+script = ExtResource("8_bonus")
+
+[node name="FlightProjection" type="Control" parent="."]
+mouse_filter = 2
+script = ExtResource("6_projection")
+
 [node name="TopCenter" type="MarginContainer" parent="."]
 anchors_preset = 10
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -320.0
-offset_right = 320.0
-offset_top = 12.0
+offset_left = -220.0
+offset_right = 220.0
+offset_top = 24.0
 grow_horizontal = 2
 theme_override_constants/margin_top = 8
 
@@ -36,14 +54,14 @@ horizontal_alignment = 1
 
 [node name="CompassBar" type="Control" parent="TopCenter/VBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(640, 36)
+custom_minimum_size = Vector2(440, 48)
 script = ExtResource("3_compass")
 
 [node name="BossHealthPanel" type="PanelContainer" parent="TopCenter/VBox"]
 unique_name_in_owner = true
 visible = false
 theme_type_variation = &"HudPanel"
-custom_minimum_size = Vector2(520, 0)
+custom_minimum_size = Vector2(420, 0)
 
 [node name="BossHealthVBox" type="VBoxContainer" parent="TopCenter/VBox/BossHealthPanel"]
 theme_override_constants/separation = 6
@@ -56,81 +74,16 @@ horizontal_alignment = 1
 
 [node name="BossHealthBar" type="ProgressBar" parent="TopCenter/VBox/BossHealthPanel/BossHealthVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(480, 14)
+custom_minimum_size = Vector2(380, 10)
 max_value = 5000.0
 show_percentage = false
 value = 5000.0
-
-[node name="TopLeft" type="MarginContainer" parent="."]
-anchors_preset = 0
-offset_right = 280.0
-offset_bottom = 240.0
-theme_override_constants/margin_left = 24
-theme_override_constants/margin_top = 24
-
-[node name="TopLeftVBox" type="VBoxContainer" parent="TopLeft"]
-theme_override_constants/separation = 8
-
-[node name="ObjectivePanel" type="PanelContainer" parent="TopLeft/TopLeftVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudPanel"
-custom_minimum_size = Vector2(240, 0)
-
-[node name="ObjectiveVBox" type="VBoxContainer" parent="TopLeft/TopLeftVBox/ObjectivePanel"]
-theme_override_constants/separation = 4
-
-[node name="ObjectiveTitle" type="Label" parent="TopLeft/TopLeftVBox/ObjectivePanel/ObjectiveVBox"]
-theme_type_variation = &"HudLabel"
-text = "OBJECTIVE"
-
-[node name="ObjectiveLabel" type="Label" parent="TopLeft/TopLeftVBox/ObjectivePanel/ObjectiveVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Retrieve the E.O.N"
-autowrap_mode = 2
-
-[node name="BonusObjectiveTitle" type="Label" parent="TopLeft/TopLeftVBox/ObjectivePanel/ObjectiveVBox"]
-unique_name_in_owner = true
-visible = false
-theme_type_variation = &"HudLabel"
-text = "BONUS OBJECTIVE"
-
-[node name="BonusObjectiveLabel" type="Label" parent="TopLeft/TopLeftVBox/ObjectivePanel/ObjectiveVBox"]
-unique_name_in_owner = true
-visible = false
-theme_type_variation = &"HudLabel"
-autowrap_mode = 2
-
-[node name="IntegrityPanel" type="PanelContainer" parent="TopLeft/TopLeftVBox"]
-unique_name_in_owner = true
-visible = false
-theme_type_variation = &"HudPanel"
-custom_minimum_size = Vector2(240, 0)
-
-[node name="IntegrityVBox" type="VBoxContainer" parent="TopLeft/TopLeftVBox/IntegrityPanel"]
-theme_override_constants/separation = 6
-
-[node name="IntegrityLabel" type="Label" parent="TopLeft/TopLeftVBox/IntegrityPanel/IntegrityVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "E.O.N Integrity"
-
-[node name="IntegrityBar" type="ProgressBar" parent="TopLeft/TopLeftVBox/IntegrityPanel/IntegrityVBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(196, 8)
-max_value = 100.0
-show_percentage = false
-value = 100.0
-
-[node name="KillTestButton" type="Button" parent="TopLeft/TopLeftVBox"]
-unique_name_in_owner = true
-text = "K    /    KILL TEST"
 
 [node name="BottomLeft" type="MarginContainer" parent="."]
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_top = -268.0
+offset_top = -135.0
 offset_right = 280.0
 grow_vertical = 0
 theme_override_constants/margin_left = 24
@@ -160,156 +113,6 @@ theme_type_variation = &"HudMuted"
 theme_override_font_sizes/font_size = 12
 text = "Hold right-click"
 vertical_alignment = 1
-
-[node name="WeaponTray" type="HBoxContainer" parent="BottomLeft/BottomLeftVBox"]
-unique_name_in_owner = true
-theme_override_constants/separation = 6
-
-[node name="WeaponSlot0" type="VBoxContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray"]
-theme_override_constants/separation = 2
-
-[node name="Frame" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot0"]
-custom_minimum_size = Vector2(48, 48)
-theme_type_variation = &"HudPanel"
-
-[node name="Icon" type="TextureRect" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot0/Frame"]
-custom_minimum_size = Vector2(44, 44)
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Name" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot0"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 12
-horizontal_alignment = 1
-
-[node name="Level" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot0"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 10
-horizontal_alignment = 1
-
-[node name="WeaponSlot1" type="VBoxContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray"]
-theme_override_constants/separation = 2
-
-[node name="Frame" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot1"]
-custom_minimum_size = Vector2(48, 48)
-theme_type_variation = &"HudPanel"
-
-[node name="Icon" type="TextureRect" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot1/Frame"]
-custom_minimum_size = Vector2(44, 44)
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Name" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot1"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 12
-horizontal_alignment = 1
-
-[node name="Level" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot1"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 10
-horizontal_alignment = 1
-
-[node name="WeaponSlot2" type="VBoxContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray"]
-theme_override_constants/separation = 2
-
-[node name="Frame" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot2"]
-custom_minimum_size = Vector2(48, 48)
-theme_type_variation = &"HudPanel"
-
-[node name="Icon" type="TextureRect" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot2/Frame"]
-custom_minimum_size = Vector2(44, 44)
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Name" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot2"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 12
-horizontal_alignment = 1
-
-[node name="Level" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot2"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 10
-horizontal_alignment = 1
-
-[node name="WeaponSlot3" type="VBoxContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray"]
-theme_override_constants/separation = 2
-
-[node name="Frame" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot3"]
-custom_minimum_size = Vector2(48, 48)
-theme_type_variation = &"HudPanel"
-
-[node name="Icon" type="TextureRect" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot3/Frame"]
-custom_minimum_size = Vector2(44, 44)
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Name" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot3"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 12
-horizontal_alignment = 1
-
-[node name="Level" type="Label" parent="BottomLeft/BottomLeftVBox/WeaponTray/WeaponSlot3"]
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 10
-horizontal_alignment = 1
-
-[node name="PowerPanel" type="PanelContainer" parent="BottomLeft/BottomLeftVBox"]
-theme_type_variation = &"HudPanel"
-custom_minimum_size = Vector2(220, 0)
-
-[node name="VBox" type="VBoxContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel"]
-theme_override_constants/separation = 6
-
-[node name="Header" type="HBoxContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
-theme_override_constants/separation = 8
-
-[node name="PowerLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Thruster Charge"
-
-[node name="BoostChip" type="PanelContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
-unique_name_in_owner = true
-visible = false
-
-[node name="BoostLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header/BoostChip"]
-text = "Boosting"
-
-[node name="Spacer" type="Control" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
-size_flags_horizontal = 3
-
-[node name="PowerPercent" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/Header"]
-unique_name_in_owner = true
-theme_type_variation = &"HudValue"
-text = "100%"
-horizontal_alignment = 2
-
-[node name="PowerBar" type="ProgressBar" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(196, 7)
-max_value = 100.0
-show_percentage = false
-value = 100.0
-
-[node name="BatteryHeader" type="HBoxContainer" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
-theme_override_constants/separation = 12
-
-[node name="BatteryLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/BatteryHeader"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Battery"
-
-[node name="ChargingLabel" type="Label" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox/BatteryHeader"]
-unique_name_in_owner = true
-visible = false
-text = "Charging"
-
-[node name="BatteryBar" type="ProgressBar" parent="BottomLeft/BottomLeftVBox/PowerPanel/VBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(196, 7)
-max_value = 100.0
-show_percentage = false
-value = 0.0
 
 [node name="FailFade" type="ColorRect" parent="."]
 unique_name_in_owner = true
@@ -485,32 +288,6 @@ horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 2
 
-[node name="BonusRadarPanel" type="PanelContainer" parent="."]
-unique_name_in_owner = true
-visible = false
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -360.0
-offset_top = 96.0
-offset_right = 360.0
-offset_bottom = 300.0
-grow_horizontal = 2
-grow_vertical = 1
-mouse_filter = 2
-theme = ExtResource("2_theme")
-theme_type_variation = &"HudOverlay"
-
-[node name="BonusRadarLabel" type="Label" parent="BonusRadarPanel"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-theme_override_colors/font_color = Color(0.98, 0.94, 0.82, 1)
-theme_override_font_sizes/font_size = 18
-text = "Your radar has picked up a bonus tower to the north-west."
-horizontal_alignment = 1
-vertical_alignment = 0
-autowrap_mode = 2
-
 [node name="SafeChip" type="PanelContainer" parent="."]
 unique_name_in_owner = true
 visible = false
@@ -562,9 +339,10 @@ text = ""
 horizontal_alignment = 0
 autowrap_mode = 2
 
-[node name="RifleDebugPanel" type="PanelContainer" parent="."]
+[node name="UpgradePanel" type="PanelContainer" parent="."]
 unique_name_in_owner = true
 visible = false
+custom_minimum_size = Vector2(210, 0)
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
@@ -576,149 +354,32 @@ grow_horizontal = 0
 mouse_filter = 2
 theme_type_variation = &"HudPanel"
 
-[node name="RifleDebugVBox" type="VBoxContainer" parent="RifleDebugPanel"]
+[node name="Sections" type="VBoxContainer" parent="UpgradePanel"]
+mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="PermanentTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+[node name="PermanentTitle" type="Label" parent="UpgradePanel/Sections"]
 unique_name_in_owner = true
 visible = false
 text = "PERMANENT"
 
-[node name="RifleCooldownLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Attack Speed 0%"
-horizontal_alignment = 2
-
-[node name="RifleProjectilesLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Projectiles 1"
-horizontal_alignment = 2
-
-[node name="RifleDamageLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Damage 0%"
-horizontal_alignment = 2
-
-[node name="RifleProjectileSpeedLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Projectile Speed 0%"
-horizontal_alignment = 2
-
-[node name="GliderSpeedLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Glider Speed 0%"
-horizontal_alignment = 2
-
-[node name="GlideLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Glide 0%"
-horizontal_alignment = 2
-
-[node name="SteeringLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Steering 0%"
-horizontal_alignment = 2
-
-[node name="RunBonusLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+[node name="PermanentRows" type="GridContainer" parent="UpgradePanel/Sections"]
 unique_name_in_owner = true
 visible = false
-horizontal_alignment = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 20
+theme_override_constants/v_separation = 2
 
-[node name="HpRegenLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "HP Regen 0/3s"
-horizontal_alignment = 2
-
-[node name="HealthLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Health 50"
-horizontal_alignment = 2
-
-[node name="LuckLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Luck +0"
-horizontal_alignment = 2
-
-[node name="MomentumRetentionLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Momentum Retention 0%"
-horizontal_alignment = 2
-
-[node name="CritLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Crit 0%"
-horizontal_alignment = 2
-
-[node name="BounceLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Bounce 0"
-horizontal_alignment = 2
-
-[node name="DurationLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Duration 0%"
-horizontal_alignment = 2
-
-[node name="PushbackLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Pushback 0%"
-horizontal_alignment = 2
-
-[node name="RangeLabel" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Range 0%"
-horizontal_alignment = 2
-
-[node name="TemporaryTitle" type="Label" parent="RifleDebugPanel/RifleDebugVBox"]
+[node name="TemporaryTitle" type="Label" parent="UpgradePanel/Sections"]
 unique_name_in_owner = true
 visible = false
 text = "TEMPORARY"
 
-[node name="TemporaryRows" type="VBoxContainer" parent="RifleDebugPanel/RifleDebugVBox"]
+[node name="TemporaryRows" type="VBoxContainer" parent="UpgradePanel/Sections"]
 unique_name_in_owner = true
 visible = false
 mouse_filter = 2
 theme_override_constants/separation = 3
-
-[node name="StopChip" type="PanelContainer" parent="."]
-unique_name_in_owner = true
-visible = false
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -120.0
-offset_top = -120.0
-offset_right = -24.0
-offset_bottom = -72.0
-grow_horizontal = 0
-grow_vertical = 0
-mouse_filter = 0
-theme_type_variation = &"HudPanel"
-
-[node name="StopLabel" type="Label" parent="StopChip"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "STOP"
-horizontal_alignment = 1
-vertical_alignment = 1
 
 [node name="SailChip" type="PanelContainer" parent="."]
 unique_name_in_owner = true
@@ -729,9 +390,9 @@ anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_left = -120.0
-offset_top = -168.0
+offset_top = -215.0
 offset_right = -24.0
-offset_bottom = -120.0
+offset_bottom = -167.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 0
@@ -744,43 +405,16 @@ text = "SAIL"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="SpeedLabel" type="Label" parent="."]
-unique_name_in_owner = true
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = 112.0
-offset_top = -64.0
-offset_right = 248.0
-offset_bottom = -28.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_type_variation = &"HudValue"
-text = "0 m/s"
-horizontal_alignment = 2
-vertical_alignment = 1
-
 [node name="AimReticleLayer" type="Control" parent="."]
 unique_name_in_owner = true
+visible = false
+texture_filter = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-
-[node name="AimReticle" type="TextureRect" parent="AimReticleLayer"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 0
-offset_right = 256.0
-offset_bottom = 256.0
-mouse_filter = 2
-texture = ExtResource("6_aim_reticle")
-expand_mode = 1
-stretch_mode = 5
 
 [node name="LaserTargetReticle" type="Control" parent="."]
 unique_name_in_owner = true

@@ -20,6 +20,7 @@ const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 
 @export var show_god_mode := true
 
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _root: Control = %Root
 @onready var _overlay_dim: ColorRect = _root.get_node("Dim") as ColorRect
 @onready var _overlay_center: CenterContainer = _root.get_node("Center") as CenterContainer
@@ -50,6 +51,7 @@ func _ready() -> void:
 	set_process(false)
 	for i in _buttons.size():
 		var button := _buttons[i]
+		_menu_audio.watch(button)
 		button.pressed.connect(_on_weapon_pressed.bind(FAMILIES[i]))
 		button.draw.connect(_draw_card.bind(button, i))
 		for key in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
@@ -57,10 +59,15 @@ func _ready() -> void:
 		for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			button.add_theme_color_override(key, Color.TRANSPARENT)
 	_style_start()
+	# The staged picker calls _on_start_pressed again after loading the world.
+	# Only the player's press should arm the weapon audibly.
+	_menu_audio.watch(_start_button, &"equip")
+	_menu_audio.watch(%BackButton)
 	preload("res://scripts/ui/menu_style.gd").style(%BackButton)
 	%BackButton.pressed.connect(_go_back)
 	_start_button.pressed.connect(_on_start_pressed)
 	if show_god_mode:
+		_menu_audio.watch(_god_mode_button, &"open")
 		_god_mode_button.pressed.connect(_on_god_mode_pressed)
 		if _god_mode_menu != null:
 			_god_mode_menu.back_requested.connect(_on_god_mode_back)
@@ -89,6 +96,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _go_back() -> void:
+	_menu_audio.play(&"back")
 	if staging:
 		back_requested.emit()
 		return
@@ -173,6 +181,8 @@ func _refresh() -> void:
 
 
 func _on_weapon_pressed(family: StringName) -> void:
+	if _selected != family:
+		_menu_audio.play(&"select")
 	_elapsed = maxf(_elapsed, 0.8)
 	_selected = family
 	_refresh()

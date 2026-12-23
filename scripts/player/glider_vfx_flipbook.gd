@@ -2,6 +2,8 @@ class_name GliderVfxFlipbook
 extends RefCounted
 
 const GliderVfxFadeEnvelopeScript = preload("res://scripts/player/glider_vfx_fade.gd")
+const VfxPixels := preload("res://scripts/vfx/vfx_pixels.gd")
+static var _clips: Dictionary = {}
 
 
 static func apply_omni_fill(
@@ -23,17 +25,31 @@ static func load_texture_sequence(
 	dir: String,
 	prefix: String,
 	count: int,
+	surface_m: Vector2,
 	frame_offset: int = 0
 ) -> Array[Texture2D]:
+	# The engine materials map 75% of each frame along the jet. The main
+	# cylinder wraps the full U axis while the hover jets use flat quads.
+	var size := VfxPixels.soft_size(surface_m / Vector2(1.0, 0.75))
+	var key := VfxFlipbook.sequence_cache_key(dir, prefix, count, frame_offset) + str(size)
+	if _clips.has(key):
+		return _clips[key]
+	var source := VfxFlipbook.load_texture_sequence(dir, prefix, count, frame_offset)
 	var textures: Array[Texture2D] = []
-	for i in count:
-		var frame_number := i + frame_offset
-		var path := "%s%s%04d.png" % [dir, prefix, frame_number]
-		var texture := load(path) as Texture2D
-		if texture == null:
-			push_error("GliderVfxFlipbook: missing texture %s" % path)
+	for texture in source:
+		# Reduce only once while loading. Average large blocks before picking
+		# the nearest texel so little changes in the flame don't sparkle.
+		var image := texture.get_image()
+		if image == null or (image.is_compressed() and image.decompress() != OK):
+			push_error("Cannot read glider flame frame " + texture.resource_path)
 			return textures
-		textures.append(texture)
+		image.clear_mipmaps()
+		while image.get_width() >= 2 * size.x and image.get_height() >= 2 * size.y:
+			image.shrink_x2()
+		image.resize(size.x, size.y, Image.INTERPOLATE_NEAREST)
+		textures.append(ImageTexture.create_from_image(image))
+	if textures.size() == count:
+		_clips[key] = textures
 	return textures
 
 
@@ -70,6 +86,8 @@ static func apply_flipbook_presentation(
 		base_albedo.b,
 		base_albedo.a * strength
 	)
+	# The first frame can arrive after this material is created.
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	if use_texture and texture != null:
 		mat.albedo_texture = texture
 		if mat.emission_enabled:

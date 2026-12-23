@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://dgfek75ejtrjf"]
 
 [ext_resource type="Texture2D" uid="uid://boip0revrqqan" path="res://assets/vfx/glider/fbx_thruster/thruster_clip/glider_thruster_flames0000.png" id="1_preview"]
 
@@ -14,3 +14,4 @@ emission = Color(0.30694196, 0.49831033, 1, 1)
 emission_texture = ExtResource("1_preview")
 uv1_scale = Vector3(1, 0.75, 1)
 uv1_offset = Vector3(0, -0.745, 0)
+texture_filter = 0

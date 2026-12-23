@@ -46,6 +46,8 @@ func _verify_openers() -> void:
 
 
 func _verify_crawler_encounter(world: Node, eve: Dialogue, origin: Vector3) -> void:
+	var level := eve._level
+	level.current_level = 1
 	var leaper := LeaperPill.new()
 	world.add_child(leaper)
 	leaper.global_position = origin + Vector3.RIGHT * 4.0
@@ -61,14 +63,28 @@ func _verify_crawler_encounter(world: Node, eve: Dialogue, origin: Vector3) -> v
 	eve._enemies()
 	_check(voice._pending.is_empty() and not eve._crawler_seen, "Leaper kept a stale crawler line alive")
 
-	_after_gap()
 	crawler.global_position = origin + Vector3.RIGHT * 12.0
+	level.current_level = 7
+	eve._enemies()
+	_check(voice._pending.is_empty(), "First crawler after a late retry queued an introduction in level 7")
+
+	level.current_level = 1
+	eve._enemies()
+	_check(voice._pending.size() == 1, "Crawler introduction should wait for the current speech")
+	level.current_level = 2
+	level.level_changed.emit(2)
+	_check(voice._pending.is_empty(), "Queued crawler introduction survived leaving level 1")
+
+	_after_gap()
+	level.current_level = 1
 	eve._enemies()
 	voice._process(0.02)
 	_check(_hearing("crawler") and eve._crawler_seen, "First real crawler encounter was lost")
+	_after_gap()
+	eve._enemies()
+	_check(voice._pending.is_empty(), "Crawler introduction repeated in level 1")
 	crawler.free()
 	leaper.free()
-	_after_gap()
 
 
 func _initialize() -> void:
@@ -113,6 +129,7 @@ func _initialize() -> void:
 	_check(count == 101, "Expected 101 Eve assets")
 	_verify_openers()
 	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 0.5
 	AudioServer.add_bus_effect(bus, capture)
 	await create_timer(0.12).timeout
 	_check(not voice.speech.playing, "Spoke before pickup")
@@ -130,7 +147,7 @@ func _initialize() -> void:
 	_check(voice.reaction.volume_db < 0.0, "Groan should be quieter under dialogue")
 	var first := voice.reaction.stream
 	hp.take_damage(2)
-	_check(voice.reaction.stream == first, "Rapid hits restarted the groan")
+	_check(voice.reaction.stream == first, "Same-frame hit erased the first cry before it could play")
 	eon.eon_collected.emit()
 	_check(voice._pending.is_empty(), "Pickup retriggered")
 	eve._check_power()
@@ -148,6 +165,9 @@ func _initialize() -> void:
 	await create_timer(0.10).timeout
 	_check(voice.clock == clock and voice.speech.stream_paused and voice.reaction.stream_paused, "Pause leaked")
 	paused = false
+	await create_timer(0.33).timeout
+	_check(_hearing("eon") and _reacting("light") and voice.reaction.stream != first,
+		"Each same-frame hit should get its own take under dialogue")
 	voice.speech.stop()
 	voice.request(&"speed", P.TRAVEL)
 	_check(not voice.speech.playing, "Ignored 20-second gap")
@@ -168,6 +188,15 @@ func _initialize() -> void:
 	for sample in capture.get_buffer(capture.get_frames_available()):
 		peak = maxf(peak, sample.abs().x)
 	_check(peak > 0.001 and peak < 1.0, "Missing or clipped damage groan")
+	hp.take_damage(8)
+	_check(_reacting("heavy"), "A rapid heavy hit should interrupt the light groan's tail")
+	hp.apply_laser_burn()
+	for tick in 2:
+		var previous := voice.reaction.stream
+		var before := hp.get_current()
+		await create_timer(PlayerHealth.LASER_BURN_TICK_SEC + 0.05).timeout
+		_check(hp.get_current() == before - PlayerHealth.LASER_BURN_DAMAGE and
+			_reacting("light") and voice.reaction.stream != previous, "Silent burn tick %d" % (tick + 1))
 	AudioServer.remove_bus_effect(bus, 0)
 	hp.reset_full()
 	_after_gap()
@@ -253,12 +282,16 @@ func _initialize() -> void:
 	voice._process(0.55)
 	_check(_hearing("victory"), "Missing kill reaction")
 	foe.free()
+	hp.take_damage(2)
+	hp.take_damage(2)
 	hp.take_damage(hp.get_current())
-	_check(_hearing("death") or _reacting("fatal"), "Lethal hit should play only the death performance")
+	_check(_reacting("fatal") and not voice.speech.playing and voice._hits.is_empty(),
+		"A lethal hit should clear earlier hits and play exactly one fatal cry")
 	eon.retry_count = 1
 	board.reset_for_respawn()
 	eon.attempt_started.emit()
-	_check(_hearing("retry") and not eve._active and voice._pending.is_empty(), "Retry leaked cues")
+	_check(_hearing("retry") and not voice.reaction.playing and not eve._active and voice._pending.is_empty(),
+		"Retry leaked cues")
 	_after_gap()
 	eon.eon_collected.emit()
 	voice._process(0.1)

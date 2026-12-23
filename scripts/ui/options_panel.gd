@@ -1,21 +1,28 @@
 extends CenterContainer
 
 signal dismissed
-signal master_changed(linear: float)
 const UI := preload("res://scripts/ui/menu_style.gd")
 const Settings := preload("res://scripts/game/game_settings.gd")
 const TABS := ["Gameplay", "Controls", "Audio", "Graphics", "Accessibility"]
-const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440)]
+const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440), Vector2i(3840,2160)]
 var _page: VBoxContainer
 var _tabs: VBoxContainer
 var _capture := ""
 var _capture_button: Button
 var _hint: Label
 var _scroll: ScrollContainer
+var _adjust_timer := Timer.new()
+var _dragging := false
+var _preview_bus: StringName
+
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_adjust_timer.one_shot = true
+	_adjust_timer.timeout.connect(_play_adjustment)
+	add_child(_adjust_timer)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := UI.panel(self, Vector2(1420, 820))
 	var body := UI.row(panel, 54)
@@ -24,11 +31,11 @@ func _ready() -> void:
 	var title := UI.label(_tabs, "OPTIONS", 43, UI.GOLD)
 	title.add_theme_font_override("font", UI.TITLE)
 	for tab in TABS:
-		UI.button(_tabs, tab, show_tab.bind(tab))
+		_menu_audio.watch(UI.button(_tabs, tab, show_tab.bind(tab)), &"select")
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tabs.add_child(spacer)
-	UI.button(_tabs, "BACK", dismiss)
+	_menu_audio.watch(UI.button(_tabs, "BACK", dismiss))
 	var right := UI.stack(body)
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll = ScrollContainer.new()
@@ -43,6 +50,7 @@ func _ready() -> void:
 
 
 func open(archive := false) -> void:
+	_menu_audio.play(&"open")
 	show()
 	if archive:
 		_archive()
@@ -52,12 +60,16 @@ func open(archive := false) -> void:
 
 
 func dismiss() -> void:
+	_adjust_timer.stop()
+	_menu_audio.play(&"close")
 	_capture = ""
 	hide()
 	dismissed.emit()
 
 
 func _clear(title: String) -> void:
+	_adjust_timer.stop()
+	_dragging = false
 	while _tabs.get_child_count() > TABS.size() + 3:
 		var extra := _tabs.get_child(-1)
 		_tabs.remove_child(extra)
@@ -100,16 +112,17 @@ func show_tab(tab: String) -> void:
 			for action in Settings.ACTIONS:
 				var row := _line(String(action).capitalize())
 				var b := UI.button(row, _binding_text(action), _capture_next.bind(action))
+				_menu_audio.watch(b, &"select")
 				b.custom_minimum_size = Vector2(502,52)
 				b.clip_text = true
 				b.add_theme_font_size_override("font_size", 23)
-			UI.button(_page, "Restore controls", _reset_controls)
+			_menu_audio.watch(UI.button(_page, "Restore controls", _reset_controls), &"confirm")
 		"Audio":
 			for bus in ["Master", "Music", "SFX", "UI"]:
-				_slider(bus + " volume", 0, 100, roundi(Settings.volume(bus)*100), "%", _volume.bind(bus))
+				_slider(bus + " volume", 0, 100, roundi(Settings.volume(bus)*100), "%", _volume.bind(bus), StringName(bus))
 			var mute := _switch("Mute all", Settings.is_muted())
 			mute.toggled.connect(Settings.set_muted)
-			UI.button(_page, "Restore audio defaults", _reset_audio)
+			_menu_audio.watch(UI.button(_page, "Restore audio defaults", _reset_audio), &"confirm")
 		"Graphics":
 			_toggle("Fullscreen", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
 			var sizes := RESOLUTIONS.duplicate()
@@ -126,8 +139,12 @@ func show_tab(tab: String) -> void:
 			var fps := [0, 30, 60, 90, 120, 144, 165, 240]
 			var limit := _pick("Frame limit", ["Unlimited","30","60","90","120","144","165","240"], maxi(0,fps.find(Engine.max_fps)))
 			limit.item_selected.connect(func(i: int): _save_option(fps[i], "fps"))
-			var quality := _pick("3D render quality", ["Performance · 60%", "Balanced · 80%", "Native · 100%"], Settings.preferences.get("quality", 2))
+			var quality := _pick("3D render quality", [
+				"Performance · 60%", "Balanced · 80%", "Standard · 100%",
+				"Native · Unfiltered", "Native · TAA"
+			], Settings.render_quality())
 			quality.item_selected.connect(_save_option.bind("quality"))
+			UI.label(_page, "Native uses the full window resolution. TAA reduces shimmer in motion.", 23, UI.ICE)
 		"Accessibility":
 			_toggle("Camera shake", "shake", true)
 			_toggle("Reduce menu motion", "reduced", false)
@@ -144,7 +161,7 @@ func _line(caption: String) -> HBoxContainer:
 	return row
 
 
-func _slider(caption: String, low: int, high: int, current: int, unit: String, changed: Callable) -> void:
+func _slider(caption: String, low: int, high: int, current: int, unit: String, changed: Callable, preview_bus: StringName = &"") -> void:
 	var row := _line(caption)
 	var slider := HSlider.new()
 	slider.min_value = low
@@ -159,9 +176,30 @@ func _slider(caption: String, low: int, high: int, current: int, unit: String, c
 	var value := UI.label(row, str(current) + unit, 28, UI.GOLD)
 	value.custom_minimum_size.x = 86
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	slider.drag_started.connect(func():
+		_adjust_timer.stop()
+		_dragging = true)
+	slider.drag_ended.connect(func(moved: bool):
+		_dragging = false
+		if moved:
+			_preview_bus = preview_bus
+			_play_adjustment())
 	slider.value_changed.connect(func(v: float):
 		value.text = str(int(v)) + unit
-		changed.call(int(v)))
+		changed.call(int(v))
+		# Coalesce key repeats, controller adjustments and wheel ticks.
+		if not _dragging:
+			_preview_bus = preview_bus
+			_adjust_timer.start(0.15))
+
+
+func _play_adjustment() -> void:
+	if not is_visible_in_tree():
+		return
+	if _preview_bus == &"":
+		_menu_audio.play(&"toggle")
+	else:
+		_menu_audio.preview_volume(_preview_bus)
 
 
 func _switch(caption: String, on: bool) -> Button:
@@ -173,6 +211,7 @@ func _switch(caption: String, on: bool) -> Button:
 	UI.style(b)
 	b.toggled.connect(func(active: bool): b.text = "ON" if active else "OFF")
 	_line(caption).add_child(b)
+	_menu_audio.watch(b, &"toggle")
 	return b
 
 
@@ -189,6 +228,8 @@ func _pick(caption: String, names: Array, index: int) -> OptionButton:
 	UI.style(picker)
 	picker.get_popup().add_theme_font_size_override("font_size", 22)
 	_line(caption).add_child(picker)
+	_menu_audio.watch(picker)
+	picker.item_selected.connect(func(_index: int): _menu_audio.play(&"select"))
 	return picker
 
 
@@ -203,13 +244,10 @@ func _save_option(value: Variant, key: String) -> void:
 
 func _volume(percent: int, bus: String) -> void:
 	Settings.set_volume(bus, percent / 100.0)
-	if bus == "Master":
-		master_changed.emit(percent / 100.0)
 
 
 func _reset_audio() -> void:
 	Settings.restore_audio_defaults()
-	master_changed.emit(1.0)
 	show_tab("Audio")
 
 
@@ -233,6 +271,7 @@ func _input(event: InputEvent) -> void:
 		if _capture.is_empty():
 			dismiss()
 		else:
+			_menu_audio.play(&"back")
 			_capture_button.text = _binding_text(_capture)
 			_capture = ""
 		get_viewport().set_input_as_handled()
@@ -253,6 +292,7 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	for other in Settings.ACTIONS + ["kill_player"]:
 		if other != _capture and InputMap.event_is_action(event, other):
+			_menu_audio.play(&"invalid")
 			_hint.text = "Already used by " + String(other).capitalize() + ". Choose another input or press Esc."
 			return
 	var binding := [pair]
@@ -266,6 +306,7 @@ func _input(event: InputEvent) -> void:
 				binding.append(["mouse",old.button_index])
 	Settings.bind(_capture, binding)
 	Settings.remember("bind_" + _capture, binding)
+	_menu_audio.play(&"confirm")
 	_capture_button.text = _binding_text(_capture)
 	_capture = ""
 	_hint.text = "Binding saved."

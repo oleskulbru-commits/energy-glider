@@ -88,7 +88,7 @@ func _blocks_behind_despawn() -> bool:
 
 
 func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
-	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_Y_M, is_crit)
+	DamageFloat.spawn_world(self, amount, DAMAGE_FLOAT_Y_M, is_crit)
 
 
 func _apply_visual_scale() -> void:
@@ -154,7 +154,9 @@ func take_damage(
 	var dealt := int(hit["amount"])
 	var crit := bool(hit["is_crit"])
 	_spawn_damage_float(dealt, crit)
-	return boss.apply_finger_hit(dealt, hit_dir, crit, weapon_family)
+	var killed := boss.apply_finger_hit(dealt, hit_dir, crit, weapon_family)
+	damage_confirmed.emit(crit, killed)
+	return killed
 
 
 func _physics_process(delta: float) -> void:

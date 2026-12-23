@@ -4,8 +4,7 @@ extends "res://scripts/test/badlands_test.gd"
 const WastelandGlider := preload("res://scripts/test/fractured_wasteland_glider.gd")
 const Wasteland := preload("res://scripts/test/fractured_wasteland_terrain.gd")
 
-var _dust: StandardMaterial3D
-var _sand_color: Color
+var _dust: HoverDust
 var _death_view: Transform3D
 
 @onready var _fall: ColorRect = $HUD/Fall
@@ -23,13 +22,7 @@ func _ready() -> void:
 	camera.zoom_wheel_step = 1.5
 	camera.default_pitch_deg = 19.0
 	camera.reset_follow_state()
-	# Only change the emitter on this rig. The same quad is used in the campaign.
-	var stream: GPUParticles3D = glider.get_node("HoverDust/Stream")
-	var quad := stream.draw_pass_1.duplicate() as QuadMesh
-	_dust = quad.material.duplicate() as StandardMaterial3D
-	_sand_color = _dust.albedo_color
-	quad.material = _dust
-	stream.draw_pass_1 = quad
+	_dust = glider.get_node("HoverDust")
 
 
 func _physics_process(_delta: float) -> void:
@@ -76,7 +69,7 @@ func _process(delta: float) -> void:
 	var blend := terrain.region_at(point)
 	if absf(_last_blend - blend) > 0.001:
 		_last_blend = blend
-		_dust.albedo_color = Color(_sand_color, lerpf(_sand_color.a, 0.5, blend))
+		_dust.surface_density = lerpf(1.0, 0.5, blend)
 		environment.fog_light_color = clear_haze.lerp(Color("a67864"), blend)
 		environment.fog_density = lerpf(0.00085, 0.00105, blend)
 		var horizon := clear_horizon.lerp(Color("e5b799"), 0.38 * blend)

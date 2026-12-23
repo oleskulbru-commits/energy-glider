@@ -74,7 +74,10 @@ func _ready() -> void:
 		else:
 			push_warning("Missing leaper torso bone %s" % TORSO_BONE)
 	add_to_group("leaper_pill")
-	_insect_loop = &"crawler_scuttle"
+	_insect_loop = &"leaper_run"
+	_spawn_sound = &"leaper_spawn"
+	_hurt_sound = &"leaper_hurt"
+	_death_sound = &"leaper_death"
 	_leaper_anim = _find_leaper_anim()
 	if _leaper_anim != null and not _leaper_anim.spawn_finished.is_connected(_on_spawn_finished):
 		_leaper_anim.spawn_finished.connect(_on_spawn_finished)
@@ -139,9 +142,11 @@ func reset_for_next_hop(run_lead_m: float = 50.0) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_tick_hit_fragment_cooldown(delta)
+	_tick_hit_effect_cooldowns(delta)
 	_stun_left = maxf(_stun_left - delta, 0.0)
 	if _tick_shield_push(delta):
+		if leap_state == LeapState.LEAP:
+			EnemyAudio.stop(self, &"leaper_fly")
 		motion_mode = MOTION_MODE_GROUNDED
 		leap_state = LeapState.RECOVER
 		_recover_left = RECOVER_SEC
@@ -282,6 +287,11 @@ func _begin_leap() -> void:
 	_leap_hit = false
 	_leap_t = 0.0
 	_leap_origin = global_position
+	# A compact kick at the feet, with the broad ring reserved for touchdown.
+	SandImpactDustScript.spawn(
+		get_tree(), _leap_origin, _terrain, SandParticleVfx.BurstPreset.MG,
+		0.65 * get_sand_burst_scale_mult(), 0.0, 0.0, Vector3.ZERO, SandParticleVfx.leaper
+	)
 	EnemyAudio.play(self, &"leaper_jump", _leap_origin)
 	EnemyAudio.follow(self, &"leaper_fly")
 	if practice_in_place:
@@ -364,7 +374,7 @@ func spawns_climb_dust() -> bool:
 
 
 func get_landing_dust_preset() -> SandParticleVfx.BurstPreset:
-	return SandParticleVfx.BurstPreset.HEAVY
+	return SandParticleVfx.BurstPreset.LEAP_LANDING
 
 
 func get_landing_dust_scale_mult() -> float:
@@ -566,8 +576,14 @@ func _flat_facing(dir: Vector3) -> Vector3:
 	return flat.normalized()
 
 
+func _blood_scale() -> float:
+	return LEAPER_SIZE_MULT
+
+
 func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 	set_physics_process(false)
+	death_sparks_emitted = true
+	CrawlerGoo.spawn_leaper(self, from_pos, _terrain, _blood_scale(), leap_state == LeapState.LEAP)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
 		collision.disabled = true

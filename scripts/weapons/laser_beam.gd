@@ -1,12 +1,15 @@
 class_name LaserBeam
 extends Node3D
 
-## Scrolling streak beam, camera-facing ribbon. Clock keeps running with no target.
+## Continuous cutting beam. Its damage clock keeps running while searching for a lock.
+
+signal impacted(point: Vector3, critical: bool, hop: int)
 
 const SwarmPillScript := preload("res://scripts/enemies/swarm_pill.gd")
 
-const AIM_UP_M := 0.7
-const BEAM_GLOW_WIDTH := 0.28
+const Contact := preload("res://scripts/vfx/laser_contact.gd")
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
+const BEAM_GLOW_WIDTH := 0.72
 const BEAM_CORE_WIDTH := 0.10
 const BEAM_TILE_LENGTH_M := 2.5
 
@@ -14,11 +17,14 @@ const _GLOW_MAT := preload("res://assets/materials/vfx/laser_beam_glow.tres")
 const _CORE_MAT := preload("res://assets/materials/vfx/laser_beam_core.tres")
 
 static var _unit_quad := QuadMesh.new()
-static var _spark_mesh := SparkParticleVfx.round_spark(
-	0.09, Color(1.0, 0.82, 0.42, 1.0), Color(1.0, 0.45, 0.16, 1.0), 5.5
-)
+static var _spark_mesh: BoxMesh
+static var _spark_fade: Gradient
+
+var _emitter: Contact
+var _surge := 0.0
 
 var finished := false
+var emitter_socket: Node3D
 
 var _fire_left := 0.0
 var _next_tick := 0.0
@@ -36,8 +42,12 @@ var _hop_glow_ribbons: Array[_BeamRibbon] = []
 var _hop_core_ribbons: Array[_BeamRibbon] = []
 
 
+func has_contact() -> bool:
+	return not finished and is_instance_valid(_target)
+
+
 func append_reticle_targets(targets: Array[Node3D]) -> void:
-	if not finished and is_instance_valid(_target):
+	if has_contact():
 		targets.append(_target)
 
 
@@ -50,18 +60,25 @@ func begin(
 	bounce_count: int = 0,
 	bounce_range: float = 0.0,
 	pills: Array = [],
-	acquire_range: float = 0.0
+	acquire_range: float = 0.0,
+	origin := Vector3.ZERO
 ) -> void:
+	_muzzle = origin
 	_fire_left = maxf(fire_time, 0.0)
 	_next_tick = AutoLaser.TICK_SEC
 	_target = target
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
+	WeaponTargeting.watch_shot(target)
 	_bounce_count = maxi(bounce_count, 0)
 	_bounce_range = maxf(bounce_range, 0.0)
 	_acquire_range = maxf(acquire_range, 0.0)
 	finished = false
 	_ensure_visuals()
 	_rebuild_hops(pills, rng)
+	if _is_target_alive():
+		_surge = 1.0
+		_show_beam(origin, _aim_point())
+		_show_hops()
 	_deal_tick(damage_bonus, crit_chance, rng)
 
 
@@ -81,6 +98,7 @@ func advance(
 	_muzzle = origin
 	if finished:
 		return
+	_surge = maxf(0.0, _surge - delta * 9.0)
 	_fire_left -= delta
 	if _fire_left <= 0.0:
 		_finish()
@@ -89,9 +107,11 @@ func advance(
 		scan = AutoLaser.LockScan.new()
 	_follow_active_targets(origin, facing, pills, rng, scan)
 	if _is_target_alive():
+		_next_tick -= delta
+		if _next_tick <= 0.0:
+			_surge = 1.0
 		_show_beam(origin, _aim_point())
 		_show_hops()
-		_next_tick -= delta
 		while _next_tick <= 0.0 and not finished:
 			_deal_tick(damage_bonus, crit_chance, rng)
 			scan.invalidate()
@@ -118,16 +138,19 @@ func _deal_tick(
 func _follow_active_targets(
 	origin: Vector3, facing: Vector3, pills: Array, rng: RandomNumberGenerator, scan: AutoLaser.LockScan
 ) -> void:
+	# An enemy can be freed between ticks. Aimed beams skip the owner's lock checks.
+	var current := _target if _is_living(_target) else null
 	var owner := get_parent() as AutoLaser
 	var exclude: Dictionary = {}
 	if owner != null and not owner.is_weapon_aiming():
 		exclude = owner._claimed_lock_ids()
-		if _is_target_alive():
-			exclude.erase(_target.get_instance_id())
-	var next := scan.closest(pills, origin, facing, _acquire_range, exclude)
+		if current != null:
+			exclude.erase(current.get_instance_id())
+	var next := scan.closest(pills, origin, facing, _acquire_range, exclude, current)
 	if next == _target:
 		return
 	_target = next
+	WeaponTargeting.watch_shot(next)
 	_rebuild_hops(pills, rng)
 
 
@@ -147,7 +170,13 @@ func _aim_point() -> Vector3:
 
 func _finish() -> void:
 	finished = true
-	_hide_beam()
+	# Only the final hot contacts linger. The beam and its sand light stop now.
+	for strip in [_glow_ribbon] + _hop_glow_ribbons:
+		if strip != null and strip.contact.visible:
+			var spot: Contact = strip.contact
+			spot.reparent(SceneUtil.world_parent(get_tree()))
+			spot.cool()
+	hide()
 	queue_free()
 
 
@@ -158,6 +187,10 @@ func _ensure_visuals() -> void:
 	_core_ribbon = _make_beam_ribbon(BEAM_CORE_WIDTH, _CORE_MAT)
 	add_child(_glow_ribbon.mesh_instance)
 	add_child(_core_ribbon.mesh_instance)
+	_attach_light(_glow_ribbon, 0)
+	_emitter = Contact.new()
+	add_child(_emitter)
+	_emitter.set_instance_shader_parameter(&"emitter", true)
 	_spray = _make_sparks(false)
 	_burst = _make_sparks(true)
 	add_child(_spray)
@@ -170,6 +203,7 @@ func _make_beam_ribbon(width: float, mat_template: ShaderMaterial) -> _BeamRibbo
 	mesh_instance.mesh = _unit_quad
 	var mat := mat_template.duplicate() as ShaderMaterial
 	mesh_instance.material_override = mat
+	mesh_instance.set_instance_shader_parameter(&"is_core", mat_template == _CORE_MAT)
 	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh_instance.visible = false
 	mesh_instance.top_level = true
@@ -179,22 +213,49 @@ func _make_beam_ribbon(width: float, mat_template: ShaderMaterial) -> _BeamRibbo
 	return ribbon
 
 
+func _attach_light(strip: _BeamRibbon, hop: int) -> void:
+	var power := maxf(0.28, pow(AutoLaser.BOUNCE_DAMAGE_KEEP, hop))
+	strip.mesh_instance.set_instance_shader_parameter(&"power", power)
+	strip.mesh_instance.add_to_group(&"laser_primary_light" if hop == 0 else &"laser_bounce_light")
+	strip.contact = Contact.new()
+	add_child(strip.contact)
+	strip.contact.set_instance_shader_parameter(&"power", power)
+
+
 func _make_sparks(one_shot: bool) -> CPUParticles3D:
+	if _spark_mesh == null:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_color = Color(4.0, 3.2, 2.0)
+		_spark_mesh = BoxMesh.new()
+		_spark_mesh.size = Vector3(0.021, 0.185, 0.021)
+		_spark_mesh.material = mat
+		_spark_fade = Gradient.new()
+		_spark_fade.offsets = PackedFloat32Array([0.0, 0.25, 0.74, 1.0])
+		_spark_fade.colors = PackedColorArray([
+			Color(1, 0.92, 0.64), Color(1, 0.49, 0.11),
+			Color(0.52, 0.095, 0.008), Color(0.08, 0.02, 0.0)
+		])
 	var sparks := CPUParticles3D.new()
 	sparks.emitting = false
 	sparks.one_shot = one_shot
+	# Keep the individual strikes distinct from continuous cutting sparks.
+	var gain := VfxIntensity.IMPACT if one_shot else VfxIntensity.RESIDUAL
+	sparks.color = Color(gain, gain, gain, 1.0)
 	sparks.explosiveness = 1.0 if one_shot else 0.15
-	sparks.amount = 28 if one_shot else 36
-	sparks.lifetime = 0.32 if one_shot else 0.4
+	sparks.amount = 13 if one_shot else 9
+	sparks.lifetime = 0.21 if one_shot else 0.26
 	sparks.randomness = 0.65
 	sparks.direction = Vector3(0.0, 1.0, 0.0)
-	sparks.spread = 180.0
-	sparks.gravity = Vector3(0.0, -14.0, 0.0)
+	sparks.spread = 58.0
+	sparks.particle_flag_align_y = true
+	sparks.gravity = Vector3(0.0, -30.0, 0.0)
 	sparks.initial_velocity_min = 5.0 if one_shot else 3.5
-	sparks.initial_velocity_max = 14.0 if one_shot else 9.0
+	sparks.initial_velocity_max = 10.0 if one_shot else 6.0
 	sparks.scale_amount_min = 0.7
-	sparks.scale_amount_max = 1.5
-	sparks.color = Color(1.0, 0.55, 0.22, 1.0)
+	sparks.scale_amount_max = 1.15
+	sparks.color_ramp = _spark_fade
 	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sparks.local_coords = false
 	sparks.top_level = true
@@ -206,11 +267,18 @@ func _show_beam(from: Vector3, to: Vector3) -> void:
 	_ensure_visuals()
 	visible = true
 	global_position = from
+	# Keep targeting and range on the gameplay muzzle. The visual tracks the mast.
+	if is_instance_valid(emitter_socket):
+		from = emitter_socket.global_position
 	var length := from.distance_to(to)
 	if length < 0.08:
 		_hide_beam()
 		visible = true
 		return
+	if not _emitter.visible:
+		_emitter.flash(0.105)
+		_emitter.show()
+	_emitter.global_position = from
 	_place_ribbons(_glow_ribbon, _core_ribbon, from, to, length)
 	_place_sparks(to)
 	if _spray != null:
@@ -243,12 +311,20 @@ func _place_ribbons(glow: _BeamRibbon, core: _BeamRibbon, from: Vector3, to: Vec
 	var tiles := maxf(length / BEAM_TILE_LENGTH_M, 1.0)
 	glow.place(pose, length, tiles)
 	core.place(pose, length, tiles)
+	glow.mesh_instance.set_instance_shader_parameter(&"pulse", _surge)
+	core.mesh_instance.set_instance_shader_parameter(&"pulse", _surge)
+	glow.contact.global_position = to
+	glow.contact.show()
 
 
 func _place_sparks(at: Vector3) -> void:
+	var outward := (_muzzle - at).slide(Vector3.UP).normalized()
+	var ejection := (outward + Vector3.UP * 0.82).normalized()
 	if _spray != null:
+		_spray.direction = ejection
 		_spray.global_position = at
 	if _burst != null:
+		_burst.direction = ejection
 		_burst.global_position = at
 
 
@@ -264,6 +340,8 @@ func _pop_burst_at(at: Vector3) -> void:
 func _hide_beam() -> void:
 	if _glow_ribbon != null:
 		_glow_ribbon.mesh_instance.visible = false
+		_glow_ribbon.contact.hide()
+		_emitter.hide()
 	if _core_ribbon != null:
 		_core_ribbon.mesh_instance.visible = false
 	if _spray != null:
@@ -297,7 +375,8 @@ func _hurt_pill(
 	var is_crit := AutoRifle.roll_crit(crit_chance, rng)
 	var base := AutoLaser.bounce_tick_damage(AutoLaser.damage_for(damage_bonus), hop_index)
 	var amount := AutoRifle.crit_damage_for(base, is_crit)
-	var at := WeaponTargeting.lock_point(pill, _muzzle)
+	var strip := _glow_ribbon if hop_index == 0 else _hop_glow_ribbons[hop_index - 1]
+	var at := strip.contact.global_position if strip.contact.visible else WeaponTargeting.lock_point(pill, _muzzle)
 	pill.take_damage(
 		amount,
 		Vector3.ZERO,
@@ -305,6 +384,8 @@ func _hurt_pill(
 		SwarmPillScript.HIT_KNOCKBACK_SPEED,
 		UpgradeCatalog.FAMILY_LASER
 	)
+	impacted.emit(at, is_crit, hop_index)
+	strip.contact.flash(0.17 if is_crit else 0.12, is_crit)
 	if pop_burst:
 		_pop_burst_at(at)
 
@@ -330,10 +411,16 @@ func _rebuild_hops(pills: Array, rng: RandomNumberGenerator) -> void:
 
 func _ensure_hop_visuals(count: int) -> void:
 	while _hop_glow_ribbons.size() < count:
-		var glow_ribbon := _make_beam_ribbon(BEAM_GLOW_WIDTH, _GLOW_MAT)
-		var core_ribbon := _make_beam_ribbon(BEAM_CORE_WIDTH, _CORE_MAT)
+		var hop := _hop_glow_ribbons.size() + 1
+		var width := maxf(0.47, pow(0.79, hop))
+		var glow_ribbon := _make_beam_ribbon(BEAM_GLOW_WIDTH * width, _GLOW_MAT)
+		var core_ribbon := _make_beam_ribbon(BEAM_CORE_WIDTH * width, _CORE_MAT)
 		add_child(glow_ribbon.mesh_instance)
 		add_child(core_ribbon.mesh_instance)
+		_attach_light(glow_ribbon, hop)
+		core_ribbon.mesh_instance.set_instance_shader_parameter(
+			&"power", maxf(0.28, pow(AutoLaser.BOUNCE_DAMAGE_KEEP, hop))
+		)
 		_hop_glow_ribbons.append(glow_ribbon)
 		_hop_core_ribbons.append(core_ribbon)
 
@@ -382,6 +469,7 @@ func _place_hop_segment(index: int, from: Vector3, to: Vector3) -> void:
 func _hide_hop_segment(index: int) -> void:
 	if index < _hop_glow_ribbons.size():
 		_hop_glow_ribbons[index].mesh_instance.visible = false
+		_hop_glow_ribbons[index].contact.hide()
 	if index < _hop_core_ribbons.size():
 		_hop_core_ribbons[index].mesh_instance.visible = false
 
@@ -393,6 +481,7 @@ func _hide_hops() -> void:
 
 class _BeamRibbon:
 	var mesh_instance: MeshInstance3D
+	var contact: Contact
 	var width: float
 	var mat: ShaderMaterial
 

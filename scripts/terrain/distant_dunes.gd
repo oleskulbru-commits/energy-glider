@@ -36,6 +36,7 @@ func _init(world_seed: int, sand: BaseMaterial3D) -> void:
 	_material.shader = DUNE_SHADER
 	_material.set_shader_parameter("rim_extension", RIM_EXTENSION_M)
 	_material.set_shader_parameter("relief", relief)
+	_material.set_shader_parameter("sand_noise", preload("res://assets/materials/vfx/sand_noise.tres"))
 	_material.set_shader_parameter("sand_tint", sand.albedo_color)
 	_material.set_shader_parameter("sand_texture", sand.albedo_texture)
 	material_override = _material

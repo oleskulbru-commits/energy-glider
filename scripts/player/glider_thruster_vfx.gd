@@ -4,6 +4,7 @@ extends Node3D
 const GliderPlayerScript = preload("res://scripts/player/glider_player.gd")
 const GliderBoostVfxScript = preload("res://scripts/player/glider_boost_vfx.gd")
 const GliderVfxFlipbookScript = preload("res://scripts/player/glider_vfx_flipbook.gd")
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const GliderVfxFadeEnvelopeScript = preload("res://scripts/player/glider_vfx_fade.gd")
 const OrbIdleMaterial = preload("res://assets/materials/vfx/thruster_orb_idle.tres")
 const TorusMaterial = preload("res://assets/materials/vfx/thruster_torus.tres")
@@ -526,7 +527,7 @@ func _ensure_scene_cylinder_material() -> void:
 func _capture_cylinder_scene_material() -> void:
 	if _cylinder_scene_material != null:
 		return
-	_cylinder_scene_material = CylinderCruiseMaterial.duplicate() as StandardMaterial3D
+	_cylinder_scene_material = VfxIntensity.exhaust_material(CylinderCruiseMaterial, VfxIntensity.TRAIL)
 	_cylinder_base_emission_energy = _cylinder_scene_material.emission_energy_multiplier
 	if _cylinder_base_emission_energy <= 0.0:
 		_cylinder_base_emission_energy = 1.0
@@ -663,7 +664,8 @@ func _ensure_assets_loaded() -> bool:
 	_loop_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		CLIP_DIR,
 		CLIP_PREFIX,
-		LOOP_COUNT
+		LOOP_COUNT,
+		Vector2(PI * 0.1495, 1.997)
 	)
 	_assets_loaded = _loop_textures.size() == LOOP_COUNT
 	if not _assets_loaded:

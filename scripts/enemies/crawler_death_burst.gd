@@ -3,12 +3,14 @@ extends Node3D
 
 ## One-shot fractured crawler shards driven by physics.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const FRACTURED_SCENE := preload(
 	"res://assets/3dmodels/enemies/crawler/crawler_fractured_v001.glb"
 )
 const DebrisBudgetScript := preload("res://scripts/game/debris_budget.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 const CrawlerDebrisSandScript := preload("res://scripts/enemies/crawler_debris_sand.gd")
+const Goo := preload("res://scripts/vfx/crawler_goo.gd")
 const CameraImpactShakeScript := preload("res://scripts/player/camera_impact_shake.gd")
 const UpgradeCatalogScript := preload("res://scripts/game/upgrade_catalog.gd")
 
@@ -35,6 +37,7 @@ static var _pieces: Array[Piece] = []
 
 ## Extract immutable resources once, before combat. Never keep scene nodes alive.
 static func warmup() -> void:
+	Goo.warmup()
 	if not _pieces.is_empty():
 		return
 	var model := FRACTURED_SCENE.instantiate() as Node3D
@@ -81,20 +84,22 @@ static func spawn(
 	var count := mini(max_shards, _pieces.size())
 	if budget != null:
 		count = budget.request_spawn(count, priority)
-	# Preserve the original random draw order even when debris is saturated.
-	var pieces := _pieces.duplicate()
-	pieces.shuffle()
 	if count > 0:
+		var pieces: Array[Piece] = _pieces.duplicate()
 		var wrapper := CrawlerDeathBurst.new()
 		parent.add_child(wrapper)
 		wrapper.global_transform = xf
 		var sand := UpgradeCatalogScript.weapon_causes_debris_sand(weapon_family)
+		# Sample only the pieces we can show, without replacement.
 		for i in count:
-			var body := wrapper._spawn_shard(pieces[i], hit_pos, scale, sand, terrain)
+			var index := RunRandom.effects.randi_range(i, pieces.size() - 1)
+			var piece: Piece = pieces[index]
+			pieces[index] = pieces[i]
+			var body := wrapper._spawn_shard(piece, hit_pos, scale, sand, terrain)
 			if body != null and budget != null:
 				budget.register(body, priority)
 		wrapper._schedule_cleanup()
-	KillSparks.spawn(tree, xf.origin)
+	Goo.spawn(parent, budget, xf.origin, hit_pos, terrain, scale / CrawlerScaleUtil.death_burst_scale())
 	CameraImpactShakeScript.request(tree, xf.origin, 0.25, 15.0)
 
 
@@ -136,22 +141,23 @@ func _spawn_shard(
 
 
 func _apply_burst_impulse(body: RigidBody3D, hit_pos: Vector3) -> void:
+	var rng := RunRandom.effects
 	var origin := hit_pos
 	if origin == Vector3.ZERO:
 		origin = body.global_position
 	var dir := body.global_position - origin
 	dir.y = 0.0
 	if dir.length_squared() < 0.0001:
-		dir = Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+		dir = Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
 	dir = dir.normalized()
-	var strength := randf_range(IMPULSE_MIN, IMPULSE_MAX)
+	var strength := rng.randf_range(IMPULSE_MIN, IMPULSE_MAX)
 	var impulse := dir * strength + Vector3.UP * UP_IMPULSE
 	body.apply_central_impulse(impulse)
 	body.apply_torque_impulse(
 		Vector3(
-			randf_range(-TORQUE_MAX, TORQUE_MAX),
-			randf_range(-TORQUE_MAX, TORQUE_MAX),
-			randf_range(-TORQUE_MAX, TORQUE_MAX)
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX),
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX),
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX)
 		)
 	)
 

@@ -35,6 +35,7 @@ var run_origin: Vector2 = Vector2.ZERO
 # strip needs the shared resolver lock, never the inner loop over vertices.
 var _slabs: Dictionary[int, LevelTerrainResolverScript.Slab] = {}
 var _run_seed := -1
+var _segments: Array
 
 var _warp_noise: FastNoiseLite
 var _base_noise: FastNoiseLite
@@ -45,8 +46,9 @@ var _peak_noise: FastNoiseLite
 var _detail_noise: FastNoiseLite
 
 
-func _init(seed_value: int = 0) -> void:
+func _init(seed_value: int = 0, fixed_segments: Array = []) -> void:
 	world_seed = seed_value
+	_segments = fixed_segments
 	_setup_noise()
 
 
@@ -94,7 +96,7 @@ func set_run_origin(origin: Vector2) -> void:
 
 
 func sample_height(world_x: float, world_z: float) -> float:
-	var seed_now := LevelRunScript.world_seed()
+	var seed_now := LevelRunScript.world_seed() if _segments.is_empty() else world_seed
 	if seed_now != _run_seed:
 		_run_seed = seed_now
 		_slabs.clear()
@@ -102,7 +104,10 @@ func sample_height(world_x: float, world_z: float) -> float:
 	var index := floori(slab_f)
 	var slab: LevelTerrainResolverScript.Slab = _slabs.get(index)
 	if slab == null:
-		slab = LevelTerrainResolverScript.slab_at(index, run_origin.x)
+		if _segments.is_empty():
+			slab = LevelTerrainResolverScript.slab_at(index, run_origin.x)
+		else:
+			slab = LevelTerrainResolverScript.slab_for_segments(index, _segments)
 		_slabs[index] = slab
 	var t := slab_f - index
 	var dune := 0.0

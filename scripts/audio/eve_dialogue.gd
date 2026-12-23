@@ -15,7 +15,7 @@ const POWER_CRITICAL := 0.10
 @onready var _level := $"../LevelProgress" as LevelProgress
 @onready var _eon := $"../EonDirector" as EonDirector
 
-var voice := Playback.new()
+@onready var voice := Playback.new()
 var _active := false
 var _visited := {}
 var _crawler_seen := false
@@ -40,6 +40,7 @@ func _ready() -> void:
 	voice.spoken.connect(_spoken)
 	_eon.eon_collected.connect(_pickup)
 	_eon.attempt_started.connect(_restart)
+	_level.level_changed.connect(_on_level_changed)
 	_board.run_ended.connect(_end)
 	_board.jumped.connect(_jump)
 	_board.landed.connect(_land)
@@ -85,7 +86,8 @@ func _end() -> void:
 	_active = false
 	voice.reset()
 	if _board.get_end_reason() == "death":
-		if voice.rng.randf() < 0.5:
+		# Lethal damage gets one fatal cry. Other deaths can still use a spoken line.
+		if _health.get_current() > 0 and voice.rng.randf() < 0.5:
 			voice.request(&"death", P.STORY)
 		else:
 			voice.react(&"fatal")
@@ -247,6 +249,12 @@ func _spoken(cue: StringName) -> void:
 		_drone_seen = true
 
 
+func _on_level_changed(level: int) -> void:
+	# A queued introduction can play before the next enemy scan.
+	if level != 1:
+		voice.cancel(&"crawler")
+
+
 func _enemies() -> void:
 	var crawlers := 0
 	var close := 0
@@ -277,12 +285,13 @@ func _enemies() -> void:
 	elif drones and not _drone_near:
 		voice.request(&"drone", P.COMBAT, 0.0, 0.52)
 	_drone_near = drones
-	if crawlers == 0 and not _crawler_seen:
+	var crawler_intro := not _crawler_seen and _level.get_current_level() == 1
+	if crawlers == 0 and crawler_intro:
 		voice.cancel(&"crawler")
 	if hunting and _sun.is_night():
 		voice.request(&"pursuit", P.COMBAT, 0.0, 0.035)
 		_emote(&"breath", 0.025)
-	elif crawlers > 0 and not _crawler_seen:
+	elif crawlers > 0 and crawler_intro:
 		voice.request(&"crawler", P.ENCOUNTER, 9.0)
 	elif close >= 3:
 		voice.request(&"surrounded", P.COMBAT, 0.0, 0.05)

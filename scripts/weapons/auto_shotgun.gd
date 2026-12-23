@@ -3,7 +3,8 @@ extends Node
 
 ## Instant cone blast. Pellets are visual only.
 
-const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
+signal fired(follow_up: bool, critical: bool)
+
 const ShotgunPelletScene := preload("res://scenes/weapons/shotgun_pellet.tscn")
 
 const DAMAGE := 32
@@ -15,7 +16,7 @@ const BURST_GAP_MIN_SEC := 0.2
 const KNOCKBACK_SPEED := 28.0
 const CONE_HALF_DEG := 22.0
 const PELLET_COUNT := 16
-const PELLET_SPEED_MPS := 50.0
+const PELLET_SPEED_MPS := 182.0
 const PELLET_TRAVEL_M := 32.0
 ## Aim at torso so crest jumps pitch the cone down at sand-level enemies.
 const AIM_UP_M := 0.7
@@ -24,6 +25,7 @@ const BELOW_XZ_EPS_M := 0.05
 
 
 var _rig: PlayerRig
+var _targeting: WeaponTargeting
 var _recent_shots := WeaponTargeting.RecentShots.new()
 var _cooldown := 0.0
 var _burst_gap := 0.0
@@ -34,6 +36,8 @@ var _rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
+	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
+	_targeting.track(self, UpgradeCatalog.FAMILY_SHOTGUN)
 	_rng.randomize()
 
 
@@ -173,18 +177,32 @@ func _fire_volley() -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var range_m := _current_range()
-	var pills := get_tree().get_nodes_in_group("swarm_pill")
-	var target := pick_target(pills, origin, facing, range_m, _rng, _is_aiming())
+	var scan := _targeting.scan_for(get_tree(), origin, facing)
+	var target := scan.pick(UpgradeCatalog.FAMILY_SHOTGUN, range_m, _is_aiming())
 	if target == null:
 		return false
 	_recent_shots.record(target)
-	var aim := aim_vector(origin, WeaponTargeting.lock_point(target, origin), facing)
+	var lock := WeaponTargeting.lock_point(target, origin)
+	var aim := aim_vector(origin, lock, facing)
 	var amount := damage_for(_damage_bonus())
 	var knock := knockback_speed_for(_pushback_bonus())
 	var crit := _crit_chance()
-	for pill in pills_in_cone(origin, aim, range_m, deg_to_rad(CONE_HALF_DEG), pills):
-		_hit_pill(origin, pill, amount, crit, knock)
-	_spawn_visuals(origin, aim, range_m)
+	var blast := ShotgunPelletScene.instantiate() as ShotgunPellet
+	SceneUtil.world_parent(get_tree(), _rig).add_child(blast)
+	var any_crit := false
+	for pill in pills_in_cone(origin, aim, range_m, deg_to_rad(CONE_HALF_DEG), scan.pills):
+		if _hit_pill(origin, pill, amount, crit, knock, blast):
+			any_crit = true
+	scan.invalidate()
+	# Sample the spread after damage so neither presentation nor upgrades change crit rolls.
+	var spread := PackedVector3Array()
+	for i in PELLET_COUNT:
+		var sector := (i + _rng.randf()) / PELLET_COUNT
+		var yaw := deg_to_rad(lerpf(-CONE_HALF_DEG, CONE_HALF_DEG, sector))
+		var pitch := deg_to_rad(_rng.randf_range(-6.0, 8.0))
+		spread.append(Vector3(sin(yaw), sin(pitch), -cos(yaw)).normalized())
+	blast.launch(origin, aim, lock, spread, PELLET_SPEED_MPS, maxf(PELLET_TRAVEL_M, range_m))
+	fired.emit(_burst_remaining > 0, any_crit)
 	return true
 
 
@@ -193,16 +211,20 @@ func _hit_pill(
 	pill: Node3D,
 	amount: int,
 	crit_chance: float,
-	knock: float
-) -> void:
+	knock: float,
+	blast: ShotgunPellet
+) -> bool:
 	var swarm := pill as SwarmPill
 	if swarm == null or not swarm.is_alive():
-		return
+		return false
+	var point := WeaponTargeting.lock_point(swarm, origin)
 	var hit_dir := Vector3(
 		pill.global_position.x - origin.x,
 		0.0,
 		pill.global_position.z - origin.z
 	)
+	if swarm.is_in_group("combat_drone"):
+		hit_dir = point - origin
 	if hit_dir.length_squared() < 0.0001:
 		hit_dir = _facing_xz()
 	var is_crit := AutoRifle.roll_crit(crit_chance, _rng)
@@ -210,47 +232,10 @@ func _hit_pill(
 	var killed := swarm.take_damage(
 		dealt, hit_dir.normalized(), is_crit, knock, UpgradeCatalog.FAMILY_SHOTGUN
 	)
-	if killed:
-		if swarm.is_in_group("combat_drone"):
-			AerialExplosionVfxScript.spawn(
-				get_tree(),
-				pill.global_position,
-				null,
-				1.0,
-				null,
-				hit_dir.normalized(),
-				pill
-			)
-		else:
-			KillSparks.spawn(get_tree(), pill.global_position, swarm.death_sparks_emitted)
-
-
-func _spawn_visuals(origin: Vector3, aim: Vector3, range_m: float) -> void:
-	var parent := get_tree().current_scene
-	if parent == null:
-		parent = _rig
-	ShotgunFlash.spawn(get_tree(), origin, aim)
-	var travel := maxf(PELLET_TRAVEL_M, range_m)
-	var life := travel / PELLET_SPEED_MPS
-	for _i in PELLET_COUNT:
-		var pellet: ShotgunPellet = ShotgunPelletScene.instantiate() as ShotgunPellet
-		parent.add_child(pellet)
-		pellet.launch(origin, _pellet_dir(aim), PELLET_SPEED_MPS, life)
-
-
-func _pellet_dir(aim: Vector3) -> Vector3:
-	var yaw := deg_to_rad(_rng.randf_range(-CONE_HALF_DEG, CONE_HALF_DEG))
-	var pitch := deg_to_rad(_rng.randf_range(-6.0, 8.0))
-	var fwd := aim
-	if fwd.length_squared() < 0.0001:
-		fwd = Vector3.FORWARD
-	else:
-		fwd = fwd.normalized()
-	var up := Vector3.UP
-	if absf(fwd.dot(up)) > 0.98:
-		up = Vector3.FORWARD
-	var basis := Basis.looking_at(fwd, up)
-	return (basis * Vector3(sin(yaw), sin(pitch), -cos(yaw))).normalized()
+	if killed and not swarm.is_in_group("combat_drone"):
+		KillSparks.spawn(get_tree(), pill.global_position, swarm.death_sparks_emitted)
+	blast.impact(point, origin.direction_to(point), is_crit)
+	return is_crit
 
 
 ## 3D aim at the target (includes downward pitch when airborne above sand).
@@ -342,12 +327,8 @@ func preview_lock() -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	return preview_primary_target(
-		tree.get_nodes_in_group("swarm_pill"),
-		_muzzle_origin(),
-		_facing_xz(),
-		_current_range()
-	)
+	var scan := _targeting.scan_for(tree, _muzzle_origin(), _facing_xz())
+	return scan.pick(UpgradeCatalog.FAMILY_SHOTGUN, _current_range(), true)
 
 
 ## Cone + range in full 3D so a pitched-down blast still catches sand-level pills.

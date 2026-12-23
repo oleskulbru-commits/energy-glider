@@ -7,7 +7,7 @@ enum Priority { STORY, WARNING, ENCOUNTER, TOWER, COMBAT, UPGRADE, TRAVEL }
 
 const DIR := "res://assets/audio/dialogue/eve"
 const GAP := 20.0
-const GROAN_GAP := 0.9
+const GROAN_ONSET_SEC := 0.22
 const COOLDOWNS := {
 	Priority.COMBAT: Vector2(45, 90),
 	Priority.UPGRADE: Vector2(30, 60),
@@ -20,8 +20,8 @@ const FIRST := {
 	&"tower_4": [preload(DIR + "/tower_4_1.wav")],
 }
 
-var speech := AudioStreamPlayer.new()
-var reaction := AudioStreamPlayer.new()
+@onready var speech := AudioStreamPlayer.new()
+@onready var reaction := AudioStreamPlayer.new()
 var clock := 0.0
 var rng := RandomNumberGenerator.new()
 var _pools: Dictionary = {}
@@ -31,7 +31,8 @@ var _pending: Array[Dictionary] = []
 var _cooldowns: Dictionary = {}
 var _next_line := 0.0
 var _next_reaction := 0.0
-var _next_groan := 0.0
+var _hits: Array[StringName] = []
+var _groaning := false
 var _priority := Priority.TRAVEL
 var _music_bus := -1
 
@@ -65,7 +66,8 @@ func reset() -> void:
 	_cooldowns.clear()
 	_next_line = 0.0
 	_next_reaction = 0.0
-	_next_groan = 0.0
+	_hits.clear()
+	_groaning = false
 
 
 func _take(cue: StringName) -> AudioStream:
@@ -109,7 +111,7 @@ func request(cue: StringName, priority: Priority, ttl := 0.0, chance := 1.0, del
 
 func _can_play(priority: Priority) -> bool:
 	# Let the impact finish before a warning triggered by that same hit.
-	if reaction.playing and clock < _next_groan:
+	if _groaning and reaction.playing:
 		return false
 	if priority <= Priority.WARNING:
 		return not speech.playing or priority < _priority
@@ -132,19 +134,25 @@ func _play(job: Dictionary) -> void:
 
 
 func groan(heavy: bool) -> void:
-	# Damage takes precedence over exertion. Group rapid hits and burn ticks.
-	if clock < _next_groan:
+	_hits.append(&"heavy" if heavy else &"light")
+	_play_next_hit()
+
+
+func _play_next_hit() -> void:
+	# Let the start of each cry come through, even for hits in the same frame.
+	# A new impact can cut the tail short without layering multiple voices.
+	if _hits.is_empty() or (_groaning and reaction.playing and reaction.get_playback_position() < GROAN_ONSET_SEC):
 		return
-	reaction.stream = _take(&"heavy" if heavy else &"light")
+	_groaning = true
+	reaction.stream = _take(_hits.pop_front())
 	reaction.volume_db = -5.0 if speech.playing else 0.0
 	reaction.play()
-	_next_groan = clock + GROAN_GAP
-	_next_reaction = maxf(_next_reaction, _next_groan)
 
 
 func react(cue: StringName, chance := 1.0, gap := 3.0) -> void:
 	if clock < _next_reaction or reaction.playing or speech.playing or rng.randf() > chance:
 		return
+	_groaning = false
 	reaction.stream = _take(cue)
 	reaction.volume_db = 0.0
 	reaction.play()
@@ -153,6 +161,7 @@ func react(cue: StringName, chance := 1.0, gap := 3.0) -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
+	_play_next_hit()
 	var best := {}
 	for i in range(_pending.size() - 1, -1, -1):
 		var job := _pending[i]

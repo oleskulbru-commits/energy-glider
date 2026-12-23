@@ -1,22 +1,27 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=9 format=3]
 
-[ext_resource type="Script" path="res://scripts/weapons/shotgun_pellet.gd" id="1_pellet"]
+[ext_resource type="Script" path="res://scripts/weapons/shotgun_pellet.gd" id="1_pellets"]
+[ext_resource type="Shader" path="res://shaders/rifle_tracer.gdshader" id="3_tracer"]
+[ext_resource type="Shader" path="res://shaders/rifle_sand_wake.gdshader" id="5_wake"]
+[ext_resource type="Texture2D" path="res://assets/materials/vfx/sand_noise.tres" id="6_noise"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pellet"]
-shading_mode = 0
-albedo_color = Color(1, 0.92, 0.62, 1)
-emission_enabled = true
-emission = Color(1, 0.82, 0.38, 1)
-emission_energy_multiplier = 3.4
+[sub_resource type="ShaderMaterial" id="Material_tracer"]
+shader = ExtResource("3_tracer")
+shader_parameter/scatter = true
 
-[sub_resource type="SphereMesh" id="SphereMesh_pellet"]
-radius = 0.11
-height = 0.22
+[sub_resource type="QuadMesh" id="Quad_tracer"]
+material = SubResource("Material_tracer")
 
-[node name="ShotgunPellet" type="Node3D"]
-script = ExtResource("1_pellet")
+[sub_resource type="ShaderMaterial" id="Material_wake"]
+shader = ExtResource("5_wake")
+shader_parameter/sand_noise = ExtResource("6_noise")
 
-[node name="Visual" type="MeshInstance3D" parent="."]
-mesh = SubResource("SphereMesh_pellet")
-surface_material_override/0 = SubResource("StandardMaterial3D_pellet")
+[sub_resource type="QuadMesh" id="Quad_wake"]
+material = SubResource("Material_wake")
+
+[node name="ShotgunPellets" type="MultiMeshInstance3D"]
 cast_shadow = 0
+gi_mode = 0
+script = ExtResource("1_pellets")
+pellet_mesh = SubResource("Quad_tracer")
+wake_mesh = SubResource("Quad_wake")

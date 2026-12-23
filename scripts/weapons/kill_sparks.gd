@@ -3,6 +3,7 @@ extends CPUParticles3D
 
 ## One-shot yellow burst. Parent to the world so it outlives the dead pill.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 
 const LIFETIME_SEC := 0.55
@@ -14,24 +15,17 @@ static var _spark_mesh := SparkParticleVfx.round_spark(
 )
 
 static func spawn(tree: SceneTree, origin: Vector3, already_emitted := false) -> void:
-	if tree == null:
+	if tree == null or already_emitted:
 		return
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
 		return
-	if already_emitted:
-		SparkParticleVfx.skip_burst_seeds()
-		return
 	var budget := DebrisBudget.find_in_tree(tree)
 	var burst: KillSparks
 	if budget != null:
-		var reuse := budget.sparks.has_idle()
 		burst = budget.sparks.acquire(parent, KillSparks.new) as KillSparks
 		if burst == null:
-			SparkParticleVfx.skip_burst_seeds()
 			return
-		if reuse:
-			burst.seed = randi() # Replace the seed a new emitter would draw before restart.
 		var camera := burst.get_viewport().get_camera_3d()
 		var distant := camera != null and camera.global_position.distance_squared_to(origin) > 35.0 * 35.0
 		burst.amount = 24 if distant and budget.sparks.active > 16 else 48
@@ -42,7 +36,8 @@ static func spawn(tree: SceneTree, origin: Vector3, already_emitted := false) ->
 		parent.add_child(burst)
 		tree.create_timer(LIFETIME_SEC + FREE_BUFFER_SEC).timeout.connect(burst.queue_free)
 	burst.global_position = origin
-	burst.restart()
+	burst.seed = RunRandom.effects.randi()
+	burst.restart(true)
 	burst.emitting = true
 
 

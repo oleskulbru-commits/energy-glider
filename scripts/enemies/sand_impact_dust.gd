@@ -3,6 +3,7 @@ extends Node3D
 
 ## World-spawned sand burst. Tuning lives in sand_burst_*_gpu.tscn — this script only places and plays.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const SandImpactDustScene := preload("res://scenes/effects/sand_impact_dust.tscn")
 const SandImpactDustExplosionScene := preload("res://scenes/effects/sand_impact_dust_explosion.tscn")
 const LaserImpactScene := preload("res://scenes/effects/laser_impact.tscn")
@@ -23,13 +24,15 @@ static func spawn(
 	preset: SandParticleVfx.BurstPreset = SandParticleVfx.BurstPreset.HEAVY,
 	scale_mult: float = 1.0,
 	shake_strength: float = 0.0,
-	shake_radius_m: float = 0.0
-) -> void:
+	shake_radius_m: float = 0.0,
+	shot_direction: Vector3 = Vector3.ZERO,
+	profile: SandParticleVfx.Profile = null
+) -> SandImpactDust:
 	if tree == null:
-		return
+		return null
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
-		return
+		return null
 	# Laser shockwaves free their own ring. Only reuse intact sand scenes.
 	var budget := DebrisBudget.find_in_tree(tree)
 	var pool: DebrisBudget.EffectPool
@@ -45,21 +48,34 @@ static func spawn(
 		dust._burst = dust._find_burst() as GPUParticles3D
 		if dust._burst == null:
 			dust.queue_free()
-			return
-		var material: StandardMaterial3D
+			return null
+		var material: ShaderMaterial
 		if preset == SandParticleVfx.BurstPreset.LASER:
 			material = SandParticleVfxScript.material_for_laser_impact()
 		SandParticleVfxScript.configure_gpu_burst(dust._burst, material)
+		if preset == SandParticleVfx.BurstPreset.LEAP_LANDING:
+			SandParticleVfx.configure_leap_landing(dust._burst)
 	else:
-		# Match the construction seed consumed by a fresh emitter before restart().
-		dust._burst.seed = randi()
 		dust.transform = Transform3D.IDENTITY
+	# A charger, a bullet and bouncing debris can all borrow the same MG
+	# emitter. Reapply both colour and density every time it leaves the pool.
+	if profile == null:
+		profile = SandParticleVfx.burst_profile(preset)
+	if preset == SandParticleVfx.BurstPreset.LASER:
+		profile.apply_to(dust.get_node("SandFan"))
+	else:
+		profile.apply_to(dust._burst)
 	dust._place_on_surface(impact, terrain)
+	if not shot_direction.is_zero_approx():
+		var up := dust.global_basis.y
+		var spray := (up + shot_direction.slide(up) * 0.72).normalized()
+		dust.global_basis = TerrainQuery.basis_from_up(spray)
 	if scale_mult > 0.0 and not is_equal_approx(scale_mult, 1.0):
 		dust.scale = Vector3.ONE * scale_mult
 	dust._play_burst(pool)
 	if shake_strength > 0.0 and shake_radius_m > 0.0:
 		CameraImpactShakeScript.request(tree, impact, shake_strength, shake_radius_m)
+	return dust
 
 
 static func _make_dust(preset: SandParticleVfx.BurstPreset) -> SandImpactDust:
@@ -80,13 +96,20 @@ func _recycle(pool: DebrisBudget.EffectPool) -> void:
 
 
 func _play_burst(pool: DebrisBudget.EffectPool) -> void:
-	_burst.restart()
+	_burst.seed = RunRandom.effects.randi()
+	_burst.restart(true)
 	_burst.emitting = true
 	var shockwave := get_node_or_null("ShockwaveRing")
 	if shockwave != null and shockwave.has_method("play"):
 		shockwave.call("play")
 	var free_after := _burst.lifetime + SandParticleVfx.FREE_BUFFER_SEC
 	if shockwave != null:
+		# Start the laser's secondary spray after placement. Its dust outlives the flash.
+		for child in get_children():
+			if child is GPUParticles3D and child != _burst:
+				child.seed = RunRandom.effects.randi()
+				child.restart(true)
+				free_after = maxf(free_after, child.lifetime + SandParticleVfx.FREE_BUFFER_SEC)
 		free_after = maxf(
 			free_after,
 			LASER_SHOCKWAVE_DURATION_SEC + SandParticleVfx.FREE_BUFFER_SEC

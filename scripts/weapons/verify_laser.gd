@@ -6,6 +6,7 @@ const LaserBeamScript = preload("res://scripts/weapons/laser_beam.gd")
 const RifleBulletScript = preload("res://scripts/weapons/rifle_bullet.gd")
 const SwarmPillScript = preload("res://scripts/enemies/swarm_pill.gd")
 const UpgradeCatalogScript = preload("res://scripts/game/upgrade_catalog.gd")
+var _failed := false
 
 
 func _init() -> void:
@@ -17,14 +18,16 @@ func _run() -> void:
 	_verify_knockback_skip()
 	_verify_pushback_speed()
 	_verify_bounce()
+	_verify_wind_light()
 	_verify_dead_hop_does_not_freeze()
 	_verify_bounce_crits_are_independent()
 	_verify_unique_primary_locks()
 	_verify_shared_primary()
 	_verify_idle_beam_follows_active_targets()
 	_verify_chamber_semantics()
-	print("Laser verification passed.")
-	quit(0)
+	if not _failed:
+		print("Laser verification passed.")
+	quit(int(_failed))
 
 
 func _verify_ticks_and_charge() -> void:
@@ -227,6 +230,63 @@ func _verify_dead_hop_does_not_freeze() -> void:
 	primary.free()
 
 
+func _verify_wind_light() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var wind := WindStreaks.new()
+	var beam := LaserBeam.new()
+	var primary := SwarmPill.new()
+	var hop := SwarmPill.new()
+	for node in [wind, beam, primary, hop]:
+		world.add_child(node)
+	var origin := Vector3(9, 2, 11)
+	primary.position = origin + Vector3.FORWARD * 10.0
+	hop.position = primary.position + Vector3.RIGHT * 6.0
+	var rng := RandomNumberGenerator.new()
+	var targets := [primary, hop]
+	beam.begin(2.0, primary, 0.0, 0.0, rng, 1, 20.0, targets, 45.0, origin)
+	for ribbon in [beam._core_ribbon, beam._hop_core_ribbons[0]]:
+		_fail_unless(ribbon.mesh_instance.get_instance_shader_parameter(&"is_core") == true,
+				"Primary and bounced beams must draw a hot filament")
+	for ribbon in [beam._glow_ribbon, beam._hop_glow_ribbons[0]]:
+		_fail_unless(ribbon.mesh_instance.get_instance_shader_parameter(&"is_core") == false,
+				"Outer ribbons should only draw the refractive glow")
+	wind._update_laser_light()
+	for material in [wind._material, wind._dust_material, wind._far_material]:
+		_fail_unless(material.get_shader_parameter(&"beam_count") == 2,
+				"Both live segments should light each layer of windblown sand")
+	var start := wind._light_origins[0]
+	_fail_unless(Vector3(start.x, start.y, start.z).is_equal_approx(origin),
+			"First-frame scatter must start at the muzzle")
+	_fail_unless(wind._light_vectors[1].w < wind._light_vectors[0].w and
+			beam._hop_core_ribbons[0].width < beam._core_ribbon.width,
+			"Ricochets should be narrower and cast less light")
+	beam.advance(0.05, origin, Vector3.FORWARD, [], rng, 0.0, 0.0)
+	wind._update_laser_light()
+	_fail_unless(wind._light_count == 0, "Lost target left glowing sand")
+	var socket := Node3D.new()
+	world.add_child(socket)
+	socket.position = origin + Vector3.UP
+	beam.emitter_socket = socket
+	beam.advance(0.05, origin, Vector3.FORWARD, targets, rng, 0.0, 0.0)
+	wind._update_laser_light()
+	_fail_unless(wind._light_count == 2, "Reacquisition should restore both segments")
+	start = wind._light_origins[0]
+	_fail_unless(Vector3(start.x, start.y, start.z).is_equal_approx(socket.position),
+			"Scatter should follow the visible mast emitter")
+	var spot := beam._glow_ribbon.contact
+	beam.advance(2.0, origin, Vector3.FORWARD, targets, rng, 0.0, 0.0)
+	wind._update_laser_light()
+	_fail_unless(spot.get_parent() == world and spot._cooling,
+			"Contact should cool briefly after shutoff")
+	for material in [wind._material, wind._dust_material, wind._far_material]:
+		_fail_unless(material.get_shader_parameter(&"beam_count") == 0,
+				"Shutoff must clear all wind lighting immediately")
+	current_scene = null
+	world.free()
+
+
 func _verify_bounce_crits_are_independent() -> void:
 	var bullet: RifleBullet = RifleBulletScript.new()
 	root.add_child(bullet)
@@ -379,4 +439,4 @@ func _fail_unless(ok: bool, message: String) -> void:
 	if ok:
 		return
 	push_error(message)
-	quit(1)
+	_failed = true

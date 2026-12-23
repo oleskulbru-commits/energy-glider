@@ -1,5 +1,10 @@
 extends RefCounted
 
+signal phantom_dodged
+signal immunity_changed(active: bool)
+signal chain_exploded(center: Vector3)
+
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const ATLAS := preload("res://assets/ui/upgrade_menu/combat_bonuses.svg")
 const BLAST_RADIUS := 8.0
 const BLAST_PERCENT := [30, 50, 70]
@@ -28,7 +33,13 @@ const DESCRIPTIONS := {
 }
 
 var powers: Dictionary[StringName, float] = {}
-var immunity := 0.0
+var immunity := 0.0:
+	set(value):
+		var changed := (immunity > 0.0) != (value > 0.0)
+		immunity = value
+		if changed:
+			immunity_changed.emit(immunity > 0.0)
+var _rng := RunRandom.combat
 var _blocked_fraction := 0
 var _blast_percent := 0
 var _explosions: Array[Dictionary] = []
@@ -85,11 +96,14 @@ func attack_rate() -> float:
 
 
 func extra_attack() -> bool:
-	return powers.has(&"double_trouble") and randi_range(1, 100) <= powers[&"double_trouble"]
+	return powers.has(&"double_trouble") and _rng.randi_range(1, 100) <= powers[&"double_trouble"]
 
 
 func incoming(amount: int) -> int:
-	if immunity > 0.0 or (powers.has(&"phantom") and randi_range(1, 100) <= powers[&"phantom"]):
+	if immunity > 0.0:
+		return 0
+	if powers.has(&"phantom") and _rng.randi_range(1, 100) <= powers[&"phantom"]:
+		phantom_dodged.emit()
 		return 0
 	if powers.has(&"ironclad"):
 		# Carry fractional prevention across hits so even 1 HP hits count.
@@ -118,7 +132,7 @@ func blast_damage(max_hp: int) -> int:
 
 
 func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) -> void:
-	if not powers.has(&"chain_reaction") or randi_range(1, 100) > powers[&"chain_reaction"]:
+	if not powers.has(&"chain_reaction") or _rng.randi_range(1, 100) > powers[&"chain_reaction"]:
 		return
 	# Secondary kills append to the same work list instead of recursing.
 	_explosions.append({"center": origin, "damage": blast_damage(max_hp)})
@@ -127,26 +141,32 @@ func on_kill(tree: SceneTree, origin: Vector3, weapon: StringName, max_hp: int) 
 	_resolving = true
 	var targets := tree.get_nodes_in_group("swarm_pill")
 	var grid: WeaponTargeting.NearbyTargets
-	var first := true
 	while not _explosions.is_empty():
 		var blast: Dictionary = _explosions.pop_back()
 		var center: Vector3 = blast.center
+		var damage: int = blast.damage
 		AerialExplosionVfx.spawn_chain_flash(tree, center)
+		chain_exploded.emit(center)
 		var nearby := grid.near(center) if grid != null else targets
-		for enemy in nearby:
-			if not is_instance_valid(enemy) or not enemy is SwarmPill or enemy.is_queued_for_deletion():
+		var kept := 0
+		for i in nearby.size():
+			var node = nearby[i]
+			if not is_instance_valid(node) or not node is SwarmPill or node is SunEaterFinger:
 				continue
-			if not enemy.is_alive() or enemy is SunEaterFinger:
+			var enemy := node as SwarmPill
+			if enemy.is_queued_for_deletion() or not enemy.is_alive():
 				continue
 			if enemy.within_blast(center, BLAST_RADIUS):
-				enemy.take_damage(blast.damage, Vector3.ZERO, false, 0.0, weapon)
-		# Skip building an index for a single kill. Remove the first wave of
-		# casualties once, before processing secondary blasts in original order.
-		if first and not _explosions.is_empty():
-			first = false
-			targets = targets.filter(func(node: Node) -> bool:
-				return is_instance_valid(node) and node is SwarmPill and node.is_alive()
-			)
-			if targets.size() >= WeaponTargeting.NearbyTargets.MIN_TARGETS and _explosions.size() > 1:
+				if enemy.take_damage(damage, Vector3.ZERO, false, 0.0, weapon):
+					continue
+			# Keep survivors in damage order for the next blast. Once indexed,
+			# the grid owns the original indices and must keep them stable.
+			if grid == null:
+				if kept != i:
+					targets[kept] = enemy
+				kept += 1
+		if grid == null and not _explosions.is_empty():
+			targets.resize(kept)
+			if kept >= WeaponTargeting.NearbyTargets.MIN_TARGETS and _explosions.size() > 1:
 				grid = WeaponTargeting.NearbyTargets.new(targets, BLAST_RADIUS)
 	_resolving = false

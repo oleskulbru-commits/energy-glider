@@ -1,6 +1,8 @@
 extends AudioStreamPlayer
 
 ## Keep shot and impact tails on the rig after a tracer has been freed.
+signal critical_hit
+
 const DIR := "res://assets/audio/weapons/rifle/"
 # These high-transient stems were rendered 5 dB lower to fit in PCM.
 const STEM_TRIM_DB := 5.0
@@ -74,7 +76,6 @@ const IMPACTS := [
 	preload(DIR + "impact_1.wav"),
 	preload(DIR + "impact_2.wav"),
 ]
-const CRITICAL := preload(DIR + "critical.wav")
 const RICOCHET := preload(DIR + "ricochet.wav")
 
 @export_range(-24.0, 6.0, 0.5, "suffix:dB") var energy_db := -1.5
@@ -84,6 +85,9 @@ const RICOCHET := preload(DIR + "ricochet.wav")
 
 var _shot := 0
 var _hit := 0
+var _report_frame := -1
+var _impact_frame := -1
+var _bounce_frame := -1
 
 
 func _ready() -> void:
@@ -93,6 +97,11 @@ func _ready() -> void:
 
 func _on_fired(bullet: RifleBullet, speed_mps: float) -> void:
 	bullet.impacted.connect(_on_impact)
+	# Simultaneous shots share a muzzle transient. Each bullet keeps its own hit signal.
+	var frame := Engine.get_physics_frames()
+	if _report_frame == frame:
+		return
+	_report_frame = frame
 	if not playing:
 		play()
 	var voices := get_stream_playback() as AudioStreamPlaybackPolyphonic
@@ -121,9 +130,15 @@ func _on_impact(point: Vector3, is_crit: bool, bounced: bool) -> void:
 	var voices := get_stream_playback() as AudioStreamPlaybackPolyphonic
 	var distance := _glider.global_position.distance_to(point)
 	var level := -8.0 - 12.0 * smoothstep(8.0, AutoRifle.RANGE_M, distance)
-	voices.play_stream(IMPACTS[_hit % IMPACTS.size()], 0.0, level)
-	_hit += 1
+	# Limit chain noise independently of the rig's shared critical hit cue.
+	var frame := Engine.get_physics_frames()
+	var hz := Engine.physics_ticks_per_second
+	if _impact_frame < 0 or frame - _impact_frame >= ceili(0.04 * hz):
+		_impact_frame = frame
+		voices.play_stream(IMPACTS[_hit % IMPACTS.size()], 0.0, level)
+		_hit += 1
 	if is_crit:
-		voices.play_stream(CRITICAL, 0.0, level + 1.0 + STEM_TRIM_DB)
-	if bounced:
-		voices.play_stream(RICOCHET, 0.0, level)
+		critical_hit.emit()
+	if bounced and (_bounce_frame < 0 or frame - _bounce_frame >= ceili(0.1 * hz)):
+		_bounce_frame = frame
+		voices.play_stream(RICOCHET, 0.0, level + 1.0, 0.96 + 0.04 * (_hit % 3))

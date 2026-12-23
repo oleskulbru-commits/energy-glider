@@ -11,9 +11,5 @@ collision_mask = 8
 monitorable = false
 script = ExtResource("1_missile")
 
-[node name="SmokeTrail" type="GPUParticles3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.42)
-emitting = false
-
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("SphereShape3D_hit")

@@ -2,6 +2,10 @@ class_name UpgradeTowerMenu
 extends CanvasLayer
 
 signal closed
+signal visit_opened(tower: UpgradeTower, arrival_reward: StringName)
+signal selection_changed
+signal offers_rerolled
+signal visit_confirmed(upgrades: Array[StringName], is_bonus: bool, wait_until_dawn: bool)
 signal visit_finished(tower_index: int, is_bonus: bool, picked: StringName)
 
 const SELECTED_MODULATE := Color(1.0, 1.0, 1.0, 1.0)
@@ -47,7 +51,7 @@ var _state: RunUpgradeState
 var _rig: PlayerRig
 var _selected_slots: Array[int] = []
 var _pick_limit := 1
-var _pick_hint := Label.new()
+@onready var _pick_hint := Label.new()
 var _card_buttons: Array[Button] = []
 var _card_frames: Array[Control] = []
 var _button_style := StyleBoxEmpty.new()
@@ -69,8 +73,8 @@ const FOLD_TIME := 0.48
 var _action_time := 0.0
 var _elapsed := 0.0
 var _paid_slot := -1
-var _sparks := Control.new()
-var _reroll := Button.new()
+@onready var _sparks := Control.new()
+@onready var _reroll := Button.new()
 var _reels := {}
 var _spin_time := 0.0
 var _completed_row: Array[Texture2D] = []
@@ -145,7 +149,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	_paid_slot = -1
 	_completed_row.clear()
 	_rolling_rewards = false
-	_resolve_keep_going_arrival()
+	var arrival_reward := _resolve_keep_going_arrival()
 	_reroll.visible = state != null and state.rerolls_left > 0
 	if _reroll.visible:
 		_reroll.icon = state.keep_going_rewards.icon_for(KeepGoingRewards.SECOND_OPINION)
@@ -166,6 +170,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	if _rig != null:
 		_rig.release_look_mouse()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	visit_opened.emit(tower, arrival_reward)
 
 
 func _cache_cards() -> void:
@@ -514,6 +519,7 @@ func _on_reroll() -> void:
 	var previous := _state.get_offers(_tower.tower_index).duplicate()
 	if not _state.reroll_tower(_tower.tower_index):
 		return
+	offers_rerolled.emit()
 	_hide_reward_tip()
 	_selected_slots.clear()
 	_place_selection_glow()
@@ -631,6 +637,7 @@ func _on_card_pressed(slot: int) -> void:
 	if not _state.can_pick_offer(StringName(offers[slot])):
 		return
 	_elapsed = maxf(_elapsed, 0.9)
+	var changed := _pick_limit > 1 or slot not in _selected_slots
 	if _pick_limit > 1 and slot in _selected_slots:
 		_selected_slots.erase(slot)
 	else:
@@ -638,6 +645,8 @@ func _on_card_pressed(slot: int) -> void:
 			_selected_slots.pop_front()
 		_selected_slots.append(slot)
 	_refresh_cards()
+	if changed:
+		selection_changed.emit()
 
 
 func _on_wait_pressed() -> void:
@@ -659,8 +668,11 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 		var required := mini(_pick_limit, _state.remaining_count(_tower.tower_index))
 		if _selected_slots.size() != required:
 			return
+		var upgrades: Array[StringName] = []
 		for slot in _selected_slots:
 			var upgrade := _state.pick_offer(_tower.tower_index, slot)
+			if upgrade != &"":
+				upgrades.append(upgrade)
 			if UpgradeCatalog.is_weapon_unlock(upgrade):
 				took_unlock = true
 			# One reaction per visit, favoring rare upgrades when several are picked.
@@ -673,6 +685,7 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 		# Keep Going can defer the close until its reward animation has finished.
 		var index := _tower.tower_index
 		var bonus := _tower.is_bonus
+		visit_confirmed.emit(upgrades, bonus, wait_until_dawn)
 		closed.connect(func(): visit_finished.emit(index, bonus, picked), CONNECT_ONE_SHOT)
 	if wait_until_dawn and _tower != null and not _tower.is_bonus:
 		_wait_until_dawn()
@@ -683,9 +696,9 @@ func _confirm_and_close(wait_until_dawn: bool) -> void:
 	_close()
 
 
-func _resolve_keep_going_arrival() -> void:
+func _resolve_keep_going_arrival() -> StringName:
 	if _state == null or _tower == null:
-		return
+		return &""
 	var rewards: KeepGoingRewards = _state.keep_going_rewards
 	var tier := rewards.streak()
 	# Arrival resets a completed streak. Save its artwork before paying gold.
@@ -734,6 +747,7 @@ func _resolve_keep_going_arrival() -> void:
 			UpgradeCatalog.rarity_display_name(paid), UpgradeCatalog.display_name(paid)]
 	if paid != &"" and not GameSettings.preferences.get("reduced", false):
 		_paid_slot = tier
+	return paid
 
 
 func _commit_keep_going(wait_until_dawn: bool) -> void:
@@ -1022,7 +1036,10 @@ func _wait_until_dawn() -> void:
 		if day_night != null:
 			day_night.skip_to_dawn()
 	if _rig != null and _tower != null:
-		_rig.teleport_in_front_of(_tower.global_position)
+		# A retry also skips the clock to dawn. Only an explicit rest cleans the gear.
+		var glider := _rig.get_glider()
+		if glider != null:
+			glider.clear_accumulated_sand()
 	_clear_enemies_until_dawn_grace()
 
 
@@ -1037,6 +1054,9 @@ func _close() -> void:
 	_root.visible = false
 	_selected_slots.clear()
 	_place_selection_glow()
+	# Both choices resume here, including Keep Going after its reward animation.
+	if _rig != null and _tower != null:
+		_rig.teleport_in_front_of(_tower.global_position)
 	get_tree().paused = false
 	get_tree().call_group("gameplay_music", "set_audible_while_paused", false)
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):

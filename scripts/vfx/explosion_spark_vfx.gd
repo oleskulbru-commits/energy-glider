@@ -3,6 +3,7 @@ extends Node3D
 
 ## One-shot ember spark burst layered on aerial explosion impacts.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const DroneHitSparkVfxScript := preload("res://scripts/vfx/drone_hit_spark_vfx.gd")
 const SparkParticleVfxScript := preload("res://scripts/vfx/spark_particle_vfx.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
@@ -63,9 +64,8 @@ static func spawn_from_preset(
 	fx.global_position = world_pos
 	if fx._burst == null:
 		fx._build_burst(preset, scale_mult, spray_dir)
-	else:
-		fx._burst.seed = randi()
-	fx._burst.restart()
+	fx._burst.seed = RunRandom.effects.randi()
+	fx._burst.restart(true)
 	fx._burst.emitting = true
 	var timer := tree.create_timer(LIFETIME_SEC + FREE_BUFFER_SEC)
 	timer.timeout.connect(fx._recycle.bind(pool) if pool != null else fx.queue_free)
@@ -102,6 +102,7 @@ func _build_burst(
 ) -> void:
 	var size_ratio := preset.world_scale * maxf(scale_mult, 0.01) / REFERENCE_WORLD_SCALE
 	var spark_length := SparkParticleVfxScript.SPARK_LENGTH_M * maxf(size_ratio, 0.75) * 2.2
+	spark_length *= preset.spark_length_mult
 	var aabb_half := 4.0 * maxf(size_ratio, 0.75)
 
 	var mat := SparkParticleVfxScript.tinted_material(preset.spark_color, preset.spark_glow_strength)

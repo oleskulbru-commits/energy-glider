@@ -11,10 +11,18 @@ const BEAM_SPAN := 9.0
 const STEEL := preload("res://assets/materials/tower_steel.tres")
 
 static var _foundations: ArrayMesh
+static var _frame_shape: ConcavePolygonShape3D
+static var _tower_shape: ConcavePolygonShape3D
 @onready var _footings := MeshInstance3D.new()
+@onready var _foundation_collision: CollisionShape3D = $TowerCollision/Foundations
 
 
 func _ready() -> void:
+	# The low-poly silhouette keeps the openings between the legs. Share it
+	# across towers and keep it solid through LOD changes and shield removal.
+	if _tower_shape == null:
+		_tower_shape = ($Horizon as MeshInstance3D).mesh.create_trimesh_shape()
+	$TowerCollision/Structure.shape = _tower_shape
 	if _foundations == null:
 		_foundations = _build_foundations()
 	# All three tower models sit on the same foundation, including Horizon.
@@ -32,7 +40,17 @@ func _notification(what: int) -> void:
 
 
 func _fit_foundations() -> void:
-	_footings.scale.y = maxf(1.0, (global_position.y - FOUNDATION_FLOOR_Y) / PIER_DEPTH)
+	var stretch := maxf(1.0, (global_position.y - FOUNDATION_FLOOR_Y) / PIER_DEPTH)
+	if _foundation_collision.shape != null and is_equal_approx(_footings.scale.y, stretch):
+		return
+	_footings.scale.y = stretch
+	if stretch == 1.0:
+		_foundation_collision.shape = _frame_shape
+		return
+	# Bake the pier height into the faces to keep the physics transform unscaled.
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(_footings.transform * _frame_shape.get_faces())
+	_foundation_collision.shape = shape
 
 
 static func _build_foundations() -> ArrayMesh:
@@ -73,7 +91,9 @@ static func _build_foundations() -> ArrayMesh:
 
 	# Keep the load-bearing frame in the distance LOD. The lighter trim shares
 	# its surface up close, so distance changes never hide the piers.
-	var frame := surface.commit_to_arrays()
+	var frame_mesh := surface.commit()
+	_frame_shape = frame_mesh.create_trimesh_shape()
+	var frame := frame_mesh.surface_get_arrays(0)
 	var rib := BoxMesh.new()
 	rib.size = Vector3(0.32, core.height, 0.32)
 	var collar := BoxMesh.new()

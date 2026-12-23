@@ -14,12 +14,28 @@ const LaserDroneScript = preload("res://scripts/enemies/laser_drone.gd")
 const NightScarabScript = preload("res://scripts/enemies/night_scarab.gd")
 
 
+class TestDune extends TerrainManager:
+	var heights := 0
+	var normals := 0
+	var offset := 0.0
+
+	func sample_height(x: float, z: float) -> float:
+		heights += 1
+		return x * 0.5 - z + offset
+
+	func sample_normal(_x: float, _z: float, _epsilon := 1.0) -> Vector3:
+		normals += 1
+		return Vector3(-0.5, 1.0, 1.0).normalized()
+
+
 func _init() -> void:
 	call_deferred("_run")
 
 
 func _run() -> void:
 	_verify_cap_curve()
+	_verify_ground_sampling()
+	_verify_stream_cleanup()
 	_verify_spawn_offset()
 	_verify_knockback()
 	_verify_spawn_grace()
@@ -47,6 +63,86 @@ func _verify_cap_curve() -> void:
 		prev = cap
 	_fail_unless(SwarmPillScript.active_cap_for_level(1) == 15, "Level 1 cap should be 15")
 	_fail_unless(SwarmPillScript.active_cap_for_level(40) == 108, "Level 40 cap should be 108")
+
+
+func _verify_ground_sampling() -> void:
+	var terrain := TestDune.new()
+	var rider := Node3D.new()
+	var unit := SwarmPillScript.new()
+	root.add_child(rider)
+	root.add_child(unit)
+	rider.position.x = 100.0
+	unit.configure(terrain, rider)
+	_fail_unless(not unit.is_processing() and unit.is_physics_processing(), "Unexpected roaming callbacks")
+	var start := unit.position
+	unit._align_to_terrain(Vector3.FORWARD)
+	unit.position.y += 2.0
+	unit._snap_to_terrain()
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(unit.position == start, "A stationary enemy must still snap back down")
+	_fail_unless(terrain.heights == 1 and terrain.normals == 1, "Idle enemy resampled the dune")
+	_fail_unless(unit.global_basis.z.x > 0.0, "Cached slope froze turning")
+
+	unit.position.x += 0.02
+	unit._snap_to_terrain()
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(is_equal_approx(unit.position.y, start.y + 0.01), "Distant movement skipped height")
+	_fail_unless(terrain.normals == 1, "A distant two-centimetre step resampled the slope")
+	rider.position.x = 5.0
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(terrain.normals == 2, "Approaching the rider kept a stale slope")
+	unit.position.x += 0.01
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(terrain.normals == 3, "Close movement skipped the precise slope")
+	rider.position.x = 100.0
+	unit.position.z += 5.0
+	unit._snap_to_terrain()
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(terrain.normals == 4, "Large displacement kept a stale slope")
+
+	var previous := unit.position
+	terrain.offset = 10.0
+	unit.configure(terrain, rider)
+	unit._align_to_terrain(Vector3.LEFT)
+	_fail_unless(is_equal_approx(unit.position.y, previous.y + 10.0) and terrain.normals == 5,
+		"Reconfiguration did not clear the terrain samples")
+	unit.bind_garrison(Vector3.ZERO)
+	_fail_unless(unit.is_processing(), "Garrison marker never started tracking")
+	unit.free()
+	rider.free()
+	terrain.free()
+
+
+func _verify_stream_cleanup() -> void:
+	var spawner := EnemyStreamSpawnerScript.new()
+	root.add_child(spawner)
+	for group in [&"swarm_crawler", &"charger_pill", &"leaper_pill", &"charger_pill", &"night_scarab"]:
+		var unit := Node.new()
+		spawner.add_child(unit)
+		unit.add_to_group(group)
+		spawner._active.append(unit)
+	var night_unit := spawner._active.back() as Node
+	var gone := Node.new()
+	spawner._active.append(gone)
+	gone.free()
+	var drone := Node.new()
+	spawner.add_child(drone)
+	spawner._active_drones.append(drone)
+	spawner._active[1].queue_free()
+	spawner._cull_active(false)
+	_fail_unless(night_unit.is_queued_for_deletion(), "Scarab remained after dawn")
+	_fail_unless(spawner._ground_counts() == Vector3i(1, 1, 1), "Ground enemy counts include casualties")
+	var scarab := Node.new()
+	spawner.add_child(scarab)
+	scarab.add_to_group(&"night_scarab")
+	spawner._active.append(scarab)
+	spawner._cull_active(true)
+	_fail_unless(spawner._active == [scarab], "Boss night retained daytime enemies")
+	_fail_unless(spawner._active_drones == [drone], "Ground wave change removed a live drone")
+	drone.queue_free()
+	spawner._cull_active(false)
+	_fail_unless(spawner._active.is_empty() and spawner._active_drones.is_empty(), "Wave cleanup left stale units")
+	spawner.free()
 
 
 func _verify_spawn_offset() -> void:
@@ -742,7 +838,9 @@ func _verify_damage_floats() -> void:
 	_clear_damage_floats()
 	var red: SwarmPill = SwarmPillScript.new()
 	root.add_child(red)
+	var ai_state := red._rng.state
 	red.take_damage(10, Vector3(-2.0, 0.0, 0.0))
+	_fail_unless(red._rng.state == ai_state, "A damage number changed the enemy's next decision")
 	var labels := _damage_float_labels()
 	_fail_unless(labels.size() == 1, "A hit should spawn one damage float")
 	_fail_unless(labels[0].text == "10", "Rifle hit should show 10")

@@ -1,13 +1,12 @@
 class_name RifleBullet
 extends Area3D
 
-## Visible tracer; no gun mesh. Homes on the lock's hitbox center.
+## Guided hit detection. The visible rifle tracer has a fixed heading per shot or bounce.
 
 signal impacted(point: Vector3, is_crit: bool, bounced: bool)
 
 const SwarmPillScript := preload("res://scripts/enemies/swarm_pill.gd")
-
-const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
+const RifleShotVfx := preload("res://scripts/vfx/rifle_shot_vfx.gd")
 
 const SPEED_MPS := 60.0
 const LIFETIME_SEC := 2.4
@@ -28,6 +27,8 @@ var _bounces_left := 0
 var _bounce_range := 0.0
 var _hit_ids: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
+
+@onready var _visual := get_node_or_null("Visual") as RifleShotVfx
 
 
 func append_reticle_targets(targets: Array[Node3D]) -> void:
@@ -55,6 +56,7 @@ func launch(
 	global_position = origin
 	_target = target
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
+	WeaponTargeting.watch_shot(target)
 	_damage = maxi(amount, 1)
 	_speed = maxf(speed_mps, 0.01)
 	_crit_chance = clampf(crit_chance, 0.0, UpgradeCatalog.CRIT_CAP)
@@ -70,6 +72,8 @@ func launch(
 	elif _aim_vector().length_squared() > 0.0001:
 		_dir = _aim_vector().normalized()
 	_orient()
+	if _visual:
+		_visual.launch(origin, _dir, _speed, _target)
 
 
 func _physics_process(delta: float) -> void:
@@ -187,14 +191,12 @@ func _on_body_entered(body: Node) -> void:
 	var killed := pill.take_damage(
 		hit.damage, _dir, hit.is_crit, _knockback_speed, UpgradeCatalog.FAMILY_RIFLE
 	)
-	if killed:
-		if pill.is_in_group("combat_drone"):
-			AerialExplosionVfxScript.spawn(
-				get_tree(), pill.global_position, null, 1.0, null, _dir, pill
-			)
-		else:
-			KillSparks.spawn(get_tree(), pill.global_position, pill.death_sparks_emitted)
-	var bounced := _try_bounce(WeaponTargeting.lock_point(pill, global_position))
+	if killed and not pill.is_in_group("combat_drone"):
+		KillSparks.spawn(get_tree(), pill.global_position, pill.death_sparks_emitted)
+	var contact := WeaponTargeting.lock_point(pill, global_position)
+	var bounced := _try_bounce(contact)
+	if _visual:
+		_visual.impact(contact, _dir, hit.is_crit, _target if bounced else null)
 	impacted.emit(global_position, hit.is_crit, bounced)
 	if bounced:
 		return

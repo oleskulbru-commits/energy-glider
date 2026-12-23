@@ -3,8 +3,11 @@ extends Node
 
 signal health_changed(current: int, max_health: int)
 signal damaged(amount: int)
+signal healed(amount: int)
+signal shield_triggered
 
 const BASE_HEALTH := 50
+const CRITICAL_RATIO := 0.25
 const CONTACT_DAMAGE := 2
 const REGEN_LOCKOUT_SEC := 4.0
 const LASER_BURN_DURATION_SEC := 3.0
@@ -53,6 +56,10 @@ func get_ratio() -> float:
 	return float(current) / float(cap)
 
 
+static func is_critical(ratio: float) -> bool:
+	return ratio > 0.0 and ratio < CRITICAL_RATIO
+
+
 func reset_full() -> void:
 	_death_triggered = false
 	_regen_lockout = 0.0
@@ -88,9 +95,7 @@ func _process(delta: float) -> void:
 	var stepped := tick_regen(rate, delta, _regen_accum, _regen_lockout)
 	_regen_lockout = float(stepped["lockout"])
 	_regen_accum = float(stepped["accum"])
-	var healed := int(stepped["heal"])
-	if healed > 0:
-		heal(healed)
+	heal(int(stepped["heal"]))
 
 
 func _physics_process(delta: float) -> void:
@@ -143,6 +148,7 @@ func take_damage(amount: int) -> void:
 				if enemy is SwarmPill and not enemy.is_queued_for_deletion():
 					enemy.repel_from_shield(origin)
 			preload("res://scripts/player/shield_wave.gd").spawn(self, origin)
+			shield_triggered.emit()
 			return
 	var dealt := current - next
 	if dealt <= 0:
@@ -164,8 +170,11 @@ func heal(amount: int) -> void:
 	var next := mini(current + amount, cap)
 	if next == current:
 		return
+	var restored := next - current
 	current = next
 	health_changed.emit(current, cap)
+	if restored > 0:
+		healed.emit(restored)
 
 
 func _is_run_ended() -> bool:

@@ -977,7 +977,7 @@ func _die(_from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 func _spawn_damage_float(amount: int, is_crit: bool = false) -> void:
 	if _suppress_damage_float:
 		return
-	DamageFloat.spawn_world(self, amount, _rng, DAMAGE_FLOAT_Y_M, is_crit)
+	DamageFloat.spawn_world(self, amount, DAMAGE_FLOAT_Y_M, is_crit)
 
 
 func _strip_crawler_visual() -> void:

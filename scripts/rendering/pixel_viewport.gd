@@ -1,20 +1,23 @@
 extends SubViewportContainer
 
+const ViewportQuality := preload("res://scripts/rendering/viewport_quality.gd")
+
 @export var pixel_scale := 3
 var staged_behind_menu := false
 
 @onready var _sub_viewport: SubViewport = $SubViewport
+@onready var _quality := ViewportQuality.new(_sub_viewport)
+@onready var _presentation := material
 
 
 func _ready() -> void:
 	add_to_group("preferences_listener")
-	apply_preferences()
 	var window := get_window()
 	# The main menu restores KEEP on exit, after weapon selection fades out.
 	if window != null and not staged_behind_menu:
 		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	texture_filter = TEXTURE_FILTER_NEAREST
 	stretch = true
 	stretch_shrink = maxi(pixel_scale, 1)
@@ -24,19 +27,37 @@ func _ready() -> void:
 	_sub_viewport.gui_disable_input = false
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_sub_viewport.transparent_bg = false
-	get_tree().root.size_changed.connect(_on_root_size_changed)
-	call_deferred("_ensure_layout")
+	get_viewport().size_changed.connect(_resize_native)
+	apply_preferences()
+	_resize_native.call_deferred()
 
 
-func _on_root_size_changed() -> void:
-	_ensure_layout()
-
-
-func _ensure_layout() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
-	stretch_shrink = maxi(pixel_scale, 1)
+func _resize_native() -> void:
+	if not _quality.native:
+		return
+	var logical := get_viewport_rect().size
+	var output := _quality.output_size(get_viewport())
+	if output.x < 1.0 or output.y < 1.0:
+		return
+	size = output
+	scale = logical / output
+	# Keep HUD layout, camera projections and mouse input in canvas coordinates.
+	_sub_viewport.size_2d_override = Vector2i(logical.round())
 
 
 func apply_preferences() -> void:
-	var level := clampi(GameSettings.preferences.get("quality",2),0,2)
-	_sub_viewport.scaling_3d_scale = [0.6,0.8,1.0][level]
+	var was_native := _quality.native
+	_quality.apply()
+	var native := _quality.native
+	if was_native == native:
+		return
+	material = null if native else _presentation
+	_sub_viewport.size_2d_override_stretch = native
+	stretch_shrink = 1 if native else maxi(pixel_scale, 1)
+	if native:
+		set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_resize_native()
+	else:
+		_sub_viewport.size_2d_override = Vector2i.ZERO
+		scale = Vector2.ONE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

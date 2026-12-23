@@ -14,13 +14,13 @@ const SPEED_MPS := 120.0
 const GROUND_OFFSET_M := 0.55
 const IMPACT_RADIUS_M := 1.35
 const IMPACT_FLASH_SEC := 0.35
+const GROUND_GLOW_SEC := 0.72
 const IMPACT_FIRE_SCALE := 2.0
 const MAX_LIFE_SEC := 30.0
-const TRACER_VISUAL_SCALE := 4.0
+const TRACER_SIZE := Vector3(0.87, 6.8, 0.87)
+const IMPACT_ENERGY := 11.0
 const TRACER_PULSE_AMPLITUDE := 0.08
 const TRACER_PULSE_HZ := 18.0
-const TRACER_DISPLACEMENT_STRENGTH := 0.09
-const TRACER_DISPLACEMENT_PULSE := 0.08
 
 var _terrain: TerrainManager
 var _target: Node3D
@@ -33,8 +33,10 @@ var _air_mode := false
 var _air_impact := Vector3.ZERO
 
 @onready var _tracer: MeshInstance3D = $Tracer
+@onready var _head: MeshInstance3D = $Head
 @onready var _muzzle_flash: MuzzleFlashScript = $MuzzleFlash
 @onready var _light: OmniLight3D = $TravelLight
+@onready var _wake: GPUParticles3D = $SandWake
 
 
 static func fire(
@@ -116,6 +118,9 @@ func configure(
 	_impact_left = 0.0
 	_life = 0.0
 	global_position = ground_point(origin, _terrain)
+	_face_toward(_current_target_ground() - global_position)
+	_wake.emitting = true
+	EnemyAudio.follow(self, &"laser_travel")
 	_update_tracer_scale(1.0)
 	if _muzzle_flash != null:
 		_muzzle_flash.flash()
@@ -134,6 +139,7 @@ func configure_air(origin: Vector3, impact: Vector3, damage: int = DAMAGE) -> vo
 	_impact_left = 0.0
 	_life = 0.0
 	global_position = origin
+	EnemyAudio.follow(self, &"laser_travel")
 	_update_tracer_scale(1.0)
 	_face_toward(impact - origin)
 	if _muzzle_flash != null:
@@ -154,6 +160,7 @@ func advance(delta: float) -> void:
 
 
 func _ready() -> void:
+	SandParticleVfxScript.laser_wake.apply_to(_wake)
 	set_process(false)
 
 
@@ -165,7 +172,11 @@ func _process(delta: float) -> void:
 	if _impacting:
 		_impact_left = maxf(_impact_left - delta, 0.0)
 		if _light != null:
-			_light.light_energy = 24.0 * maxf(_impact_left / IMPACT_FLASH_SEC, 0.0)
+			# Let the ground fire cast light after the initial flash has faded.
+			var duration := IMPACT_FLASH_SEC if _air_mode else GROUND_GLOW_SEC
+			var flash := maxf(0.0, 1.0 - (duration - _impact_left) / IMPACT_FLASH_SEC)
+			var glow := _impact_left / duration
+			_light.light_energy = IMPACT_ENERGY * lerpf(flash * flash, glow * glow, 0.24)
 		if _impact_left <= 0.0:
 			queue_free()
 		return
@@ -194,12 +205,7 @@ func _process(delta: float) -> void:
 
 	var dir := to / dist
 	var next_flat := flat + dir * step
-	global_position = ground_point(next_flat, _terrain)
-	_face_toward(dir)
-	if _light != null:
-		_light.light_energy = 8.0 + sin(_life * 32.0) * 3.0
-	var pulse := 1.0 + sin(_life * TRACER_PULSE_HZ) * TRACER_PULSE_AMPLITUDE
-	_update_tracer_scale(pulse)
+	_move_pulse(ground_point(next_flat, _terrain))
 
 
 func _process_air(delta: float) -> void:
@@ -215,11 +221,15 @@ func _process_air(delta: float) -> void:
 		_face_toward(to)
 		_trigger_impact()
 		return
-	var dir := to / dist
-	global_position += dir * step
-	_face_toward(dir)
+	_move_pulse(global_position + to / dist * step)
+
+
+func _move_pulse(next: Vector3) -> void:
+	var travel := next - global_position
+	global_position = next
+	_face_toward(travel)
 	if _light != null:
-		_light.light_energy = 8.0 + sin(_life * 32.0) * 3.0
+		_light.light_energy = 4.2 + sin(_life * 32.0) * 0.75
 	var pulse := 1.0 + sin(_life * TRACER_PULSE_HZ) * TRACER_PULSE_AMPLITUDE
 	_update_tracer_scale(pulse)
 
@@ -244,29 +254,44 @@ func _trigger_impact() -> void:
 		return
 	_spent = true
 	_impacting = true
-	_impact_left = IMPACT_FLASH_SEC
+	_impact_left = IMPACT_FLASH_SEC if _air_mode else GROUND_GLOW_SEC
 	if _air_mode:
 		global_position = _air_impact
 	else:
 		global_position = _current_target_ground()
 	_set_travel_visible(false)
+	_wake.emitting = false
+	EnemyAudio.stop(self, &"laser_travel")
+	EnemyAudio.play(self, &"laser_impact", global_position)
 	var tree := get_tree()
 	if tree != null and not _air_mode:
 		_spawn_impact_fire(tree)
 	if not _air_mode and tree != null and _target != null and is_instance_valid(_target):
 		apply_damage(tree, _damage, _target)
 	if _light != null:
-		_light.light_energy = 24.0
+		_light.light_color = Color(1.0, 0.24, 0.075)
+		_light.omni_range = 8.0
+		_light.light_energy = IMPACT_ENERGY
 
 
 func _spawn_impact_fire(tree: SceneTree) -> void:
-	SandImpactDustScript.spawn(
+	# Give the flash room to break above the crest without moving the hit or the ground spray.
+	var flash := global_position + Vector3.UP * 0.50
+	AerialExplosionVfx.spawn(tree, flash, AerialExplosionVfx.LaserStrikePreset, 1.0, _terrain, -global_basis.z)
+	var spray := SandImpactDustScript.spawn(
 		tree,
 		global_position,
 		_terrain,
 		SandParticleVfxScript.BurstPreset.LASER,
 		IMPACT_FIRE_SCALE
 	)
+	# A few hot fragments inherit the board's momentum at contact. Leave the
+	# main blast on the dune even if the player turns or boosts afterwards.
+	if spray != null and is_instance_valid(_target) and _target is RigidBody3D:
+		var jets := spray.get_node("PlasmaJets") as GPUParticles3D
+		var velocity := (_target as RigidBody3D).linear_velocity.slide(spray.global_basis.y.normalized())
+		var drift := velocity.limit_length(36.0) * jets.lifetime * 0.5
+		jets.set_instance_shader_parameter(&"drift", drift)
 
 
 func _face_toward(dir: Vector3) -> void:
@@ -282,17 +307,11 @@ func _face_toward(dir: Vector3) -> void:
 func _update_tracer_scale(mult: float) -> void:
 	if _tracer == null:
 		return
-	_tracer.scale = Vector3.ONE * TRACER_VISUAL_SCALE * mult
-	var mat := _tracer.material_override as ShaderMaterial
-	if mat != null:
-		var pulse := (mult - 1.0) / TRACER_PULSE_AMPLITUDE
-		var displacement := TRACER_DISPLACEMENT_STRENGTH * (
-			1.0 + pulse * TRACER_DISPLACEMENT_PULSE
-		)
-		mat.set_shader_parameter("displacement_strength", displacement)
+	_tracer.scale = TRACER_SIZE * mult
 
 
 func _set_travel_visible(is_visible: bool) -> void:
+	_head.visible = is_visible
 	if _tracer != null:
 		_tracer.visible = is_visible
 	if _muzzle_flash != null:

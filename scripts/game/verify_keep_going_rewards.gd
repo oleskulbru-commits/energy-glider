@@ -1,6 +1,7 @@
 extends SceneTree
 
 const KeepGoingRewardsScript = preload("res://scripts/game/keep_going_rewards.gd")
+const RunRandom := preload("res://scripts/game/run_random.gd")
 
 
 func _init() -> void:
@@ -9,6 +10,7 @@ func _init() -> void:
 
 func _run() -> void:
 	var failed := false
+	failed = _check_reward_stream() or failed
 	failed = _check_pay_reveal_and_gold() or failed
 	failed = _check_wait_keeps_rolls() or failed
 	failed = _check_reward_reels() or failed
@@ -33,6 +35,26 @@ func _run() -> void:
 		return
 	print("Keep Going reward verification passed")
 	quit(0)
+
+
+func _check_reward_stream() -> bool:
+	RunRandom.reseed(817)
+	var combat := RunRandom.combat.state
+	var effects := RunRandom.effects.state
+	var expected := RandomNumberGenerator.new()
+	expected.state = RunRandom.loot.state
+	var rewards := KeepGoingRewards.new()
+	if rewards.roll_salt != expected.randi() or rewards.amount_for(KeepGoingRewards.VESTIGE, 0) != expected.randi_range(1, 3):
+		push_error("Reward salt and payout should use the loot stream")
+		return true
+	var supplied := RandomNumberGenerator.new()
+	supplied.seed = 7
+	rewards.amount_for(KeepGoingRewards.VESTIGE, 1, supplied)
+	rewards.amount_for(KeepGoingRewards.SATISFACTION, 0, supplied)
+	if RunRandom.loot.state != expected.state or RunRandom.combat.state != combat or RunRandom.effects.state != effects:
+		push_error("Explicitly seeded rewards consumed a shared roll")
+		return true
+	return false
 
 
 func _fresh() -> KeepGoingRewards:

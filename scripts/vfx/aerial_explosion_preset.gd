@@ -23,17 +23,18 @@ enum GroundSandBurst {
 @export_group("Look")
 ## Duplicated per in-game spawn. Edit shader params here or on the material resource.
 @export var material: ShaderMaterial
-## Used only when [member material] is unset.
-@export_range(0.0, 20.0, 0.05) var emission_strength := 2.5
+## Multiplier on the shared fire ramp. Leave at unity for ordinary blasts.
+@export_range(0.0, 2.0, 0.05) var emission_strength := 1.0
 @export var color_tint := Color(1.0, 1.0, 1.0, 1.0)
 @export var smoke_tint := Color(0.22, 0.20, 0.18, 1.0)
 @export_range(0.0, 1.0, 0.01) var smoke_mix := 0.28
-@export_range(0.0, 3.0, 0.01) var alpha_scale := 1.0
+@export_range(0.0, 1.0, 0.01) var alpha_scale := 0.84
 @export var proximity_fade_enabled := true
 @export_range(0.0, 8.0, 0.05) var proximity_fade_distance := 1.0
 
 @export_group("Impact Sparks")
 @export var spawn_sparks := true
+@export_range(0.1, 2.0, 0.05) var spark_length_mult := 1.0
 @export var spark_color := Color(2.0, 1.05, 0.32, 1.0)
 @export_range(0, 80, 1) var spark_count := 32
 @export_range(0.0, 20.0, 0.5) var spark_glow_strength := 7.0

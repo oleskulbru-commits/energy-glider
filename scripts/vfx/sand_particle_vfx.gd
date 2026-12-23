@@ -1,7 +1,7 @@
 class_name SandParticleVfx
 extends RefCounted
 
-## Shared sand puff look — rim/proximity parity enforced via apply_hover_dust_look().
+## Shared draw material for sand. Each emitter keeps its own particle simulation.
 
 enum BurstPreset {
 	LIGHT,
@@ -11,7 +11,61 @@ enum BurstPreset {
 	CLIMB,
 	EXPLOSION,
 	LASER,
+	LEAP_LANDING,
 }
+
+# Keep colour and density on the emitter so simultaneous effects can share
+# one draw material. Profiles are built once, including the sRGB conversion.
+class Profile:
+	var soil: Vector3
+	var dust: Vector3
+	var density: float
+
+	func _init(grains: Vector3, fines: Vector3, scale: float) -> void:
+		soil = grains
+		dust = fines
+		density = scale
+
+	func with_density(scale: float) -> Profile:
+		return Profile.new(soil, dust, scale)
+
+	func apply_to(emitter: GeometryInstance3D) -> void:
+		emitter.set_instance_shader_parameter(&"sand_soil", soil)
+		emitter.set_instance_shader_parameter(&"sand_fines", dust)
+		emitter.set_instance_shader_parameter(&"density_scale", density)
+
+
+# Visual targets are relative to a full blast. The density multipliers below
+# compensate for base alpha, overlap and duration. Keep wind as the reference
+# at 10–20% and distant haze at 5–10%.
+#
+# Idle 5–10%, wake 15–25%, cruise 25–35%, boost 50–60%.
+# The idle multiplier stacks with the existing 0.35 speed factor.
+const IDLE_SPRAY_RATIO := 0.65
+static var hover := _profile("e6a36c", "f4c396", 6.5)
+static var boost := _profile("f0b982", "ffdab0", 8.0)
+static var glider_wake := hover.with_density(0.85)
+static var glider_landing := hover.with_density(1.25)
+
+# Steps 15–25%, digging 35–45%, charging 45–55%, leap landing 65–75%.
+static var crawler := _profile("c8794c", "db9768", 0.60)
+static var heavy_impact := crawler.with_density(1.0)
+static var digging := _profile("b9623d", "e2a174", 0.90)
+static var charger := _profile("ce7846", "e9ae78", 1.10)
+static var charger_step := charger.with_density(0.65)
+static var leaper := _profile("c66e42", "e5a570", 0.95)
+# The landing ring spreads 24 puffs over a much wider area than a step.
+static var leap_landing := leaper.with_density(3.2)
+static var debris := _profile("b96540", "d99568", 0.85)
+
+# Machine gun 30–40%, laser impact 80–95%, rocket impact 85–100%.
+const RIFLE_WAKE_DENSITY := 0.80
+static var bullet := _profile("d4844c", "ebb17d", 0.80)
+static var explosion := _profile("bd673d", "eab17e", 1.6)
+static var rocket_wave := explosion.with_density(1.10)
+static var ground_blast := explosion.with_density(1.0)
+static var laser := _profile("d77c45", "f0b780", 1.05)
+static var laser_wake := laser.with_density(0.72)
 
 const SAND_PARTICLE_MATERIAL := preload("res://assets/materials/vfx/sand_particle.tres")
 const ROCKET_SMOKE_MATERIAL := preload("res://assets/materials/vfx/rocket_smoke_particle.tres")
@@ -29,7 +83,15 @@ const LASER_IMPACT_FIRE_SCENE := preload("res://scenes/effects/laser_impact_fire
 const DEFAULT_VISIBILITY_AABB := AABB(Vector3(-4.0, -2.0, -4.0), Vector3(8.0, 4.0, 8.0))
 const FREE_BUFFER_SEC := 0.1
 const EMITTER_QUAD_SIZE := Vector2(2.0, 2.0)
+# Reserve the full boost stream. Changing only the emission ratio keeps
+# existing puffs alive when the rider starts or releases boost.
+const HOVER_AMOUNT := 192
+const HOVER_CRUISE_RATIO := 128.0 / HOVER_AMOUNT
+const HOVER_LIFETIME := 0.205
+const WAKE_AMOUNT := 48
+const WAKE_LIFETIME := 1.25
 
+const SMOKE_RIM_TEXTURE := preload("res://assets/vfx/effect_textures/radial_smoke_puff_v2.png")
 const RIM := 0.25
 const RIM_TINT := 0.57
 const PROXIMITY_FADE_DISTANCE := 1.0
@@ -38,19 +100,59 @@ const MISSILE_TRAIL_QUAD_SIZE := Vector2(1.6, 1.6)
 const MISSILE_TRAIL_NOZZLE_Z := 0.42
 const ROCKET_TRAIL_COLOR := Color(1.0, 0.68, 0.32, 0.55)
 const DRONE_TRAIL_COLOR := Color(0.45, 0.68, 1.0, 0.55)
-const MUZZLE_FLAME_TINT := Color(1.0, 0.767, 0.6, 1.0)
-const MUZZLE_FLAME_MATERIAL_COLOR := Color(3.0, 2.3, 1.75, 1.0)
-const MUZZLE_FLAME_COLOR := Color(2.4, 1.85, 1.4, 0.95)
+const DEBRIS_FLAME_COLOR := Color(1.0, 1.0, 1.0, 0.95)
 const DEBRIS_FLAME_TRAIL_OFFSET := Vector3(0.0, 0.2, 0.0)
 const DEBRIS_FLAME_QUAD_SIZE := Vector2(2.2, 2.2)
 const DEBRIS_FLAME_LIFETIME := 0.72
 const DEBRIS_FLAME_AMOUNT := 96
 
-# Burst scenes share their draw mesh. Replacing its material for every footstep
-# also invalidates all other live bursts using that mesh.
-static var _burst_material: StandardMaterial3D
 static var _rocket_material: StandardMaterial3D
 static var _rocket_process: ParticleProcessMaterial
+static var _landing_process: ParticleProcessMaterial
+
+
+static func _profile(soil_hex: String, dust_hex: String, density: float) -> Profile:
+	var a := Color(soil_hex).srgb_to_linear()
+	var b := Color(dust_hex).srgb_to_linear()
+	return Profile.new(Vector3(a.r, a.g, a.b), Vector3(b.r, b.g, b.b), density)
+
+
+static func burst_profile(preset: BurstPreset) -> Profile:
+	match preset:
+		BurstPreset.CLIMB:
+			return digging
+		BurstPreset.DEATH:
+			return debris
+		BurstPreset.LIGHT, BurstPreset.MG:
+			return bullet
+		BurstPreset.EXPLOSION:
+			return explosion
+		BurstPreset.LASER:
+			return laser
+		BurstPreset.LEAP_LANDING:
+			return leap_landing
+		_:
+			return heavy_impact
+
+
+static func configure_leap_landing(burst: GPUParticles3D) -> void:
+	# Spread the heavy burst's existing 24 puffs out along the landing plane.
+	# Only this preset uses the ring, even when a crawler is nearby.
+	if _landing_process == null:
+		_landing_process = burst.process_material.duplicate() as ParticleProcessMaterial
+		_landing_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+		_landing_process.emission_ring_axis = Vector3.UP
+		_landing_process.emission_ring_height = 0.03
+		_landing_process.emission_ring_radius = 0.42
+		_landing_process.emission_ring_inner_radius = 0.36
+		_landing_process.initial_velocity_min = 0.85
+		_landing_process.initial_velocity_max = 1.35
+		_landing_process.spread = 8.0
+		_landing_process.radial_velocity_min = 3.3
+		_landing_process.radial_velocity_max = 4.0
+		_landing_process.gravity = Vector3(0.0, -3.5, 0.0)
+	burst.local_coords = true
+	burst.process_material = _landing_process
 
 
 static func burst_scene(preset: BurstPreset) -> PackedScene:
@@ -81,54 +183,36 @@ static func spawn_burst(
 	SandImpactDust.spawn(tree, impact, terrain, preset, scale_mult)
 
 
-static func apply_hover_dust_look(material: StandardMaterial3D) -> void:
-	if material == null:
-		return
-	var template := SAND_PARTICLE_MATERIAL as StandardMaterial3D
-	material.rim_enabled = true
-	material.rim = RIM
-	material.rim_tint = RIM_TINT
-	if template != null and template.rim_texture != null:
-		material.rim_texture = template.rim_texture
-	material.proximity_fade_enabled = true
-	material.proximity_fade_distance = PROXIMITY_FADE_DISTANCE
-
-
-static func material_for_emitter() -> StandardMaterial3D:
-	return tinted_emitter_material(SAND_PARTICLE_MATERIAL)
+static func material_for_emitter() -> ShaderMaterial:
+	return SAND_PARTICLE_MATERIAL
 
 
 static func material_for_rocket_trail() -> StandardMaterial3D:
 	if _rocket_material == null:
-		_rocket_material = tinted_emitter_material(ROCKET_SMOKE_MATERIAL)
+		_rocket_material = _smoke_material(ROCKET_SMOKE_MATERIAL)
 	return _rocket_material
 
 
 static func material_for_drone_missile_trail() -> StandardMaterial3D:
-	return tinted_emitter_material(DRONE_MISSILE_SMOKE_MATERIAL)
+	return _smoke_material(DRONE_MISSILE_SMOKE_MATERIAL)
 
 
-static func material_for_debris_flame_trail() -> StandardMaterial3D:
-	var material := FIRE_V1_PARTICLE_MATERIAL.duplicate() as StandardMaterial3D
-	if material != null:
-		material.albedo_color = MUZZLE_FLAME_MATERIAL_COLOR
-		material.emission_enabled = true
-		material.emission = MUZZLE_FLAME_TINT
-		material.emission_energy_multiplier = 2.5
-		material.proximity_fade_distance = PROXIMITY_FADE_DISTANCE
-	return material
+static func material_for_debris_flame_trail() -> ShaderMaterial:
+	return FIRE_V1_PARTICLE_MATERIAL
 
 
-static func material_for_laser_impact() -> StandardMaterial3D:
-	var material := FIRE_V2_PARTICLE_MATERIAL.duplicate() as StandardMaterial3D
-	if material != null:
-		material.proximity_fade_distance = PROXIMITY_FADE_DISTANCE
-	return material
+static func material_for_laser_impact() -> ShaderMaterial:
+	return FIRE_V2_PARTICLE_MATERIAL
 
 
-static func tinted_emitter_material(source: Material) -> StandardMaterial3D:
+static func _smoke_material(source: Material) -> StandardMaterial3D:
 	var material := source.duplicate() as StandardMaterial3D
-	apply_hover_dust_look(material)
+	material.rim_enabled = true
+	material.rim = RIM
+	material.rim_tint = RIM_TINT
+	material.rim_texture = SMOKE_RIM_TEXTURE
+	material.proximity_fade_enabled = true
+	material.proximity_fade_distance = PROXIMITY_FADE_DISTANCE
 	return material
 
 
@@ -141,7 +225,7 @@ static func emitter_quad_mesh(size: Vector2 = EMITTER_QUAD_SIZE) -> QuadMesh:
 
 static func configure_gpu_emitter(
 	particles: GPUParticles3D,
-	material: StandardMaterial3D = null,
+	material: Material = null,
 	quad_size: Vector2 = EMITTER_QUAD_SIZE
 ) -> void:
 	if particles == null:
@@ -163,35 +247,53 @@ static func configure_gpu_emitter(
 
 static func configure_gpu_burst(
 	burst: GPUParticles3D,
-	material: StandardMaterial3D = null
+	material: Material = null
 ) -> void:
-	if material == null:
-		if _burst_material == null:
-			_burst_material = material_for_emitter()
-		material = _burst_material
 	configure_gpu_emitter(burst, material)
 
 
 static func configure_gpu_hover_dust(
 	particles: GPUParticles3D,
-	material: StandardMaterial3D = null
+	material: Material = null
 ) -> void:
 	if particles == null:
 		return
 	particles.emitting = false
-	particles.amount = 200
-	particles.lifetime = 0.65
-	particles.explosiveness = 0.12
+	particles.amount = HOVER_AMOUNT
+	particles.amount_ratio = HOVER_CRUISE_RATIO
+	particles.lifetime = HOVER_LIFETIME
+	particles.fixed_fps = 60
+	particles.explosiveness = 0.0
 	particles.randomness = 1.0
 	particles.visibility_aabb = DEFAULT_VISIBILITY_AABB
 	particles.local_coords = false
 	particles.process_material = _hover_dust_process_material()
 	configure_gpu_emitter(particles, material)
+	hover.apply_to(particles)
+
+
+static func configure_glider_wake(wake: GPUParticles3D) -> void:
+	# Leave one expanding cloud roughly every 70 cm at cruising speed.
+	# World-space particles stay over the track when the rider turns.
+	wake.emitting = false
+	wake.local_coords = false
+	wake.position.y = 0.12
+	wake.amount = WAKE_AMOUNT
+	wake.lifetime = WAKE_LIFETIME
+	wake.fixed_fps = 60
+	wake.randomness = 0.28
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var reach := GliderPhysics.BOOST_ABSOLUTE_MAX * WAKE_LIFETIME + 4.0
+	wake.visibility_aabb = AABB(-Vector3.ONE * reach, Vector3.ONE * reach * 2.0)
+	wake.process_material = _wake_process_material()
+	configure_gpu_emitter(wake)
+	glider_wake.apply_to(wake)
+	wake.set_instance_shader_parameter(&"camera_clearance", 2.1)
 
 
 static func configure_gpu_impact_dust(
 	particles: GPUParticles3D,
-	material: StandardMaterial3D = null
+	material: Material = null
 ) -> void:
 	if particles == null:
 		return
@@ -205,6 +307,7 @@ static func configure_gpu_impact_dust(
 	particles.local_coords = false
 	particles.process_material = _impact_dust_process_material()
 	configure_gpu_emitter(particles, material)
+	glider_landing.apply_to(particles)
 
 
 static func create_missile_smoke_trail(
@@ -223,7 +326,7 @@ static func create_missile_smoke_trail(
 static func create_debris_flame_trail(
 	parent: Node3D,
 	scale_mult: float = 1.0,
-	particle_color: Color = MUZZLE_FLAME_COLOR
+	particle_color: Color = DEBRIS_FLAME_COLOR
 ) -> GPUParticles3D:
 	var trail := GPUParticles3D.new()
 	trail.name = "FlameTrail"
@@ -263,7 +366,7 @@ static func configure_gpu_missile_trail(
 
 static func configure_gpu_debris_flame_trail(
 	particles: GPUParticles3D,
-	particle_color: Color = MUZZLE_FLAME_COLOR,
+	particle_color: Color = DEBRIS_FLAME_COLOR,
 	scale_mult: float = 1.0
 ) -> void:
 	if particles == null:
@@ -296,12 +399,48 @@ static func _hover_dust_process_material() -> ParticleProcessMaterial:
 	proc.initial_velocity_max = 1.8
 	proc.angle_min = 90.0
 	proc.angle_max = 360.0
-	proc.scale_min = 0.4
-	proc.scale_max = 0.75
+	# The oldest puffs pass closest to the chase camera. Taper them as they
+	# fade to avoid shading large, nearly invisible quads.
+	proc.scale_min = 0.20
+	proc.scale_max = 0.44
+	var scale := Curve.new()
+	scale.add_point(Vector2(0.0, 1.0))
+	scale.add_point(Vector2(0.50, 1.0))
+	scale.add_point(Vector2(1.0, 0.15))
+	proc.scale_curve = _curve_texture(scale)
 	proc.color = Color(1.0, 1.0, 1.0, 0.32)
 	proc.color_ramp = _gradient_texture(_hover_dust_gradient())
 	proc.particle_flag_align_y = true
 	proc.particle_flag_rotate_y = true
+	return proc
+
+
+static func _wake_process_material() -> ParticleProcessMaterial:
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(0.28, 0.04, 0.18)
+	proc.direction = Vector3.UP
+	proc.spread = 28.0
+	proc.gravity = Vector3(0.0, -0.42, 0.0)
+	proc.initial_velocity_min = 0.85
+	proc.initial_velocity_max = 1.65
+	proc.angle_max = 360.0
+	proc.scale_min = 1.9
+	proc.scale_max = 2.6
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.30))
+	growth.add_point(Vector2(0.12, 0.58))
+	growth.add_point(Vector2(0.55, 0.84))
+	growth.add_point(Vector2(1.0, 1.0))
+	proc.scale_curve = _curve_texture(growth)
+	# Let the short spray show through before the suspended dust fills in.
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.09, 0.45, 1.0])
+	fade.colors = PackedColorArray([
+		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.95),
+		Color(1, 1, 1, 0.68), Color(1, 1, 1, 0.0),
+	])
+	proc.color_ramp = _gradient_texture(fade)
 	return proc
 
 
@@ -362,10 +501,10 @@ static func _debris_flame_trail_process_material(particle_color: Color) -> Parti
 
 static func _hover_dust_gradient() -> Gradient:
 	var gradient := Gradient.new()
-	gradient.offsets = PackedFloat32Array([0.0, 0.16612378, 0.3159609])
+	gradient.offsets = PackedFloat32Array([0.0, 0.108 / HOVER_LIFETIME, 1.0])
 	gradient.colors = PackedColorArray([
 		Color(1.0, 1.0, 1.0, 1.0),
-		Color(1.0, 1.0, 1.0, 0.35),
+		Color(1.0, 1.0, 1.0, 0.56),
 		Color(1.0, 1.0, 1.0, 0.0),
 	])
 	return gradient

@@ -12,7 +12,6 @@ extends Camera3D
 @export var camera_fov: float = 78.0
 @export var camera_fov_speed_boost: float = 6.0
 @export var min_camera_ground_clearance: float = 1.2
-@export var min_camera_arm_length: float = 2.5
 @export var camera_collision_backoff: float = 0.6
 @export var preset_blend_rate: float = 6.0
 @export var min_zoom_distance: float = 3.8
@@ -61,6 +60,13 @@ const LOOK_RECENTER_DELAY := 3.0
 const LOOK_RECENTER_RAMP_TIME := 1.4
 const LOOK_STEER_RECENTER_SCALE := 0.45
 const LOOK_SPEED_RECENTER_REF := 18.0
+const TERRAIN_PROBE_STEP := 1.5
+const TERRAIN_LEAD_SEC := 0.16
+const TERRAIN_MAX_LEAD := 6.0
+const TERRAIN_RISE_RATE := 20.0
+const TERRAIN_RETURN_RATE := 5.0
+const TERRAIN_RISE_SPEED := deg_to_rad(108.0)
+const TERRAIN_RETURN_SPEED := deg_to_rad(45.0)
 
 var _distance_index := 1
 var _distance := 6.0
@@ -71,6 +77,7 @@ var _focus_initialized := false
 var _orbit_yaw := 0.0
 var _orbit_initialized := false
 var _look_pitch_offset := 0.0
+var _terrain_pitch := -PI / 2.0
 var _look_idle_time := 0.0
 var _mouse_look_enabled := true
 var _fov_blend := 0.0
@@ -114,7 +121,7 @@ func follow(
 	velocity: Vector3,
 	delta: float,
 	grounded: bool,
-	_terrain_manager: TerrainManager,
+	terrain_manager: TerrainManager,
 	_steering: bool = false,
 	speed_bonus: float = 0.0
 ) -> void:
@@ -174,11 +181,14 @@ func follow(
 		_rest_pitch(),
 		deg_to_rad(MAX_LOOK_PITCH_DEG)
 	)
-	var pitched_dir := boom_back.rotated(boom_right, boom_pitch).normalized()
-	var arm := pitched_dir * _distance
-
-	var desired_pos := pivot + arm
-	global_position = desired_pos
+	if terrain_manager != null:
+		boom_pitch = _clear_terrain(
+			terrain_manager, pivot, boom_back, boom_pitch, velocity, delta, snap
+		)
+	else:
+		_terrain_pitch = -PI / 2.0
+	var arm := boom_back.rotated(boom_right, boom_pitch) * _distance
+	global_position = _enforce_camera_floor(pivot + arm, terrain_manager)
 
 	var look_target := pivot + Vector3(0.0, look_height, 0.0)
 	_look_focus = look_target
@@ -224,6 +234,14 @@ func apply_zoom(wheel_delta: float) -> void:
 
 func get_follow_yaw() -> float:
 	return _orbit_yaw
+
+
+## Orbit relative to the board, before terrain clearance, falls and camera shake.
+## Positive pitch means looking down.
+func get_look_offset(body_yaw: float) -> Vector2:
+	if not _orbit_initialized:
+		return Vector2.ZERO
+	return Vector2(angle_difference(body_yaw, _orbit_yaw), _look_pitch_offset - _rest_pitch())
 
 
 func get_forward_flat() -> Vector3:
@@ -273,6 +291,7 @@ func request_hard_snap() -> void:
 func reset_follow_state() -> void:
 	_focus_initialized = false
 	_orbit_initialized = false
+	_terrain_pitch = -PI / 2.0
 	_look_pitch_offset = _rest_pitch()
 	_look_idle_time = 0.0
 	_fov_blend = 0.0
@@ -609,31 +628,60 @@ func _enforce_camera_floor(pos: Vector3, terrain_manager: TerrainManager) -> Vec
 	return pos
 
 
-func _snap_camera_above_floor(terrain_manager: TerrainManager) -> void:
-	if terrain_manager == null:
-		return
+func _clear_terrain(
+	terrain: TerrainManager,
+	pivot: Vector3,
+	back: Vector3,
+	pitch: float,
+	velocity: Vector3,
+	delta: float,
+	snap: bool
+) -> float:
+	# Swing up over the highest point along the sightline. Keep the player's
+	# pitch and zoom intact even when a crest lies between two clear endpoints.
+	var reach := maxf(0.01, _distance * cos(maxf(0.0, pitch)))
+	var speed := velocity.length()
+	var buffer := camera_collision_backoff * smoothstep(0.0, SPEED_FOV_REF, speed)
+	var clearance := min_camera_ground_clearance + buffer
+	# Keep inner samples fixed as zoom or fall pitch changes.
+	var step := maxf(TERRAIN_PROBE_STEP, reach / 16.0)
+	var steps := ceili(reach / step)
+	var slope := -INF
+	var sightline := -INF
+	for i in range(1, steps + 1):
+		var span := minf(i * step, reach)
+		var p := pivot + back * span
+		var margin := lerpf(camera_collision_backoff, clearance, span / reach)
+		var rise := terrain.sample_height(p.x, p.z) - pivot.y
+		slope = maxf(slope, (rise + margin) / span)
+		sightline = maxf(sightline, (rise + near) / span)
 
-	var floor_y := terrain_manager.sample_height(global_position.x, global_position.z) + min_camera_ground_clearance
-	if global_position.y < floor_y:
-		global_position.y = floor_y
-
-
-func _resolve_camera_collision(pivot: Vector3, desired: Vector3, target: Node3D) -> Vector3:
-	var to_camera := desired - pivot
-	var arm_length := to_camera.length()
-	if arm_length < 0.001:
-		return desired
-
-	var direction := to_camera / arm_length
-	var space_state := get_world_3d().direct_space_state
-	var query := PhysicsRayQueryParameters3D.create(pivot, desired)
-	query.collision_mask = 1
-	if target is CollisionObject3D:
-		query.exclude = [target.get_rid()]
-	var hit := space_state.intersect_ray(query)
-	if hit.is_empty():
-		return desired
-
-	var hit_dist := pivot.distance_to(hit.position) - camera_collision_backoff
-	arm_length = clampf(hit_dist, min_camera_arm_length, arm_length)
-	return pivot + direction * arm_length
+	# Look a fraction of a second ahead of the lens so a rising dune starts
+	# lifting the camera before it needs the hard clearance limit.
+	var limit := atan(slope)
+	var goal := limit
+	if not snap and speed > 1.0:
+		var ahead := pivot + (velocity * TERRAIN_LEAD_SEC).limit_length(TERRAIN_MAX_LEAD)
+		# A fast descent ends at the surface. Don't pitch up for a predicted
+		# player position beneath the sand.
+		var ground := terrain.sample_height(ahead.x, ahead.z)
+		ahead.y = maxf(ahead.y, ground + pivot_height + GliderPhysics.BASE_HEIGHT)
+		var p := ahead + back * reach
+		var rise := terrain.sample_height(p.x, p.z) + clearance - ahead.y
+		goal = maxf(goal, atan2(rise, reach))
+	if snap or maxf(_terrain_pitch, goal) <= pitch:
+		_terrain_pitch = limit
+	elif goal > _terrain_pitch:
+		# Use the buffer to ease over a crest. Only actual obstructions should
+		# override the turn speed. The lens floor is checked at its final XZ.
+		var start := maxf(pitch, _terrain_pitch)
+		var rise_t := 1.0 - exp(-TERRAIN_RISE_RATE * delta)
+		var eased := lerpf(start, goal, rise_t)
+		_terrain_pitch = maxf(atan(sightline), move_toward(start, eased, TERRAIN_RISE_SPEED * delta))
+	else:
+		# A sudden drop below a crest should ease back to the requested view,
+		# even if the ground disappears far below the glider.
+		var settle := maxf(goal, pitch - deg_to_rad(0.5))
+		var eased := lerpf(_terrain_pitch, settle, 1.0 - exp(-TERRAIN_RETURN_RATE * delta))
+		_terrain_pitch = move_toward(_terrain_pitch, eased, TERRAIN_RETURN_SPEED * delta)
+	return maxf(pitch, _terrain_pitch)

@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, skip_vertex_transform;
 
+#include "res://shaders/vfx_pixels.gdshaderinc"
+#include "res://shaders/vfx_intensity.gdshaderinc"
+varying float half_width;
 // UV runs from body to tail and -1 to 1 across. UV2 carries strand index and strength.
 void vertex() {
 	vec3 center = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -11,6 +14,7 @@ void vertex() {
 	float pixel_size = -2.0 * center.z / (VIEWPORT_SIZE.y * PROJECTION_MATRIX[1][1]);
 	float width = UV2.x < 0.5 ? 0.38 : 0.23;
 	width = max(width, min(0.85, pixel_size * 4.0));
+	half_width = width;
 	VERTEX = center + side * UV.y * width;
 }
 
@@ -23,7 +27,8 @@ void fragment() {
 	float taper = 1.0 - smoothstep(0.0, 1.0, along);
 	float radius = abs(across) / (0.16 + 0.84 * taper);
 	float aa = min(0.24, fwidth(radius) * 0.5);
-	float core = 1.0 - smoothstep(0.025 - aa, 0.16 + aa, radius);
+	float snapped_across = vfx_offset(vec2(across), vec2(half_width), VFX_FINE_TEXELS_PER_M).x;
+	float core = 1.0 - smoothstep(0.025 - aa, 0.16 + aa, abs(snapped_across) / (0.16 + 0.84 * taper));
 	float glow = 1.0 - smoothstep(0.0, 0.8, radius);
 	float edge = abs(abs(across) - (0.3 + 0.12 * curl));
 	float wisp = (1.0 - smoothstep(0.0, 0.055, edge)) * smoothstep(0.05, 0.28, along);
@@ -40,5 +45,5 @@ void fragment() {
 	ALBEDO = mix(ember, gold, max(core * taper, spark));
 	float strength = UV2.y * (main_trail ? 1.0 : 0.75);
 	ALPHA = strength * taper * smoothstep(0.0, 0.025, along)
-		* min(1.0, core + glow * glow * 0.5 + wisp * 0.7 + spark);
+		* min(1.0, core + VFX_TRAIL * (glow * glow * 0.5 + wisp * 0.7) + VFX_IMPACT * spark);
 }

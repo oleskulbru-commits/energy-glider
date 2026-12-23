@@ -2,6 +2,13 @@ extends SceneTree
 
 const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
+const Transfer := preload("res://scripts/vfx/eon_transfer.gd")
+var _failed := false
+
+
+class HomePeak extends TerrainManager:
+	func sample_height(world_x: float, world_z: float) -> float:
+		return -Vector2(world_x, world_z).distance_to(run_origin)
 
 
 func _init() -> void:
@@ -11,10 +18,13 @@ func _init() -> void:
 func _fail_unless(condition: bool, message: String) -> void:
 	if not condition:
 		push_error(message)
-		quit(1)
+		_failed = true
 
 
 func _run_tests() -> void:
+	_verify_home_tower_clearance()
+	_verify_pickup_model()
+	_verify_transfer()
 	_verify_integrity_loss()
 	_verify_try_again_gate()
 	_verify_difficulty_bonus()
@@ -26,8 +36,92 @@ func _run_tests() -> void:
 	_verify_sticky_integrity_after_first_collect()
 	_verify_eon_tracker_always_while_awaiting()
 	_verify_retry_pickup_heal()
-	print("E.O.N verification passed.")
-	quit(0)
+	if not _failed:
+		print("E.O.N verification passed.")
+	quit(int(_failed))
+
+
+func _verify_pickup_model() -> void:
+	var director := EonDirectorScript.new()
+	root.add_child(director)
+	director.integrity = 66
+	director._spawn_eon_at_ground(Vector3.ZERO)
+	var pickup := director._eon
+	var body := pickup.get_node("Visual/Body") as MeshInstance3D
+	var far := pickup.get_node("Visual/FarBody") as MeshInstance3D
+	_fail_unless(body.get_node(body.visibility_parent) == far and far.visibility_range_begin > 0.0,
+		"The distant E.O.N. should replace the detailed mesh")
+	_fail_unless(body.get_active_material(1) is ShaderMaterial and
+		is_equal_approx(body.get_instance_shader_parameter(&"integrity"), 0.66),
+		"The dropped E.O.N. should show its remaining integrity")
+	director.integrity_changed.emit(32)
+	for mesh: MeshInstance3D in [body, far, pickup.get_node("Visual/SkyBeam")]:
+		_fail_unless(is_equal_approx(mesh.get_instance_shader_parameter(&"integrity"), 0.32),
+			"Missing a recovery should update both heart models and the halo")
+	var rider := Node3D.new()
+	director.add_child(rider)
+	rider.position = Vector3(7.1, 0.0, 0.0)
+	_fail_unless(not pickup.try_collect(rider), "The halo should not expand pickup range")
+	_fail_unless(not rider.has_node("EonTransfer"), "A near miss should not trigger the pickup effect")
+	rider.position = Vector3(7.0, 5.0, 0.0)
+	_fail_unless(pickup.try_collect(rider), "The pickup should still use horizontal distance")
+	director.free()
+
+
+func _verify_transfer() -> void:
+	var original := GameSettings.preferences
+	GameSettings.preferences = original.duplicate()
+	for reduced in [false, true]:
+		GameSettings.preferences.reduced = reduced
+		var pickup := EonDirectorScript.EonPickupScene.instantiate() as EonPickup
+		var rider := Node3D.new()
+		root.add_child(pickup)
+		root.add_child(rider)
+		pickup.position = Vector3(12, 1, -7)
+		rider.position = Vector3(12, 1, 0)
+		var heart := pickup.get_node("Visual/Body") as MeshInstance3D
+		var source := heart.global_position
+		_fail_unless(pickup.try_collect(rider), "Missing pickup on approach")
+		_fail_unless(not pickup.try_collect(rider), "One heart should trigger only one transfer")
+		pickup.free()
+		var fx := rider.get_node_or_null("EonTransfer") as Transfer
+		_fail_unless(fx != null, "Transfer must outlive the core")
+		if fx != null:
+			rider.position.z -= 3.0
+			rider.rotation.y = 0.7
+			fx._process(0.14)
+			var start: Vector3 = fx.get_instance_shader_parameter(&"source")
+			_fail_unless(heart.global_position.is_equal_approx(source) and fx.to_global(start).is_equal_approx(source),
+				"The flying ribbons must start at the heart even as the player moves")
+			_fail_unless(heart.get_instance_shader_parameter(&"harvest") > 0.0, "Missing release animation")
+			_fail_unless(fx.multimesh.instance_count == (1 if reduced else 3)
+					and fx._sparks.get_instance_shader_parameter(&"reduced") == reduced,
+				"Reduced effects should keep one trail and suppress the flashes")
+			rider.position.z -= 19.0
+			fx._process(0.05)
+			_fail_unless(fx._age >= Transfer.TRAILS_END and heart.is_queued_for_deletion(),
+				"At full boost only the rider's orbit and sparks should remain")
+			fx._process(Transfer.DURATION)
+			_fail_unless(fx.is_queued_for_deletion(), "The pickup must release its effect")
+		rider.free()
+	GameSettings.preferences = original
+
+
+func _verify_home_tower_clearance() -> void:
+	var terrain := HomePeak.new()
+	terrain.run_origin = Vector2(120.0, 45.0)
+	var director := EonDirectorScript.new()
+	director._terrain = terrain
+	# Place the highest point under the tower, both at the center and on the search ring.
+	var home := Vector3(terrain.run_origin.x, 0, terrain.run_origin.y)
+	for offset in [0.0, EonDirectorScript.EON_RIDGE_SAMPLE_RADIUS_M]:
+		var pickup := director._pick_ridge_xz(home + Vector3.LEFT * offset)
+		_fail_unless(
+			pickup.distance_to(terrain.run_origin) >= EonDirectorScript.EON_HOME_CLEARANCE_M,
+			"The first E.O.N must stay outside the home tower"
+		)
+	director.free()
+	terrain.free()
 
 
 func _verify_integrity_loss() -> void:
@@ -131,15 +225,33 @@ func _verify_day_night_difficulty() -> void:
 
 
 func _verify_objective_text() -> void:
-	_fail_unless(
-		EonDirectorScript.OBJECTIVE_RETRIEVE == "Retrieve the E.O.N",
-		"Retrieve objective should use E.O.N display name"
-	)
-	_fail_unless(
-		("Travel west and get to upgrade tower %s" % "1")
-		== "Travel west and get to upgrade tower 1",
-		"Travel objective should include tower number"
-	)
+	var progress := LevelProgress.new()
+	var director := EonDirectorScript.new()
+	var hud := preload("res://scenes/ui/glider_hud.tscn").instantiate() as GliderHUD
+	root.add_child(progress)
+	root.add_child(director)
+	root.add_child(hud)
+	var readouts := hud._readouts
+	_fail_unless(director.get_objective_text() == "Retrieve the E.O.N"
+			and readouts._title == "RETRIEVE THE E.O.N" and readouts._integrity == -1,
+			"First pickup should show the retrieval objective without integrity")
+	director._on_eon_collected()
+	_fail_unless(director.get_objective_text() == "Travel west and get to upgrade tower 1"
+			and readouts._title == "GET TO UPGRADE TOWER 01", "First tower objective")
+	director._connect_level_progress()
+	progress.current_level = 5
+	progress.level_changed.emit(5)
+	_fail_unless(readouts._title == "GET TO UPGRADE TOWER 05", "Tower objective should advance")
+	director.integrity = 66
+	director.awaiting_death_choice = true
+	director.request_try_again()
+	_fail_unless(readouts._title == "RETRIEVE THE E.O.N" and readouts._integrity == 66,
+			"Try Again should direct the player back to E.O.N. and retain its integrity")
+	director._on_eon_collected()
+	_fail_unless(readouts._title == "GET TO UPGRADE TOWER 05", "Reclaiming E.O.N. restores the current tower")
+	hud.free()
+	director.free()
+	progress.free()
 
 
 func _verify_pickup_blocked_while_dead() -> void:

@@ -14,3 +14,4 @@ emission_energy_multiplier = 4.0
 emission_texture = ExtResource("1_preview")
 uv1_scale = Vector3(1, 0.75, 1)
 uv1_offset = Vector3(0, -0.745, 0)
+texture_filter = 0

@@ -29,6 +29,7 @@ const EnemyHitFragmentVfxScript = preload("res://scripts/vfx/enemy_hit_fragment_
 const LaserDroneSkinScene = preload("res://scenes/enemies/rebel_drones/laser_drone_skin.tscn")
 const MissileDroneScene = preload("res://scenes/enemies/rebel_drones/missile_drone.tscn")
 const LaserDroneScene = preload("res://scenes/enemies/rebel_drones/laser_drone.tscn")
+const MachineGunDroneScene = preload("res://scenes/enemies/rebel_drones/machine_gun_drone.tscn")
 
 var _failed := false
 
@@ -60,6 +61,9 @@ func _run() -> void:
 	_verify_machine_gun_drone()
 	if _failed:
 		return
+	_verify_machine_gun_burst()
+	if _failed:
+		return
 	_verify_flight_heading_inertia()
 	if _failed:
 		return
@@ -72,9 +76,10 @@ func _run() -> void:
 	_verify_smoke_ai()
 	if _failed:
 		return
-	await _verify_drone_death_debris()
-	if _failed:
-		return
+	for scene in [LaserDroneScene, MissileDroneScene, MachineGunDroneScene]:
+		await _verify_drone_death_debris(scene)
+		if _failed:
+			return
 	print("Combat drone verification passed.")
 	quit(0)
 
@@ -389,7 +394,7 @@ func _verify_laser_rework() -> void:
 		"Ground reticle should alternate off during the blink phase"
 	)
 
-	var player := Node3D.new()
+	var player := RigidBody3D.new()
 	root.add_child(player)
 	player.global_position = Vector3.ZERO
 	var laser: LaserDrone = LaserDroneScript.new()
@@ -415,6 +420,7 @@ func _verify_laser_rework() -> void:
 	var health: PlayerHealth = PlayerHealthScript.new()
 	root.add_child(health)
 	health.current = 50
+	player.linear_velocity = Vector3(20.0, 3.0, 0.0)
 	var blast: DroneLaserBlast = DroneLaserBlastScript.fire(
 		self, Vector3(-20.0, 8.0, 0.0), player, null, 35
 	)
@@ -426,9 +432,50 @@ func _verify_laser_rework() -> void:
 		blast.get_node_or_null("MuzzleFlash") != null,
 		"Laser pulse scene should include onboard MuzzleFlash"
 	)
+	var wake := blast.get_node("SandWake") as GPUParticles3D
+	var head := blast.get_node("Head") as MeshInstance3D
+	_fail_unless(head.visible and wake.emitting and not wake.local_coords,
+		"Ground pulse should leave sand behind as it travels")
 	_advance_blast_to_impact(blast)
+	_fail_unless(not head.visible and not tracer.visible and not wake.emitting,
+		"Laser impact should extinguish the bolt and stop emitting sand")
+	var fan := root.find_child("SandFan", true, false) as GPUParticles3D
+	_fail_unless(fan != null and fan.emitting and fan.one_shot and fan.lifetime > DroneLaserBlast.IMPACT_FLASH_SEC,
+		"The ground strike should eject a single spray that outlasts the impact flash")
+	var wake_density: float = wake.get_instance_shader_parameter(&"density_scale")
+	_fail_unless(is_equal_approx(wake_density, SandParticleVfx.laser_wake.density)
+		and fan.get_instance_shader_parameter(&"density_scale") > wake_density,
+		"The laser's impact fan should be denser than its trailing dust")
+	var jets := fan.get_node_or_null("../PlasmaJets") as GPUParticles3D
+	_fail_unless(jets != null and jets.emitting and jets.one_shot and jets.local_coords
+		and jets.lifetime > 2.0 * DroneLaserBlast.IMPACT_FLASH_SEC and jets.lifetime < fan.lifetime,
+		"Plasma should erupt once along the impact surface and cool before the sand settles")
+	if jets != null:
+		var drift: Vector3 = jets.get_instance_shader_parameter(&"drift")
+		_fail_unless(drift.is_equal_approx(Vector3.RIGHT * 10.0 * jets.lifetime),
+			"Drifting plasma should inherit the glider's speed along the surface")
+	var embers := fan.get_node("../CoolingEmbers") as GPUParticles3D
+	_fail_unless(embers.emitting and embers.lifetime > fan.lifetime,
+		"Embers should last past the main blast and dust")
+	var shock := fan.get_node("../ShockwaveRing") as MeshInstance3D
+	var heat := shock.get_active_material(0) as ShaderMaterial
+	_fail_unless(heat.get_shader_parameter(&"sand_noise") == WindStreaks.SAND_NOISE,
+		"Impact heat should break up using the same sand texture as the wind")
+	var strikes := root.get_children().filter(func(node: Node) -> bool:
+		return node is AerialExplosionVfx and node.preset == AerialExplosionVfx.LaserStrikePreset
+	)
+	_fail_unless(strikes.size() == 1 and strikes[0].has_node("ExplosionBillboard"),
+		"The ground pulse should produce one independent laser explosion")
+	if strikes.size() == 1:
+		var fireball := strikes[0].get_node_or_null("ExplosionBillboard") as MeshInstance3D
+		_fail_unless(fireball != null and is_equal_approx(fireball.scale.x, 12.2),
+			"The laser strike should use a 12.2 m fireball billboard")
 	_fail_unless(health.current == 15, "Laser pulse should deal 35 damage on impact")
 	_fail_unless(blast.is_finished(), "Laser pulse should finish after impact")
+	blast.advance(DroneLaserBlast.IMPACT_FLASH_SEC)
+	var afterglow := (blast.get_node("TravelLight") as OmniLight3D).light_energy
+	_fail_unless(afterglow > 0.0 and afterglow < DroneLaserBlast.IMPACT_ENERGY * 0.1,
+		"Ground fire should retain a soft light after the flash")
 	blast.free()
 	health.free()
 
@@ -476,6 +523,8 @@ func _verify_laser_rework() -> void:
 		not bool(charge_laser.get("_ground_reticle_active")),
 		"Reticle should stay hidden until lock-on"
 	)
+	var sight := charge_laser.get_node("LaserOptics/TargetingBeam") as MeshInstance3D
+	_fail_unless(not sight.is_visible_in_tree(), "An idle sight must not illuminate the wind")
 	charge_laser.global_position = Vector3(-20.0, 8.0, 0.0)
 	for _i in 5:
 		charge_laser._update_weapons(step)
@@ -489,8 +538,35 @@ func _verify_laser_rework() -> void:
 		"Laser drone should own a ground reticle instance"
 	)
 	var frames := int(ceil(LaserDroneTelegraphScript.telegraph_total_sec() / step)) + 1
+	var wind := WindStreaks.new()
+	root.add_child(wind)
+	wind._update_laser_light()
+	var tip := charge_laser._visual.find_child("MuzzleFlash", true, false) as Node3D
+	var half := sight.global_basis.y * 0.5
+	_fail_unless(
+		(sight.global_position - half).distance_to(tip.global_position) < 0.001
+		and (sight.global_position + half).distance_to(charge_player.global_position) < 0.001,
+		"Laser sight should reach from the aperture to the target"
+	)
+	_fail_unless(wind._light_count == 1 and wind._light_vectors[0].w < 0.0,
+		"Sand should receive one crimson light segment")
+	var bright := 0.0
+	var dim := 0.0
 	for _i in frames:
 		charge_laser._update_weapons(step)
+		var elapsed := charge_laser._telegraph_elapsed
+		if not LaserDroneTelegraphScript.is_blinking(elapsed):
+			continue
+		if LaserDroneTelegraphScript.reticle_lit(elapsed):
+			bright = sight.get_instance_shader_parameter(&"power")
+		else:
+			dim = sight.get_instance_shader_parameter(&"power")
+	_fail_unless(bright > dim and dim > 0.0, "Sight should dim with the blinking reticle")
+	charge_laser._optics._process(0.2)
+	wind._update_laser_light()
+	_fail_unless(wind._light_count == 0 and charge_laser._optics.visible,
+		"Cooling lens should stop lighting airborne sand after the flash")
+	wind.free()
 	var power_off_frames := int(
 		ceil(LaserDroneTelegraphScript.POWER_OFF_GLITCH_SEC / step)
 	) + 1
@@ -702,15 +778,6 @@ func _player_x_at_segment_progress(level: int, progress: float) -> float:
 
 
 func _verify_missile_hail() -> void:
-	var drone_rocket_source := FileAccess.get_file_as_string("res://scripts/enemies/drone_rocket.gd")
-	_fail_unless(
-		drone_rocket_source.find("create_missile_smoke_trail") != -1,
-		"DroneRocket should create sand-texture smoke trail"
-	)
-	_fail_unless(
-		drone_rocket_source.find("material_for_drone_missile_trail") != -1,
-		"DroneRocket should use blue drone missile smoke material"
-	)
 	var missile_drone_source := FileAccess.get_file_as_string("res://scripts/enemies/missile_drone.gd")
 	_fail_unless(
 		missile_drone_source.find("SceneUtilScript.world_parent") != -1,
@@ -724,13 +791,6 @@ func _verify_missile_hail() -> void:
 	)
 	_fail_unless(DroneRocketScript.DAMAGE == 10, "Drone rocket should deal 10")
 	_fail_unless(MissileDroneScript.ROCKET_DAMAGE == 10, "Missile drone damage alias should be 10")
-	_fail_unless(
-		is_equal_approx(
-			MissileDroneScript.FALL_TELEGRAPH_SEC,
-			DroneRocketScript.STRAIGHT_SEC + DroneRocketScript.FLIGHT_SEC
-		),
-		"Reticle lifetime should match rocket flight time"
-	)
 	_fail_unless(
 		is_equal_approx(
 			MissileDroneScript.LEAD_SEC,
@@ -752,9 +812,18 @@ func _verify_missile_hail() -> void:
 	root.add_child(rocket)
 	rocket.launch_from_drone(origin, impact)
 	_fail_unless(rocket.uses_drone_missile_visual(), "Drone rocket should attach a projectile visual")
+	_fail_unless(
+		rocket.get_node("ProjectileVisual").scale.is_equal_approx(Vector3.ONE * DroneRocketScript.MISSILE_SCALE),
+		"Ground rocket should use the projectile scale"
+	)
 	var projectile_visual := rocket.get_node("ProjectileVisual").get_child(0)
 	var streak := projectile_visual.find_child("Streak", true, false)
 	_fail_unless(streak != null and streak is MeshInstance3D, "Drone rocket should include a Streak mesh")
+	var trail: RocketTrail = rocket._smoke_trail
+	_fail_unless(trail != null and trail._previous.is_equal_approx(streak.global_position),
+			"Drone smoke should start at the motor")
+	_fail_unless(trail.multimesh.mesh.material.get_shader_parameter(&"drone") == true,
+			"Drone exhaust should use the short blue trail")
 	var launch_basis := rocket.global_transform.basis
 	var launch_pos := rocket.global_position
 	var step := 1.0 / 60.0
@@ -934,7 +1003,7 @@ func _verify_missile_hail() -> void:
 	_fail_unless(is_instance_valid(reticle), "Ground reticle should spawn")
 	_fail_unless(
 		reticle.get_node_or_null("ReticleQuad") != null,
-		"Ground reticle should use flipbook ReticleQuad"
+		"Ground reticle should expose its surface mesh"
 	)
 	reticle.queue_free()
 	_verify_missile_muzzle_slots()
@@ -1264,6 +1333,33 @@ func _verify_machine_gun_drone() -> void:
 	skipped.free()
 
 
+func _verify_machine_gun_burst() -> void:
+	# Step the weapon alone and retain the rounds for a one-second count.
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var gun := MachineGunDroneScene.instantiate() as MachineGunDrone
+	world.add_child(gun)
+	var rider := Node3D.new()
+	world.add_child(rider)
+	gun.position = Vector3(-90, 8, 0)
+	gun.configure(null, rider)
+	gun._begin_charge()
+	for tick in 20:
+		gun._update_weapons(1.0 / 60.0)
+	_fail_unless(world.get_child_count() == 2, "Tracers should wait for spin-up")
+	for tick in 60:
+		gun._charge_heading = Vector3.RIGHT.rotated(Vector3.UP, float(tick) * 0.01)
+		gun._update_weapons(1.0 / 60.0)
+		var axis := -gun._gun_barrel.global_basis.x.normalized()
+		var aim := MachineGunDrone.straight_fire_direction(gun._charge_heading, gun.MG_AIM_PITCH_DEG)
+		_fail_unless(axis.dot(aim) > 0.999, "Gun muzzle should follow the tracer through a turn")
+	var rounds := world.find_children("*", "DroneMgRound", false, false)
+	_fail_unless(rounds.size() == 20, "Expected 20 tracers per second, got %d" % rounds.size())
+	current_scene = null
+	world.free()
+
+
 func _verify_flight_heading_inertia() -> void:
 	var start_heading := Vector3(-1.0, 0.0, 0.0)
 	var turn_target := Vector3(0.0, 0.0, -1.0)
@@ -1391,6 +1487,10 @@ func is_gliding() -> bool:
 	var miss_rocket: DroneRocket = DroneRocketScript.new()
 	root.add_child(miss_rocket)
 	miss_rocket.launch_to_air_point(origin, impact)
+	_fail_unless(
+		miss_rocket.get_node("ProjectileVisual").scale.is_equal_approx(Vector3.ONE * DroneRocketScript.MISSILE_SCALE),
+		"Air rocket should match the ground rocket scale"
+	)
 	var player := Node3D.new()
 	root.add_child(player)
 	player.global_position = Vector3(30.0, 12.0, 30.0)
@@ -1521,29 +1621,51 @@ func _verify_smoke_ai() -> void:
 	player.queue_free()
 
 
-func _verify_drone_death_debris() -> void:
+func _verify_drone_death_debris(scene: PackedScene) -> void:
+	# Isolate the debris so an earlier kill cannot satisfy the next check.
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var budget := DebrisBudget.new()
+	world.add_child(budget)
 	var target := Node3D.new()
-	root.add_child(target)
-	var drone: CharacterBody3D = LaserDroneScene.instantiate() as CharacterBody3D
-	root.add_child(drone)
+	world.add_child(target)
+	var drone := scene.instantiate() as CombatDrone
+	world.add_child(drone)
 	drone.configure(null, target)
+	drone.position = Vector3(-20, 8, 0)
+	var label := drone.name
+	drone.set_physics_process(false)
+	var shot := Vector3.LEFT if scene == MissileDroneScene else Vector3(1, 0.23, 0).normalized()
+	drone.velocity = -shot * 15.0
 	await process_frame
 
 	_fail_unless(
-		drone.take_damage(999, Vector3(1.0, 0.0, 0.0)),
-		"Lethal hit should kill laser drone for chunk-only death debris"
+		drone.take_damage(999, shot),
+		"Lethal hit should kill %s" % label
 	)
-	await process_frame
+	for _tick in 4:
+		await physics_frame
 
-	var spark_bodies := _find_sparking_fragment_bodies(root)
+	_fail_unless(budget.goo.active == 0, "%s should not spray insect blood" % label)
+	var trails := world.find_children("DebrisSmoke", "GPUParticles3D", true, false)
+	_fail_unless(trails.size() == 2, "%s should have two smoking pieces" % label)
+	for trail: GPUParticles3D in trails:
+		_fail_unless(trail.emitting and not trail.local_coords, "Smoke must trail the falling metal")
+	var spark_bodies := _find_sparking_fragment_bodies(world)
 	_fail_unless(
-		spark_bodies.size() >= 4,
-		"Lethal drone kill should spawn multiple sparking fragment chunks (got %d)"
-		% spark_bodies.size()
+		spark_bodies.size() == 4,
+		"%s should spawn four sparking chunks (got %d)" % [label, spark_bodies.size()]
 	)
+	var spins := PackedFloat32Array()
+	var lifts := PackedFloat32Array()
 	for body in spark_bodies:
+		_fail_unless(body.linear_velocity.dot(shot) > 1.0, "%s wreckage should follow the shot" % label)
+		spins.append(body.angular_velocity.length())
+		lifts.append(body.linear_velocity.y)
 		var debris_sparks := body.get_node_or_null("DebrisSparks") as GPUParticles3D
 		_fail_unless(debris_sparks != null, "Kill fragment chunk should carry DebrisSparks")
+		_fail_unless(debris_sparks.emitting, "%s fragments should keep sparking while airborne" % label)
 		_fail_unless(
 			debris_sparks.lifetime >= DroneDamageSparkVfxScript.DEBRIS_PARTICLE_LIFETIME,
 			"Kill fragment spark lifetime should use debris tuning"
@@ -1561,10 +1683,15 @@ func _verify_drone_death_debris() -> void:
 			"Lethal kill fragments should not attach DroneDebrisFlameVfx"
 		)
 
-	var fragment_wrappers := _count_nodes_with_script(root, EnemyHitFragmentVfxScript)
-	_fail_unless(fragment_wrappers >= 1, "Lethal drone kill should leave EnemyHitFragmentVfx wrappers")
+	if spins.size() == 4:
+		spins.sort()
+		lifts.sort()
+		_fail_unless(spins[3] - spins[0] > 5.0 and spins[3] < 17.0, "%s should tumble at distinct speeds" % label)
+		_fail_unless(lifts[3] - lifts[0] > 2.0, "%s wreckage should land at different times" % label)
+	var fragment_wrappers := _count_nodes_with_script(world, EnemyHitFragmentVfxScript)
+	_fail_unless(fragment_wrappers == 1, "%s should produce one debris burst" % label)
 
-	target.queue_free()
+	world.free()
 
 
 func _find_sparking_fragment_bodies(node: Node) -> Array[RigidBody3D]:

@@ -4,10 +4,37 @@
 [ext_resource type="PackedScene" uid="uid://m6el2htscaob" path="res://scenes/effects/muzzle_flash.tscn" id="2_muzzle"]
 [ext_resource type="Material" path="res://assets/materials/vfx/laser_pulse_muzzle.tres" id="3_muzzle_mat"]
 [ext_resource type="Material" path="res://assets/materials/vfx/laser_tracer.tres" id="4_tracer_mat"]
+[ext_resource type="Shader" path="res://shaders/drone_laser_wake.gdshader" id="5_wake"]
+[ext_resource type="Texture2D" path="res://assets/materials/vfx/sand_noise.tres" id="6_noise"]
+[ext_resource type="Shader" path="res://shaders/drone_laser_head.gdshader" id="7_head"]
+
+[sub_resource type="ShaderMaterial" id="HeadMaterial"]
+render_priority = 4
+shader = ExtResource("7_head")
+
+[sub_resource type="QuadMesh" id="HeadQuad"]
+material = SubResource("HeadMaterial")
+size = Vector2(3.8, 1.55)
+
+[sub_resource type="ShaderMaterial" id="WakeMaterial"]
+shader = ExtResource("5_wake")
+shader_parameter/sand_noise = ExtResource("6_noise")
+
+[sub_resource type="QuadMesh" id="WakeQuad"]
+material = SubResource("WakeMaterial")
+
+[sub_resource type="ParticleProcessMaterial" id="WakeMotion"]
+direction = Vector3(0, 1, 0)
+spread = 34.0
+initial_velocity_min = 0.5
+initial_velocity_max = 2.4
+gravity = Vector3(0, -3.5, 0)
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_tracer"]
 radius = 0.18
 height = 1.0
+radial_segments = 12
+rings = 6
 
 [node name="DroneLaserBlast" type="Node3D"]
 script = ExtResource("1_script")
@@ -18,13 +45,31 @@ cast_shadow = 0
 mesh = SubResource("CapsuleMesh_tracer")
 material_override = ExtResource("4_tracer_mat")
 
+[node name="Head" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("HeadQuad")
+
 [node name="MuzzleFlash" parent="." instance=ExtResource("2_muzzle")]
 
 [node name="MuzzlePlanes" parent="MuzzleFlash" index="0"]
 material_override = ExtResource("3_muzzle_mat")
+one_shot = true
+amount = 1
+lifetime = 0.07
+
+[node name="SandWake" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 48
+lifetime = 0.32
+fixed_fps = 60
+local_coords = false
+visibility_aabb = AABB(-40, -18, -40, 80, 36, 80)
+cast_shadow = 0
+process_material = SubResource("WakeMotion")
+draw_pass_1 = SubResource("WakeQuad")
 
 [node name="TravelLight" type="OmniLight3D" parent="."]
-light_color = Color(1, 0.24, 0.1, 1)
-light_energy = 10.0
-omni_range = 28.0
+light_color = Color(1, 0.075, 0.025, 1)
+light_energy = 5.0
+omni_range = 5.6
 shadow_enabled = false

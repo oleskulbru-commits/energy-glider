@@ -3,14 +3,18 @@ extends Node
 
 ## Instant sky-strikes. Chamber clock matches the shotgun; hops are lightning-fast.
 
+signal struck(hops: int, critical: bool)
+
 const DAMAGE := 37
 const RANGE_M := 20.0
 const FIRE_INTERVAL_SEC := 3.5
 const BURST_GAP_SEC := 0.12
 const STUN_SEC := 1.0
+const StunArcs := preload("res://scripts/vfx/stun_arcs.gd")
 
 
 var _rig: PlayerRig
+var _targeting: WeaponTargeting
 var _recent_shots := WeaponTargeting.RecentShots.new()
 var _cooldown := 0.0
 var _burst_gap := 0.0
@@ -22,6 +26,8 @@ var _rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
+	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
+	_targeting.track(self, UpgradeCatalog.FAMILY_TESLA)
 	_rng.randomize()
 
 
@@ -89,19 +95,18 @@ func _fire_one() -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var range_m := _current_range()
-	var pills := _pills()
-	var targets := pick_unique_targets(
-		pills, origin, facing, range_m, 1, _rng, _volley_exclude, _is_aiming()
-	)
-	if targets.is_empty():
+	var scan := _targeting.scan_for(get_tree(), origin, facing)
+	var aimed := _is_aiming()
+	var target := scan.pick(UpgradeCatalog.FAMILY_TESLA, range_m, aimed, null, {} if aimed else _volley_exclude)
+	if target == null:
 		return false
-	var target := targets[0]
 	var bounce_n := _bounce_count()
 	var bounce_range := AutoRifle.bounce_range_for(range_m)
 	var bonus := _damage_bonus()
 	var crit := _crit_chance()
 	_recent_shots.record(target)
-	_strike_chain(target, pills, bounce_n, bounce_range, bonus, crit, origin)
+	_strike_chain(target, scan.pills, bounce_n, bounce_range, bonus, crit, origin)
+	scan.invalidate()
 	_volley_exclude[target.get_instance_id()] = true
 	return true
 
@@ -115,32 +120,36 @@ func _strike_chain(
 	crit: float,
 	origin: Vector3
 ) -> void:
-	_strike(start, bonus, crit, origin)
+	var any_crit := _strike(start, bonus, crit, origin)
 	var hops := AutoRifle.build_bounce_chain(start, pills, bounce_n, bounce_range, _rng)
 	var from := WeaponTargeting.lock_point(start, origin)
 	for hop in hops:
 		var to := WeaponTargeting.lock_point(hop, from)
 		TeslaStrike.spawn_link(get_tree(), from, to)
-		_hurt(hop, bonus, crit)
+		if _hurt(hop, bonus, crit):
+			any_crit = true
 		from = to
+	struck.emit(hops.size(), any_crit)
 
 
-func _strike(target: Node3D, bonus: float, crit: float, origin: Vector3) -> void:
+func _strike(target: Node3D, bonus: float, crit: float, origin: Vector3) -> bool:
 	if target == null or not is_instance_valid(target):
-		return
+		return false
 	TeslaStrike.spawn(get_tree(), TeslaStrike.aim_point_for(target, origin))
-	_hurt(target, bonus, crit)
+	return _hurt(target, bonus, crit)
 
 
-func _hurt(target: Node3D, bonus: float, crit: float) -> void:
+func _hurt(target: Node3D, bonus: float, crit: float) -> bool:
 	var pill := target as SwarmPill
 	if pill == null or not pill.is_alive():
-		return
+		return false
 	var is_crit := AutoRifle.roll_crit(crit, _rng)
 	var amount := AutoRifle.crit_damage_for(damage_for(bonus), is_crit)
 	var died := pill.take_damage(amount, Vector3.ZERO, is_crit, 0.0, UpgradeCatalog.FAMILY_TESLA)
 	if not died:
 		pill.apply_stun(STUN_SEC)
+		StunArcs.attach(pill)
+	return is_crit
 
 
 func _can_fire() -> bool:
@@ -168,10 +177,6 @@ func _facing_xz() -> Vector3:
 
 func _is_aiming() -> bool:
 	return _rig != null and _rig.is_weapon_aiming()
-
-
-func _pills() -> Array:
-	return get_tree().get_nodes_in_group("swarm_pill")
 
 
 func _extra_projectiles() -> int:
@@ -294,9 +299,5 @@ func preview_lock() -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	return preview_primary_target(
-		tree.get_nodes_in_group("swarm_pill"),
-		_muzzle_origin(),
-		_facing_xz(),
-		_current_range()
-	)
+	var scan := _targeting.scan_for(tree, _muzzle_origin(), _facing_xz())
+	return scan.pick(UpgradeCatalog.FAMILY_TESLA, _current_range(), true)

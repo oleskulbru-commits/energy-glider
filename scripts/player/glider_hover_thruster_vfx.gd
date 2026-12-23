@@ -6,6 +6,7 @@ extends Node3D
 const GliderPlayerScript = preload("res://scripts/player/glider_player.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const GliderVfxFlipbookScript = preload("res://scripts/player/glider_vfx_flipbook.gd")
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const GliderVfxFadeEnvelopeScript = preload("res://scripts/player/glider_vfx_fade.gd")
 
 const CLIP_DIR := "res://assets/vfx/glider/fbx_thruster/thruster_clip/"
@@ -88,13 +89,13 @@ func _capture_scene_material() -> void:
 	if _scene_material != null:
 		return
 	if shading_material != null:
-		_scene_material = shading_material.duplicate() as StandardMaterial3D
+		_scene_material = VfxIntensity.exhaust_material(shading_material, VfxIntensity.RESIDUAL)
 		_base_emission_energy = _scene_material.emission_energy_multiplier
 		return
 	for mesh in _meshes:
 		var src: Material = mesh.material_override
 		if src is StandardMaterial3D:
-			_scene_material = (src as StandardMaterial3D).duplicate()
+			_scene_material = VfxIntensity.exhaust_material(src, VfxIntensity.RESIDUAL)
 			_base_emission_energy = _scene_material.emission_energy_multiplier
 			return
 
@@ -191,7 +192,8 @@ func _ensure_assets_loaded() -> bool:
 	_loop_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		CLIP_DIR,
 		CLIP_PREFIX,
-		LOOP_COUNT
+		LOOP_COUNT,
+		Vector2(0.35, 0.609)
 	)
 	if _loop_textures.size() != LOOP_COUNT:
 		push_error(

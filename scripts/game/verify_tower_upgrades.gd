@@ -38,7 +38,7 @@ func _run() -> void:
 	_verify_range_stacking()
 	_verify_weapon_cards()
 	_verify_weapon_hud_levels()
-	_verify_dawn_pose()
+	await _verify_tower_exits()
 	_verify_tower_visit_heal()
 	await _verify_visit_radius()
 	print("Tower upgrade verification passed.")
@@ -3546,15 +3546,84 @@ func _verify_weapon_cards() -> void:
 	shotgun_start.free()
 
 
-func _verify_dawn_pose() -> void:
-	var tower_pos := Vector3(-1000.0, 12.0, 8.0)
-	var xz: Vector2 = PlayerRigScript.in_front_xz(tower_pos)
-	_fail_unless(
-		is_equal_approx(xz.x, tower_pos.x - PlayerRigScript.SPAWN_WEST_OFFSET_M),
-		"Wait until dawn should spawn west of the tower, not behind it"
-	)
-	_fail_unless(is_equal_approx(xz.y, tower_pos.z), "Wait until dawn should keep the tower Z")
-	_fail_unless(not is_equal_approx(xz.x, 40.0) or not is_equal_approx(tower_pos.x, 0.0), "Pose must be relative to this tower")
+class ExitTerrain extends TerrainManager:
+	# Sample the dunes without starting background chunk jobs in this short test.
+	func _init() -> void:
+		stream_chunks = false
+
+	func _apply_session_seed() -> void:
+		pass
+
+	func ensure_loaded_at(_pos: Vector3) -> void:
+		pass
+
+
+func _verify_tower_exits() -> void:
+	var terrain := ExitTerrain.new()
+	root.add_child(terrain)
+	var rig := PlayerRigScript.new()
+	rig.terrain_manager_path = terrain.get_path()
+	var glider := preload("res://scenes/player/glider.tscn").instantiate() as GliderPlayer
+	glider.terrain_manager_path = terrain.get_path()
+	glider.get_node("HoverboardAudio").free()
+	rig.add_child(glider)
+	var controls := GliderInput.new()
+	controls.name = "GliderInput"
+	rig.add_child(controls)
+	root.add_child(rig)
+	var tower := preload("res://scenes/world/upgrade_tower.tscn").instantiate() as UpgradeTower
+	tower.terrain_manager_path = terrain.get_path()
+	root.add_child(tower)
+	tower.position = Vector3(-1000, 12, 8)
+	var menu := preload("res://scenes/ui/upgrade_tower_menu.tscn").instantiate() as UpgradeTowerMenu
+	root.add_child(menu)
+	await process_frame
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	for choice in ["keep", "wait", "reduced", "bonus"]:
+		GameSettings.preferences["reduced"] = choice == "reduced"
+		tower.is_bonus = choice == "bonus"
+		tower.tower_index = 1001 if tower.is_bonus else 1
+		var state := RunUpgradeStateScript.new()
+		root.add_child(state)
+		state.grant_starter(UpgradeCatalogScript.FAMILY_RIFLE)
+		_seed_offers(state, tower.tower_index, PackedStringArray(["health_common"]))
+		var entry := tower.position + Vector3(19, 2, 4)
+		glider.teleport_to(entry, -1.2)
+		glider.velocity = Vector3(-24, -7, 10)
+		rig.get_follow_camera().snap_follow_yaw(-1.2)
+		menu.open_for(tower, state, rig)
+		menu._on_keep_pressed()
+		_fail_unless(menu.is_open() and glider.position == entry, "An incomplete pick should stay put")
+		menu._on_card_pressed(0)
+		menu._process(2.0)
+		if choice == "wait":
+			menu._on_wait_pressed()
+		else:
+			menu._on_keep_pressed()
+		if choice == "keep":
+			_fail_unless(paused and glider.position == entry, "Move only after the reward flash")
+			menu._process(UpgradeTowerMenu.KEEP_FLASH_SECONDS + 0.01)
+		_fail_unless(not paused and not menu.is_open(), "%s should resume play" % choice)
+		var pos := glider.global_position
+		var distance := tower.position.x - pos.x
+		_fail_unless(distance > TowerVisitController.VISIT_RADIUS_M and distance <= AntennaState.HUB_RADIUS_M,
+			"%s should exit west of the trigger and inside the hub" % choice)
+		_fail_unless(is_equal_approx(pos.z, tower.position.z), "%s should align with the tower" % choice)
+		var hover_y := terrain.sample_height(pos.x, pos.z) + GliderPhysicsScript.BASE_HEIGHT + 0.05
+		_fail_unless(is_equal_approx(pos.y, hover_y), "%s should hover above the exit terrain" % choice)
+		_fail_unless(is_equal_approx(glider.get_yaw(), PlayerRigScript.SPAWN_YAW_WEST)
+			and glider.velocity.is_equal_approx(Vector3.LEFT * 26.0), "%s should carry speed west" % choice)
+		_fail_unless(rig.get_follow_camera().get_forward_flat().is_equal_approx(Vector3.LEFT),
+			"%s should face the camera down the route" % choice)
+		await physics_frame
+		await physics_frame
+		_fail_unless(glider.global_position.x < pos.x, "%s should keep moving west after physics resumes" % choice)
+		state.free()
+	GameSettings.preferences["reduced"] = reduced
+	menu.free()
+	tower.free()
+	rig.free()
+	terrain.free()
 
 
 func _verify_tower_visit_heal() -> void:

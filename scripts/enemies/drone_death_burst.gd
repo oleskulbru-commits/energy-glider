@@ -3,6 +3,7 @@ extends Node3D
 
 ## Body + weapon module physics debris when a combat drone dies.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const DebrisBudgetScript := preload("res://scripts/game/debris_budget.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 const CrawlerDebrisSandScript := preload("res://scripts/enemies/crawler_debris_sand.gd")
@@ -180,22 +181,23 @@ func _collision_for_mesh(mesh: Mesh) -> CollisionShape3D:
 
 
 func _apply_burst_impulse(body: RigidBody3D, hit_pos: Vector3) -> void:
+	var rng := RunRandom.effects
 	var origin := hit_pos
 	if origin == Vector3.ZERO:
 		origin = body.global_position
 	var dir := body.global_position - origin
 	dir.y = 0.0
 	if dir.length_squared() < 0.0001:
-		dir = Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+		dir = Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
 	dir = dir.normalized()
-	var strength := randf_range(IMPULSE_MIN, IMPULSE_MAX)
+	var strength := rng.randf_range(IMPULSE_MIN, IMPULSE_MAX)
 	var impulse := dir * strength + Vector3.UP * UP_IMPULSE
 	body.apply_central_impulse(impulse)
 	body.apply_torque_impulse(
 		Vector3(
-			randf_range(-TORQUE_MAX, TORQUE_MAX),
-			randf_range(-TORQUE_MAX, TORQUE_MAX),
-			randf_range(-TORQUE_MAX, TORQUE_MAX)
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX),
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX),
+			rng.randf_range(-TORQUE_MAX, TORQUE_MAX)
 		)
 	)
 

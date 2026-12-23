@@ -23,7 +23,6 @@ var _terrain: TerrainManager
 var _host: Node3D
 var _dig_anchor: Node3D
 var _dig_dust_timer := 0.0
-var _used_climb_anim := false
 
 
 func configure_sand(terrain: TerrainManager, host: Node3D) -> void:
@@ -34,6 +33,8 @@ func configure_sand(terrain: TerrainManager, host: Node3D) -> void:
 
 
 func _ready() -> void:
+	# Only the climb needs a per-frame dust timer.
+	set_process(false)
 	_player = get_node_or_null(animation_player_path) as AnimationPlayer
 	if _dig_anchor == null:
 		_dig_anchor = get_node_or_null(dig_dust_anchor_path) as Node3D
@@ -65,7 +66,7 @@ func begin_spawn() -> void:
 		_spawn_climb_dust()
 		_finish_spawn()
 		return
-	_used_climb_anim = true
+	set_process(true)
 	_player.play(ANIM_CLIMB)
 	_spawn_climb_dust()
 	_dig_dust_timer = dig_dust_interval_sec
@@ -82,8 +83,6 @@ func set_move_speed(speed: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if not _spawn_active or not _used_climb_anim:
-		return
 	_dig_dust_timer -= delta
 	if _dig_dust_timer > 0.0:
 		return
@@ -101,7 +100,7 @@ func _finish_spawn() -> void:
 	if not _spawn_active:
 		return
 	_spawn_active = false
-	_used_climb_anim = false
+	set_process(false)
 	if _player != null and _player.has_animation(String(ANIM_FORWARD)):
 		_player.play(ANIM_FORWARD)
 	spawn_finished.emit()
