@@ -7,10 +7,34 @@ const UNLOAD_RADIUS := 650.0
 
 @onready var _terrain: TerrainManager = $"../TerrainManager"
 @onready var _board: GliderPlayer = $"../PlayerRig/Glider"
+@onready var _director: EonDirector = $"../EonDirector"
 var _plans := {}
 var _live := {}
 var _last_position := Vector2.INF
 var _wind_time := 0.0
+
+
+func _ready() -> void:
+	set_physics_process(false)
+	_director.attempt_started.connect(_begin_recovery)
+	_director.eon_collected.connect(_end_recovery)
+	_director.player_died.connect(_end_recovery.unbind(1))
+
+
+func _begin_recovery() -> void:
+	if _director.is_rescuing_eon():
+		_last_position = Vector2.INF
+		set_physics_process(true)
+
+
+func _end_recovery() -> void:
+	if not is_physics_processing():
+		return
+	set_physics_process(false)
+	for tunnel in _live.values():
+		tunnel.fade_out()
+	_live.clear()
+	_board.clear_wind_momentum()
 
 
 func _physics_process(delta: float) -> void:

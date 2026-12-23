@@ -70,6 +70,17 @@ func update_gust(route: Route, seconds: float) -> void:
 		(material_override as ShaderMaterial).set_shader_parameter("fronts", fronts)
 
 
+func fade_out() -> void:
+	remove_from_group("wind_tunnels")
+	if not visible:
+		queue_free()
+		return
+	var fade := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	var material := material_override as ShaderMaterial
+	fade.tween_method(func(value: float): material.set_shader_parameter("opacity", value), 1.0, 0.0, 2.0)
+	fade.tween_callback(queue_free)
+
+
 func radius_at(distance: float) -> float:
 	return _size_multiplier * lerpf(9.0, 5.0, smoothstep(0.0, 19.0, distance))
 

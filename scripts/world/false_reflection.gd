@@ -438,8 +438,6 @@ func _process(delta: float) -> void:
 	var nearest := clampi(roundi(local.z / SPACING) + 1, 0, rings.size() - 1)
 	var distance := Vector2(local.x, local.z - rings[nearest].position.z).length()
 	visible = distance <= GATHER_DISTANCE
-	# Keep distant symbols readable without moving them vertically.
-	var projection := smoothstep(140.0, 700.0, distance)
 	var forming := visible and distance > 635.0
 	for sparks in gathering:
 		if sparks.emitting != forming:
@@ -473,7 +471,6 @@ func _process(delta: float) -> void:
 	for i in rings.size():
 		var ring := rings[i]
 		ring.position.y = 0.6 * sin(elapsed * 1.3 + i * 0.8)
-		ring.scale = Vector3.ONE * (1.0 + 1.6 * projection)
 		var gold := ring.material_override as ShaderMaterial
 		var glow := charge if i == nearest else 0.0
 		var pulse := 1.0 - smoothstep(LOCK_DISTANCE, 30.0, distance)

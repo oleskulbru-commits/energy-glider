@@ -2424,6 +2424,10 @@ func get_wind_visual_strength() -> float:
 	return 0.0 if GameSettings.preferences.get("reduced", false) else get_wind_rush()
 
 
+func clear_wind_momentum() -> void:
+	_wind = GliderPhysicsScript.WindMomentum.new()
+
+
 func get_active_wind_bonus() -> float:
 	return _wind.bonus if not _run_ended and _state != State.VORTEX else 0.0
 

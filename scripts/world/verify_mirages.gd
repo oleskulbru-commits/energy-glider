@@ -89,6 +89,10 @@ func _lifecycle() -> void:
 	field.live._process(0.0)
 	_check(field.live.gathering[0].emitting, "Particles gather at 1000 m")
 	_check(absf(field.live.rings[0].position.y) <= 0.6, "No distant height boost")
+	var distant_scale := field.live.rings[0].scale
+	rider.global_position = center + Vector3.RIGHT * 100.0
+	field.live._process(0.0)
+	_check(field.live.rings[0].scale.is_equal_approx(distant_scale), "Mirage size stays constant during approach")
 	rider.global_position = center + Vector3.LEFT * 50.0
 	field._process(0.0)
 	rider.global_position = center + Vector3.RIGHT * 500.0
