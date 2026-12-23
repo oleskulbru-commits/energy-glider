@@ -11,6 +11,7 @@ const VestigeWalletScript = preload("res://scripts/game/vestige_wallet.gd")
 
 signal extra_projectiles_changed(count: int)
 signal weapons_changed
+signal upgrades_changed
 signal vampirism_healed(source: Vector3)
 
 var extra_projectiles := 0
@@ -25,7 +26,6 @@ var wild_regen_hp := 0
 var shield_charges := 0
 var combat_bonus := KeepGoingRewardsScript.CombatBonus.new()
 var permanent_bonuses: Dictionary[StringName, int] = {}
-var permanent_summary := ""
 var _damage_remainder := 50
 var _vampirism_remainder := 0
 var _temporary_reward_tower := -1
@@ -116,6 +116,7 @@ func _connect_director() -> void:
 
 func _on_player_died(_position: Vector3) -> void:
 	_clear_temporary_rewards()
+	upgrades_changed.emit()
 	clear_visited_this_life()
 	if keep_going_rewards != null:
 		keep_going_rewards.note_death()
@@ -170,6 +171,13 @@ func tick_wild_regen(delta: float) -> int:
 
 
 func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
+	# Even an unpaid arrival can shorten or expire active effects.
+	var paid := _resolve_arrival(tower_index, is_bonus)
+	upgrades_changed.emit()
+	return paid
+
+
+func _resolve_arrival(tower_index: int, is_bonus: bool) -> StringName:
 	fortune_used = 0
 	if _reroll_tower != tower_index:
 		end_rerolls()
@@ -189,11 +197,6 @@ func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 		permanent_bonuses[id] = permanent_bonuses.get(id, 0) + points
 		if id == &"critical_eye":
 			crit_chance += points / 100.0
-		var lines := PackedStringArray()
-		for key in permanent_bonuses:
-			if key != &"critical_eye": # Already included in the HUD's Crit total.
-				lines.append("%s +%d%%" % [String(key).capitalize(), permanent_bonuses[key]])
-		permanent_summary = "\n".join(lines)
 	if id == KeepGoingRewardsScript.SECOND_OPINION:
 		_reroll_tower = tower_index
 		rerolls_left = tier + 1
@@ -318,7 +321,6 @@ func reset_run() -> void:
 	_guarantee_tower = -1
 	guarantee_summary = ""
 	permanent_bonuses.clear()
-	permanent_summary = ""
 	_damage_remainder = 50
 	_vampirism_remainder = 0
 	pending_fortune.clear()
@@ -361,6 +363,7 @@ func reset_run() -> void:
 	clear_visited_this_life()
 	extra_projectiles_changed.emit(extra_projectiles)
 	weapons_changed.emit()
+	upgrades_changed.emit()
 
 
 func grant_starter(family: StringName) -> void:
@@ -401,6 +404,7 @@ func apply_god_mode_loadout(weapons: PackedStringArray, enabled_stats: Dictionar
 	_apply_god_mode_stats(enabled_stats)
 	extra_projectiles_changed.emit(extra_projectiles)
 	weapons_changed.emit()
+	upgrades_changed.emit()
 
 
 func _apply_god_mode_stats(enabled_stats: Dictionary) -> void:
@@ -651,6 +655,7 @@ func pick_offer(tower_index: int, slot: int) -> StringName:
 	offers[slot] = String(UpgradeCatalog.EMPTY_OFFER)
 	_offers[tower_index] = offers
 	_apply_upgrade(id)
+	upgrades_changed.emit()
 	return id
 
 
@@ -790,6 +795,15 @@ func hud_bounce_count() -> int:
 	return best
 
 
+## Both the pause report and the flight HUD include Critical Eye in the Crit stat.
+func permanent_reward_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for id in KeepGoingRewardsScript.PERMANENT:
+		if id != &"critical_eye" and permanent_bonuses.get(id, 0) > 0:
+			ids.append(id)
+	return ids
+
+
 func death_upgrade_summary() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	_append_death_summary_int(
@@ -830,7 +844,7 @@ func death_upgrade_summary() -> Array[Dictionary]:
 	if health_regen_per_sec > 0.0:
 		entries.append(_death_summary_entry(
 			UpgradeCatalog.FAMILY_HP_REGEN,
-			"HP Regen +%s" % UpgradeCatalog.hp_regen_period_text(health_regen_per_sec)
+			"HP Regen +%s" % UpgradeCatalog.hp_regen_period_text(health_regen_per_sec * UpgradeCatalog.HP_REGEN_PERIOD_SEC)
 		))
 	if max_health_bonus > 0:
 		entries.append(_death_summary_entry(

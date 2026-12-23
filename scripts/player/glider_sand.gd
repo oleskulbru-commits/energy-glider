@@ -11,6 +11,9 @@ const GOGGLES_MASK := preload("res://assets/materials/glider_sand/goggles.res")
 const BOARD_MASK := preload("res://assets/materials/glider_sand/gliderboard.res")
 const MAST_MASK := preload("res://assets/materials/glider_sand/mastbase.res")
 const PANEL_MASK := preload("res://assets/materials/glider_sand/solar_panel.res")
+const HULL_DAMAGE := preload("res://assets/materials/glider_damage/gliderboard.res")
+const SUIT_STAINS := preload("res://assets/materials/glider_damage/body.res")
+const SAIL_TEARS := preload("res://assets/materials/glider_damage/solar_panel.res")
 const SAMPLE_SEC := 0.25
 
 ## Time to full buildup skimming the dunes at normal cruise speed in still air.
@@ -20,6 +23,7 @@ const SAMPLE_SEC := 0.25
 var _wind: WindField
 var _gear: Array[ShaderMaterial] = []
 var _sail: Array[ShaderMaterial] = []
+var _damage_surfaces: Array[ShaderMaterial] = []
 var _elapsed := 0.0
 var _exposure := 0.0
 var _sail_exposure := 0.0
@@ -28,8 +32,8 @@ var _sail_exposure := 0.0
 func _ready() -> void:
 	var model := _glider.get_node("Visual/GliderSkin/Model/GliderRoot")
 	var hero := model.get_node("Hero_Rig/Skeleton3D")
-	_gear.append(_apply(model.get_node("GliderBoard"), BOARD_MASK, 0.91))
-	_gear.append(_apply(hero.get_node("Body"), BODY_MASK, 0.94))
+	_gear.append(_apply(model.get_node("GliderBoard"), BOARD_MASK, 0.91, HULL_DAMAGE))
+	_gear.append(_apply(hero.get_node("Body"), BODY_MASK, 0.94, SUIT_STAINS))
 	_gear.append(_apply(hero.get_node("Head"), HEAD_MASK, 0.36))
 	_gear.append(_apply(hero.get_node("mixamorig_Head/Goggles"), GOGGLES_MASK, 0.29))
 
@@ -41,11 +45,11 @@ func _ready() -> void:
 		if mesh.get_active_material(0).resource_name == "Mast_mat":
 			mesh.set_surface_override_material(0, frame)
 	var panel := mast.get_node("SailDeployRig/Skeleton3D/Solar Panel")
-	_sail.append(_apply(panel, PANEL_MASK, 0.94))
+	_sail.append(_apply(panel, PANEL_MASK, 0.94, SAIL_TEARS))
 	_glider.landed.connect(_on_landed)
 
 
-func _apply(mesh: MeshInstance3D, mask: Texture2D, limit: float) -> ShaderMaterial:
+func _apply(mesh: MeshInstance3D, mask: Texture2D, limit: float, damage_mask: Texture2D = null) -> ShaderMaterial:
 	var source := mesh.get_active_material(0) as StandardMaterial3D
 	var mat := ShaderMaterial.new()
 	mat.shader = PANEL if mask == PANEL_MASK else SKIN
@@ -59,6 +63,11 @@ func _apply(mesh: MeshInstance3D, mask: Texture2D, limit: float) -> ShaderMateri
 	mat.set_shader_parameter(&"sand_texture", GROUND.albedo_texture)
 	mat.set_shader_parameter(&"sand_tint", GROUND.albedo_color)
 	mat.set_shader_parameter(&"coat_limit", limit)
+	if damage_mask != null:
+		mat.set_shader_parameter(&"damage_mask", damage_mask)
+		if damage_mask == SUIT_STAINS:
+			mat.set_shader_parameter(&"fabric", true)
+		_damage_surfaces.append(mat)
 	if mat.shader == PANEL:
 		var scale := source.uv1_scale
 		var offset := source.uv1_offset
@@ -66,6 +75,12 @@ func _apply(mesh: MeshInstance3D, mask: Texture2D, limit: float) -> ShaderMateri
 		mat.set_shader_parameter(&"panel_alpha", source.albedo_color.a)
 	mesh.set_surface_override_material(0, mat)
 	return mat
+
+
+## Damage and sand share a pass, but repairs and tower cleaning are independent.
+func set_damage_fraction(fraction: float) -> void:
+	for mat in _damage_surfaces:
+		mat.set_shader_parameter(&"damage", fraction)
 
 
 func _physics_process(delta: float) -> void:

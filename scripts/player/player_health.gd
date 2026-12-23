@@ -7,6 +7,7 @@ signal healed(amount: int)
 signal shield_triggered
 
 const BASE_HEALTH := 50
+const CRITICAL_RATIO := 0.25
 const CONTACT_DAMAGE := 2
 const REGEN_LOCKOUT_SEC := 4.0
 const LASER_BURN_DURATION_SEC := 3.0
@@ -53,6 +54,10 @@ func get_ratio() -> float:
 	if cap <= 0:
 		return 0.0
 	return float(current) / float(cap)
+
+
+static func is_critical(ratio: float) -> bool:
+	return ratio > 0.0 and ratio < CRITICAL_RATIO
 
 
 func reset_full() -> void:

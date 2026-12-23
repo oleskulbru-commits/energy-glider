@@ -22,6 +22,7 @@ func _run_tests() -> void:
 	_verify_night_gate()
 	_verify_kill_threshold()
 	_verify_sun_arc()
+	_verify_desert_heat()
 	_verify_sky_cycle()
 	if _failed:
 		quit(1)
@@ -98,6 +99,23 @@ func _verify_sun_arc() -> void:
 	var before_dawn := DayNightCycleScript.sun_position_for_time(0.999, day_fraction, max_elev)
 	_fail_unless(after_dusk.y < 0.0 and after_dusk.distance_to(dusk_pos) < 0.02, "Sun jumped at sunset")
 	_fail_unless(before_dawn.y < 0.0 and before_dawn.distance_to(dawn_pos) < 0.02, "Sun jumped at sunrise")
+
+
+func _verify_desert_heat() -> void:
+	var cycle := DayNightCycleScript.new()
+	var day := cycle.get_day_fraction()
+	var dawn := DayNightCycleScript.DesertHeat.intensity(0.0, cycle.get_heat_factor(), 0.0)
+	cycle.time_normalized = day * 0.5
+	var noon := DayNightCycleScript.DesertHeat.intensity(0.5, cycle.get_heat_factor(), 0.0)
+	var shadow := DayNightCycleScript.DesertHeat.intensity(0.5, cycle.get_heat_factor(), 1.0)
+	cycle.time_normalized = day * 0.95
+	var sunset := DayNightCycleScript.DesertHeat.intensity(0.95, cycle.get_heat_factor(), 0.0)
+	cycle.time_normalized = day
+	var night := DayNightCycleScript.DesertHeat.intensity(1.0, cycle.get_heat_factor(), 0.0)
+	_fail_unless(dawn > 0.0 and dawn < sunset and sunset < noon and is_equal_approx(noon, 1.0),
+			"Heat should peak at noon and linger over the title's sunset")
+	_fail_unless(night == 0.0 and shadow == 0.0, "Both dusk and local night should clear heat distortion")
+	cycle.free()
 
 
 func _verify_sky_cycle() -> void:

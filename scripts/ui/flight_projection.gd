@@ -10,12 +10,12 @@ const MINT := Color("8affd3")
 const ICE := Color("88ebff")
 const AMBER := Color("ffdb91")
 const CORAL := Color("ff8969")
+const CRITICAL_RED := Color("ff5658")
 const HEIGHT_RATIO := 0.705
 const GAUGE_SCALE := 0.63
 # Horizontal clearance on each side of the rider, in gauge-local units.
 const GAP := 115.0
 const SWAY := 6.0
-const CRITICAL_RATIO := 0.25
 const HIT_SEC := 0.20
 const HEAL_SEC := 0.32
 const SOLAR_SWEEP_SEC := 2.35
@@ -95,7 +95,7 @@ func _health_changed(current: int, maximum: int) -> void:
 	_hp = current
 	_hp_ratio = clampf(float(current) / maxi(maximum, 1), 0.0, 1.0)
 	_left.set_shader_parameter(&"fill", _hp_ratio)
-	_left.set_shader_parameter(&"tint", CORAL if _hp_ratio <= CRITICAL_RATIO else MINT)
+	_left.set_shader_parameter(&"tint", CRITICAL_RED if PlayerHealth.is_critical(_hp_ratio) else MINT)
 	queue_redraw()
 
 
@@ -198,8 +198,8 @@ func _text(value: String, x: float, baseline: float, px: int, tint: Color) -> vo
 
 
 func _draw() -> void:
-	var critical := _hp_ratio <= CRITICAL_RATIO
-	var life := CORAL if critical else MINT
+	var critical := PlayerHealth.is_critical(_hp_ratio)
+	var life := CRITICAL_RED if critical else MINT
 	draw_set_transform(Vector2(-172 - GAP, 0), 0.085)
 	var hp_size := 48 if _hp >= 100 else 56
 	var width := Style.FONT.get_string_size(str(_hp), HORIZONTAL_ALIGNMENT_LEFT, -1, hp_size).x

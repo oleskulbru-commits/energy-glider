@@ -8,10 +8,14 @@ uniform sampler2D sand_texture : source_color, filter_nearest_mipmap;
 uniform vec4 sand_tint : source_color;
 uniform float exposure : hint_range(0.0, 1.0) = 0.0;
 uniform float coat_limit : hint_range(0.0, 1.0) = 1.0;
+uniform sampler2D damage_mask : hint_default_black, filter_nearest_mipmap, repeat_enable;
+uniform float damage : hint_range(0.0, 1.0) = 0.0;
 
 #ifdef SAIL_PANEL
 uniform vec4 panel_uv;
 uniform float panel_alpha;
+#else
+uniform bool fabric = false;
 #endif
 
 void fragment() {
@@ -40,4 +44,32 @@ void fragment() {
 #ifdef SAIL_PANEL
 	ALPHA = base.a * panel_alpha;
 #endif
+	if (damage > 0.0) {
+		// Untiled UVs keep a single wound on the moving skin and folding sail.
+		// R = coverage, G = surface detail, B = coverage * onset.
+		vec3 mark = texture(damage_mask, UV).rgb;
+		float onset = mark.b / max(mark.r, 0.001);
+		float wear = mark.r * smoothstep(onset, onset + 0.09, damage);
+#ifdef SAIL_PANEL
+		// The dark, singed rim is denser than the translucent solar film.
+		vec3 rim = mix(vec3(0.015, 0.009, 0.007), vec3(0.64, 0.24, 0.054), mark.g);
+		ALBEDO = mix(ALBEDO, rim, wear);
+		ALPHA = mix(ALPHA, 0.95, wear) * (1.0 - smoothstep(0.42, 0.78, mark.g * wear));
+		METALLIC *= 1.0 - wear;
+		ROUGHNESS = mix(ROUGHNESS, 0.90, wear);
+#else
+		if (fabric) {
+			// Preserve the weave and shading of the sleeves under the stain.
+			vec3 stain = vec3(0.18, 0.005, 0.008) * (0.35 + mark.g) * (0.32 + base.r);
+			ALBEDO = mix(ALBEDO, stain, wear * 0.94);
+			ROUGHNESS = mix(ROUGHNESS, 0.74, wear);
+			METALLIC *= 1.0 - wear;
+		} else {
+			vec3 scar = mix(vec3(0.009, 0.006, 0.005), vec3(0.76, 0.71, 0.61), mark.g);
+			ALBEDO = mix(ALBEDO, scar, wear);
+			ROUGHNESS = mix(ROUGHNESS, 0.96 - 0.68 * mark.g, wear);
+			METALLIC = mix(METALLIC, mark.g, wear);
+		}
+#endif
+	}
 }

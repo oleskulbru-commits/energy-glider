@@ -10,7 +10,6 @@ const MIN_HALF := Vector2(28, 19)
 const MAX_HALF := Vector2(86, 62)
 const RETICLE := preload("res://shaders/aim_bracket.gdshader")
 const MINT := Color("8affd3")
-const AUTO := Color("9fe4d2")
 const GOLD := Color("ffcf80")
 
 static var _shared_material: ShaderMaterial
@@ -26,6 +25,7 @@ var _lost := 0.0
 var _hit_left := 0.0
 var _critical := false
 var _destroyed := false
+# Aim mode gates the lock sound. Both modes draw the same reticle.
 var _aimed := false
 var _half_px := Vector2.ZERO
 var _hud_scale := 0.0
@@ -167,10 +167,10 @@ func _update_style(extent: Vector2, density: float, hit: float, reduced: bool) -
 		set_instance_shader_parameter(&"hud_scale", density)
 		queue_redraw()
 	var flash := GOLD if _critical else Color.WHITE
-	self_modulate = (MINT if _aimed else AUTO).lerp(flash, minf(1.0, hit * 1.75))
+	self_modulate = MINT.lerp(flash, minf(1.0, hit * 1.75))
 	var kick := 0.0 if reduced else hit * (1.5 if _critical else 1.0)
 	var progress := 1.0 if reduced else _age / LOCK_SEC
-	var cues := Vector2(progress if _aimed else 0.0, kick)
+	var cues := Vector2(progress, kick)
 	if cues != _cues:
 		_cues = cues
 		set_instance_shader_parameter(&"cues", cues)

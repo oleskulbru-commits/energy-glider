@@ -19,23 +19,22 @@ void fragment() {
 	float hit = cues.y;
 	float radius = round(clamp(half_size.y * 0.65, 18.0 * hud_scale, 27.0 * hud_scale));
 
-	// Four open tips join into the laser's diamond as the lock settles.
-	float gap = round((1.0 - lock) * 9.0 * hud_scale);
+	// Keep the four tips open. The side chevrons pull in as the lock settles.
+	float gap = round(radius / 3.0);
 	float shape = max(abs(p.x + p.y - radius), gap - abs(p.x - p.y));
-	if (lock > 0.0 || hit > 0.0) {
-		float reach = clamp(half_size.x * 0.78, radius + 12.0 * hud_scale, radius + 21.0 * hud_scale);
-		float tip = round(reach) + gap - round(hit * 6.0 * hud_scale);
-		float chevrons = max(abs(p.x - tip - p.y), p.y - 8.5 * hud_scale);
-		shape = min(shape, chevrons);
-	}
+	float reach = clamp(half_size.x * 0.78, radius + 6.0 * hud_scale, radius + 8.0 * hud_scale);
+	float travel = (6.0 * (1.0 - lock) - 1.5 * hit) * hud_scale;
+	float tip = max(radius + 3.0, round(reach + travel));
+	float chevrons = max(abs(p.x - tip - p.y), p.y - 8.5 * hud_scale);
+	shape = min(shape, chevrons);
 
 	// Scale the line weight independently of the sampling grid.
 	float distance_px = shape / hud_scale;
 	float stroke = 1.0 - smoothstep(0.5, 2.4, distance_px);
 	float fringe = 0.28 * (1.0 - smoothstep(1.5, 4.0, distance_px));
-	float pip = step(1.0, lock) * step(max(p.x, p.y), max(1.0, round(2.0 * hud_scale)));
+	float pip = step(max(p.x, p.y), max(1.0, round(2.0 * hud_scale)));
 	vec3 ink = mix(vec3(0.015, 0.08, 0.11), COLOR.rgb, min(1.0, stroke * 1.3));
-	ink = mix(ink, vec3(0.95, 1.0, 0.98), pip);
+	ink = mix(ink, vec3(1.0), pip);
 	float strength = min(1.0, 0.68 + lock * 0.26 + hit);
-	COLOR = vec4(ink, COLOR.a * strength * max(pip, max(stroke, fringe)));
+	COLOR = vec4(ink, COLOR.a * max(pip, strength * max(stroke, fringe)));
 }

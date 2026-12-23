@@ -375,11 +375,8 @@ func _add_permanent_rewards(state: RunUpgradeState) -> void:
 	if state == null or state.permanent_bonuses.is_empty():
 		return
 	var grid: GridContainer
-	for id in KeepGoingRewards.PERMANENT:
-		var total: int = state.permanent_bonuses.get(id, 0)
-		# Critical Eye is already included in the displayed crit chance.
-		if total <= 0 or id == &"critical_eye":
-			continue
+	for id in state.permanent_reward_ids():
+		var total := state.permanent_bonuses[id]
 		if grid == null:
 			UI.label(_report, "PERMANENT RUN REWARDS", 28, UI.GOLD)
 			grid = GridContainer.new()

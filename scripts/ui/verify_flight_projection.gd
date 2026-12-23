@@ -51,7 +51,7 @@ func _run() -> void:
 	health.take_damage(health.current - 8)
 	hud._update_instruments(0.04)
 	_check(gauges._hp == 8 and gauges._hp_ratio == health.get_ratio(), "Hit updates projected health")
-	_check(gauges._left.get_shader_parameter("tint") == gauges.CORAL, "Critical health tint")
+	_check(gauges._left.get_shader_parameter("tint") == gauges.CRITICAL_RED, "Critical health tint")
 	_check(gauges._left.get_shader_parameter("hit") > 0.0 and gauges.modulate.a == alpha,
 		"Only the holographic arcs should flicker on damage")
 	_check(gauges.position.y == rest.y, "Taking damage must not lower the projection")
@@ -84,6 +84,7 @@ func _run() -> void:
 		"Reduced motion keeps live values without flicker or sway")
 	_check(is_equal_approx(gauges.scale.x, normal_scale * 1.4), "HUD size preference")
 	_verify_radar(hud)
+	_verify_weapon_tray(hud)
 
 	rig.queue_free()
 	await process_frame
@@ -91,6 +92,43 @@ func _run() -> void:
 	if not _failed:
 		print("Flight projection and bonus tower verification passed.")
 	quit(int(_failed))
+
+
+func _verify_weapon_tray(hud: GliderHUD) -> void:
+	var state := RunUpgradeState.new()
+	root.add_child(state)
+	hud._connect_weapon_tray()
+	var tray := hud._readouts
+	state.grant_weapon(&"rocket")
+	state._apply_upgrade(UpgradeCatalog.ID_EXTRA_PROJECTILE)
+	_check(tray._weapons.size() == 1 and tray._weapons[0].label == "LVL 1",
+		"An extra projectile must not change the weapon level")
+	var launcher := tray._weapons[0]
+	var rocket := UpgradeCatalog.encode_weapon_offer(&"rocket_common", &"damage_common", &"attack_speed_common")
+	state._apply_upgrade(StringName(rocket))
+	_check(tray._weapons[0].label == "LVL 2" and tray._weapons[0].symbol == launcher.symbol
+		and tray._weapons[0].accent != launcher.accent, "Leveling up should recolor the same weapon symbol")
+	for family in [&"rifle", &"tesla", &"shotgun"]:
+		state.grant_weapon(family)
+	for i in 4:
+		state._raise_weapon_level(&"tesla")
+	var legendary := tray._weapons[2]
+	for i in 5:
+		state._raise_weapon_level(&"tesla")
+	_check(tray._weapons.size() == 4 and tray._weapons[2].label == "LVL 10"
+		and tray._weapons[2].symbol == legendary.symbol and tray._weapons[2].accent == legendary.accent,
+		"Four weapons must keep their order and show levels beyond the last color tier")
+	var columns := [&"rifle", &"shotgun", &"rocket", &"laser", &"tesla"]
+	var cell := tray.WeaponReadout.SYMBOLS.get_size() / Vector2(columns.size(), 2)
+	for i in columns.size():
+		var family: StringName = columns[i]
+		state.grant_starter(family)
+		var item := tray._weapons[0]
+		_check(tray._weapons.size() == 1 and item.symbol.has_area()
+			and item.symbol == Rect2(Vector2(i * cell.x, 0), cell), "Wrong HUD symbol for " + String(family))
+	state.reset_run()
+	_check(tray._weapons.is_empty(), "New game must clear the weapon tray")
+	state.queue_free()
 
 
 func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
@@ -130,13 +168,31 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 	_check(is_equal_approx(drive.get_shader_parameter("solar_head"), board.get_charge_ratio()),
 		"Reduced motion holds the glint at the charge level")
 	gauges.preferences(1.0, false)
+	var readouts := hud._readouts
+	readouts.preferences(1.0, false)
+	board._battery = board.BATTERY_MAX * 0.62
 	board._charge = board.CHARGE_MAX
 	hud._update_instruments(0.1)
-	_check(hud._readouts._solar and drive.get_shader_parameter("solar_head") == -1.0,
+	_check(readouts._solar and drive.get_shader_parameter("solar_head") == -1.0,
 		"A full thruster passes solar charging to the battery")
+	var fill := readouts._battery_fill.material as ShaderMaterial
+	var start: float = fill.get_shader_parameter("pulse_phase")
+	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
+	_check(start >= 0.0 and is_equal_approx(fill.get_shader_parameter("pulse_phase"), start + 0.5),
+		"Charging wave advances between percentage changes")
+	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
+	_check(is_equal_approx(fill.get_shader_parameter("pulse_phase"), start), "Charging wave loops")
+	readouts.preferences(1.0, true)
+	hud._update_instruments(0.5)
+	_check(readouts._solar and fill.get_shader_parameter("pulse_phase") == -1.0,
+		"Reduced motion keeps charging bars steady")
+	readouts.preferences(1.0, false)
+	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
+	_check(fill.get_shader_parameter("pulse_phase") == 0.5, "Charging wave restarts when motion is enabled")
 	board._battery = board.BATTERY_MAX
 	hud._update_instruments(0.1)
-	_check(not hud._readouts._solar and drive.get_shader_parameter("solar_head") == -1.0, "Both stores full")
+	_check(not readouts._solar and drive.get_shader_parameter("solar_head") == -1.0, "Both stores full")
+	_check(fill.get_shader_parameter("pulse_phase") == -1.0, "A full battery stops pulsing immediately")
 	board._day_night = null
 	cycle.free()
 

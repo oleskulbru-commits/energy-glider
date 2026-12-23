@@ -16,6 +16,30 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _check_quality(menu: Control, scene: SubViewport, display: SubViewport) -> void:
+	var canvas := display.size_2d_override
+	var material := menu.get_node("Background").material as ShaderMaterial
+	_check(scene.size == Vector2i(3840, 2160) and scene.use_taa,
+			"Default menu should start at native 4K with temporal AA")
+	for level in [GameSettings.NATIVE_UNFILTERED, 0, 1, 2, GameSettings.NATIVE_TAA]:
+		GameSettings.preferences["quality"] = level
+		call_group(&"preferences_listener", &"apply_preferences")
+		var native: bool = level >= GameSettings.NATIVE_UNFILTERED
+		var scale_3d: float = 1.0 if native else [0.6, 0.8, 1.0][level]
+		_check(scene.size == (display.size if native else canvas) and is_equal_approx(scene.scaling_3d_scale, scale_3d),
+				"Incorrect menu render dimensions at quality %s" % level)
+		_check(scene.use_taa == (level != GameSettings.NATIVE_UNFILTERED)
+				and scene.msaa_3d == (Viewport.MSAA_DISABLED if native else Viewport.MSAA_8X)
+				and scene.screen_space_aa == (Viewport.SCREEN_SPACE_AA_DISABLED if native else Viewport.SCREEN_SPACE_AA_FXAA),
+				"Incorrect menu anti-aliasing at quality %s" % level)
+		_check(material.get_shader_parameter("dither_sunset") == (not native),
+				"Only scaled presets should apply presentation dithering")
+		_check(menu.size == Vector2(canvas), "Changing quality must preserve menu layout")
+	for size in [Vector2i(1280, 720), Vector2i(2560, 1440), Vector2i(3840, 2160)]:
+		display.size = size
+		_check(scene.size == size, "Native menu should follow window resize to %s" % size)
+
+
 func _run() -> void:
 	# Record real run heights on both sides of tower boundaries. The title
 	# must match these samples even after a different run has been staged.
@@ -26,18 +50,26 @@ func _run() -> void:
 		heights[x] = dunes.sample_height(x, -30)
 	LevelRun.ensure(736)
 	var original_speed := Engine.time_scale
+	var saved := GameSettings.preferences.duplicate()
+	GameSettings.preferences.erase("quality")
+	var display := SubViewport.new()
+	display.size = Vector2i(3840, 2160)
+	display.size_2d_override = Vector2i(1920, 1080)
+	display.size_2d_override_stretch = true
+	display.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(display)
 	var menu := Menu.instantiate()
-	root.add_child(menu)
+	display.add_child(menu)
 	var scene := Sunset.instantiate() as SubViewport
 	# Headless builds skip the automatic visual load.
 	menu._sunset_requested = true
-	menu._sunset = scene
-	menu.add_child(scene)
+	menu._attach_sunset(scene)
 	for frame in 300:
 		if scene.has_frame:
 			break
 		await create_timer(0.01).timeout
 	_check(scene.has_frame, "The desert must finish generating")
+	_check_quality(menu, scene, display)
 	_check(LevelRun.world_seed() == 736, "The menu must not reseed a staged run")
 	for x in heights:
 		_check(is_equal_approx(scene.get_node("Terrain").sample_height(x, -30), heights[x]),
@@ -125,6 +157,8 @@ func _run() -> void:
 	menu._update_sunset(0.1, false)
 	_check(scene.is_processing(), "Back must resume the sunset")
 	menu.free()
+	display.free()
+	GameSettings.preferences = saved
 	_check(not is_instance_valid(scene), "The menu must own and release its viewport")
 	_check(Engine.time_scale == original_speed and not paused, "Menu must not change the gameplay clock")
 	_check(await audio.wait_for_release(self), "Menu ambience survived teardown")

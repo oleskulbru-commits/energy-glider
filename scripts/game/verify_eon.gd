@@ -225,15 +225,33 @@ func _verify_day_night_difficulty() -> void:
 
 
 func _verify_objective_text() -> void:
-	_fail_unless(
-		EonDirectorScript.OBJECTIVE_RETRIEVE == "Retrieve the E.O.N",
-		"Retrieve objective should use E.O.N display name"
-	)
-	_fail_unless(
-		("Travel west and get to upgrade tower %s" % "1")
-		== "Travel west and get to upgrade tower 1",
-		"Travel objective should include tower number"
-	)
+	var progress := LevelProgress.new()
+	var director := EonDirectorScript.new()
+	var hud := preload("res://scenes/ui/glider_hud.tscn").instantiate() as GliderHUD
+	root.add_child(progress)
+	root.add_child(director)
+	root.add_child(hud)
+	var readouts := hud._readouts
+	_fail_unless(director.get_objective_text() == "Retrieve the E.O.N"
+			and readouts._title == "RETRIEVE THE E.O.N" and readouts._integrity == -1,
+			"First pickup should show the retrieval objective without integrity")
+	director._on_eon_collected()
+	_fail_unless(director.get_objective_text() == "Travel west and get to upgrade tower 1"
+			and readouts._title == "GET TO UPGRADE TOWER 01", "First tower objective")
+	director._connect_level_progress()
+	progress.current_level = 5
+	progress.level_changed.emit(5)
+	_fail_unless(readouts._title == "GET TO UPGRADE TOWER 05", "Tower objective should advance")
+	director.integrity = 66
+	director.awaiting_death_choice = true
+	director.request_try_again()
+	_fail_unless(readouts._title == "RETRIEVE THE E.O.N" and readouts._integrity == 66,
+			"Try Again should direct the player back to E.O.N. and retain its integrity")
+	director._on_eon_collected()
+	_fail_unless(readouts._title == "GET TO UPGRADE TOWER 05", "Reclaiming E.O.N. restores the current tower")
+	hud.free()
+	director.free()
+	progress.free()
 
 
 func _verify_pickup_blocked_while_dead() -> void:

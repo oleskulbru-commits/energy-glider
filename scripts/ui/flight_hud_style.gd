@@ -4,7 +4,7 @@ const GOLD := Color("ffcf80")
 const ICE := Color("86dfff")
 const WHITE := Color("fff6e2")
 const RED := Color("ff997c")
-const FONT := preload("res://assets/fonts/Rajdhani-Medium.ttf")
+const FONT := preload("res://scripts/ui/menu_style.gd").BOLD
 
 
 ## Instrument text is drawn in 720p design units, then scaled with the HUD.
@@ -51,7 +51,7 @@ static func draw_rule(label: Label) -> void:
 
 static func apply(hud: CanvasLayer) -> void:
 	var accents := {
-		"EonTracker": GOLD, "OutpostBoard": GOLD, "TemporaryPanel": ICE,
+		"EonTracker": GOLD, "OutpostBoard": GOLD, "UpgradePanel": ICE,
 		"NightWarningPanel": RED, "DaySummaryPanel": GOLD,
 		"BossHealthPanel": RED, "SailChip": ICE,
 		"SafeChip": Color("8bf2ad")
@@ -68,8 +68,8 @@ static func apply(hud: CanvasLayer) -> void:
 		if hud.get_node("StoppedOverlay").is_ancestor_of(label):
 			continue
 		match String(label.name):
-			"TemporaryTitle":
-				lettering(label, 15, GOLD)
+			"PermanentTitle", "TemporaryTitle":
+				lettering(label, 16, ICE if label.name == &"PermanentTitle" else GOLD)
 				label.draw.connect(draw_rule.bind(label))
 			"OutpostTitle":
 				lettering(label, 18, GOLD)
@@ -95,21 +95,3 @@ static func apply(hud: CanvasLayer) -> void:
 			bar.add_theme_stylebox_override(part, strip)
 
 	hud.get_node("BottomLeft").offset_right = 270
-	var board: Control = hud.get_node("%OutpostBoard")
-	var stats: Control = hud.get_node("%TemporaryPanel")
-	board.offset_top = 104
-	board.offset_bottom = 104
-	var right_margin := stats.offset_right
-	var position_stats := func():
-		var top := board.offset_bottom + 10 if board.visible else 104.0
-		# Keep the right anchor fixed when a longer bonus row appears or expires.
-		var content := stats.get_combined_minimum_size()
-		stats.offset_left = right_margin - content.x
-		stats.offset_right = right_margin
-		stats.offset_top = top
-		stats.offset_bottom = top + content.y
-	stats.minimum_size_changed.connect(position_stats)
-	stats.visibility_changed.connect(position_stats)
-	board.resized.connect(position_stats)
-	board.visibility_changed.connect(position_stats)
-	position_stats.call()

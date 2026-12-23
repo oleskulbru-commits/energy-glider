@@ -64,8 +64,6 @@ func _fix_idle_mast_loop(player: AnimationPlayer) -> void:
 
 
 func _ready() -> void:
-	add_to_group(&"preferences_listener")
-	apply_preferences()
 	_clock.remove_from_group(&"day_night_cycle")
 	_wind.remove_from_group(&"wind_field")
 	_clock.set_process(false)
@@ -101,11 +99,6 @@ func _level_idle_feet(skeleton: Skeleton3D) -> void:
 	var pose := skeleton.get_bone_global_pose(right)
 	pose.origin += (skeleton.get_bone_global_pose(left).origin - pose.origin).project(up)
 	skeleton.set_bone_global_pose(right, pose)
-
-
-func apply_preferences() -> void:
-	var quality := mini(GameSettings.render_quality(), 2)
-	scaling_3d_scale = [0.6, 0.8, 1.0][quality]
 
 
 func _frame_rider() -> void:

@@ -179,7 +179,7 @@ func _verify_aim_lock_reticles_hud() -> void:
 	camera.look_at(Vector3.LEFT)
 	hud._camera = camera
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "No aim lock reticles when not aiming")
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Always-on reticles need an actual target")
 	var near := _make_pill(Vector3.LEFT * 10)
 	var far := _make_pill(Vector3.LEFT * 25)
 	var missile := AutoRocketScript.RocketMissileScene.instantiate() as RocketMissile
@@ -190,10 +190,14 @@ func _verify_aim_lock_reticles_hud() -> void:
 	missile.launch(Vector3.ZERO, far)
 	bullet.launch(Vector3.ZERO, far, Vector3.LEFT)
 	_fail_unless(hud._collect_fired_targets() == [far], "Mark the actual shared target only once")
-	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Shared lock draws only once")
 	var original := hud._aim_reticle_pool[0]
-	_fail_unless(original.self_modulate == Bracket.AUTO, "Automatic fire should use muted mint")
+	_fail_unless(original.get_instance_shader_parameter(&"cues") == Vector2(0.5, 0.0),
+			"Always-on reticles should animate through the same acquisition as manual aim")
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
+	_fail_unless(original.self_modulate == Bracket.MINT and original.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
+			"Automatic fire should show the full mint lock")
 	missile._target = near
 	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
@@ -249,7 +253,7 @@ func _verify_bracket_feedback() -> void:
 	var start := marker._half_px
 	var acquiring: Vector2 = marker.get_instance_shader_parameter(&"cues")
 	_fail_unless(acquiring.x > 0.0 and acquiring.x < 1.0 and not marker.has_visible_lock(),
-			"The diamond should close before the centre lights up")
+			"The chevrons should move in before lock confirmation")
 	marker.tracked = true
 	hud._update_aim_lock_reticles(true, true, 0.12)
 	_fail_unless(marker.self_modulate == Bracket.MINT and marker._half_px.x < start.x, "Mint lock contracts over 130 ms")
@@ -303,19 +307,19 @@ func _verify_bracket_feedback() -> void:
 	_fail_unless(marker.target == pill and hud._aim_reticle_pool.size() == 1, "Reuse the inactive slot")
 	pill.take_damage(1)
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(marker.self_modulate == Color.WHITE and marker.get_instance_shader_parameter(&"cues") == Vector2.DOWN,
-			"Auto hit flashes white and moves the side marks without retaining a manual lock")
+	_fail_unless(marker.self_modulate == Color.WHITE and marker.get_instance_shader_parameter(&"cues") == Vector2.ONE,
+			"Auto hits should flash white and kick the chevrons")
 	var impact := marker._half_px
 	hud._update_aim_lock_reticles(true, false, Bracket.HIT_SEC)
 	hud._update_aim_lock_reticles(true, false, 0.016)
-	_fail_unless(marker._half_px.x > impact.x and marker.self_modulate == Bracket.AUTO, "Recover after hit twitch")
+	_fail_unless(marker._half_px.x > impact.x and marker.self_modulate == Bracket.MINT, "Recover after hit twitch")
 	var settled := marker._half_px
 	pill.take_damage(1)
 	marker.tracked = true
 	marker.advance(camera, 0.016, false, true, Vector2.ONE)
 	_fail_unless(marker._half_px == settled and marker.self_modulate == Color.WHITE
-			and marker.get_instance_shader_parameter(&"cues") == Vector2.ZERO,
-			"Reduced motion keeps hit color without moving the reticle or side marks")
+			and marker.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
+			"Reduced motion keeps the full lock and hit color without moving the reticle")
 	pill.free()
 	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
 
@@ -339,6 +343,8 @@ func _verify_bracket_feedback() -> void:
 func _verify_lock_pixels() -> void:
 	var view := SubViewport.new()
 	view.size = Vector2i(160, 80)
+	# Keep lingering 3D shot effects out of the HUD comparison.
+	view.disable_3d = true
 	view.transparent_bg = true
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	root.add_child(view)
@@ -351,17 +357,34 @@ func _verify_lock_pixels() -> void:
 	target.position = Vector3.FORWARD * 100.0
 	marker.acquire(target, true)
 	marker.tracked = true
-	marker.advance(camera, Bracket.LOCK_SEC, true, false, Vector2.ONE)
+	marker.advance(camera, Bracket.LOCK_SEC * 0.5, true, false, Vector2.ONE)
+	await RenderingServer.frame_post_draw
+	var center := view.size / 2
+	_fail_unless(view.get_texture().get_image().get_pixelv(center) == Color.WHITE,
+			"The white centre dot should be visible while acquiring a lock")
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC * 0.5, true, false, Vector2.ONE)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	await RenderingServer.frame_post_draw
 	var image := view.get_texture().get_image()
-	# The minimum diamond has an 18 px radius. Its diagonal should move
-	# one pixel inward per row, even where the two tips have joined.
-	var center := view.size / 2
-	for y in range(4, 12):
+	# At the minimum 18 px radius, the chevrons settle 6 px beyond the tips.
+	_fail_unless(image.get_pixelv(center) == Color.WHITE and image.get_pixelv(center + Vector2i(2, 0)).a == 0.0,
+			"The centre dot should stay white and four pixels wide")
+	_fail_unless(image.get_pixelv(center + Vector2i(9, 8)).a == 0.0, "The locked diamond should stay open")
+	_fail_unless(image.get_pixelv(center + Vector2i(24, 0)).a > 0.9, "Chevrons should sit close to the tips")
+	for y in range(2, 6):
 		var edge := center + Vector2i(17 - y, y)
 		var core := image.get_pixelv(edge).a
 		_fail_unless(core > image.get_pixelv(edge + Vector2i.RIGHT).a and core > image.get_pixelv(edge + Vector2i.LEFT).a,
 				"Lock should step by one HUD pixel at row %d" % y)
+	marker.release()
+	marker.acquire(target, false)
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC, false, false, Vector2.ONE)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	_fail_unless(view.get_texture().get_image().get_data() == image.get_data(),
+			"Always-on and manual locks should match pixel for pixel")
 	view.free()
 
 

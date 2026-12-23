@@ -236,6 +236,14 @@ func get_follow_yaw() -> float:
 	return _orbit_yaw
 
 
+## Orbit relative to the board, before terrain clearance, falls and camera shake.
+## Positive pitch means looking down.
+func get_look_offset(body_yaw: float) -> Vector2:
+	if not _orbit_initialized:
+		return Vector2.ZERO
+	return Vector2(angle_difference(body_yaw, _orbit_yaw), _look_pitch_offset - _rest_pitch())
+
+
 func get_forward_flat() -> Vector3:
 	return MathUtil.yaw_forward(get_follow_yaw())
 

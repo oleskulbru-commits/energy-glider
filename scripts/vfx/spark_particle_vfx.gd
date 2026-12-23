@@ -32,6 +32,27 @@ const LOOPING_INHERIT_VELOCITY_RATIO := 0.22
 const LOOPING_TRANSFORM_ALIGN := GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD
 
 
+## Hot metal from glider impacts. Each caller sets its own velocity and count.
+static func configure_steel_sparks(sparks: CPUParticles3D, streak: PrimitiveMesh) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	streak.material = mat
+	sparks.mesh = streak
+	sparks.emitting = false
+	sparks.one_shot = true
+	sparks.explosiveness = 0.94
+	sparks.lifetime = 0.34
+	sparks.spread = 57.0
+	sparks.particle_flag_align_y = true
+	sparks.gravity = Vector3.DOWN * 15.0
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var heat := Gradient.new()
+	heat.colors = PackedColorArray([Color(3.2, 2.0, 0.8), Color(1.7, 0.5, 0.08), Color(0.3, 0.05, 0.01)])
+	heat.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+	sparks.color_ramp = heat
+
+
 ## A small round silhouette is enough for these unshaded, glowing particles.
 ## Each emitter type shares one immutable mesh and material across all its bursts.
 static func round_spark(radius: float, albedo: Color, emission: Color, energy: float) -> SphereMesh:

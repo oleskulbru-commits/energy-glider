@@ -1,7 +1,6 @@
 extends Node
 
-## The loose core has a positional hum. Contact stays with the rider, while
-## integrity loss plays with the countdown on the death screen.
+## The loose core has a positional hum. Pickup and drop sounds stay with the rider.
 const DIR := "res://assets/audio/eon/"
 const FIELDS := [
 	preload(DIR + "field_100.wav"),
@@ -14,11 +13,6 @@ const PICKUPS := [
 	preload(DIR + "recovery_32.wav"),
 ]
 const DROP := preload(DIR + "drop.wav")
-const LOSSES := [
-	preload(DIR + "loss_66.wav"),
-	preload(DIR + "loss_32.wav"),
-	preload(DIR + "collapse.wav"),
-]
 const FAR_DISTANCE := 80.0
 # Restore the audition level after the 3D player's equal-power centre pan.
 const FIELD_GAIN := sqrt(2.0)
@@ -27,7 +21,6 @@ const FIELD_GAIN := sqrt(2.0)
 @onready var _board := $"../PlayerRig/Glider" as GliderPlayer
 @onready var _field := AudioStreamPlayer3D.new()
 @onready var _contact := AudioStreamPlayer.new()
-@onready var _result := AudioStreamPlayer.new()
 var _carrying := false
 
 
@@ -42,15 +35,10 @@ func _ready() -> void:
 	_contact.name = "Contact"
 	_contact.bus = &"SFX"
 	add_child(_contact)
-	_result.name = "Integrity"
-	_result.bus = &"UI"
-	_result.volume_db = -4.0
-	add_child(_result)
 	_director.eon_spawned.connect(_locate)
 	_director.attempt_started.connect(_retry)
 	_director.eon_collected.connect(_collect)
 	_director.integrity_changed.connect(_damage)
-	_director.player_died.connect(_death_screen)
 
 
 func _stage() -> int:
@@ -71,7 +59,6 @@ func _locate(point: Vector3) -> void:
 
 func _retry() -> void:
 	_contact.stop()
-	_result.stop()
 	_carrying = false
 	# A death on the way back damages the existing core without respawning it.
 	_locate(_director.get_eon_position())
@@ -107,9 +94,3 @@ func _damage(remaining: int) -> void:
 		_contact.stream = DROP
 		_contact.play()
 	_carrying = false
-
-
-func _death_screen(_position: Vector3) -> void:
-	if _director.integrity < _director.previous_integrity:
-		_result.stream = LOSSES[_stage() - 1]
-		_result.play()

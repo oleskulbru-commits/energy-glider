@@ -4,6 +4,7 @@ render_mode blend_mix, cull_disabled, depth_draw_never, skip_vertex_transform, s
 #include "res://shaders/vfx_pixels.gdshaderinc"
 #include "res://shaders/vfx_intensity.gdshaderinc"
 uniform sampler2D noise_map : repeat_enable, filter_nearest;
+uniform bool smolder = false;
 varying flat vec2 sprite_size;
 varying flat float age;
 varying flat vec2 scroll;
@@ -14,6 +15,9 @@ void vertex() {
 	float seed = fract(float(INSTANCE_ID) * 0.618);
 	vec3 eye = MODELVIEW_MATRIX[3].xyz;
 	float width = (0.32 + sqrt(age) * 1.55) * (0.82 + 0.38 * seed);
+	if (smolder) {
+		width *= 0.74;
+	}
 	sprite_size = vec2(width);
 	VERTEX = eye + vec3((UV - 0.5) * vec2(1.0, -1.0) * width, 0.0);
 	scroll = vec2(seed, seed * 0.63 - age * 0.14);
@@ -31,4 +35,10 @@ void fragment() {
 	ALBEDO = mix(vec3(0.17, 0.15, 0.14), vec3(0.026, 0.022, 0.02), soot);
 	EMISSION = vec3(1.4, 0.30, 0.045) * (1.0 - smoothstep(0.0, 0.19, age)) * edge;
 	ALPHA = opacity * edge * soot * 0.87;
+	// Cool exhaust needs to stay distinct from the sunlit sand wake.
+	if (smolder) {
+		ALBEDO *= vec3(0.22, 0.26, 0.32);
+		EMISSION *= 0.035;
+		ALPHA = opacity * edge * (0.31 + 0.44 * soot);
+	}
 }

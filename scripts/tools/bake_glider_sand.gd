@@ -56,41 +56,12 @@ func _rasterize(image: Image, part: String, radius: float) -> void:
 	var surface := mesh.generate_triangle_mesh()
 	var material := mesh.surface_get_material(0) as StandardMaterial3D
 	var detail := Image.load_from_file(ProjectSettings.globalize_path(material.normal_texture.resource_path))
-	var size := image.get_width()
-	var data := mesh.surface_get_arrays(0)
-	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
-	var uv: PackedVector2Array = data[Mesh.ARRAY_TEX_UV]
-	var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX]
-	for i in range(0, indices.size(), 3):
-		var a := indices[i]
-		var b := indices[i + 1]
-		var c := indices[i + 2]
-		var u := uv[a] * size
-		var v := uv[b] * size
-		var w := uv[c] * size
-		var triangle := Transform2D(v - u, w - u, u)
-		var normal := (points[c] - points[a]).cross(points[b] - points[a]).normalized()
-		if normal.is_zero_approx() or absf(triangle.determinant()) < 0.0001:
-			continue
-		var frame := Basis.looking_at(-normal, Vector3.UP if absf(normal.y) < 0.99 else Vector3.RIGHT)
-		var inverse := triangle.affine_inverse()
-		var lo := Vector2i(u.min(v).min(w).floor())
-		var hi := Vector2i(u.max(v).max(w).ceil())
-		for y in range(lo.y, hi.y):
-			for x in range(lo.x, hi.x):
-				var t := inverse * Vector2(x + 0.5, y + 0.5)
-				var s := 1.0 - t.x - t.y
-				if minf(s, minf(t.x, t.y)) < 0.0:
-					continue
-				var p := points[a] * s + points[b] * t.x + points[c] * t.y
-				var texel := Vector2(x + 0.5, y + 0.5) / size
-				var value := _panel_seams(p, texel) if part == "solar_panel" else (
-						_deposit(part, p, frame, surface, radius) + _cavity(detail, texel))
-				value *= 1.0 + 0.21 * _noise.get_noise_3dv(p)
-				# Wrapped and shared UVs keep the deeper pocket.
-				var pixel := Vector2i(posmod(x, size), posmod(y, size))
-				value = maxf(value, image.get_pixelv(pixel).r)
-				image.set_pixelv(pixel, Color(minf(value, 1.0), 0, 0, 1))
+	var sample := func(p: Vector3, frame: Basis, texel: Vector2) -> Color:
+		var value := _panel_seams(p, texel) if part == "solar_panel" else (
+				_deposit(part, p, frame, surface, radius) + _cavity(detail, texel))
+		value *= 1.0 + 0.21 * _noise.get_noise_3dv(p)
+		return Color(minf(value, 1.0), 0, 0, 1)
+	preload("res://scripts/tools/glider_mask.gd").paint(image, mesh, sample)
 
 
 func _deposit(part: String, p: Vector3, frame: Basis, surface: TriangleMesh, radius: float) -> float:

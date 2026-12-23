@@ -6,8 +6,11 @@ signal dusk
 signal natural_dawn
 signal time_changed(normalized: float)
 
+const DesertHeat := preload("res://scripts/world/desert_heat.gd")
+
 @export var sun_path: NodePath
 @export var world_environment_path: NodePath
+@export var heat_wind_path: NodePath
 @export var day_phase_sec := 240.0
 @export var night_phase_sec := 240.0
 ## When false, fog density/color stay at values set on the Environment resource (for editor tuning).
@@ -51,6 +54,7 @@ var time_normalized := 0.0
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
 var _sky_material: Material
+var _heat: DesertHeat
 var _night_haze: NightVolume.Haze
 var _wind_seconds := 0.0
 var _was_night := false
@@ -92,6 +96,9 @@ func _ready() -> void:
 	time_normalized = _boot_time_normalized()
 	_was_night = is_night()
 	_ensure_visual_bindings()
+	if not heat_wind_path.is_empty() and DisplayServer.get_name() != "headless":
+		_heat = DesertHeat.new(get_node(heat_wind_path) as WindField)
+		add_child(_heat)
 	_apply_time_visuals()
 
 
@@ -233,6 +240,8 @@ func _apply_time_visuals() -> void:
 		# twilight so a player already inside one doesn't see a bright flash.
 		local_night = _volume_night_blend(true)
 	var darkness := maxf(local_night, clock_night)
+	if _heat != null:
+		_heat.update_heat(_wind_seconds, phase, get_heat_factor(), darkness)
 	var haze_opacity := darkness - visible_night
 	_update_night_haze(haze_opacity)
 	var sunlight := _sky_color(a, b, weight, SUNLIGHT, local_night)

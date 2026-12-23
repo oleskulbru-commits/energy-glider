@@ -48,7 +48,7 @@ static func current_level(tree: SceneTree) -> int:
 	return 1
 
 
-## Rolls against the tower quota and, on a hit, spends one drop then spawns the sphere.
+## Spend the quota and announce the drop only once the sphere exists.
 static func try_from_corpse(
 	tree: SceneTree,
 	corpse_pos: Vector3,
@@ -64,6 +64,7 @@ static func try_from_corpse(
 	var sample := roll if roll >= 0.0 else RunRandom.loot.randf()
 	if not should_drop(level, dropped, sample):
 		return false
+	if PickupScript.spawn(tree, corpse_pos, hit_pos, terrain) == null:
+		return false
 	wallet.note_drop(level)
-	PickupScript.spawn(tree, corpse_pos, hit_pos, terrain)
 	return true

@@ -51,10 +51,8 @@ const JUMP_CLIP := &"Eve_Jump"
 const JUMP_FINISH_EPSILON := 0.05
 const JUMP_CHARGE_XFADE := 0.5
 const JUMP_CHARGE_ENTER_XFADE := 0.12
-const JUMP_ENTER_XFADE := 0.05
-## Must match body SM transition xfade on loco/grounded/brake -> jump in glider_anim_state_machine.tres.
-const JUMP_FROM_GROUND_XFADE := 0.1
-const JUMP_FROM_LOCO_XFADE := AIR_XFADE
+const JUMP_CHARGE_RELEASE_XFADE := 0.05
+const JUMP_TAKEOFF_XFADE := 0.10
 ## Max wait for body playback to settle on jump after travel() (boost->jump xfade).
 const JUMP_ENTRY_SETTLE_SEC := AIR_XFADE + 0.15
 ## Force body root onto _root_state if playback stays mismatched after crossfade.
@@ -173,7 +171,7 @@ func apply_jump_trigger_immediate() -> void:
 		return
 	if not _glider.consume_jump_anim_trigger():
 		return
-	_abort_nested_exit_for_jump()
+	_abort_nested_exit()
 	var prev_root := _root_state
 	_discard_pending_boost_triggers()
 	_locomotion_crossfade_warm = false
@@ -192,12 +190,21 @@ func apply_boost_trigger_immediate() -> void:
 		return
 	if not _glider.is_boost_anim_pending():
 		return
-	if _nested_exit_active and _nested_exit_kind == &"boost":
-		return
 	if not _glider.consume_boost_anim_trigger():
 		return
 	# A new boost trigger must not queue a return to boost during takeoff.
 	if _should_hold_boost_jump_takeoff() or (_root_state == &"jump" and _jump_elapsed == 0.0):
+		return
+	if _nested_exit_active and _nested_exit_kind == &"boost":
+		# Enter and exit use the same clip in opposite directions. Resume at
+		# the current pose instead of finishing the exit under held boost.
+		var position := _boost_playback.get_current_play_position()
+		_abort_nested_exit()
+		_reset_boost_exit_params()
+		_tree.set(PARAM_BOOST_ENTER_SEEK, position)
+		_tree.set(PARAM_BOOST_ENTER_SCALE, 1.0)
+		_boost_playback.start(&"enter")
+		_advance_animation_tree(0.0)
 		return
 	_root_state = &"boost"
 	_apply_boost_root(_should_instant_root_transition(&"boost"))
@@ -336,7 +343,9 @@ func _process(_delta: float) -> void:
 		if (
 			prev_root == &"boost"
 			and next_root != &"boost"
-			and next_root != &"jump"
+			# Air boost goes straight to the loop. Blend back to glide without
+			# playing the ground boost entry backwards, even during a quick re-boost.
+			and next_root not in [&"jump", &"glide"]
 			and not _glider.is_boost_active()
 			and not _jump_from_boost_takeoff
 		):
@@ -554,18 +563,6 @@ func _jump_travel_from_state(fallback: StringName) -> StringName:
 	return cur
 
 
-func _jump_entry_xfade(from_state: StringName) -> float:
-	match from_state:
-		&"jump_charge":
-			return JUMP_ENTER_XFADE
-		&"boost":
-			return JUMP_FROM_LOCO_XFADE
-		&"grounded", &"locomotion", &"brake", &"landing":
-			return JUMP_FROM_GROUND_XFADE
-		_:
-			return JUMP_ENTER_XFADE
-
-
 func _apply_jump_root(from_state: StringName) -> void:
 	var from_charge := from_state == &"jump_charge"
 	var from_boost := from_state == &"boost"
@@ -577,17 +574,16 @@ func _apply_jump_root(from_state: StringName) -> void:
 	if from_charge and not boost_takeoff:
 		# jump_charge and jump share Eve_Jump; travel() can stall on the same clip.
 		_apply_root_start(&"jump")
-	elif boost_takeoff:
-		# Don't queue takeoff behind an unfinished blend into boost.
-		_apply_root_travel(&"jump", _jump_entry_xfade(&"boost"))
-		if from_boost and _root_playback.get_fading_from_node() != &"":
-			_root_playback.next()
-			_advance_animation_tree(0.0)
-	elif from_state in [&"landing", &"locomotion", &"grounded", &"brake"]:
-		# start() = Eve_Jump at seek 0 same frame as physics (landing->jump has no SM edge).
+	elif from_state == &"landing":
+		# The landing state has no direct jump edge. Never route a re-jump through idle.
 		_apply_root_start(&"jump")
 	else:
-		_apply_root_travel(&"jump", _jump_entry_xfade(from_state))
+		# Enter jump on the launch tick. Only the pose is blended.
+		_apply_root_travel(&"jump", JUMP_CHARGE_RELEASE_XFADE if from_charge else JUMP_TAKEOFF_XFADE)
+		if _root_playback.get_fading_from_node() != &"":
+			# Finish the previous transition so it cannot queue takeoff behind it.
+			_root_playback.next()
+			_advance_animation_tree(0.0)
 	_jump_from_boost_takeoff = boost_takeoff
 	_jump_root_lock = true
 	_jump_elapsed = 0.0
@@ -1914,10 +1910,10 @@ func _finish_boost_exit(steer: float, strafe: float) -> void:
 		_glider.consume_boost_anim_trigger()
 
 
-func _abort_nested_exit_for_jump() -> void:
+func _abort_nested_exit() -> void:
 	if not _nested_exit_active:
 		return
-	# Hold the outgoing pose while it fades so its pending destination can't override takeoff.
+	# Discard the pending destination and hold the outgoing pose while it fades.
 	if _nested_exit_kind == &"boost":
 		_tree.set(PARAM_BOOST_EXIT_SCALE, 0.0)
 	else:

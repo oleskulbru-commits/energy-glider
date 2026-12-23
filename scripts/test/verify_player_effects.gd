@@ -112,9 +112,21 @@ func _verify_towers() -> void:
 
 func _verify_collect() -> void:
 	_wallet.add(3)
-	_check(not _heard.has(&"vestige"), "Tower payout played pickup audio")
-	var pickup := VestigePickup.new()
-	_world.add_child(pickup)
+	var at := _board.global_position + Vector3.LEFT * 15.0
+	VestigeDrop.try_from_corpse(self, at, _board.global_position, null, 1.0)
+	_check(not _heard.has(&"vestige") and not _heard.has(&"vestige_drop"),
+		"Tower payout or failed loot roll played Vestige audio")
+	VestigeDrop.try_from_corpse(self, at, _board.global_position, null, 0.0)
+	VestigeDrop.try_from_corpse(self, at, _board.global_position, null, 0.0)
+	var drops := get_nodes_in_group(&"vestige_pickup")
+	_check(drops.size() == 2 and _heard.count(&"vestige_drop") == 1,
+		"Simultaneous Vestiges should share one drop chime")
+	_check(_wallet.balance == 3 and not _heard.has(&"vestige") and not _effects._energy.visible,
+		"A drop should not collect the Vestige")
+	if drops.size() != 2:
+		return
+	var pickup := drops[0] as VestigePickup
+	drops[1].discard()
 	pickup._collect()
 	pickup._collect()
 	await process_frame
@@ -129,8 +141,14 @@ func _verify_collect() -> void:
 
 func _verify_defense() -> void:
 	var bonus := _state.combat_bonus
-	_state.shield_charges = 1
+	var hud := _rig.get_node("GliderHUD") as GliderHUD
+	_state.keep_going_rewards.set_pool(0, PackedStringArray(["shield_bronze"]))
+	_state.keep_going_rewards.keep_going(1, false)
+	_state.pay_keep_going_arrival(2, false)
+	_check(hud._upgrade_panel.visible and hud._temporary_rows.visible and not hud._permanent_rows.visible,
+		"Shield alone should show only the temporary section")
 	_health.take_damage(500)
+	_check(not hud._upgrade_panel.visible, "The last shield charge should disappear on use")
 	_check(_heard.count(&"shockwave") == 1 and _health.has_node("ShockwaveShieldWave"),
 		"Shield discharge should start with the wave")
 	bonus.powers[&"phantom"] = 100.0

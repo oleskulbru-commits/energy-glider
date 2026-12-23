@@ -65,7 +65,8 @@ const Readouts := preload("res://scripts/ui/flight_readouts.gd")
 @onready var _safe_label: Label = %SafeLabel
 @onready var _outpost_board: PanelContainer = %OutpostBoard
 @onready var _outpost_board_label: Label = %OutpostBoardLabel
-@onready var _temporary_panel: PanelContainer = %TemporaryPanel
+@onready var _upgrade_panel: PanelContainer = %UpgradePanel
+@onready var _permanent_rows: GridContainer = %PermanentRows
 @onready var _temporary_rows: VBoxContainer = %TemporaryRows
 const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
 @onready var _aim_chip: PanelContainer = %AimChip
@@ -104,6 +105,7 @@ var _fail_fade_tween: Tween
 var _fail_fade_active := false
 var _death_board_populated := false
 var _laser_hit_hue_tween: Tween
+var _critical_pulse := 0.0
 var _fail_overlay_style: StyleBoxEmpty
 
 
@@ -123,19 +125,40 @@ func _layout_flight_hud() -> void:
 	$TopCenter.offset_right = span * 0.5
 	$TopCenter.offset_top = 35 * unit - 8
 	_radar.set_layout(unit, factor)
-	$BottomLeft.offset_top = -85.0 * unit - 62.0 * factor
+	# Keep the aim hint above both weapon rows, including at 140% HUD size.
+	var tray_top := Readouts.INSET.y + (Readouts.WeaponReadout.SLOT.y + 18.0) * factor
+	$BottomLeft.offset_top = -tray_top * unit - 62.0 * factor
 	# Keep the landing cue just above the battery caption.
 	_sail_chip.offset_right = -38.0 * unit
 	_sail_chip.offset_left = _sail_chip.offset_right - 96.0 * factor
 	_sail_chip.offset_bottom = -(66.0 + 42.0 * factor) * unit
 	_sail_chip.offset_top = _sail_chip.offset_bottom - maxf(48.0, 52.0 * factor)
+	# Leave room for the Vestige counter, including at the largest HUD size.
+	_outpost_board.position = Vector2(screen.x - 38.0 * unit - _outpost_board.size.x,
+		(60.0 + 25.0 * factor) * unit)
+	_outpost_board.offset_bottom = _outpost_board.offset_top
+	_layout_upgrade_panel()
+
+
+func _layout_upgrade_panel() -> void:
+	# The outpost text can grow past its authored bottom offset.
+	var board := _outpost_board.get_rect()
+	var top := board.end.y + 10.0 if _outpost_board.visible else board.position.y
+	var content := _upgrade_panel.get_combined_minimum_size()
+	# A full build beside an outpost must still clear the landing cue and battery.
+	var room := maxf(1.0, _sail_chip.position.y - top - 10.0)
+	var fit := minf(1.0, room / maxf(content.y, 1.0))
+	_upgrade_panel.size = content
+	_upgrade_panel.scale = Vector2.ONE * fit
+	_upgrade_panel.position = Vector2(board.end.x - content.x * fit, top)
 
 
 func apply_preferences() -> void:
 	_layout_flight_hud()
 	var factor := float(GameSettings.preferences.get("hud_size",100)) / 100.0
-	_projection.preferences(factor, GameSettings.preferences.get("reduced", false))
-	_readouts.set_hud_scale(factor)
+	var reduced := bool(GameSettings.preferences.get("reduced", false))
+	_projection.preferences(factor, reduced)
+	_readouts.preferences(factor, reduced)
 	for label in find_children("*","Label",true,false):
 		if _stopped_overlay.is_ancestor_of(label):
 			continue
@@ -148,6 +171,10 @@ func _ready() -> void:
 	add_to_group("preferences_listener")
 	HUD_STYLE.apply(self)
 	get_viewport().size_changed.connect(_layout_flight_hud)
+	_upgrade_panel.minimum_size_changed.connect(_layout_upgrade_panel)
+	_upgrade_panel.visibility_changed.connect(_layout_upgrade_panel)
+	_outpost_board.resized.connect(_layout_upgrade_panel)
+	_outpost_board.visibility_changed.connect(_layout_upgrade_panel)
 	apply_preferences()
 	_sunset.material = preload("res://themes/dune_sky.tres")
 	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -227,7 +254,7 @@ func _ready() -> void:
 		_laser_hit_hue.visible = false
 		_laser_hit_hue.color = Color(DAMAGE_FLASH_COLOR.r, DAMAGE_FLASH_COLOR.g, DAMAGE_FLASH_COLOR.b, 0.0)
 		_laser_hit_hue.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_laser_hit_hue.z_index = 95
+		_laser_hit_hue.z_index = -1
 	call_deferred("_connect_weapon_tray")
 	if _stopped_overlay != null:
 		_stopped_overlay.z_index = 101
@@ -252,6 +279,10 @@ func _connect_weapon_tray() -> void:
 	if state != null:
 		state.weapons_changed.connect(_readouts.set_loadout.bind(state))
 		_readouts.set_loadout(state)
+		state.upgrades_changed.connect(_update_upgrades.bind(state))
+		if _health != null:
+			_health.shield_triggered.connect(_update_upgrades.bind(state))
+		_update_upgrades(state)
 
 
 func _update_instruments(delta: float) -> void:
@@ -259,7 +290,7 @@ func _update_instruments(delta: float) -> void:
 	# The thruster gets sunlight first. Only the surplus goes to the battery.
 	var solar := _player.is_solar_charging()
 	var charging_battery := solar and _player.get_charge_ratio() >= 1.0
-	_readouts.set_battery(_player.get_battery_ratio(), charging_battery)
+	_readouts.set_battery(_player.get_battery_ratio(), charging_battery, delta)
 	if _health != null:
 		_projection.update_flight(_player, _camera, delta, solar and not charging_battery)
 
@@ -315,8 +346,6 @@ func _process(delta: float) -> void:
 	_update_safe_chip(delta)
 	_update_eon_tracker()
 	_update_instruments(delta)
-	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
-	_temporary_panel.visible = _update_temporary_rows(state)
 
 	var show_death_overlay := _is_death_overlay_active()
 	if not show_death_overlay:
@@ -371,11 +400,12 @@ func _on_objective_changed(_text: String) -> void:
 
 
 func _refresh_mission() -> void:
-	if _director.has_collected_eon():
-		var number := _director.next_upgrade_tower_label.to_int()
-		_readouts.set_mission("UPGRADE TOWER %02d" % number, _director.integrity)
+	# Integrity persists across retries, but the tower only matters while carrying E.O.N.
+	var integrity := _director.integrity if _director.has_collected_eon() else -1
+	if _director.is_awaiting_eon():
+		_readouts.set_mission(_director.get_objective_text().to_upper(), integrity)
 	else:
-		_readouts.set_mission(_director.get_objective_text().to_upper(), -1)
+		_readouts.set_mission("GET TO UPGRADE TOWER %02d" % _director.next_upgrade_tower_label.to_int(), integrity)
 
 
 func _update_eon_tracker() -> void:
@@ -1067,41 +1097,67 @@ static func _apply_aim_border_to(panel: StyleBoxFlat, aiming: bool) -> void:
 	panel.border_color = AIM_BORDER_ACTIVE if aiming else AIM_BORDER_IDLE
 
 
-func _update_temporary_rows(state: RunUpgradeState) -> bool:
-	var count := 0
-	if state != null:
-		for id in state.temporary_tiers:
-			if id == &"shield" and state.shield_charges == 0:
-				continue
-			_set_temporary_row(count, state, id)
-			count += 1
-	for i in range(count, _temporary_rows.get_child_count()):
-		_temporary_rows.get_child(i).hide()
-	_temporary_rows.visible = count > 0
-	return count > 0
+func _update_upgrades(state: RunUpgradeState) -> void:
+	# Use the pause report's stacked totals. Build rows only when rewards change.
+	var permanent := 0
+	for entry in state.death_upgrade_summary():
+		_set_upgrade_row(_permanent_rows, permanent, entry.icon, entry.label, HUD_STYLE.WHITE)
+		permanent += 1
+	for id in state.permanent_reward_ids():
+		var text := "%s +%d%%" % [String(id).capitalize(), state.permanent_bonuses[id]]
+		_set_upgrade_row(_permanent_rows, permanent, state.keep_going_rewards.icon_for(id),
+			text, HUD_STYLE.ICE, HUD_STYLE.ICE)
+		permanent += 1
+	_permanent_rows.columns = 2 if permanent > 11 else 1
+	_show_upgrade_rows(_permanent_rows, %PermanentTitle, permanent)
+
+	var temporary := 0
+	for id in state.temporary_tiers:
+		if id == &"shield" and state.shield_charges == 0:
+			continue
+		_set_temporary_row(temporary, state, id)
+		temporary += 1
+	_show_upgrade_rows(_temporary_rows, %TemporaryTitle, temporary)
+	_upgrade_panel.visible = permanent + temporary > 0
 
 
-func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
+func _show_upgrade_rows(rows: Container, title: Label, count: int) -> void:
+	for i in range(count, rows.get_child_count()):
+		rows.get_child(i).hide()
+	rows.visible = count > 0
+	title.visible = count > 0
+
+
+func _set_upgrade_row(rows: Container, index: int, texture: Texture2D, text: String,
+		color: Color, tint := Color.WHITE) -> void:
 	# Reuse the controls as effects expire or move up a row.
-	if index == _temporary_rows.get_child_count():
+	if index == rows.get_child_count():
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_theme_constant_override("separation", 8)
 		var image := TextureRect.new()
-		image.custom_minimum_size = Vector2(26, 26)
+		image.custom_minimum_size = Vector2(24, 24)
 		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(image)
 		var caption := Label.new()
-		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		HUD_STYLE.lettering(caption, 16, HUD_STYLE.GOLD)
+		var factor := float(GameSettings.preferences.get("hud_size", 100)) / 100.0
+		caption.set_meta("hud_base_size", 18)
+		HUD_STYLE.lettering(caption, roundi(18 * factor), color)
 		row.add_child(caption)
-		_temporary_rows.add_child(row)
-	var line := _temporary_rows.get_child(index) as HBoxContainer
+		rows.add_child(row)
+	var line := rows.get_child(index) as HBoxContainer
 	var icon := line.get_child(0) as TextureRect
 	var label := line.get_child(1) as Label
+	icon.texture = texture
+	icon.modulate = tint
+	label.add_theme_color_override("font_color", color)
+	label.text = text
+	line.show()
+
+
+func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
 	var tier := state.temporary_tiers[id]
 	var reward := id
 	var text: String
@@ -1117,14 +1173,9 @@ func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> v
 			color = Color("80fba5")
 		_:
 			text = state.combat_bonus.hud_text(id)
-	if line.get_meta("reward", &"") != reward or line.get_meta("tier", -1) != tier:
-		line.set_meta("reward", reward)
-		line.set_meta("tier", tier)
-		icon.texture = state.keep_going_rewards.icon_for(reward)
-		icon.modulate = KeepGoingRewards.TIER_COLORS[tier] if icon.texture is AtlasTexture else Color.WHITE
-		label.add_theme_color_override("font_color", color)
-	label.text = "%s   ·   %s" % [text, state.duration_text(id)]
-	line.show()
+	var texture: Texture2D = state.keep_going_rewards.icon_for(reward)
+	var tint: Color = KeepGoingRewards.TIER_COLORS[tier] if texture is AtlasTexture else Color.WHITE
+	_set_upgrade_row(_temporary_rows, index, texture, "%s   ·   %s" % [text, state.duration_text(id)], color, tint)
 
 
 func set_laser_target_telegraph_active(active: bool) -> void:
@@ -1143,6 +1194,17 @@ func update_laser_target_telegraph(elapsed: float, delta: float) -> void:
 		return
 	var anchor := _player_reticle_screen_anchor()
 	_laser_target_reticle.update_telegraph(elapsed, delta, anchor.screen_pos, anchor.valid)
+
+
+func set_critical_warning(strength: float, opacity: float) -> void:
+	if _laser_hit_hue == null:
+		return
+	_critical_pulse = opacity
+	# Include the instruments in the critical grade. Ordinary hits stay behind them.
+	_laser_hit_hue.z_index = 95 if strength > 0.0 else -1
+	_laser_hit_hue.material.set_shader_parameter(&"desaturation", strength)
+	_laser_hit_hue.material.set_shader_parameter(&"critical", opacity)
+	_laser_hit_hue.visible = strength > 0.0 or _laser_hit_hue_tween != null
 
 
 func play_damage_flash(amount: int) -> void:
@@ -1178,7 +1240,7 @@ func _on_laser_hit_hue_fade_finished() -> void:
 	_laser_hit_hue_tween = null
 	if _laser_hit_hue == null:
 		return
-	_laser_hit_hue.visible = false
+	_laser_hit_hue.visible = _critical_pulse > 0.0
 	_laser_hit_hue.color = Color(
 		DAMAGE_FLASH_COLOR.r,
 		DAMAGE_FLASH_COLOR.g,

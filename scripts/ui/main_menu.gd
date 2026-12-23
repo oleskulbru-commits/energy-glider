@@ -12,6 +12,7 @@ var _reveal: Tween
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const SUNSET_SCENE := "res://scenes/ui/menu_sunset.tscn"
+const ViewportQuality := preload("res://scripts/rendering/viewport_quality.gd")
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
 const MENU_THEME_DELAY := 2.0
@@ -39,6 +40,7 @@ var _wordmark := FontVariation.new()
 var _time := 0.0
 var _archive_open := false
 var _sunset: SubViewport
+var _sunset_quality: ViewportQuality
 var _sunset_requested := false
 var _sunset_mix := 0.0
 
@@ -58,7 +60,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	_cover_window()
-	get_tree().root.size_changed.connect(_cover_window)
+	get_viewport().size_changed.connect(_cover_window)
 	_buttons = [_play_button, _unlocks_button, _options_button, _quit_button]
 	add_child(_brand)
 	move_child(_brand, $Background.get_index() + 1)
@@ -102,9 +104,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	var tree := get_tree()
-	if tree != null and tree.root.size_changed.is_connected(_cover_window):
-		tree.root.size_changed.disconnect(_cover_window)
+	var display := get_viewport()
+	if display != null and display.size_changed.is_connected(_cover_window):
+		display.size_changed.disconnect(_cover_window)
 	var window := get_window()
 	if window != null:
 		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
@@ -120,10 +122,16 @@ func _cover_window() -> void:
 
 
 func _resize_sunset() -> void:
-	var extent := get_viewport_rect().size
+	var extent := _sunset_quality.output_size(get_viewport())
 	if extent.x <= 0.0 or extent.y <= 0.0:
 		return
-	_sunset.size = Vector2i((extent * minf(1.0, 1080.0 / extent.y)).round())
+	_sunset.size = Vector2i(extent)
+
+
+func apply_preferences() -> void:
+	_sunset_quality.apply()
+	$Background.material.set_shader_parameter("dither_sunset", not _sunset_quality.native)
+	_resize_sunset()
 
 
 func _load_sunset() -> void:
@@ -142,8 +150,14 @@ func _load_sunset() -> void:
 	# a hidden 3D scene alongside the loading game.
 	while _starting_game or GameSettings.preferences.get("reduced", false):
 		await get_tree().process_frame
-	_sunset = packed.instantiate() as SubViewport
-	_resize_sunset()
+	_attach_sunset(packed.instantiate() as SubViewport)
+
+
+func _attach_sunset(scene: SubViewport) -> void:
+	_sunset = scene
+	_sunset_quality = ViewportQuality.new(_sunset)
+	add_to_group(&"preferences_listener")
+	apply_preferences()
 	add_child(_sunset)
 	$Background.material.set_shader_parameter("sunset", _sunset.get_texture())
 

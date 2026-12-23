@@ -1,16 +1,13 @@
 extends SubViewportContainer
 
+const ViewportQuality := preload("res://scripts/rendering/viewport_quality.gd")
+
 @export var pixel_scale := 3
 var staged_behind_menu := false
 
 @onready var _sub_viewport: SubViewport = $SubViewport
-# Keep each scene's original presentation when leaving the native modes.
+@onready var _quality := ViewportQuality.new(_sub_viewport)
 @onready var _presentation := material
-@onready var _msaa := _sub_viewport.msaa_3d
-@onready var _screen_aa := _sub_viewport.screen_space_aa
-@onready var _taa := _sub_viewport.use_taa
-
-var _native := false
 
 
 func _ready() -> void:
@@ -36,12 +33,10 @@ func _ready() -> void:
 
 
 func _resize_native() -> void:
-	if not _native:
+	if not _quality.native:
 		return
-	# The container normally follows the 1920 x 1080 design canvas. Allocate
-	# one render pixel per output pixel, excluding any letterbox bars.
 	var logical := get_viewport_rect().size
-	var output := (logical * get_viewport().get_stretch_transform().get_scale()).round()
+	var output := _quality.output_size(get_viewport())
 	if output.x < 1.0 or output.y < 1.0:
 		return
 	size = output
@@ -51,17 +46,12 @@ func _resize_native() -> void:
 
 
 func apply_preferences() -> void:
-	var level := GameSettings.render_quality()
-	var native := level >= GameSettings.NATIVE_UNFILTERED
-	_sub_viewport.scaling_3d_scale = 1.0 if native else [0.6, 0.8, 1.0][level]
-	# Switching between native modes only changes temporal AA.
-	_sub_viewport.use_taa = (level == GameSettings.NATIVE_TAA) if native else _taa
-	if _native == native:
+	var was_native := _quality.native
+	_quality.apply()
+	var native := _quality.native
+	if was_native == native:
 		return
-	_native = native
 	material = null if native else _presentation
-	_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if native else _msaa
-	_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if native else _screen_aa
 	_sub_viewport.size_2d_override_stretch = native
 	stretch_shrink = 1 if native else maxi(pixel_scale, 1)
 	if native:

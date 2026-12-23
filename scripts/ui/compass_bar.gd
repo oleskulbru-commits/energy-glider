@@ -1,6 +1,7 @@
 class_name CompassBar
 extends Control
 
+const Style := preload("res://scripts/ui/flight_hud_style.gd")
 const VISIBLE_DEGREES := 120.0
 const TICK_STEP_DEG := 15.0
 const CARDINALS := {
@@ -14,13 +15,6 @@ var yaw_rad := 0.0
 var poi_bearing_rad := NAN
 var eon_bearing_rad := NAN
 var outpost_bearings: Array = []
-
-
-var _font: Font
-
-
-func _ready() -> void:
-	_font = preload("res://assets/fonts/Rajdhani-Medium.ttf")
 
 
 func set_yaw(radians: float) -> void:
@@ -74,9 +68,10 @@ func _draw() -> void:
 		if major:
 			var label: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][tick_deg / 45]
 			var selected := absf(delta) < 12.0
-			var px := roundi((28 if selected else 20) * unit)
-			draw_string(_font, Vector2(x - 40 * unit, 40 * unit), label,
-				HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, Color(gold if selected else white, alpha))
+			var px := roundi((22 if selected else 16) * unit)
+			draw_string(Style.FONT, Vector2(x - 40 * unit, 37 * unit), label,
+				HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, Color(gold if selected else white, alpha),
+				TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
 
 	draw_colored_polygon(PackedVector2Array([Vector2(center - 7 * unit, -3 * unit),
 		Vector2(center + 7 * unit, -3 * unit), Vector2(center, 7 * unit)]), gold)

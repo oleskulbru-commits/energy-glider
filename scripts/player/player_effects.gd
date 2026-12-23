@@ -30,6 +30,7 @@ func _ready() -> void:
 func _bind_rewards() -> void:
 	var wallet := get_tree().get_first_node_in_group(&"vestige_wallet") as VestigeWallet
 	if wallet:
+		wallet.pickup_dropped.connect(_vestige_drop)
 		wallet.pickup_collected.connect(_collect)
 	var state := get_tree().get_first_node_in_group(&"run_upgrade_state") as RunUpgradeState
 	if state:
@@ -98,6 +99,12 @@ func _blast(center: Vector3) -> void:
 		_audio.add_blast(_board.global_position.distance_to(center))
 
 
+func _vestige_drop() -> void:
+	if not _board.is_run_ended():
+		# One lower chime for a burst of drops. Collection has its own cooldown.
+		_audio.cue(&"vestige_drop", -9.0, 0.75, 0.18)
+
+
 func _collect() -> void:
 	if not _board.is_run_ended():
 		_energy.collect()
@@ -116,24 +123,8 @@ func _departure() -> void:
 func _build_sparks() -> void:
 	var streak := BoxMesh.new()
 	streak.size = Vector3(0.028, 0.24, 0.028)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.vertex_color_use_as_albedo = true
-	streak.material = mat
 	_sparks.name = "SteelSparks"
-	_sparks.mesh = streak
-	_sparks.emitting = false
-	_sparks.one_shot = true
-	_sparks.explosiveness = 0.94
-	_sparks.lifetime = 0.34
-	_sparks.spread = 57.0
-	_sparks.particle_flag_align_y = true
-	_sparks.gravity = Vector3.DOWN * 15.0
-	_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var heat := Gradient.new()
-	heat.colors = PackedColorArray([Color(3.2, 2.0, 0.8), Color(1.7, 0.5, 0.08), Color(0.3, 0.05, 0.01)])
-	heat.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
-	_sparks.color_ramp = heat
+	SparkParticleVfx.configure_steel_sparks(_sparks, streak)
 	add_child(_sparks)
 
 

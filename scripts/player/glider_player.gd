@@ -2,6 +2,7 @@ class_name GliderPlayer
 extends RigidBody3D
 
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
+const GliderHeadLookScript = preload("res://scripts/player/glider_head_look.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
@@ -140,6 +141,7 @@ var _terrain_manager: TerrainManager
 var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
+var _head_look: GliderHeadLookScript
 var _impact_dust: GPUParticles3D
 @onready var _landing_wave := get_node_or_null("LandingSandWave") as LandingSandWave
 var _contact_sparks: CPUParticles3D
@@ -212,6 +214,11 @@ func _ready() -> void:
 	_camera = get_node_or_null("GliderCamera") as GliderCameraScript
 	if _camera == null:
 		_camera = get_node_or_null("Camera3D") as GliderCameraScript
+	# The menu uses the same skin with its own idle glance.
+	var hero := get_node_or_null("Visual/GliderSkin/Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
+	if hero != null and _camera != null:
+		_head_look = GliderHeadLookScript.new(self, _camera)
+		hero.add_child(_head_look)
 	_impact_dust = get_node_or_null("ImpactDust") as GPUParticles3D
 	if _impact_dust != null:
 		SandParticleVfxScript.configure_gpu_impact_dust(_impact_dust)
@@ -1895,6 +1902,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	if _head_look != null:
+		_head_look.reset()
 	_tower_impact_cooldown = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0

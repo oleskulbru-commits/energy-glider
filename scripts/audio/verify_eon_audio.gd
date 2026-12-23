@@ -20,12 +20,12 @@ func _initialize() -> void:
 		_check(field.loop_mode == AudioStreamWAV.LOOP_FORWARD and field.loop_begin == 0
 				and field.loop_end == 8 * field.mix_rate - 1,
 				"Expected the complete eight-second loop for " + field.resource_path)
-	for clip: AudioStreamWAV in EonAudio.PICKUPS + EonAudio.LOSSES + [EonAudio.DROP]:
+	for clip: AudioStreamWAV in EonAudio.PICKUPS + [EonAudio.DROP]:
 		_check(clip.loop_mode == AudioStreamWAV.LOOP_DISABLED, "Looping event " + clip.resource_path)
 	await _run(false)
 	await _run(true)
 	if not _failed:
-		print("E.O.N. audio OK, 10 cues, recoveries and missed pickups")
+		print("E.O.N. audio OK, quiet death screen, recoveries and missed pickups")
 	quit(int(_failed))
 
 
@@ -47,12 +47,12 @@ func _run(miss_recovery: bool) -> void:
 			break
 		await process_frame
 	_check(director.startup_complete, "E.O.N. startup timed out")
-	_check(sound._field.bus == &"SFX" and sound._contact.bus == &"SFX" and sound._result.bus == &"UI",
+	_check(sound._field.bus == &"SFX" and sound._contact.bus == &"SFX",
 			"Wrong E.O.N. audio buses")
 	if miss_recovery:
 		director.kill_player_for_debug()
-		await create_timer(0.42).timeout
-		_check(not sound._contact.playing and not sound._result.playing, "Death before first pickup")
+		await _check_death_screen(director)
+		_check(not sound._contact.playing, "Death before first pickup")
 		director.request_try_again()
 
 	for stage in 3:
@@ -79,23 +79,39 @@ func _run(miss_recovery: bool) -> void:
 			_check(sound._contact.playing and sound._contact.stream == EonAudio.PICKUPS[stage],
 					"Wrong pickup at stage %d" % stage)
 		director.kill_player_for_debug()
-		_check(not sound._result.playing, "Integrity cue preceded the death screen")
 		if carried and stage < 2:
 			_check(sound._contact.playing and sound._contact.stream == EonAudio.DROP, "Missing drop")
 		else:
 			_check(not sound._contact.playing, "Dropped an unheld or depleted core")
-		await create_timer(0.43).timeout
-		_check(not sound._field.playing and sound._result.playing
-				and sound._result.stream == EonAudio.LOSSES[stage], "Wrong integrity cue at stage %d" % stage)
+		await _check_death_screen(director)
+		_check(not sound._field.playing, "Field continued on the death screen")
 		director.request_try_again()
 		if stage < 2:
-			_check(not sound._result.playing and not sound._contact.playing, "Cues leaked into retry")
+			_check(not sound._contact.playing, "Contact cue leaked into retry")
 		else:
 			_check(director.integrity == 0 and director.awaiting_death_choice
 					and not sound.is_processing(), "Depleted core reactivated")
-	# Both the glider's destruction sound and the E.O.N. loss cue can still be playing.
+	# The glider's destruction sound can still be playing.
 	var audio := preload("res://scripts/test/audio_teardown.gd").new()
 	audio.track(world)
 	world.queue_free()
 	await process_frame
 	_check(await audio.wait_for_release(self), "E.O.N. audio survived teardown")
+
+
+func _check_death_screen(director: EonDirector) -> void:
+	# The crash and drop can still be playing on SFX during this shortened delay.
+	var bus := AudioServer.get_bus_index(&"UI")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 1.0
+	var slot := AudioServer.get_bus_effect_count(bus)
+	AudioServer.add_bus_effect(bus, capture)
+	await create_timer(director.death_overlay_delay_sec + 0.15).timeout
+	var frames := capture.get_buffer(capture.get_frames_available())
+	AudioServer.remove_bus_effect(bus, slot)
+	_check(director.awaiting_death_choice, "Death screen did not open")
+	_check(not frames.is_empty() and capture.get_discarded_frames() == 0, "Incomplete UI capture")
+	for frame in frames:
+		if not frame.is_zero_approx():
+			_check(false, "Opening the death screen played a UI sound")
+			break

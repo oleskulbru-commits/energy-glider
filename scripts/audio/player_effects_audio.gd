@@ -7,6 +7,7 @@ const DIR := "res://assets/audio/feedback/"
 const CLIPS := {
 	&"steel_impact": preload(DIR + "steel_impact.wav"),
 	&"departure": preload(DIR + "departure.wav"),
+	&"vestige_drop": preload(DIR + "vestige.wav"),
 	&"vestige": preload(DIR + "vestige.wav"),
 	&"shockwave": preload(DIR + "shockwave.wav"),
 	&"phantom": preload(DIR + "phantom.wav"),
