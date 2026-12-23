@@ -1,9 +1,11 @@
 class_name CompassBar
 extends Control
 
-const Style := preload("res://scripts/ui/flight_hud_style.gd")
+const FONT := preload("res://scripts/ui/flight_hud_style.gd").FONT
 const VISIBLE_DEGREES := 120.0
-const TICK_STEP_DEG := 15.0
+const TICK_STEP_DEG := 15
+const RULE_Y := 5.0
+const DIRECTIONS := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 const CARDINALS := {
 	0: "N",
 	90: "E",
@@ -53,6 +55,14 @@ func _draw() -> void:
 	var gold := Color("ffdb91")
 	var white := Color("fff9e9")
 	var unit := size.y / 48.0
+	var stroke := clampf(unit * 0.7, 0.9, 1.2)
+	var y := RULE_Y * unit
+	var edge := size.x * 0.18
+	var rule := Color(white, 0.45)
+	var clear := Color(white, 0.0)
+	draw_polyline_colors(PackedVector2Array([
+		Vector2(0, y), Vector2(edge, y), Vector2(size.x - edge, y), Vector2(size.x, y)
+	]), PackedColorArray([clear, rule, rule, clear]), stroke, true)
 	for tick_deg in range(0, 360, 5):
 		var delta := wrapf(center_deg - float(tick_deg), -180.0, 180.0)
 		if absf(delta) > VISIBLE_DEGREES * 0.5:
@@ -60,21 +70,25 @@ func _draw() -> void:
 		var x := center + delta * px_per_deg
 		var major := tick_deg % 45 == 0
 		var alpha := 1.0 - smoothstep(37.0, 60.0, absf(delta))
-		var tick_h := 14.0 if tick_deg % int(TICK_STEP_DEG) == 0 else 7.0
-		var tick_color := Color(white, alpha * 0.75)
-		draw_line(Vector2(x, 5 * unit), Vector2(x, (5 + tick_h) * unit), tick_color, 1.15 * unit, true)
-		var half_step := px_per_deg * 2.5
-		draw_line(Vector2(x - half_step, 5 * unit), Vector2(x + half_step, 5 * unit), tick_color, 1.0 * unit)
+		var long_tick := tick_deg % TICK_STEP_DEG == 0
+		var tick_h := 8.0 if long_tick else 4.0
+		var tick_color := Color(white, alpha * (0.85 if long_tick else 0.58))
+		draw_line(Vector2(x, y), Vector2(x, y + tick_h * unit), tick_color, stroke, true)
 		if major:
-			var label: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][tick_deg / 45]
+			var label: String = DIRECTIONS[tick_deg / 45]
 			var selected := absf(delta) < 12.0
-			var px := roundi((22 if selected else 16) * unit)
-			draw_string(Style.FONT, Vector2(x - 40 * unit, 37 * unit), label,
+			var px := roundi((18 if selected else 15) * unit)
+			var at := Vector2(x - 40 * unit, 29 * unit)
+			draw_string_outline(FONT, at, label, HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, 1,
+				Color(0.03, 0.07, 0.13, 0.32 * alpha), TextServer.JUSTIFICATION_NONE,
+				TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
+			draw_string(FONT, at, label,
 				HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, Color(gold if selected else white, alpha),
 				TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
 
-	draw_colored_polygon(PackedVector2Array([Vector2(center - 7 * unit, -3 * unit),
-		Vector2(center + 7 * unit, -3 * unit), Vector2(center, 7 * unit)]), gold)
+	# Keep the heading pointer clear of a destination directly ahead.
+	draw_polyline(PackedVector2Array([Vector2(center - 5 * unit, -7 * unit),
+		Vector2(center, -2.5 * unit), Vector2(center + 5 * unit, -7 * unit)]), gold, 1.5 * unit, true)
 	for bearing in outpost_bearings:
 		if typeof(bearing) == TYPE_FLOAT or typeof(bearing) == TYPE_INT:
 			_marker(float(bearing), Color("88ebff"), unit)
@@ -89,6 +103,10 @@ func _marker(bearing: float, color: Color, unit: float) -> void:
 	if absf(offset) > VISIBLE_DEGREES * 0.5:
 		return
 	var x := size.x * (0.5 + offset / VISIBLE_DEGREES)
-	var p := Vector2(x, 5 * unit)
-	draw_polyline(PackedVector2Array([p + Vector2.UP * 7 * unit, p + Vector2.RIGHT * 7 * unit,
-		p + Vector2.DOWN * 7 * unit, p + Vector2.LEFT * 7 * unit, p + Vector2.UP * 7 * unit]), color, 1.45 * unit, true)
+	var p := Vector2(x, RULE_Y * unit)
+	var radius := 5.0 * unit
+	var diamond := PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
+		p + Vector2.DOWN * radius, p + Vector2.LEFT * radius])
+	draw_colored_polygon(diamond, Color("0a1426a6"))
+	diamond.append(diamond[0])
+	draw_polyline(diamond, color, maxf(1.1, unit), true)
