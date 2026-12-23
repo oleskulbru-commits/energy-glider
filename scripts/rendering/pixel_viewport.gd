@@ -51,7 +51,7 @@ func _resize_native() -> void:
 
 
 func apply_preferences() -> void:
-	var level := clampi(GameSettings.preferences.get("quality", 2), 0, GameSettings.NATIVE_TAA)
+	var level := GameSettings.render_quality()
 	var native := level >= GameSettings.NATIVE_UNFILTERED
 	_sub_viewport.scaling_3d_scale = 1.0 if native else [0.6, 0.8, 1.0][level]
 	# Switching between native modes only changes temporal AA.

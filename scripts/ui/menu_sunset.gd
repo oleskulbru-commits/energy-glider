@@ -104,7 +104,7 @@ func _level_idle_feet(skeleton: Skeleton3D) -> void:
 
 
 func apply_preferences() -> void:
-	var quality := clampi(GameSettings.preferences.get("quality", 2), 0, 2)
+	var quality := mini(GameSettings.render_quality(), 2)
 	scaling_3d_scale = [0.6, 0.8, 1.0][quality]
 
 

@@ -142,7 +142,7 @@ func show_tab(tab: String) -> void:
 			var quality := _pick("3D render quality", [
 				"Performance · 60%", "Balanced · 80%", "Standard · 100%",
 				"Native · Unfiltered", "Native · TAA"
-			], Settings.preferences.get("quality", 2))
+			], Settings.render_quality())
 			quality.item_selected.connect(_save_option.bind("quality"))
 			UI.label(_page, "Native uses the full window resolution. TAA reduces shimmer in motion.", 23, UI.ICE)
 		"Accessibility":

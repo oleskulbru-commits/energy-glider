@@ -109,11 +109,19 @@ func _check_render_quality(options: Options) -> void:
 	game.add_child(view)
 	display.add_child(game)
 	var canvas_size := display.size_2d_override
-	_check(view.size == canvas_size, "Standard quality must keep the existing render size")
-
 	options.show_tab("Graphics")
 	var quality := options._page.get_child(5).get_child(1) as OptionButton
+	_check(quality.selected == Settings.NATIVE_TAA, "Graphics must default to Native TAA")
+	_check(view.size == display.size and view.scaling_3d_scale == 1.0
+			and view.get_visible_rect().size == Vector2(canvas_size), "Default must render at 4K and keep HUD coordinates")
+	_check(game.material == null and view.use_taa and view.msaa_3d == Viewport.MSAA_DISABLED
+			and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED, "Default must use only temporal AA")
+
+	quality.item_selected.emit(2)
+	_check(view.size == canvas_size, "Standard quality must keep the existing render size")
 	quality.item_selected.emit(Settings.NATIVE_UNFILTERED)
+	Settings.load_preferences()
+	_check(Settings.preferences.get("quality") == Settings.NATIVE_UNFILTERED, "Unfiltered selection must persist")
 	_check(view.size == display.size and view.scaling_3d_scale == 1.0, "Native must render all 3840 × 2160 pixels")
 	_check(view.get_visible_rect().size == Vector2(canvas_size), "Native mode must preserve HUD coordinates")
 	_check(game.material == null and not view.use_taa and view.msaa_3d == Viewport.MSAA_DISABLED
