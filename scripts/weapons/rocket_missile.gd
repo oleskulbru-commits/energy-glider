@@ -11,6 +11,8 @@ const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vf
 
 const SPEED_MPS := 35.0
 const LIFETIME_SEC := 8.0
+const MAX_RETARGETS := 4
+const STRAIGHT_FLIGHT_SEC := 2.0
 const LOFT_M := 6.0
 const BOOST_SEC := LOFT_M / SPEED_MPS
 const HOMING := 0.85
@@ -29,6 +31,8 @@ var _launch_facing := Vector3(-1.0, 0.0, 0.0)
 var _life := LIFETIME_SEC
 var _boost_left := BOOST_SEC
 var _spent := false
+var _retarget_count := 0
+var _straight_flight := false
 var _damage := DAMAGE
 var _speed := SPEED_MPS
 var _crit_chance := 0.0
@@ -70,6 +74,8 @@ func launch(
 	_spent = false
 	_life = LIFETIME_SEC
 	_boost_left = BOOST_SEC
+	_retarget_count = 0
+	_straight_flight = false
 	_dir = Vector3.UP
 	_launch_facing = _resolve_launch_facing(origin, target, facing_xz)
 	_rng.randomize()
@@ -151,9 +157,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _aim_vector() -> Vector3:
+	if _straight_flight:
+		return Vector3.ZERO
 	if not _is_lock_alive():
 		_retarget()
-	if _target == null or not is_instance_valid(_target):
+	if _straight_flight or _target == null or not is_instance_valid(_target):
 		_target = null
 		return Vector3.ZERO
 	return WeaponTargeting.lock_point(_target, global_position) - global_position
@@ -168,6 +176,12 @@ func _is_lock_alive() -> bool:
 
 
 func _retarget() -> void:
+	if _straight_flight:
+		_target = null
+		return
+	if _retarget_count >= MAX_RETARGETS:
+		_begin_straight_flight()
+		return
 	_target = null
 	var tree := get_tree()
 	if tree == null or tree.get_node_count_in_group(&"swarm_pill") == 0:
@@ -178,6 +192,14 @@ func _retarget() -> void:
 		_retarget_facing(),
 		AutoRocketScript.RANGE_M
 	)
+	if _target != null:
+		_retarget_count += 1
+
+
+func _begin_straight_flight() -> void:
+	_straight_flight = true
+	_target = null
+	_life = minf(_life, STRAIGHT_FLIGHT_SEC)
 
 
 func _retarget_facing() -> Vector3:
@@ -192,6 +214,9 @@ func _retarget_facing() -> Vector3:
 
 ## Test/helper: clear a dead lock and pick a new living candidate.
 func retarget_if_needed() -> Node3D:
+	if _straight_flight:
+		_target = null
+		return null
 	if not _is_lock_alive():
 		_retarget()
 	return _target

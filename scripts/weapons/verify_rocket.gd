@@ -50,6 +50,11 @@ func _verify_stats() -> void:
 	_fail_unless(is_equal_approx(AutoRocketScript.BURST_GAP_SEC, 0.12), "Rocket burst gap should be 0.12 s")
 	_fail_unless(is_equal_approx(AutoRocketScript.KNOCKBACK_SPEED, 20.0), "Rocket base knockback should be 20")
 	_fail_unless(is_equal_approx(RocketMissileScript.SPEED_MPS, 35.0), "Rocket cruise should be 35 m/s")
+	_fail_unless(RocketMissileScript.MAX_RETARGETS == 4, "Rocket should retarget at most 4 times")
+	_fail_unless(
+		is_equal_approx(RocketMissileScript.STRAIGHT_FLIGHT_SEC, 2.0),
+		"Spent retarget rockets should fly straight for 2 s"
+	)
 	_fail_unless(
 		is_equal_approx(RocketMissileScript.SPEED_MPS * RocketMissileScript.BOOST_SEC, 6.0),
 		"Rocket loft should stay 6 m"
@@ -285,6 +290,68 @@ func _verify_loft_retarget_uses_launch_facing() -> void:
 	dead.free()
 	west.free()
 	north.free()
+
+	_verify_retarget_cap_goes_straight()
+
+
+func _verify_retarget_cap_goes_straight() -> void:
+	var pills: Array[SwarmPill] = []
+	for i in 6:
+		var pill: SwarmPill = SwarmPillScript.new()
+		root.add_child(pill)
+		pill.global_position = Vector3(-20.0 - float(i) * 4.0, 0.0, 0.0)
+		pills.append(pill)
+
+	var missile: RocketMissile = RocketMissileScript.new()
+	root.add_child(missile)
+	missile.global_position = Vector3.ZERO
+	missile.set("_dir", Vector3(-1.0, 0.0, 0.0))
+	missile.set("_launch_facing", Vector3(-1.0, 0.0, 0.0))
+	missile.set("_life", RocketMissileScript.LIFETIME_SEC)
+	missile.set("_target", pills[0])
+
+	for i in RocketMissileScript.MAX_RETARGETS:
+		var current: SwarmPill = missile.get("_target") as SwarmPill
+		_fail_unless(current != null and current.is_alive(), "Rocket should still hold a living lock")
+		current.set("_hp", 0)
+		var next_lock := missile.retarget_if_needed()
+		_fail_unless(
+			next_lock != null and next_lock != current,
+			"Rocket should still retarget on change %d of %d" % [i + 1, RocketMissileScript.MAX_RETARGETS]
+		)
+		_fail_unless(
+			int(missile.get("_retarget_count")) == i + 1,
+			"Retarget count should rise with each successful lock change"
+		)
+
+	var leftover: SwarmPill = null
+	for pill in pills:
+		if pill.is_alive() and pill != missile.get("_target"):
+			leftover = pill
+			break
+	var last_lock: SwarmPill = missile.get("_target") as SwarmPill
+	_fail_unless(last_lock != null and last_lock.is_alive(), "Fourth retarget should still home")
+	_fail_unless(leftover != null and leftover.is_alive(), "A living crawler should remain after 4 retargets")
+	last_lock.set("_hp", 0)
+	_fail_unless(
+		missile.retarget_if_needed() == null,
+		"After 4 retargets a dead lock should not pick another crawler"
+	)
+	_fail_unless(bool(missile.get("_straight_flight")), "Spent retarget budget should start straight flight")
+	_fail_unless(
+		leftover.is_alive() and missile.get("_target") == null,
+		"Straight-flight rockets should ignore remaining living crawlers"
+	)
+	_fail_unless(
+		is_equal_approx(float(missile.get("_life")), RocketMissileScript.STRAIGHT_FLIGHT_SEC),
+		"Straight flight should shorten remaining life to 2 s"
+	)
+	var aim: Vector3 = missile.call("_aim_vector")
+	_fail_unless(aim == Vector3.ZERO, "Straight-flight rockets should stop homing")
+
+	missile.free()
+	for pill in pills:
+		pill.free()
 
 
 func _marker_at(pos: Vector3) -> Node3D:

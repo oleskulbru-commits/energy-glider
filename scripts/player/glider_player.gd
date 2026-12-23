@@ -4,6 +4,12 @@ extends RigidBody3D
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const QuicksandField := preload("res://scripts/world/quicksand_field.gd")
+const Whirlwind := preload("res://scripts/vfx/whirlwind.gd")
+const SPIN_DURATION := 1.15
+var _captor: Whirlwind
+var _spin_time := 0.0
+var _whirl_grace := 0.0
+var _spin_radial := Vector3.RIGHT
 const VortexRoute := preload("res://scripts/player/vortex_route.gd")
 const VortexTravel := preload("res://scripts/vfx/vortex_travel.gd")
 const PLUNGE_TIME := 0.95
@@ -288,7 +294,7 @@ func _physics_process(delta: float) -> void:
 			_update_camera(delta)
 		return
 
-	if _state == State.VORTEX or _try_vortex_entry():
+	if _state == State.VORTEX or (_captor == null and _try_vortex_entry()):
 		_tick_vortex_entry(delta)
 		if not _uses_external_camera():
 			_update_camera(delta)
@@ -355,6 +361,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	ctx.braking = is_braking()
 	ctx.brake_strength = _brake_strength()
 	var delta := maxf(_last_physics_delta, 0.0001)
+	if _apply_whirlwind(state, delta):
+		return
 	var mass := maxf(self.mass, 0.001)
 	var force := Vector3.ZERO
 	if _launch_speed > 0.0:
@@ -422,6 +430,62 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				_launch_hold = 0.0
 				_launch_speed = 0.0
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
+
+
+func _apply_whirlwind(state: PhysicsDirectBodyState3D, delta: float) -> bool:
+	_whirl_grace = maxf(0.0, _whirl_grace - delta)
+	if _whirl_grace > 0.0 or _state == State.VORTEX or _great_jump:
+		return false
+	if not is_instance_valid(_captor) or not _captor.is_in_group("active_whirlwinds"):
+		_captor = null
+		var strongest := 0.0
+		var nearest: Whirlwind
+		for storm: Whirlwind in get_tree().get_nodes_in_group("active_whirlwinds"):
+			var strength := storm.pull_strength(state.transform.origin)
+			if strength > strongest:
+				strongest = strength
+				nearest = storm
+		if nearest == null:
+			return false
+		var offset := MathUtil.horizontal(state.transform.origin - nearest.global_position)
+		if strongest < 1.0:
+			state.apply_central_force(-offset.normalized() * strongest * 48.0 * mass)
+			return false
+		_captor = nearest
+		_spin_radial = offset.normalized() if offset.length_squared() > 0.001 else Vector3.RIGHT
+		_spin_time = 0.0
+		_clear_jump_input()
+		_state = State.GLIDING
+		_jumped_into_air = false
+		_air_hold_horizontal_speed = 0.0
+		_launch_arc = false
+		_launch_hold = 0.0
+		_launch_speed = 0.0
+		clear_wind_momentum()
+
+	_spin_time += delta
+	var progress := minf(1.0, _spin_time / SPIN_DURATION)
+	var size := inverse_lerp(20.0, 100.0, _captor.core_diameter)
+	var radial := MathUtil.horizontal(state.transform.origin - _captor.global_position)
+	if radial.length_squared() > 0.25:
+		_spin_radial = radial.normalized()
+	# The shader rotates from +X toward +Z. Throw along that same tangent.
+	var tangent := _spin_radial.cross(Vector3.UP)
+	var speed := lerpf(36.0, 52.0, size)
+	var orbit := _captor.core_diameter * 0.22
+	var inward := clampf((radial.length() - orbit) * 4.0, -15.0, 48.0)
+	var target := tangent * speed - _spin_radial * inward + Vector3.UP * lerpf(16.0, 24.0, size)
+	state.linear_velocity = state.linear_velocity.lerp(target, 1.0 - exp(-12.0 * delta))
+	_jump_landing_grace_timer = 0.2
+	state.angular_velocity = Vector3.UP * _yaw_velocity
+	if progress >= 1.0:
+		var release := (tangent + _spin_radial * 0.45).normalized()
+		_launch_speed = speed + 10.0
+		_launch_hold = 0.6
+		state.linear_velocity = release * _launch_speed + Vector3.UP * 8.0
+		_captor = null
+		_whirl_grace = 3.0
+	return true
 
 
 func _try_vortex_entry() -> bool:
@@ -2239,6 +2303,8 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_captor = null
+	_whirl_grace = 0.0
 	_finish_vortex_entry()
 	_vortex_site = null
 	_jumped_into_air = false
@@ -2316,6 +2382,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_captor = null
+	_whirl_grace = 0.0
 	_finish_vortex_entry()
 	_vortex_site = null
 	_jumped_into_air = false

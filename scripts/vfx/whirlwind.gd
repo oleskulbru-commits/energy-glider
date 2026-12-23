@@ -1,6 +1,7 @@
 extends MultiMeshInstance3D
 
 const DUST := preload("res://shaders/whirlwind.gdshader")
+const TEST_IN_NORMAL_PLAY := true
 const DIAMETERS := [20, 40, 60, 80, 100]
 const SPEEDS := [Vector2(12, 20), Vector2(10, 17), Vector2(8, 14), Vector2(6, 11), Vector2(4, 8)]
 @export_enum("Random:0", "20 m:20", "40 m:40", "60 m:60", "80 m:80", "100 m:100") var size_override := 0
@@ -25,6 +26,11 @@ var _gust_strength: float
 
 
 func _ready() -> void:
+	var director := $"../EonDirector" as EonDirector
+	director.attempt_started.connect(_sync_pull.bind(director))
+	director.eon_collected.connect(_sync_pull.bind(director))
+	director.player_died.connect(_sync_pull.bind(director).unbind(1))
+	_sync_pull(director)
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visibility_range_end = 1400.0
 	dust_material.shader = DUST
@@ -54,13 +60,29 @@ func _ready() -> void:
 	_follow_dunes()
 
 
+func _sync_pull(director: EonDirector) -> void:
+	if TEST_IN_NORMAL_PLAY or director.is_rescuing_eon():
+		if not is_in_group("active_whirlwinds"):
+			add_to_group("active_whirlwinds")
+	elif is_in_group("active_whirlwinds"):
+		remove_from_group("active_whirlwinds")
+
+
+func pull_strength(pos: Vector3) -> float:
+	var radius := core_diameter * 0.5
+	var distance := Vector2(pos.x - global_position.x, pos.z - global_position.z).length()
+	var height := 56.0 * sqrt(core_diameter / 10.0)
+	var vertical := 1.0 - smoothstep(height * 0.65, height, pos.y - global_position.y)
+	return vertical * (1.0 - smoothstep(radius, radius * 1.6 + 20.0, distance))
+
+
 func _schedule_gust() -> void:
 	_gust_time = -_rng.randf_range(5.0, 13.0)
 	_gust_duration = _rng.randf_range(3.0, 6.0)
 	_gust_strength = _rng.randf_range(0.12, 0.30)
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	_gust_time += delta
 	if _gust_time >= _gust_duration:
 		_schedule_gust()
