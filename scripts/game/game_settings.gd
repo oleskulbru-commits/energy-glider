@@ -7,6 +7,8 @@ extends RefCounted
 const SAVE_PATH := "user://settings.cfg"
 const DEFAULT_VOLUME := 1.0
 const SILENT_DB := -80.0
+const NATIVE_UNFILTERED := 3
+const NATIVE_TAA := 4
 
 static var save_path := SAVE_PATH
 
@@ -81,6 +83,10 @@ static var preferences := {}
 static var defaults := {}
 const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "strafe_right",
 		"boost", "jump", "dive", "brake", "cycle_camera", "aim", "pause_game"]
+
+
+static func render_quality() -> int:
+	return clampi(preferences.get("quality", NATIVE_TAA), 0, NATIVE_TAA)
 
 
 static func always_show_reticle() -> bool:

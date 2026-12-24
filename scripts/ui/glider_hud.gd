@@ -1,34 +1,24 @@
 class_name GliderHUD
 extends CanvasLayer
 
-const POWER_LOW_THRESHOLD := 0.20
+signal bonus_radar_changed(phase: int, failed: bool)
+signal aim_engaged
+signal aim_locked
+signal aim_released
+
 const BONUS_RADAR_DELAY_SEC := 2.0
 const BONUS_RADAR_PING_SEC := 1.0
 const BONUS_RADAR_SCAN_SEC := 3.0
-const BONUS_RADAR_DOT_SEC := 0.28
-const BONUS_RADAR_TYPE_CPS := 40.0
-const BONUS_RADAR_HOLD_SEC := 4.0
+const BONUS_RADAR_HOLD_SEC := 5.0
 const RADAR_IDLE := 0
 const RADAR_PING := 1
 const RADAR_SCAN := 2
-const RADAR_TYPE := 3
-const RADAR_HOLD := 4
-const POWER_COLOR_NORMAL := Color(0.35, 0.88, 0.95)
-const POWER_COLOR_LOW := Color(0.98, 0.78, 0.18)
-const POWER_COLOR_EMPTY := Color(0.85, 0.28, 0.22)
-const POWER_COLOR_SOLAR := Color(0.98, 0.82, 0.28)
-const POWER_COLOR_OVERHEAT := Color(0.98, 0.45, 0.18)
-const BATTERY_COLOR_NORMAL := Color(0.95, 0.72, 0.28)
-const BATTERY_COLOR_LOW := Color(0.98, 0.78, 0.18)
-const BATTERY_COLOR_EMPTY := Color(0.85, 0.28, 0.22)
-
-const GliderInputScript = preload("res://scripts/input/glider_input.gd")
+const RADAR_TYPE := 3 # Result cue used by TowerAudio.
 const EonDirectorScript = preload("res://scripts/game/eon_director.gd")
 const LaserTargetReticleUIScript = preload("res://scripts/ui/laser_target_reticle_ui.gd")
 const DeathStatsPanelScript = preload("res://scripts/ui/death_stats_panel.gd")
 const RunDamageStatsScript = preload("res://scripts/game/run_damage_stats.gd")
-const AimReticleShader := preload("res://assets/vfx/shaders/aim_lock_reticle_3d.gdshader")
-const AimReticleTexture := preload("res://assets/ui/player_aim_reticle.png")
+const AimBracket := preload("res://scripts/ui/aim_bracket.gd")
 
 const DAMAGE_FLASH_COLOR := Color(0.92, 0.1, 0.06, 1.0)
 const DAMAGE_FLASH_HEAVY_THRESHOLD := 10
@@ -40,18 +30,16 @@ const AIM_BORDER_IDLE := Color(0.85, 0.72, 0.55, 0.35)
 const AIM_BORDER_ACTIVE := Color(0.45, 0.92, 0.55, 1.0)
 const AIM_BORDER_IDLE_PX := 1
 const AIM_BORDER_ACTIVE_PX := 2
-const AIM_RETICLE_TINT := Color(0.35, 1.15, 0.45, 0.5)
-const AIM_RETICLE_GLOW := 1.6
-const AIM_RETICLE_SIZE_M := 4.5
-const AIM_RETICLE_LIFT_M := 0.5
+const AIM_LOCK_REARM_SEC := 0.35
 
-@onready var _power_label: Label = %PowerLabel
-@onready var _power_percent_label: Label = %PowerPercent
-@onready var _boost_chip: PanelContainer = %BoostChip
-@onready var _charging_label: Label = %ChargingLabel
-@onready var _power_bar: ProgressBar = %PowerBar
-@onready var _battery_label: Label = %BatteryLabel
-@onready var _battery_bar: ProgressBar = %BatteryBar
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
+const BonusTowerReadout := preload("res://scripts/ui/bonus_tower_readout.gd")
+const FlightProjection := preload("res://scripts/ui/flight_projection.gd")
+const Readouts := preload("res://scripts/ui/flight_readouts.gd")
+
+@onready var _radar: BonusTowerReadout = $FlightReadouts/BonusTower
+@onready var _projection: FlightProjection = $FlightProjection
+@onready var _readouts: Readouts = $FlightReadouts
 @onready var _stopped_overlay: PanelContainer = %StoppedOverlay
 @onready var _fail_fade: ColorRect = %FailFade
 @onready var _laser_hit_hue: ColorRect = %LaserHitHue
@@ -61,18 +49,8 @@ const AIM_RETICLE_LIFT_M := 0.5
 @onready var _try_again_button: Button = %TryAgainButton
 @onready var _restart_button: Button = %RestartButton
 @onready var _main_menu_button: Button = %MainMenuButton
-@onready var _integrity_panel: PanelContainer = %IntegrityPanel
-@onready var _integrity_bar: ProgressBar = %IntegrityBar
-@onready var _integrity_label: Label = %IntegrityLabel
-@onready var _kill_test_button: Button = %KillTestButton
 @onready var _eon_tracker: PanelContainer = %EonTracker
 @onready var _eon_tracker_label: Label = %EonTrackerLabel
-@onready var _objective_panel: PanelContainer = %ObjectivePanel
-@onready var _objective_label: Label = %ObjectiveLabel
-@onready var _bonus_objective_title: Label = %BonusObjectiveTitle
-@onready var _bonus_objective_label: Label = %BonusObjectiveLabel
-@onready var _stop_chip: PanelContainer = %StopChip
-@onready var _stop_label: Label = %StopLabel
 @onready var _sail_chip: PanelContainer = %SailChip
 @onready var _sail_label: Label = %SailLabel
 @onready var _day_label: Label = %DayLabel
@@ -83,40 +61,20 @@ const AIM_RETICLE_LIFT_M := 0.5
 @onready var _stopped_summary: Label = %StoppedSummary
 @onready var _night_warning_panel: PanelContainer = %NightWarningPanel
 @onready var _night_warning_label: Label = %NightWarningLabel
-@onready var _bonus_radar_panel: PanelContainer = %BonusRadarPanel
-@onready var _bonus_radar_label: Label = %BonusRadarLabel
 @onready var _safe_chip: PanelContainer = %SafeChip
 @onready var _safe_label: Label = %SafeLabel
 @onready var _outpost_board: PanelContainer = %OutpostBoard
 @onready var _outpost_board_label: Label = %OutpostBoardLabel
-@onready var _rifle_debug_panel: PanelContainer = %RifleDebugPanel
-@onready var _rifle_cooldown_label: Label = %RifleCooldownLabel
-@onready var _rifle_projectiles_label: Label = %RifleProjectilesLabel
-@onready var _rifle_damage_label: Label = %RifleDamageLabel
-@onready var _rifle_projectile_speed_label: Label = %RifleProjectileSpeedLabel
-@onready var _glider_speed_label: Label = %GliderSpeedLabel
-@onready var _glide_label: Label = %GlideLabel
-@onready var _steering_label: Label = %SteeringLabel
-@onready var _hp_regen_label: Label = %HpRegenLabel
+@onready var _upgrade_panel: PanelContainer = %UpgradePanel
+@onready var _permanent_rows: GridContainer = %PermanentRows
 @onready var _temporary_rows: VBoxContainer = %TemporaryRows
 const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
-@onready var _run_bonus_label: Label = %RunBonusLabel
-@onready var _health_label: Label = %HealthLabel
-@onready var _luck_label: Label = %LuckLabel
-@onready var _momentum_retention_label: Label = %MomentumRetentionLabel
-@onready var _crit_label: Label = %CritLabel
-@onready var _bounce_label: Label = %BounceLabel
-@onready var _duration_label: Label = %DurationLabel
-@onready var _pushback_label: Label = %PushbackLabel
-@onready var _range_label: Label = %RangeLabel
 @onready var _speed_panel: Panel = %SpeedPanel
 @onready var _speed_label: Label = %SpeedLabel
 @onready var _wind_speed_label: Label = %WindSpeedLabel
 var _wind_slide := 0.0
-@onready var _weapon_tray: HBoxContainer = %WeaponTray
 @onready var _aim_chip: PanelContainer = %AimChip
 @onready var _aim_reticle_layer: Control = %AimReticleLayer
-@onready var _aim_reticle_template: TextureRect = %AimReticle
 @onready var _laser_target_reticle: LaserTargetReticleUIScript = %LaserTargetReticle
 
 var _rig: PlayerRig
@@ -137,18 +95,18 @@ var _rescue_marker_active := false
 var _rescue_scale := 1.0
 var _rescue_arrow := Vector2.ZERO
 var _camera: GliderCamera
-var _input: GliderInputScript
 var _run_score: RunScore
 var _expedition: ExpeditionState
 var _director: EonDirectorScript
 var _night_survival: NightSurvival
 var _day_night: DayNightCycle
-var _power_fill: StyleBoxFlat
-var _battery_fill: StyleBoxFlat
+var _health: PlayerHealth
+var _aim_hint_left := 5.0
 var _aim_panel: StyleBoxFlat
-var _aim_reticle_material: ShaderMaterial
-var _aim_reticle_pool: Array[MeshInstance3D] = []
-var _solar_pulse_time := 0.0
+var _aim_active := false
+var _manual_aim_sec := 0.0
+var _lock_linger := 0.0
+var _aim_reticle_pool: Array[AimBracket] = []
 var _day_summary_timer := 0.0
 var _night_warning_timer := 0.0
 var _bonus_radar_delay := 0.0
@@ -156,10 +114,7 @@ var _bonus_radar_pending_level := 0
 var _bonus_radar_pinged: Dictionary = {}
 var _bonus_radar_phase := 0
 var _bonus_radar_phase_t := 0.0
-var _bonus_radar_typed := 0.0
 var _bonus_radar_failed := false
-var _bonus_radar_ping_line := ""
-var _bonus_radar_report := ""
 var _bonus_radar_entry: Dictionary = {}
 var _bonus_objective_index := -1
 var _level_progress: Node
@@ -169,6 +124,7 @@ var _fail_fade_tween: Tween
 var _fail_fade_active := false
 var _death_board_populated := false
 var _laser_hit_hue_tween: Tween
+var _critical_pulse := 0.0
 var _fail_overlay_style: StyleBoxEmpty
 
 
@@ -176,8 +132,52 @@ const MenuUI := preload("res://scripts/ui/menu_style.gd")
 var _sunset := ColorRect.new()
 
 
+func _layout_flight_hud() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var unit := minf(screen.x / 1280.0, screen.y / 720.0)
+	var factor := float(GameSettings.preferences.get("hud_size", 100)) / 100.0
+	var span := 440.0 * unit
+	_compass_bar.custom_minimum_size = Vector2(span, 48 * unit * factor)
+	_boss_health_panel.custom_minimum_size.x = span
+	_boss_health_bar.custom_minimum_size.x = span - 48.0
+	$TopCenter.offset_left = -span * 0.5
+	$TopCenter.offset_right = span * 0.5
+	$TopCenter.offset_top = 35 * unit - 8
+	_radar.set_layout(unit, factor)
+	# Keep the aim hint above both weapon rows, including at 140% HUD size.
+	var tray_top := Readouts.INSET.y + (Readouts.WeaponReadout.SLOT.y + 18.0) * factor
+	$BottomLeft.offset_top = -tray_top * unit - 62.0 * factor
+	# Keep the landing cue just above the battery caption.
+	_sail_chip.offset_right = -38.0 * unit
+	_sail_chip.offset_left = _sail_chip.offset_right - 96.0 * factor
+	_sail_chip.offset_bottom = -(66.0 + 42.0 * factor) * unit
+	_sail_chip.offset_top = _sail_chip.offset_bottom - maxf(48.0, 52.0 * factor)
+	# Leave room for the Vestige counter, including at the largest HUD size.
+	_outpost_board.position = Vector2(screen.x - 38.0 * unit - _outpost_board.size.x,
+		(60.0 + 25.0 * factor) * unit)
+	_outpost_board.offset_bottom = _outpost_board.offset_top
+	_layout_upgrade_panel()
+
+
+func _layout_upgrade_panel() -> void:
+	# The outpost text can grow past its authored bottom offset.
+	var board := _outpost_board.get_rect()
+	var top := board.end.y + 10.0 if _outpost_board.visible else board.position.y
+	var content := _upgrade_panel.get_combined_minimum_size()
+	# A full build beside an outpost must still clear the landing cue and battery.
+	var room := maxf(1.0, _sail_chip.position.y - top - 10.0)
+	var fit := minf(1.0, room / maxf(content.y, 1.0))
+	_upgrade_panel.size = content
+	_upgrade_panel.scale = Vector2.ONE * fit
+	_upgrade_panel.position = Vector2(board.end.x - content.x * fit, top)
+
+
 func apply_preferences() -> void:
+	_layout_flight_hud()
 	var factor := float(GameSettings.preferences.get("hud_size",100)) / 100.0
+	var reduced := bool(GameSettings.preferences.get("reduced", false))
+	_projection.preferences(factor, reduced)
+	_readouts.preferences(factor, reduced)
 	for label in find_children("*","Label",true,false):
 		if _stopped_overlay.is_ancestor_of(label):
 			continue
@@ -194,6 +194,11 @@ func _ready() -> void:
 	_held_chip_style.set_border_width_all(AIM_BORDER_ACTIVE_PX)
 	_set_air_chip(_board_chip, false, false)
 	_set_air_chip(_dive_chip, false, false)
+	get_viewport().size_changed.connect(_layout_flight_hud)
+	_upgrade_panel.minimum_size_changed.connect(_layout_upgrade_panel)
+	_upgrade_panel.visibility_changed.connect(_layout_upgrade_panel)
+	_outpost_board.resized.connect(_layout_upgrade_panel)
+	_outpost_board.visibility_changed.connect(_layout_upgrade_panel)
 	apply_preferences()
 	_sunset.material = preload("res://themes/dune_sky.tres")
 	_sunset.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -207,6 +212,7 @@ func _ready() -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.draw.connect(_draw_embers.bind(shade))
 	for b in [_try_again_button,_restart_button,_main_menu_button]:
+		_menu_audio.watch(b)
 		MenuUI.style(b, b == _try_again_button)
 		b.custom_minimum_size = Vector2(342,72)
 	_death_buttons.add_theme_constant_override("separation",22)
@@ -216,14 +222,11 @@ func _ready() -> void:
 	_rig = get_parent() as PlayerRig
 	if _rig != null:
 		_player = _rig.get_node_or_null("Glider") as GliderPlayer
-		_input = _rig.get_node_or_null("GliderInput") as GliderInputScript
 		_camera = _rig.get_node_or_null("Glider/GliderCamera") as GliderCamera
 		if _camera == null:
 			_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
 	else:
 		_player = get_parent() as GliderPlayer
-		if _player != null:
-			_input = _player.get_node_or_null("GliderInput") as GliderInputScript
 	_run_score = get_tree().get_first_node_in_group("run_score") as RunScore
 	_expedition = get_tree().get_first_node_in_group("expedition_state") as ExpeditionState
 	_director = get_tree().get_first_node_in_group("eon_director") as EonDirectorScript
@@ -236,7 +239,6 @@ func _ready() -> void:
 			_director.attempt_started.connect(_on_attempt_started)
 		_on_integrity_changed(_director.integrity)
 		_on_objective_changed(_director.get_objective_text())
-		_update_integrity_panel_visibility()
 	if _night_survival != null:
 		_night_survival.night_warning.connect(_on_night_warning)
 		_night_survival.safe_changed.connect(_on_night_safe_changed)
@@ -246,8 +248,6 @@ func _ready() -> void:
 		_day_night.dawn.connect(_clear_night_warning)
 	if _night_warning_panel != null:
 		_night_warning_panel.visible = false
-	if _bonus_radar_panel != null:
-		_bonus_radar_panel.visible = false
 	_hide_bonus_objective()
 	call_deferred("_bind_level_progress")
 	call_deferred("_bind_boss_director")
@@ -262,42 +262,37 @@ func _ready() -> void:
 		_restart_button.text = "New game"
 	if _main_menu_button != null:
 		_main_menu_button.pressed.connect(_on_main_menu_pressed)
-	if _kill_test_button != null:
-		_kill_test_button.pressed.connect(_on_kill_test_pressed)
 	if _day_label != null:
 		_day_label.visible = false
 	if _death_buttons != null:
 		_death_buttons.visible = false
-	if _integrity_panel != null:
-		_integrity_panel.visible = false
 	if _fail_fade != null:
 		_fail_fade.visible = false
 		_fail_fade.color = Color(0, 0, 0, 0)
 		_fail_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_fail_fade.z_index = 100
 	if _laser_hit_hue != null:
+		var edge_flash := ShaderMaterial.new()
+		edge_flash.shader = preload("res://shaders/flight_damage.gdshader")
+		_laser_hit_hue.material = edge_flash
 		_laser_hit_hue.visible = false
 		_laser_hit_hue.color = Color(DAMAGE_FLASH_COLOR.r, DAMAGE_FLASH_COLOR.g, DAMAGE_FLASH_COLOR.b, 0.0)
 		_laser_hit_hue.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_laser_hit_hue.z_index = 95
+		_laser_hit_hue.z_index = -1
 	call_deferred("_connect_weapon_tray")
 	if _stopped_overlay != null:
 		_stopped_overlay.z_index = 101
 	_fail_overlay_style = StyleBoxEmpty.new()
-	_power_fill = _power_bar.get_theme_stylebox("fill").duplicate() as StyleBoxFlat
-	_power_bar.add_theme_stylebox_override("fill", _power_fill)
-	if _battery_bar != null:
-		_battery_fill = _battery_bar.get_theme_stylebox("fill").duplicate() as StyleBoxFlat
-		_battery_bar.add_theme_stylebox_override("fill", _battery_fill)
-		if _battery_fill != null:
-			_battery_fill.bg_color = BATTERY_COLOR_EMPTY
+	if _rig != null:
+		_health = _rig.get_node_or_null("PlayerHealth") as PlayerHealth
+	if _health != null and _player != null:
+		_projection.bind_health(_health)
+		var bar := _player.get_node_or_null("PlayerHealthBar") as PlayerHealthBar
+		if bar != null:
+			bar.set_projected(true)
 	if _aim_chip != null:
 		_aim_panel = _make_aim_panel_style()
 		_aim_chip.add_theme_stylebox_override("panel", _aim_panel)
-	_setup_aim_reticle()
-	if _stop_chip != null:
-		_stop_chip.visible = false
-		_stop_chip.gui_input.connect(_on_stop_chip_gui_input)
 	if _sail_chip != null:
 		_sail_chip.visible = false
 		_sail_chip.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -315,61 +310,24 @@ func _ready() -> void:
 
 
 func _connect_weapon_tray() -> void:
-	_layout_weapon_tray_slots()
-	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
-	if state != null and not state.weapons_changed.is_connected(_refresh_weapon_tray):
-		state.weapons_changed.connect(_refresh_weapon_tray)
-	_refresh_weapon_tray()
-
-
-func _layout_weapon_tray_slots() -> void:
-	if _weapon_tray == null:
-		return
-	for slot in _weapon_tray.get_children():
-		var icon := slot.get_node_or_null("Frame/Icon") as TextureRect
-		if icon == null:
-			continue
-		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 2)
-		icon.custom_minimum_size = Vector2.ZERO
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-
-
-func _refresh_weapon_tray() -> void:
-	if _weapon_tray == null:
-		return
-	var owned := PackedStringArray()
 	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 	if state != null:
-		owned = state.owned_weapon_ids()
-	var slots := _weapon_tray.get_children()
-	for i in slots.size():
-		var slot := slots[i] as Control
-		if slot == null:
-			continue
-		var icon := slot.get_node_or_null("Frame/Icon") as TextureRect
-		var name_label := slot.get_node_or_null("Name") as Label
-		if i >= owned.size():
-			if icon != null:
-				icon.texture = null
-			if name_label != null:
-				name_label.text = ""
-			var empty_level := slot.get_node_or_null("Level") as Label
-			if empty_level != null:
-				empty_level.text = ""
-			continue
-		var family := StringName(owned[i])
-		var unlock := UpgradeCatalog.unlock_id_for(family)
-		var level := 1
-		if state != null:
-			level = maxi(state.weapon_level(family), 1)
-		if icon != null:
-			icon.texture = UpgradeCatalog.icon_for_weapon_level(family, level)
-		if name_label != null:
-			name_label.text = UpgradeCatalog.hud_weapon_name(unlock)
-		var level_label := slot.get_node_or_null("Level") as Label
-		if level_label != null:
-			level_label.text = "Level %d" % level
+		state.weapons_changed.connect(_readouts.set_loadout.bind(state))
+		_readouts.set_loadout(state)
+		state.upgrades_changed.connect(_update_upgrades.bind(state))
+		if _health != null:
+			_health.shield_triggered.connect(_update_upgrades.bind(state))
+		_update_upgrades(state)
+
+
+func _update_instruments(delta: float) -> void:
+	_readouts.visible = not _player.is_run_ended()
+	# The thruster gets sunlight first. Only the surplus goes to the battery.
+	var solar := _player.is_solar_charging()
+	var charging_battery := solar and _player.get_charge_ratio() >= 1.0
+	_readouts.set_battery(_player.get_battery_ratio(), charging_battery, delta)
+	if _health != null:
+		_projection.update_flight(_player, _camera, delta, solar and not charging_battery)
 
 
 func _lock_eon_tracker_layout() -> void:
@@ -411,29 +369,24 @@ func _draw_embers(canvas: ColorRect) -> void:
 func _process(delta: float) -> void:
 	if _player == null and _rig != null:
 		_player = _rig.get_node_or_null("Glider") as GliderPlayer
-	if _input == null and _rig != null:
-		_input = _rig.get_node_or_null("GliderInput") as GliderInputScript
 	if _player == null:
 		return
 
-	_update_power_meter(delta)
 	var airborne := _player.is_gliding() and not _player.is_run_ended()
 	_set_air_chip(_board_chip, airborne, _player.is_manually_tilting())
 	_set_air_chip(_dive_chip, airborne, _player.is_diving())
 	_update_landing_tip(delta)
 	_update_landing_guide(delta)
 	_update_landing_feedback()
-	_update_stop_chip()
-	_update_aim_chip()
+	_update_aim_chip(delta)
 	_update_compass()
 	_update_outpost_board()
 	_update_night_warning(delta)
 	_update_bonus_radar(delta)
 	_update_safe_chip(delta)
-	_update_integrity_bar()
 	_update_eon_tracker()
 	_update_speedometer(delta)
-	_update_rifle_debug()
+	_update_instruments(delta)
 
 	var show_death_overlay := _is_death_overlay_active()
 	if not show_death_overlay:
@@ -465,51 +418,39 @@ func _is_death_overlay_active() -> bool:
 	)
 
 
-func _on_integrity_changed(value: int) -> void:
-	_update_integrity_bar(value)
-	_update_integrity_panel_visibility()
+func _on_integrity_changed(_value: int) -> void:
+	_refresh_mission()
 
 
 func _on_run_started() -> void:
 	_death_board_populated = false
-	_update_integrity_panel_visibility()
+	_refresh_mission()
 
 
 func _on_attempt_started() -> void:
+	_projection.reset_motion()
+	_refresh_mission()
 	_clear_bonus_radar_pings()
 	_bind_level_progress()
 	_arm_bonus_radar_for_level(_current_level())
 	_hide_boss_health_bar()
 
 
-func _on_objective_changed(text: String) -> void:
-	if _objective_label != null:
-		_objective_label.text = text
-	if _objective_panel != null:
-		_objective_panel.visible = true
-	_update_integrity_panel_visibility()
+func _on_objective_changed(_text: String) -> void:
+	_refresh_mission()
 
 
-func _update_integrity_panel_visibility() -> void:
-	if _integrity_panel == null:
+func _refresh_mission() -> void:
+	if _director == null:
 		return
-	_integrity_panel.visible = _director != null and _director.has_collected_eon()
-
-
-func _update_integrity_bar(value: int = -1) -> void:
-	if _integrity_bar == null:
-		return
-	if value < 0 and _director != null:
-		value = _director.integrity
-	if value < 0:
-		value = 100
-	var rescue := _director != null and _director.is_rescuing_eon()
-	var remaining := _director.remaining_integrity() if rescue else float(value)
-	_integrity_bar.value = remaining
-	if _integrity_label != null:
-		var percent := _director.integrity_text() if rescue else "%d%%" % value
-		_integrity_label.text = "E.O.N Integrity  " + percent
-	_update_integrity_panel_visibility()
+	# Integrity persists across retries, but the tower only matters while carrying E.O.N.
+	var integrity := -1
+	if _director.has_collected_eon():
+		integrity = roundi(_director.remaining_integrity()) if _director.is_rescuing_eon() else _director.integrity
+	if _director.is_awaiting_eon():
+		_readouts.set_mission(_director.get_objective_text().to_upper(), integrity)
+	else:
+		_readouts.set_mission("GET TO UPGRADE TOWER %02d" % _director.next_upgrade_tower_label.to_int(), integrity)
 
 
 func _update_eon_tracker() -> void:
@@ -654,6 +595,8 @@ func _hide_fail_fade() -> void:
 
 
 func _on_try_again_pressed() -> void:
+	if _director != null and _director.awaiting_death_choice and _director.can_try_again():
+		_menu_audio.play(&"retry")
 	# Clear the black fail fade before resetting lighting so dawn isn't
 	# revealed from under a night-tinted death screen.
 	_hide_fail_fade()
@@ -665,74 +608,14 @@ func _on_try_again_pressed() -> void:
 
 func _on_restart_pressed() -> void:
 	if _director != null:
+		_menu_audio.play(&"confirm")
 		_director.request_restart()
 
 
 func _on_main_menu_pressed() -> void:
 	if _director != null:
+		_menu_audio.play(&"back")
 		_director.request_main_menu()
-
-
-func _on_kill_test_pressed() -> void:
-	if _director != null:
-		_director.kill_player_for_debug()
-	elif _player != null and not _player.is_run_ended():
-		_player.end_run("death")
-
-
-func _update_power_meter(delta: float) -> void:
-	var power_ratio := _player.get_charge_ratio()
-	var overheat_ratio := _player.get_overheat_cooldown_ratio()
-	var cooling_progress := 1.0 - overheat_ratio
-
-	_power_bar.value = power_ratio * 100.0
-	_power_percent_label.text = "%d%%" % int(roundf(power_ratio * 100.0))
-
-	if _player.is_run_ended():
-		_power_label.text = "STOPPED"
-	elif _player.is_overheated():
-		_power_label.text = "COOLING"
-	else:
-		_power_label.text = "Thruster Charge"
-
-	var solar_active := _player.is_solar_charging()
-	_boost_chip.visible = _player.is_boost_active() and not _player.is_run_ended()
-	# Solar energy fills the thruster first, then the battery.
-	_charging_label.visible = solar_active and power_ratio >= 1.0
-	_update_battery_meter()
-
-	if _power_fill == null:
-		return
-
-	if _player.is_run_ended():
-		_power_fill.bg_color = POWER_COLOR_EMPTY
-	elif _player.is_overheated():
-		_power_fill.bg_color = POWER_COLOR_OVERHEAT.lerp(POWER_COLOR_NORMAL, cooling_progress)
-	elif solar_active:
-		_solar_pulse_time += delta * 4.0
-		var pulse := (sin(_solar_pulse_time) + 1.0) * 0.5
-		_power_fill.bg_color = POWER_COLOR_NORMAL.lerp(POWER_COLOR_SOLAR, pulse)
-	elif power_ratio < POWER_LOW_THRESHOLD:
-		_power_fill.bg_color = POWER_COLOR_LOW
-	else:
-		_power_fill.bg_color = POWER_COLOR_NORMAL
-
-
-func _update_battery_meter() -> void:
-	if _battery_bar == null:
-		return
-	var battery_ratio := _player.get_battery_ratio()
-	_battery_bar.value = battery_ratio * 100.0
-	if _battery_label != null:
-		_battery_label.text = "Battery"
-	if _battery_fill == null:
-		return
-	if _player.is_run_ended() or battery_ratio <= 0.0:
-		_battery_fill.bg_color = BATTERY_COLOR_EMPTY
-	elif battery_ratio < POWER_LOW_THRESHOLD:
-		_battery_fill.bg_color = BATTERY_COLOR_LOW
-	else:
-		_battery_fill.bg_color = BATTERY_COLOR_NORMAL
 
 
 func _on_night_warning() -> void:
@@ -834,18 +717,16 @@ func _clear_bonus_radar_pings() -> void:
 	_bonus_radar_pending_level = 0
 	_bonus_radar_delay = 0.0
 	_bonus_radar_entry = {}
-	_bonus_radar_report = ""
-	_bonus_radar_ping_line = ""
 	_hide_bonus_objective()
 	_clear_bonus_radar()
 
 
 func _clear_bonus_radar() -> void:
 	_bonus_radar_phase = RADAR_IDLE
+	bonus_radar_changed.emit(RADAR_IDLE, false)
 	_bonus_radar_phase_t = 0.0
-	_bonus_radar_typed = 0.0
-	if _bonus_radar_panel != null:
-		_bonus_radar_panel.visible = false
+	if _bonus_objective_index < 0:
+		_radar.hide()
 
 
 func _arm_bonus_radar_for_level(level: int) -> void:
@@ -876,83 +757,38 @@ func _update_bonus_radar(delta: float) -> void:
 				if pending == _current_level():
 					_try_show_bonus_radar(pending)
 	if _bonus_radar_phase == RADAR_IDLE:
-		if _bonus_radar_panel != null:
-			_bonus_radar_panel.visible = false
 		return
 	_bonus_radar_phase_t += delta
 	match _bonus_radar_phase:
 		RADAR_PING:
-			_set_bonus_radar_text(_bonus_radar_ping_line)
 			if _bonus_radar_phase_t >= BONUS_RADAR_PING_SEC:
 				_begin_bonus_radar_scan()
 		RADAR_SCAN:
-			_set_bonus_radar_text("%s\n\n%s" % [_bonus_radar_ping_line, _scanning_line(_bonus_radar_phase_t)])
+			_radar.scan(_bonus_radar_phase_t / BONUS_RADAR_SCAN_SEC)
 			if _bonus_radar_phase_t >= BONUS_RADAR_SCAN_SEC:
 				_bonus_radar_phase = RADAR_TYPE
 				_bonus_radar_phase_t = 0.0
-				_bonus_radar_typed = 0.0
+				_radar.report(LevelRun.world_seed(), _bonus_radar_entry, _bonus_radar_failed)
+				bonus_radar_changed.emit(RADAR_TYPE, _bonus_radar_failed)
 		RADAR_TYPE:
-			_bonus_radar_typed += delta * BONUS_RADAR_TYPE_CPS
-			var typed_n := mini(int(_bonus_radar_typed), _bonus_radar_report.length())
-			_set_bonus_radar_text("%s\n\n%s" % [_bonus_radar_ping_line, _bonus_radar_report.substr(0, typed_n)])
-			if typed_n >= _bonus_radar_report.length():
-				_bonus_radar_phase = RADAR_HOLD
-				_bonus_radar_phase_t = 0.0
-		RADAR_HOLD:
-			_set_bonus_radar_text("%s\n\n%s" % [_bonus_radar_ping_line, _bonus_radar_report])
 			if _bonus_radar_phase_t >= BONUS_RADAR_HOLD_SEC:
-				_finish_bonus_radar_toast()
+				_bonus_objective_index = int(_bonus_radar_entry["tower_index"])
+				_radar.pin()
+				_clear_bonus_radar()
 
 
 func _begin_bonus_radar_scan() -> void:
-	var world_seed := LevelRun.world_seed()
 	var level := int(_bonus_radar_entry.get("level", 0))
-	_bonus_radar_failed = BonusTowerPlanner.scan_failed(world_seed, level)
-	_bonus_radar_report = BonusTowerPlanner.scan_report_text(world_seed, _bonus_radar_entry, _bonus_radar_failed)
+	_bonus_radar_failed = BonusTowerPlanner.scan_failed(LevelRun.world_seed(), level)
 	_bonus_radar_phase = RADAR_SCAN
 	_bonus_radar_phase_t = 0.0
-
-
-func _scanning_line(elapsed: float) -> String:
-	var dots := BonusTowerPlanner.scanning_dots(int(elapsed / BONUS_RADAR_DOT_SEC))
-	if dots.is_empty():
-		return ""
-	return "Scanning %s" % dots
-
-
-func _set_bonus_radar_text(text: String) -> void:
-	if _bonus_radar_label == null:
-		return
-	_bonus_radar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_bonus_radar_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	_bonus_radar_label.text = text
-
-
-func _finish_bonus_radar_toast() -> void:
-	_show_bonus_objective_from_scan()
-	_clear_bonus_radar()
-
-
-func _show_bonus_objective_from_scan() -> void:
-	var north := bool(_bonus_radar_entry.get("north", true))
-	var distance := BonusTowerPlanner.distance_label(int(_bonus_radar_entry.get("tier", 1)))
-	var upgrades := int(_bonus_radar_entry.get("offer_count", 0))
-	var text := BonusTowerPlanner.bonus_objective_text(north, distance, upgrades, _bonus_radar_failed)
-	_bonus_objective_index = int(_bonus_radar_entry.get("tower_index", -1))
-	if _bonus_objective_title != null:
-		_bonus_objective_title.visible = true
-	if _bonus_objective_label != null:
-		_bonus_objective_label.text = text
-		_bonus_objective_label.visible = true
+	_radar.scan(0.0)
+	bonus_radar_changed.emit(RADAR_SCAN, false)
 
 
 func _hide_bonus_objective() -> void:
 	_bonus_objective_index = -1
-	if _bonus_objective_title != null:
-		_bonus_objective_title.visible = false
-	if _bonus_objective_label != null:
-		_bonus_objective_label.visible = false
-		_bonus_objective_label.text = ""
+	_radar.hide()
 
 
 func _update_bonus_objective_visit() -> void:
@@ -987,16 +823,12 @@ func _try_show_bonus_radar(level: int) -> void:
 		return
 	_bonus_radar_pinged[level] = true
 	_bonus_radar_entry = info.duplicate()
-	_bonus_radar_ping_line = BonusTowerPlanner.radar_text(bool(info.get("north", true)))
-	_bonus_radar_report = ""
+	_hide_bonus_objective()
 	_bonus_radar_failed = false
 	_bonus_radar_phase = RADAR_PING
 	_bonus_radar_phase_t = 0.0
-	_bonus_radar_typed = 0.0
-	_set_bonus_radar_text(_bonus_radar_ping_line)
-	if _bonus_radar_panel != null:
-		_bonus_radar_panel.visible = true
-		_bonus_radar_panel.modulate = Color.WHITE
+	_radar.ping(bool(info["north"]))
+	bonus_radar_changed.emit(RADAR_PING, false)
 
 
 func _bonus_radar_info_for_level(level: int) -> Dictionary:
@@ -1060,10 +892,7 @@ func _update_stopped_overlay() -> void:
 func _update_compass() -> void:
 	if _compass_bar == null:
 		return
-	if _camera == null and _rig != null:
-		_camera = _rig.get_node_or_null("Glider/GliderCamera") as GliderCamera
-		if _camera == null:
-			_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
+	_ensure_camera()
 	if _camera == null:
 		return
 
@@ -1278,62 +1107,98 @@ func _update_landing_feedback() -> void:
 	_sail_chip.position = pos.clamp(Vector2.ONE * 12.0, screen - _sail_chip.size - Vector2.ONE * 12.0)
 
 
-func _update_stop_chip() -> void:
-	if _player == null or _stop_chip == null:
-		return
-
-	var speed := MathUtil.horizontal_speed(_player.velocity)
-	var show_chip := (_player.is_braking() or speed > 0.8) and not _player.is_run_ended()
-	_stop_chip.visible = show_chip
-	if not show_chip:
-		return
-
-	_stop_label.text = "STOP"
-	if _player.is_braking():
-		_stop_label.add_theme_color_override("font_color", Color(0.98, 0.82, 0.45, 1))
-	else:
-		_stop_label.remove_theme_color_override("font_color")
-
-
-func _update_aim_chip() -> void:
+func _update_aim_chip(delta: float) -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
-	if _aim_panel != null:
+	if _aim_panel != null and aiming != _aim_active:
 		_apply_aim_border(aiming)
-	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming)
+	_aim_hint_left = 0.0 if aiming else maxf(0.0, _aim_hint_left - delta)
+	_aim_chip.visible = _aim_hint_left > 0.0 and _director != null and not _director.has_collected_eon()
+	_aim_active = aiming
+	_update_aim_lock_reticles(_rig != null and _rig.should_show_player_reticle(), aiming, delta)
 
 
-func _setup_aim_reticle() -> void:
-	_aim_reticle_material = ShaderMaterial.new()
-	_aim_reticle_material.shader = AimReticleShader
-	_aim_reticle_material.set_shader_parameter("albedo_tex", AimReticleTexture)
-	_aim_reticle_material.set_shader_parameter("color_tint", AIM_RETICLE_TINT)
-	_aim_reticle_material.set_shader_parameter("glow_strength", AIM_RETICLE_GLOW)
-	if _aim_reticle_layer != null:
-		_aim_reticle_layer.visible = false
-		_aim_reticle_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if _aim_reticle_template != null:
-		_aim_reticle_template.visible = false
+func _update_manual_aim(active: bool, playing: bool, delta: float) -> void:
+	# Camera aim and auto-fire can show the same brackets without a button
+	# press. Track the hold across physics and render frames, even on an empty sky.
+	var pressed := Input.is_action_pressed(&"aim")
+	if active and pressed:
+		if _manual_aim_sec == 0.0:
+			aim_engaged.emit()
+		_manual_aim_sec += delta
+	elif _manual_aim_sec > 0.0:
+		_manual_aim_sec = 0.0
+		_lock_linger = 0.0
+		if playing and not pressed and _rig != null and _rig.is_look_input_enabled():
+			aim_released.emit()
 
 
-func _update_aim_lock_reticles(show_reticle: bool, aiming: bool) -> void:
-	if not show_reticle:
-		_hide_aim_reticle_pool()
+func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -> void:
+	if not show_reticle and not _aim_reticle_layer.visible:
 		return
 	_ensure_camera()
-	var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
-	_ensure_aim_reticle_pool(locks.size())
-	var muzzle := _aim_muzzle_origin()
-	var shown := 0
-	for lock in locks:
-		var world_pos := WeaponTargeting.lock_point(lock, muzzle) + Vector3.UP * AIM_RETICLE_LIFT_M
-		if _camera != null and _camera.is_position_behind(world_pos):
+	var playing := _camera != null and visible and (_player == null or not _player.is_run_ended())
+	var enabled := show_reticle and playing
+	_update_manual_aim(enabled and aiming, playing, delta)
+	if enabled != is_in_group(WeaponTargeting.RETICLE_OBSERVERS):
+		if enabled:
+			add_to_group(WeaponTargeting.RETICLE_OBSERVERS)
+		else:
+			remove_from_group(WeaponTargeting.RETICLE_OBSERVERS)
+	var active := enabled
+	if enabled:
+		var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
+		for target in locks:
+			_bracket_for(target, aiming).tracked = true
+	if _aim_reticle_pool.is_empty():
+		_aim_reticle_layer.visible = active
+		return
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	var pixels := _aim_reticle_layer.get_viewport_transform().get_scale()
+	var locked := false
+	for marker in _aim_reticle_pool:
+		if marker.target_id == 0:
 			continue
-		var marker := _aim_reticle_pool[shown]
-		_place_aim_reticle(marker, world_pos)
-		marker.visible = true
-		shown += 1
-	for i in range(shown, _aim_reticle_pool.size()):
-		_aim_reticle_pool[i].visible = false
+		if not playing:
+			marker.release()
+		else:
+			if not enabled:
+				marker.tracked = false
+			marker.advance(_camera, delta, aiming, reduced, pixels)
+			if _manual_aim_sec >= AimBracket.LOCK_SEC and not locked:
+				locked = marker.has_visible_lock()
+			active = active or marker.target_id != 0
+	_aim_reticle_layer.visible = active
+	# Treat simultaneous locks and rapid handoffs within a swarm as one cue.
+	if locked:
+		if _lock_linger <= 0.0:
+			aim_locked.emit()
+		_lock_linger = AIM_LOCK_REARM_SEC
+	elif _lock_linger > 0.0:
+		_lock_linger = maxf(0.0, _lock_linger - delta)
+
+
+## Watch for a hit before the shot is polled. Only current locks stay marked.
+func watch_primary_shot(target: Node3D) -> void:
+	if target.get_viewport() == get_viewport():
+		_bracket_for(target, _aim_active).tracked = true
+
+
+func _bracket_for(target: Node3D, aiming: bool) -> AimBracket:
+	# Pooled slots follow identity, so reordering a volley never moves a
+	# hit flash to another enemy. Fading slots keep their last world point.
+	var id := target.get_instance_id()
+	var available: AimBracket
+	for marker in _aim_reticle_pool:
+		if marker.target_id == id:
+			return marker
+		if marker.target_id == 0:
+			available = marker
+	if available == null:
+		available = AimBracket.new()
+		_aim_reticle_layer.add_child(available)
+		_aim_reticle_pool.append(available)
+	available.acquire(target, aiming)
+	return available
 
 
 func _collect_fired_targets() -> Array[Node3D]:
@@ -1373,12 +1238,6 @@ func _collect_aim_lock_targets() -> Array[Node3D]:
 	return out
 
 
-func _aim_muzzle_origin() -> Vector3:
-	if _player == null or not is_instance_valid(_player):
-		return Vector3.ZERO
-	return _player.global_position + Vector3.UP * AutoRifle.MUZZLE_UP_M
-
-
 func _ensure_camera() -> void:
 	if _camera != null:
 		return
@@ -1389,88 +1248,10 @@ func _ensure_camera() -> void:
 		_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
 
 
-func _ensure_aim_reticle_pool(count: int) -> void:
-	_ensure_camera()
-	while _aim_reticle_pool.size() < count:
-		_aim_reticle_pool.append(_make_aim_reticle_marker())
-
-
-func _make_aim_reticle_marker() -> MeshInstance3D:
-	var marker := MeshInstance3D.new()
-	marker.name = "AimLockReticle3D"
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var quad := QuadMesh.new()
-	quad.size = Vector2(AIM_RETICLE_SIZE_M, AIM_RETICLE_SIZE_M)
-	marker.mesh = quad
-	marker.material_override = _aim_reticle_material
-	## Face the camera every frame via billboard flag on a StandardMaterial fallback path;
-	## ShaderMaterial quads need manual facing in _place_aim_reticle.
-	marker.visible = false
-	var host := _aim_world_host()
-	host.add_child(marker)
-	return marker
-
-
-func _aim_world_host() -> Node:
-	if _rig != null and is_instance_valid(_rig):
-		return _rig
-	var tree := get_tree()
-	if tree != null and tree.current_scene != null:
-		return tree.current_scene
-	return self
-
-
-func _place_aim_reticle(marker: MeshInstance3D, world_pos: Vector3) -> void:
-	var quad := marker.mesh as QuadMesh
-	if quad != null:
-		quad.size = Vector2(AIM_RETICLE_SIZE_M, AIM_RETICLE_SIZE_M)
-	marker.global_position = world_pos
-	_ensure_camera()
-	if _camera == null:
-		return
-	var to_cam := _camera.global_position - world_pos
-	if to_cam.length_squared() < 0.0001:
-		return
-	## QuadMesh faces +Z; looking_at aims -Z at the camera, then flip 180°.
-	marker.global_basis = Basis.looking_at(to_cam, Vector3.UP).rotated(Vector3.UP, PI)
-
-
-func _hide_aim_reticle_pool() -> void:
-	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker):
-			marker.visible = false
-
-
-func _clear_aim_reticle_pool() -> void:
-	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker):
-			marker.queue_free()
-	_aim_reticle_pool.clear()
-
-
-func _exit_tree() -> void:
-	_clear_aim_reticle_pool()
-
-
-## Test helper: show/hide pooled 3D markers at explicit world positions.
-func set_aim_lock_reticles_for_test(world_positions: Array) -> void:
-	_setup_aim_reticle()
-	if world_positions.is_empty():
-		_hide_aim_reticle_pool()
-		return
-	_ensure_aim_reticle_pool(world_positions.size())
-	for i in world_positions.size():
-		var marker := _aim_reticle_pool[i]
-		_place_aim_reticle(marker, world_positions[i] as Vector3)
-		marker.visible = true
-	for i in range(world_positions.size(), _aim_reticle_pool.size()):
-		_aim_reticle_pool[i].visible = false
-
-
 func visible_aim_lock_reticle_count() -> int:
 	var n := 0
 	for marker in _aim_reticle_pool:
-		if marker != null and is_instance_valid(marker) and marker.visible:
+		if marker.visible:
 			n += 1
 	return n
 
@@ -1481,7 +1262,7 @@ func _make_aim_panel_style() -> StyleBoxFlat:
 	panel.content_margin_top = 10.0
 	panel.content_margin_right = 12.0
 	panel.content_margin_bottom = 10.0
-	panel.bg_color = Color("091427e8")
+	panel.bg_color = Color("09142798")
 	panel.corner_radius_top_left = 8
 	panel.corner_radius_top_right = 8
 	panel.corner_radius_bottom_right = 8
@@ -1526,165 +1307,67 @@ func _update_speedometer(delta: float) -> void:
 	_wind_speed_label.visible = _wind_slide > 0.0
 
 
-func _update_rifle_debug() -> void:
-	if _rifle_debug_panel == null:
-		return
-	var extras := 0
-	var reduction := 0.0
-	var bonus := 0.0
-	var speed_bonus := 0.0
-	var glider_bonus := 0.0
-	var glide_bonus := 0.0
-	var steering_bonus := 0.0
-	var regen := 0.0
-	var health_bonus := 0
-	var luck := 0
-	var retention := 0.0
-	var crit := 0.0
-	var duration := 0.0
-	var pushback := 0.0
-	var range_bonus := 0.0
-	var bounce := 0
-	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
-	if state != null:
-		extras = state.hud_extra_projectiles()
-		reduction = state.hud_attack_speed_reduction()
-		bonus = state.hud_damage_bonus()
-		speed_bonus = state.hud_projectile_speed_bonus()
-		glider_bonus = state.glider_speed_bonus
-		glide_bonus = clampf(state.glide_bonus, 0.0, UpgradeCatalog.GLIDE_CAP)
-		steering_bonus = clampf(state.steering_bonus, 0.0, UpgradeCatalog.STEERING_CAP)
-		regen = state.health_regen_per_sec
-		health_bonus = state.max_health_bonus
-		luck = state.luck_bonus
-		retention = clampf(state.momentum_retention, 0.0, UpgradeCatalog.MOMENTUM_RETENTION_CAP)
-		crit = clampf(state.hud_crit_chance(), 0.0, UpgradeCatalog.CRIT_CAP)
-		duration = state.hud_duration_bonus()
-		pushback = state.hud_pushback_bonus()
-		range_bonus = state.hud_range_bonus()
-		bounce = state.hud_bounce_count()
-	var any := false
-	any = _show_upgrade_line(
-		_rifle_cooldown_label,
-		"Attack Speed %d%%" % int(roundf(reduction * 100.0)),
-		reduction > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_rifle_projectiles_label,
-		"Projectiles %d" % AutoRifle.projectile_count_for(extras),
-		extras > 0
-	) or any
-	any = _show_upgrade_line(
-		_rifle_damage_label,
-		"Damage %d%%" % int(roundf(bonus * 100.0)),
-		bonus > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_rifle_projectile_speed_label,
-		"Projectile Speed %d%%" % int(roundf(speed_bonus * 100.0)),
-		speed_bonus > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_glider_speed_label,
-		"Glider Speed %d%%" % int(roundf(glider_bonus * 100.0)),
-		glider_bonus > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_glide_label,
-		"Glide %d%%" % int(roundf(glide_bonus * 100.0)),
-		glide_bonus > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_steering_label,
-		"Steering %d%%" % int(roundf(steering_bonus * 100.0)),
-		steering_bonus > 0.0
-	) or any
-	var permanent := state.permanent_summary if state != null else ""
-	any = _show_upgrade_line(_run_bonus_label, permanent, not permanent.is_empty()) or any
-	any = _show_upgrade_line(
-		_hp_regen_label,
-		"HP Regen %s" % UpgradeCatalog.hp_regen_period_text(
-			regen * UpgradeCatalog.HP_REGEN_PERIOD_SEC
-		),
-		regen > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_health_label,
-		"Health %d" % (PlayerHealth.BASE_HEALTH + health_bonus),
-		health_bonus > 0
-	) or any
-	any = _show_upgrade_line(_luck_label, "Luck +%d" % luck, luck > 0) or any
-	any = _show_upgrade_line(
-		_momentum_retention_label,
-		"Momentum Retention %d%%" % int(roundf(retention * 100.0)),
-		retention > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_crit_label,
-		"Crit %d%%" % int(roundf(crit * 100.0)),
-		crit > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_bounce_label,
-		"Bounce %d" % bounce,
-		bounce > 0
-	) or any
-	any = _show_upgrade_line(
-		_duration_label,
-		"Duration %d%%" % int(roundf(duration * 100.0)),
-		duration > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_pushback_label,
-		"Pushback %d%%" % int(roundf(pushback * 100.0)),
-		pushback > 0.0
-	) or any
-	any = _show_upgrade_line(
-		_range_label,
-		"Range %d%%" % int(roundf(range_bonus * 100.0)),
-		range_bonus > 0.0
-	) or any
-	%PermanentTitle.visible = any
-	var temporary := _update_temporary_rows(state)
-	%TemporaryTitle.visible = temporary
-	_rifle_debug_panel.visible = any or temporary
+func _update_upgrades(state: RunUpgradeState) -> void:
+	# Use the pause report's stacked totals. Build rows only when rewards change.
+	var permanent := 0
+	for entry in state.death_upgrade_summary():
+		_set_upgrade_row(_permanent_rows, permanent, entry.icon, entry.label, HUD_STYLE.WHITE)
+		permanent += 1
+	for id in state.permanent_reward_ids():
+		var text := "%s +%d%%" % [String(id).capitalize(), state.permanent_bonuses[id]]
+		_set_upgrade_row(_permanent_rows, permanent, state.keep_going_rewards.icon_for(id),
+			text, HUD_STYLE.ICE, HUD_STYLE.ICE)
+		permanent += 1
+	_permanent_rows.columns = 2 if permanent > 11 else 1
+	_show_upgrade_rows(_permanent_rows, %PermanentTitle, permanent)
+
+	var temporary := 0
+	for id in state.temporary_tiers:
+		if id == &"shield" and state.shield_charges == 0:
+			continue
+		_set_temporary_row(temporary, state, id)
+		temporary += 1
+	_show_upgrade_rows(_temporary_rows, %TemporaryTitle, temporary)
+	_upgrade_panel.visible = permanent + temporary > 0
 
 
-func _update_temporary_rows(state: RunUpgradeState) -> bool:
-	var count := 0
-	if state != null:
-		for id in state.temporary_tiers:
-			if id == &"shield" and state.shield_charges == 0:
-				continue
-			_set_temporary_row(count, state, id)
-			count += 1
-	for i in range(count, _temporary_rows.get_child_count()):
-		_temporary_rows.get_child(i).hide()
-	_temporary_rows.visible = count > 0
-	return count > 0
+func _show_upgrade_rows(rows: Container, title: Label, count: int) -> void:
+	for i in range(count, rows.get_child_count()):
+		rows.get_child(i).hide()
+	rows.visible = count > 0
+	title.visible = count > 0
 
 
-func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
+func _set_upgrade_row(rows: Container, index: int, texture: Texture2D, text: String,
+		color: Color, tint := Color.WHITE) -> void:
 	# Reuse the controls as effects expire or move up a row.
-	if index == _temporary_rows.get_child_count():
+	if index == rows.get_child_count():
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_theme_constant_override("separation", 8)
 		var image := TextureRect.new()
-		image.custom_minimum_size = Vector2(26, 26)
+		image.custom_minimum_size = Vector2(24, 24)
 		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(image)
 		var caption := Label.new()
-		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		HUD_STYLE.lettering(caption, 16, HUD_STYLE.GOLD)
+		var factor := float(GameSettings.preferences.get("hud_size", 100)) / 100.0
+		caption.set_meta("hud_base_size", 18)
+		HUD_STYLE.lettering(caption, roundi(18 * factor), color)
 		row.add_child(caption)
-		_temporary_rows.add_child(row)
-	var line := _temporary_rows.get_child(index) as HBoxContainer
+		rows.add_child(row)
+	var line := rows.get_child(index) as HBoxContainer
 	var icon := line.get_child(0) as TextureRect
 	var label := line.get_child(1) as Label
+	icon.texture = texture
+	icon.modulate = tint
+	label.add_theme_color_override("font_color", color)
+	label.text = text
+	line.show()
+
+
+func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> void:
 	var tier := state.temporary_tiers[id]
 	var reward := id
 	var text: String
@@ -1700,33 +1383,9 @@ func _set_temporary_row(index: int, state: RunUpgradeState, id: StringName) -> v
 			color = Color("80fba5")
 		_:
 			text = state.combat_bonus.hud_text(id)
-	if line.get_meta("reward", &"") != reward or line.get_meta("tier", -1) != tier:
-		line.set_meta("reward", reward)
-		line.set_meta("tier", tier)
-		icon.texture = state.keep_going_rewards.icon_for(reward)
-		icon.modulate = KeepGoingRewards.TIER_COLORS[tier] if icon.texture is AtlasTexture else Color.WHITE
-		label.add_theme_color_override("font_color", color)
-	label.text = "%s   ·   %s" % [text, state.duration_text(id)]
-	line.show()
-
-
-func _show_upgrade_line(label: Label, text: String, active: bool) -> bool:
-	if label == null:
-		return false
-	label.visible = active
-	if active:
-		label.text = text
-	return active
-
-
-func _on_stop_chip_gui_input(event: InputEvent) -> void:
-	if _input == null or _stop_chip == null or not _stop_chip.is_inside_tree():
-		return
-	var mouse := event as InputEventMouseButton
-	if mouse == null or mouse.button_index != MOUSE_BUTTON_LEFT:
-		return
-	_input.set_brake_ui_hold(mouse.pressed)
-	_stop_chip.accept_event()
+	var texture: Texture2D = state.keep_going_rewards.icon_for(reward)
+	var tint: Color = KeepGoingRewards.TIER_COLORS[tier] if texture is AtlasTexture else Color.WHITE
+	_set_upgrade_row(_temporary_rows, index, texture, "%s   ·   %s" % [text, state.duration_text(id)], color, tint)
 
 
 func set_laser_target_telegraph_active(active: bool) -> void:
@@ -1747,11 +1406,24 @@ func update_laser_target_telegraph(elapsed: float, delta: float) -> void:
 	_laser_target_reticle.update_telegraph(elapsed, delta, anchor.screen_pos, anchor.valid)
 
 
+func set_critical_warning(strength: float, opacity: float) -> void:
+	if _laser_hit_hue == null:
+		return
+	_critical_pulse = opacity
+	# Include the instruments in the critical grade. Ordinary hits stay behind them.
+	_laser_hit_hue.z_index = 95 if strength > 0.0 else -1
+	_laser_hit_hue.material.set_shader_parameter(&"desaturation", strength)
+	_laser_hit_hue.material.set_shader_parameter(&"critical", opacity)
+	_laser_hit_hue.visible = strength > 0.0 or _laser_hit_hue_tween != null
+
+
 func play_damage_flash(amount: int) -> void:
 	if _laser_hit_hue == null:
 		return
 	var heavy := amount >= DAMAGE_FLASH_HEAVY_THRESHOLD
 	var peak_alpha := DAMAGE_FLASH_PEAK_HEAVY if heavy else DAMAGE_FLASH_PEAK_LIGHT
+	if GameSettings.preferences.get("reduced", false):
+		peak_alpha *= 0.45
 	var fade_sec := DAMAGE_FLASH_FADE_HEAVY_SEC if heavy else DAMAGE_FLASH_FADE_LIGHT_SEC
 	if _laser_hit_hue_tween != null:
 		_laser_hit_hue_tween.kill()
@@ -1778,7 +1450,7 @@ func _on_laser_hit_hue_fade_finished() -> void:
 	_laser_hit_hue_tween = null
 	if _laser_hit_hue == null:
 		return
-	_laser_hit_hue.visible = false
+	_laser_hit_hue.visible = _critical_pulse > 0.0
 	_laser_hit_hue.color = Color(
 		DAMAGE_FLASH_COLOR.r,
 		DAMAGE_FLASH_COLOR.g,

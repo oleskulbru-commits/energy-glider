@@ -104,6 +104,7 @@ func _add_ground_dust() -> void:
 	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	dust.local_coords = false
 	dust.mesh = SandParticleVfxScript.emitter_quad_mesh()
+	SandParticleVfxScript.ground_blast.apply_to(dust)
 	add_child(dust)
 	dust.restart()
 

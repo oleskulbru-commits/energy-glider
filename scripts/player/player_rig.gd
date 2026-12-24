@@ -1,13 +1,17 @@
 class_name PlayerRig
 extends Node3D
 
+signal tower_departed
+
 ## East of home tower so the tower sits behind when facing west (−X).
 const SPAWN_EAST_OFFSET_M := 40.0
-## West of a visited tower so Wait until dawn continues the run, not behind it.
-const SPAWN_WEST_OFFSET_M := 40.0
+## Clear the 20 m visit trigger while still inside the 30 m hub.
+const SPAWN_WEST_OFFSET_M := 25.0
 const SPAWN_YAW_WEST := -PI / 2.0
 
 @export var terrain_manager_path: NodePath
+
+var weapon_targeting := WeaponTargeting.new()
 
 var _glider: GliderPlayer
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
@@ -296,12 +300,15 @@ func teleport_in_front_of(tower_pos: Vector3) -> void:
 			+ 0.05
 		)
 		_terrain_manager.ensure_loaded_at(Vector3(spawn_xz.x, spawn_y, spawn_xz.y))
+	# Carry the approach speed down the route, dropping any vertical motion.
+	var speed := _glider.get_horizontal_speed()
 	_glider.teleport_to(Vector3(spawn_xz.x, spawn_y, spawn_xz.y), SPAWN_YAW_WEST)
-	_glider.velocity = Vector3.ZERO
+	_glider.velocity = Vector3.LEFT * speed
 	if _camera != null:
 		_camera.reset_follow_state()
 		_camera.snap_follow_yaw(SPAWN_YAW_WEST)
 		snap_camera_now()
+	tower_departed.emit()
 
 
 static func in_front_xz(tower_pos: Vector3) -> Vector2:

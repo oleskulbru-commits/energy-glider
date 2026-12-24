@@ -9,7 +9,6 @@ const XFADE := 0.5
 const XFADE_START := 0.05
 const SAIL_XFADE := 0.2
 const AIR_XFADE := 0.2
-const JUMP_ENTER_XFADE := 0.05
 const JUMP_CHARGE_XFADE := 0.5
 const STRAFE_BLEND := 0.5
 
@@ -92,11 +91,11 @@ func _body_transition_xfade(from_state: String, to_state: String) -> float:
 	if from_state == "jump_charge" and to_state in ["grounded", "locomotion", "boost", "brake"]:
 		return JUMP_CHARGE_XFADE
 	if to_state == "jump" and from_state == "jump_charge":
-		return JUMP_ENTER_XFADE
-	if to_state == "jump" and from_state in ["grounded", "locomotion", "boost", "brake"]:
-		return JUMP_ENTER_XFADE
+		return GliderAnimController.JUMP_CHARGE_RELEASE_XFADE
+	if to_state == "jump":
+		return GliderAnimController.JUMP_TAKEOFF_XFADE
 	if to_state == "locomotion" and from_state == "grounded":
-		return JUMP_ENTER_XFADE
+		return XFADE_START
 	if to_state == "locomotion" and from_state == "brake":
 		return AIR_XFADE
 	if _uses_air_xfade(from_state, to_state):

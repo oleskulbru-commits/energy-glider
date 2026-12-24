@@ -4,7 +4,7 @@
 
 [sub_resource type="QuadMesh" id="QuadMesh_burst"]
 material = ExtResource("1_fire_mat")
-size = Vector2(3.6, 3.6)
+size = Vector2(0.84, 1.28)
 
 [sub_resource type="Curve" id="Curve_scale"]
 _data = [Vector2(0, 0.45), 0.0, 0.0, 0, 0, Vector2(0.18, 0.92), 0.0, 0.0, 0, 0, Vector2(1, 1.15), 0.0, 0.0, 0, 0]
@@ -15,7 +15,7 @@ curve = SubResource("Curve_scale")
 
 [sub_resource type="Gradient" id="Gradient_fade"]
 offsets = PackedFloat32Array(0, 0.15, 0.45, 1)
-colors = PackedColorArray(1.6, 0.21, 0.064, 0.95, 1.2, 0.16, 0.05, 0.55, 0.8, 0.1, 0.03, 0.18, 0.4, 0.05, 0.02, 0)
+colors = PackedColorArray(1, 1, 1, 0.74, 0.95, 0.9, 0.7, 0.42, 0.77, 0.61, 0.35, 0.1, 0.4, 0.1, 0.02, 0)
 
 [sub_resource type="GradientTexture1D" id="GradientTexture1D_fade"]
 gradient = SubResource("Gradient_fade")
@@ -25,21 +25,21 @@ emission_shape = 1
 emission_sphere_radius = 0.22
 direction = Vector3(0, 1, 0)
 spread = 58.0
-initial_velocity_min = 3.5
-initial_velocity_max = 8.5
+initial_velocity_min = 2.8
+initial_velocity_max = 5.4
 gravity = Vector3(0, -5.5, 0)
 scale_min = 0.55
 scale_max = 1.05
 scale_curve = SubResource("CurveTexture_scale")
-color = Color(1.6, 0.21, 0.064, 0.9)
 color_ramp = SubResource("GradientTexture1D_fade")
 
 [node name="LaserImpactFireGpu" type="Node3D"]
 
 [node name="SandBurst" type="GPUParticles3D" parent="."]
 emitting = false
-amount = 20
-lifetime = 0.4
+amount = 12
+lifetime = 0.68
+fixed_fps = 60
 one_shot = true
 explosiveness = 1.0
 randomness = 0.5

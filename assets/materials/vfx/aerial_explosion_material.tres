@@ -14,3 +14,6 @@ shader_parameter/emission_strength = 2.5
 shader_parameter/alpha_scale = 1.0
 shader_parameter/proximity_fade_enabled = true
 shader_parameter/proximity_fade_distance = 1.0
+shader_parameter/camera_fade_distance = 0.0
+shader_parameter/fire_only = false
+shader_parameter/fire_white_point = 0.86

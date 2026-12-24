@@ -3,7 +3,7 @@ extends SceneTree
 const GliderScene := preload("res://scenes/player/glider.tscn")
 const GliderPlayerScript := preload("res://scripts/player/glider_player.gd")
 const GliderPhysicsScript := preload("res://scripts/player/glider_physics.gd")
-const TerrainManagerScript := preload("res://scripts/terrain/terrain_manager.gd")
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const HeroRagdollScript := preload("res://scripts/player/hero_ragdoll.gd")
 const SailAnimControllerScript := preload("res://scripts/player/sail_anim_controller.gd")
 const EonDirectorScript := preload("res://scripts/game/eon_director.gd")
@@ -15,11 +15,21 @@ const GROUND_PEN_TOLERANCE := 0.05
 const GROUND_CONTACT_FRAMES := 120
 
 
+class TestTerrain extends TerrainManager:
+	func _apply_session_seed() -> void:
+		world_seed = 42
+
+	func ensure_loaded_at(point: Vector3) -> void:
+		if stream_chunks:
+			super.ensure_loaded_at(point)
+
+
 func _init() -> void:
 	call_deferred("_run")
 
 
 func _run() -> void:
+	RunRandom.reseed(245)
 	await _verify_death_overlay_releases_look()
 	await _verify_death_tumble()
 	await _verify_sail_retract_on_death()
@@ -34,8 +44,19 @@ func _run() -> void:
 	await _verify_death_ragdoll_persistence()
 	await _verify_player_death_ground_sand()
 	await _verify_death_overlay_delay()
+	await process_frame
+	await process_frame
 	print("Player death verification passed.")
 	quit(0)
+
+
+func _wait_for_director(director: EonDirector) -> void:
+	# The first explosion warmup can delay the run-ended signal connection.
+	for frame in 120:
+		if director.startup_complete:
+			return
+		await process_frame
+	_fail_unless(false, "Director did not finish startup")
 
 
 func _verify_death_overlay_releases_look() -> void:
@@ -50,10 +71,7 @@ func _verify_death_overlay_releases_look() -> void:
 	director.death_overlay_delay_sec = 0.0
 	director.player_rig_path = rig.get_path()
 	root.add_child(director)
-
-	await process_frame
-	await process_frame
-	await process_frame
+	await _wait_for_director(director)
 
 	rig.capture_look_mouse()
 	_fail_unless(rig.is_look_input_enabled(), "Look should be captured before death")
@@ -156,12 +174,17 @@ func _verify_respawn_restore() -> void:
 
 
 func _verify_hero_ragdoll_spawn() -> void:
+	var combat := RunRandom.combat.state
+	var loot := RunRandom.loot.state
+	var effects := RunRandom.effects.state
 	var ragdoll: Node = HeroRagdollScript.spawn(
 		self,
 		Transform3D(Basis.IDENTITY, Vector3(0.0, 2.0, 0.0)),
 		Vector3(1.0, 0.0, 2.0),
 		Vector3(0.0, 1.0, 0.5)
 	)
+	_fail_unless(RunRandom.effects.state != effects and RunRandom.combat.state == combat
+		and RunRandom.loot.state == loot, "Ragdoll spin should only advance visual randomness")
 	await process_frame
 	_fail_unless(ragdoll != null, "Hero ragdoll should spawn")
 	_fail_unless(ragdoll.get_physical_bone_count() > 0, "Hero ragdoll should create physical bones")
@@ -237,7 +260,15 @@ func _verify_ragdoll_joint_setup(ragdoll: Node) -> void:
 
 
 func _verify_hero_ragdoll_ground_contact() -> void:
-	var terrain := _spawn_terrain("ragdoll_ground")
+	var terrain := _spawn_terrain("ragdoll_ground", true)
+	var deadline := Time.get_ticks_msec() + 15000
+	while terrain.spawn_progress() < 1.0 or not terrain._pending_chunks.is_empty():
+		if Time.get_ticks_msec() >= deadline:
+			_fail_unless(false, "Ground collision did not finish loading")
+			return
+		OS.delay_msec(2)
+		await process_frame
+	await physics_frame
 	var ground_y := terrain.sample_height(0.0, 0.0)
 	var spawn_y := ground_y + 2.0
 	var ragdoll: HeroRagdoll = HeroRagdollScript.spawn(
@@ -247,9 +278,14 @@ func _verify_hero_ragdoll_ground_contact() -> void:
 		Vector3.ZERO
 	) as HeroRagdoll
 	_fail_unless(ragdoll != null, "Hero ragdoll should spawn for ground contact test")
+	_set_deterministic_ragdoll_spin(ragdoll)
 	for _i in GROUND_CONTACT_FRAMES:
 		await physics_frame
 	var skel: Skeleton3D = ragdoll.get_node("Hero_Rig/Skeleton3D") as Skeleton3D
+	# Physics uses a coarser grid than the procedural height sampler.
+	var space := terrain.get_world_3d().direct_space_state
+	var probe := PhysicsRayQueryParameters3D.new()
+	probe.collision_mask = HeroRagdollScript.TERRAIN_COLLISION_MASK
 	var worst_bone := ""
 	var worst_depth := 0.0
 	for child in skel.get_children():
@@ -259,8 +295,13 @@ func _verify_hero_ragdoll_ground_contact() -> void:
 		if not pb.is_simulating_physics():
 			continue
 		var lowest_y := ragdoll.get_bone_lowest_y(pb)
-		var terrain_y := terrain.sample_height(pb.global_position.x, pb.global_position.z)
-		var depth := terrain_y - lowest_y
+		probe.from = Vector3(pb.global_position.x, ground_y + 3.0, pb.global_position.z)
+		probe.to = probe.from - Vector3.UP * 6.0
+		var contact := space.intersect_ray(probe)
+		if contact.is_empty():
+			_fail_unless(false, "Missing terrain collision under " + String(pb.bone_name))
+			continue
+		var depth: float = contact.position.y - lowest_y
 		if depth > worst_depth:
 			worst_depth = depth
 			worst_bone = pb.bone_name
@@ -287,7 +328,6 @@ func _verify_hero_ragdoll_pose_stiffness() -> void:
 	_set_deterministic_ragdoll_spin(loose)
 
 	var stiff: HeroRagdoll = HeroRagdollScript.new() as HeroRagdoll
-	stiff.pose_stiffness = 0.25
 	root.add_child(stiff)
 	stiff.global_transform = Transform3D(Basis.IDENTITY, Vector3(1.5, 3.0, 0.0))
 	stiff._build_from_skin()
@@ -301,7 +341,7 @@ func _verify_hero_ragdoll_pose_stiffness() -> void:
 		"Loose ragdoll should cache spawn pose basis"
 	)
 	_fail_unless(
-		is_equal_approx(HeroRagdollScript.new().pose_stiffness, 0.25),
+		is_equal_approx(stiff.pose_stiffness, 0.25),
 		"Default pose stiffness should be 0.25"
 	)
 
@@ -563,10 +603,7 @@ func _verify_death_overlay_delay() -> void:
 	director.player_rig_path = rig.get_path()
 	director.terrain_manager_path = terrain.get_path()
 	root.add_child(director)
-
-	await process_frame
-	await process_frame
-	await process_frame
+	await _wait_for_director(director)
 
 	rig.capture_look_mouse()
 	_fail_unless(rig.is_look_input_enabled(), "Look should be captured before death")
@@ -630,8 +667,10 @@ func _verify_death_overlay_delay() -> void:
 	terrain.queue_free()
 
 
-func _spawn_terrain(name_suffix: String) -> TerrainManager:
-	var terrain: TerrainManager = TerrainManagerScript.new()
+func _spawn_terrain(name_suffix: String, with_collision := false) -> TerrainManager:
+	var terrain := TestTerrain.new()
+	# Only the ground contact test needs streamed meshes and collision.
+	terrain.stream_chunks = with_collision
 	terrain.sand_material = SandMaterial
 	terrain.name = "VerifyTerrain_%s" % name_suffix
 	root.add_child(terrain)

@@ -8,6 +8,9 @@ const AutoRocketScript = preload("res://scripts/weapons/auto_rocket.gd")
 const PlayerRigScript = preload("res://scripts/player/player_rig.gd")
 const SwarmPillScript = preload("res://scripts/enemies/swarm_pill.gd")
 const HUDScene := preload("res://scenes/ui/glider_hud.tscn")
+const Bracket := preload("res://scripts/ui/aim_bracket.gd")
+
+var _failed := false
 
 
 func _init() -> void:
@@ -22,7 +25,13 @@ func _run() -> void:
 	_verify_preview_primary_locks()
 	_verify_aimed_fire_matches_reticle()
 	_verify_aim_lock_reticles_hud()
+	_verify_bracket_feedback()
+	if DisplayServer.get_name() != "headless":
+		await _verify_lock_pixels()
 	await _verify_terrain_cover()
+	if _failed:
+		quit(1)
+		return
 	print("Weapon aim verification passed.")
 	quit(0)
 
@@ -87,11 +96,9 @@ func _verify_aim_chip_border() -> void:
 		panel.border_color.is_equal_approx(GliderHUD.AIM_BORDER_ACTIVE),
 		"Held Aim border should turn green"
 	)
-	var template := hud.get_node_or_null("%AimReticle") as TextureRect
-	_fail_unless(template != null, "HUD should keep an AimReticle texture template")
-	_fail_unless(template.texture != null, "AimReticle template should use the player aim texture")
-	_fail_unless(not template.visible, "AimReticle template should stay hidden")
-	_fail_unless(hud.get_node_or_null("%AimReticleLayer") != null, "HUD should include AimReticleLayer")
+	var layer := hud.get_node("%AimReticleLayer") as Control
+	_fail_unless(layer.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Reticles must not intercept aim input")
+	_fail_unless(layer.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Keep the lock layer pixel sharp")
 	hud.queue_free()
 
 
@@ -167,12 +174,12 @@ func _verify_aimed_fire_matches_reticle() -> void:
 func _verify_aim_lock_reticles_hud() -> void:
 	var hud: GliderHUD = HUDScene.instantiate() as GliderHUD
 	root.add_child(hud)
-	hud.set_aim_lock_reticles_for_test([])
-	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "No aim lock reticles when not aiming")
-	hud.set_aim_lock_reticles_for_test([Vector3(10.0, 2.0, 0.0), Vector3(20.0, 2.0, 5.0)])
-	_fail_unless(hud.visible_aim_lock_reticle_count() == 2, "Each lock should show one world aim reticle")
-	hud.set_aim_lock_reticles_for_test([])
-	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Clearing locks should hide aim reticles")
+	var camera := GliderCamera.new()
+	root.add_child(camera)
+	camera.look_at(Vector3.LEFT)
+	hud._camera = camera
+	hud._update_aim_lock_reticles(true, false, 0.016)
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Always-on reticles need an actual target")
 	var near := _make_pill(Vector3.LEFT * 10)
 	var far := _make_pill(Vector3.LEFT * 25)
 	var missile := AutoRocketScript.RocketMissileScene.instantiate() as RocketMissile
@@ -183,10 +190,25 @@ func _verify_aim_lock_reticles_hud() -> void:
 	missile.launch(Vector3.ZERO, far)
 	bullet.launch(Vector3.ZERO, far, Vector3.LEFT)
 	_fail_unless(hud._collect_fired_targets() == [far], "Mark the actual shared target only once")
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Shared lock draws only once")
+	var original := hud._aim_reticle_pool[0]
+	_fail_unless(original.get_instance_shader_parameter(&"cues") == Vector2(0.5, 0.0),
+			"Always-on reticles should animate through the same acquisition as manual aim")
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
+	_fail_unless(original.self_modulate == Bracket.MINT and original.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
+			"Automatic fire should show the full mint lock")
 	missile._target = near
 	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 2, "Both current targets need brackets")
+	_fail_unless(original.target == far, "Reordering must not move a lock to another enemy")
 	far.free()
 	_fail_unless(hud._collect_fired_targets() == [near], "Drop freed targets")
+	hud._update_aim_lock_reticles(true, false, 0.05)
+	_fail_unless(original.visible and is_equal_approx(original.modulate.a, 0.5), "Halfway through lock loss")
+	hud._update_aim_lock_reticles(true, false, 0.05)
+	_fail_unless(not original.visible and original.target_id == 0, "Recycle a lost lock after 100 ms")
 	missile.free()
 	bullet.free()
 	for weapon in [AutoShotgunScript.new(), AutoTeslaScript.new()]:
@@ -204,7 +226,166 @@ func _verify_aim_lock_reticles_hud() -> void:
 		_fail_unless(hud._collect_fired_targets().is_empty(), "Freed marker should disappear")
 		weapon.free()
 	near.free()
-	hud.queue_free()
+	hud._update_aim_lock_reticles(false, false, Bracket.RELEASE_SEC)
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Clearing locks should hide aim reticles")
+	hud.free()
+	camera.free()
+
+
+func _verify_bracket_feedback() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var hud := HUDScene.instantiate() as GliderHUD
+	var camera := GliderCamera.new()
+	view.add_child(hud)
+	view.add_child(camera)
+	hud._camera = camera
+	var drone := CombatDrone.new()
+	view.add_child(drone)
+	drone.global_position = Vector3(3, 2, -60)
+	var marker := hud._bracket_for(drone, true)
+	_fail_unless(marker.material is ShaderMaterial and marker.material.shader == Bracket.RETICLE,
+			"Draw the lock with the targeting shader")
+	_fail_unless(marker.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Lock icons use nearest sampling")
+	marker.tracked = true
+	hud._update_aim_lock_reticles(true, true, 0.01)
+	var start := marker._half_px
+	var acquiring: Vector2 = marker.get_instance_shader_parameter(&"cues")
+	_fail_unless(acquiring.x > 0.0 and acquiring.x < 1.0 and not marker.has_visible_lock(),
+			"The chevrons should move in before lock confirmation")
+	marker.tracked = true
+	hud._update_aim_lock_reticles(true, true, 0.12)
+	_fail_unless(marker.self_modulate == Bracket.MINT and marker._half_px.x < start.x, "Mint lock contracts over 130 ms")
+	_fail_unless(marker.position.is_equal_approx(camera.unproject_position(drone.hit_center()).round()),
+			"Snap the target projection to display pixels")
+	_fail_unless(marker.get_instance_shader_parameter(&"hud_scale") == 1.0,
+			"Use the native HUD grid at 1080p")
+	_fail_unless(marker.get_instance_shader_parameter(&"cues") == Vector2.RIGHT, "Manual lock confirms acquisition")
+	var distant := CombatDrone.new()
+	view.add_child(distant)
+	distant.global_position = Vector3(-3, 2, -200)
+	var other := Bracket.new()
+	hud.get_node("%AimReticleLayer").add_child(other)
+	other.acquire(distant, true)
+	other.tracked = true
+	other.advance(camera, Bracket.LOCK_SEC, true, false, Vector2.ONE)
+	_fail_unless(marker.material == other.material
+			and marker.get_instance_shader_parameter(&"half_size") != other.get_instance_shader_parameter(&"half_size"),
+			"Simultaneous locks should share a shader but keep independent sizes")
+	var stretch := Vector2.ONE * (2.0 / 3.0)
+	other.tracked = true
+	other.advance(camera, 0.016, true, false, stretch)
+	_fail_unless(is_equal_approx(other.get_instance_shader_parameter(&"hud_scale"), stretch.y)
+			and (other.position * stretch).is_equal_approx((camera.unproject_position(distant.hit_center()) * stretch).round()),
+			"Scale the 720p icon while keeping its centre on whole pixels")
+	other.release()
+	other.free()
+	distant.free()
+	for distance in [5.0, 200.0]:
+		drone.position.z = -distance
+		marker.tracked = true
+		hud._update_aim_lock_reticles(true, true, 0.016)
+		var expected := Bracket.MAX_HALF if distance == 5.0 else Bracket.MIN_HALF
+		_fail_unless(marker._half_px == expected, "Bound bracket size at %s m" % distance)
+	drone.invulnerable = true
+	drone.take_damage(1, Vector3.ZERO, true)
+	_fail_unless(marker._hit_left == 0, "Blocked critical damage must not flash")
+	drone.position.z = 10
+	marker.tracked = true
+	hud._update_aim_lock_reticles(true, true, 0.016)
+	_fail_unless(not marker.visible, "No marker for a target behind the camera")
+	drone.free()
+	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
+
+	var tesla := AutoTeslaScript.new()
+	view.add_child(tesla)
+	var pill := SwarmPillScript.new()
+	view.add_child(pill)
+	pill.global_position = Vector3.FORWARD * 10
+	tesla._recent_shots.record(pill)
+	_fail_unless(marker.target == pill and hud._aim_reticle_pool.size() == 1, "Reuse the inactive slot")
+	pill.take_damage(1)
+	hud._update_aim_lock_reticles(true, false, 0.016)
+	_fail_unless(marker.self_modulate == Color.WHITE and marker.get_instance_shader_parameter(&"cues") == Vector2.ONE,
+			"Auto hits should flash white and kick the chevrons")
+	var impact := marker._half_px
+	hud._update_aim_lock_reticles(true, false, Bracket.HIT_SEC)
+	hud._update_aim_lock_reticles(true, false, 0.016)
+	_fail_unless(marker._half_px.x > impact.x and marker.self_modulate == Bracket.MINT, "Recover after hit twitch")
+	var settled := marker._half_px
+	pill.take_damage(1)
+	marker.tracked = true
+	marker.advance(camera, 0.016, false, true, Vector2.ONE)
+	_fail_unless(marker._half_px == settled and marker.self_modulate == Color.WHITE
+			and marker.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
+			"Reduced motion keeps the full lock and hit color without moving the reticle")
+	pill.free()
+	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
+
+	# A new instant target can die and be freed before its first rendered frame.
+	pill = SwarmPillScript.new()
+	view.add_child(pill)
+	pill.global_position = Vector3(3, 1, -18)
+	tesla._recent_shots.record(pill)
+	pill.take_damage(100, Vector3.ZERO, true)
+	pill.free()
+	hud._update_aim_lock_reticles(true, false, 0.016)
+	_fail_unless(marker.visible and marker.self_modulate.is_equal_approx(Bracket.GOLD), "Lethal critical survives target deletion")
+	var burst := marker._half_px
+	hud._update_aim_lock_reticles(true, false, 0.09)
+	_fail_unless(marker._half_px.x > burst.x and marker.modulate.a < 1.0, "Destroyed lock expands and fades")
+	hud._update_aim_lock_reticles(true, false, 0.08)
+	_fail_unless(not marker.visible and marker.target_id == 0, "Death animation releases the slot")
+	view.free()
+
+
+func _verify_lock_pixels() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(160, 80)
+	# Keep lingering 3D shot effects out of the HUD comparison.
+	view.disable_3d = true
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	root.add_child(view)
+	var camera := Camera3D.new()
+	var target := Node3D.new()
+	var marker := Bracket.new()
+	view.add_child(camera)
+	view.add_child(target)
+	view.add_child(marker)
+	target.position = Vector3.FORWARD * 100.0
+	marker.acquire(target, true)
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC * 0.5, true, false, Vector2.ONE)
+	await RenderingServer.frame_post_draw
+	var center := view.size / 2
+	_fail_unless(view.get_texture().get_image().get_pixelv(center) == Color.WHITE,
+			"The white centre dot should be visible while acquiring a lock")
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC * 0.5, true, false, Vector2.ONE)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	# At the minimum 18 px radius, the chevrons settle 6 px beyond the tips.
+	_fail_unless(image.get_pixelv(center) == Color.WHITE and image.get_pixelv(center + Vector2i(2, 0)).a == 0.0,
+			"The centre dot should stay white and four pixels wide")
+	_fail_unless(image.get_pixelv(center + Vector2i(9, 8)).a == 0.0, "The locked diamond should stay open")
+	_fail_unless(image.get_pixelv(center + Vector2i(24, 0)).a > 0.9, "Chevrons should sit close to the tips")
+	for y in range(2, 6):
+		var edge := center + Vector2i(17 - y, y)
+		var core := image.get_pixelv(edge).a
+		_fail_unless(core > image.get_pixelv(edge + Vector2i.RIGHT).a and core > image.get_pixelv(edge + Vector2i.LEFT).a,
+				"Lock should step by one HUD pixel at row %d" % y)
+	marker.release()
+	marker.acquire(target, false)
+	marker.tracked = true
+	marker.advance(camera, Bracket.LOCK_SEC, false, false, Vector2.ONE)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	_fail_unless(view.get_texture().get_image().get_data() == image.get_data(),
+			"Always-on and manual locks should match pixel for pixel")
+	view.free()
 
 
 func _verify_terrain_cover() -> void:
@@ -226,7 +407,17 @@ func _verify_terrain_cover() -> void:
 	_fail_unless(not WeaponTargeting.has_line_of_sight(origin, hidden), "Ridge should block a normal enemy")
 	var hits := AutoShotgunScript.pills_in_cone(origin, Vector3.LEFT, 40.0, 0.5, [hidden, visible])
 	_fail_unless(hits == [visible], "Shotgun spread should only damage exposed enemies")
-	hidden.add_to_group("laser_drone")
+	var targeting := WeaponTargeting.new()
+	var scan := targeting.scan_for(self, origin, Vector3.LEFT)
+	var rng := RandomNumberGenerator.new()
+	for priority in [false, true]:
+		if priority:
+			hidden.add_to_group("laser_drone")
+		for family in [&"rifle", &"shotgun", &"laser", &"tesla", &"rocket"]:
+			_fail_unless(scan.pick(family, 40, false, rng) == visible, "Auto-fire through ridge: %s" % family)
+			_fail_unless(scan.pick(family, 40, true) == visible, "Aimed through ridge: %s" % family)
+	var high := targeting.scan_for(self, Vector3.UP * 10, Vector3.LEFT)
+	_fail_unless(high.pick(&"laser", 40, false) == hidden, "New muzzle should see over the ridge")
 	for weapon in [AutoRifleScript, AutoShotgunScript, AutoLaserScript, AutoTeslaScript, AutoRocketScript]:
 		_fail_unless(
 			weapon.preview_primary_target([hidden], origin, Vector3.LEFT, 40.0) == null,
@@ -253,4 +444,4 @@ func _fail_unless(ok: bool, message: String) -> void:
 	if ok:
 		return
 	push_error(message)
-	quit(1)
+	_failed = true

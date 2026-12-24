@@ -1,19 +1,47 @@
 [gd_resource type="AudioBusLayout" format=3 uid="uid://c8audiobuslay"]
 
+[sub_resource type="AudioEffectHardLimiter" id="Limiter_master"]
+resource_name = "Master peak ceiling"
+ceiling_db = -1.5
+release = 0.55
+
+[sub_resource type="AudioEffectAmplify" id="Gain_music"]
+resource_name = "Score reference level"
+volume_db = -8.0
+
+[sub_resource type="AudioEffectPanner" id="Panner_ambience"]
+resource_name = "Wind direction"
+
 [sub_resource type="AudioEffectPanner" id="Panner_steering"]
 resource_name = "Sail lean"
+
+[sub_resource type="AudioEffectCompressor" id="Ducking_weapons"]
+resource_name = "Make room for Eve"
+threshold = -22.0
+ratio = 2.0
+attack_us = 1600.0
+release_ms = 275.0
+mix = 0.8
+sidechain = &"Dialogue"
 
 [sub_resource type="AudioEffectHardLimiter" id="Limiter_enemies"]
 resource_name = "Overlapping enemies"
 ceiling_db = -1.0
 
+[sub_resource type="AudioEffectAmplify" id="Gain_pause"]
+resource_name = "Pause fade"
+
 [resource]
+bus/0/effect/0/effect = SubResource("Limiter_master")
+bus/0/effect/0/enabled = true
 bus/1/name = &"Music"
 bus/1/solo = false
 bus/1/mute = false
 bus/1/bypass_fx = false
 bus/1/volume_db = 0.0
 bus/1/send = &"Master"
+bus/1/effect/0/effect = SubResource("Gain_music")
+bus/1/effect/0/enabled = true
 bus/2/name = &"SFX"
 bus/2/solo = false
 bus/2/mute = false
@@ -44,8 +72,10 @@ bus/6/name = &"Weapons"
 bus/6/solo = false
 bus/6/mute = false
 bus/6/bypass_fx = false
-bus/6/volume_db = 0.0
+bus/6/volume_db = -3.5
 bus/6/send = &"SFX"
+bus/6/effect/0/effect = SubResource("Ducking_weapons")
+bus/6/effect/0/enabled = true
 bus/7/name = &"Enemies"
 bus/7/solo = false
 bus/7/mute = false
@@ -66,3 +96,13 @@ bus/9/mute = false
 bus/9/bypass_fx = false
 bus/9/volume_db = 0.0
 bus/9/send = &"Music"
+bus/9/effect/0/effect = SubResource("Gain_pause")
+bus/9/effect/0/enabled = true
+bus/10/name = &"Ambience"
+bus/10/solo = false
+bus/10/mute = false
+bus/10/bypass_fx = false
+bus/10/volume_db = 0.0
+bus/10/send = &"SFX"
+bus/10/effect/0/effect = SubResource("Panner_ambience")
+bus/10/effect/0/enabled = true

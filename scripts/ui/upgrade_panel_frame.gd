@@ -97,7 +97,8 @@ func _draw() -> void:
 		var phase := fmod(elapsed * (0.07 + 0.008 * (i % 7)) + i * 0.618, 1.0)
 		var pos := Vector2(fmod(i * 379.0 + phase * 320, size.x) - size.x / 2, size.y * (1.0 - phase))
 		var dust := Color(EDGE, 0.55 * sin(phase * PI))
-		draw_circle(pos, 1.0 + i % 3 * 0.5, dust, true, -1, true)
+		var grain := Vector2.ONE * (2 + i % 3)
+		draw_rect(Rect2((pos - grain * 0.5).round(), grain), dust)
 
 
 func _trace_rim(rim: PackedVector2Array) -> void:

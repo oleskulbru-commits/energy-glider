@@ -9,6 +9,7 @@ const RENDER_VERTS_NEAR := 65
 const RENDER_VERTS_MID := 97
 const RENDER_VERTS_FAR := 129
 const RENDER_VERTS_PER_SIDE := RENDER_VERTS_NEAR
+const CRESTS_PER_SIDE := 2
 ## Fixed physics grid — independent of render LOD.
 const COLLISION_VERTS_PER_SIDE := 33
 const SUN_DIRECTION := Vector3(0.485, 0.824, 0.291)
@@ -46,6 +47,33 @@ static func build(
 		"min_height": render_data.min_height,
 		"verts_per_side": verts,
 	}
+
+
+## Pick one exposed ridge per quadrant on the worker. Every render density
+## contains this 8 m lattice, so the points lie exactly on the rendered sand.
+static func crest_points(render: Dictionary) -> PackedVector3Array:
+	var vertices: PackedVector3Array = render.mesh_arrays[Mesh.ARRAY_VERTEX]
+	var width: int = render.verts_per_side
+	var stride := (width - 1) / (COLLISION_VERTS_PER_SIDE - 1)
+	var sector := (COLLISION_VERTS_PER_SIDE - 1) / CRESTS_PER_SIDE
+	var points := PackedVector3Array()
+	for row in CRESTS_PER_SIDE:
+		for col in CRESTS_PER_SIDE:
+			var best := -1
+			var best_drop := 0.05
+			for z in range(row * sector + 2, (row + 1) * sector - 1):
+				for x in range(col * sector + 2, (col + 1) * sector - 1):
+					var i := (z * width + x) * stride
+					# A ridge falls away on both sides along at least one axis.
+					var shoulder_x := maxf(vertices[i - 2 * stride].y, vertices[i + 2 * stride].y)
+					var shoulder_z := maxf(vertices[i - 2 * stride * width].y, vertices[i + 2 * stride * width].y)
+					var drop := vertices[i].y - minf(shoulder_x, shoulder_z)
+					if drop > best_drop:
+						best = i
+						best_drop = drop
+			if best >= 0:
+				points.append(vertices[best])
+	return points
 
 
 ## Every render grid contains the 33 x 33 collision grid exactly. Extract its

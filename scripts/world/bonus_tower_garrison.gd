@@ -3,6 +3,8 @@ extends Node3D
 
 ## Lazy camps around bonus towers. Must be wiped before the upgrade visit.
 
+signal garrison_cleared(tower: UpgradeTower)
+
 const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner.gd")
 const BonusTowerShieldScript := preload("res://scripts/world/bonus_tower_shield.gd")
 const SwarmPillScene := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
@@ -125,6 +127,7 @@ func _tick_tower(tower: UpgradeTower, player_pos: Vector3) -> void:
 			camp["cleared"] = true
 			_camps[index] = camp
 			_sync_shield(tower, camp)
+			garrison_cleared.emit(tower)
 			return
 		_tick_pack_combat(camp, player_pos, tower.global_position)
 		if BonusTowerPlannerScript.should_reset_camp(player_pos, tower.global_position, SPAWN_RANGE_M):

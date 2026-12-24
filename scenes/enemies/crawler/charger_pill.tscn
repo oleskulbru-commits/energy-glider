@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://bplain2m5hvck"]
 
 [ext_resource type="Script" uid="uid://drsdbw2j5pxfi" path="res://scripts/enemies/charger_pill.gd" id="1_charger"]
-[ext_resource type="PackedScene" uid="uid://chqjbyfsqqnww" path="res://scenes/enemies/crawler/crawler_skin.tscn" id="2_skin"]
+[ext_resource type="PackedScene" uid="uid://p2mbw034a5mi" path="res://scenes/enemies/crawler/crawler_skin.tscn" id="2_skin"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.3

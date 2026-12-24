@@ -1,0 +1,153 @@
+shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_never, skip_vertex_transform, specular_disabled;
+
+#include "res://shaders/vfx_pixels.gdshaderinc"
+#include "res://shaders/vfx_intensity.gdshaderinc"
+uniform sampler2D noise_map : repeat_enable, filter_nearest;
+varying flat vec2 sprite_size;
+uniform sampler2D depth_map : hint_depth_texture, repeat_disable, filter_nearest;
+uniform float life;
+uniform bool impact = false;
+uniform bool drone = false;
+instance uniform float seconds;
+instance uniform vec2 wind_path;
+instance uniform float seed_phase;
+varying flat float age;
+varying flat float opacity;
+varying flat vec2 scroll;
+varying flat float heat;
+
+// Each adjacent pair gradually hands its opacity to one member. The losing
+// quad collapses before rasterization. Stable IDs keep this independent of
+// camera motion, and each trail's ring buffer wraps on a multiple of eight.
+float merge_pair(int id, int bit, float blend) {
+	return 1.0 + ((id & bit) == 0 ? blend : -blend);
+}
+
+void vertex() {
+	age = impact ? seconds : max(0.0, seconds - INSTANCE_CUSTOM.x);
+	float t = age / life;
+	float arc = INSTANCE_CUSTOM.w;
+	float phase = seed_phase + (impact ? float(INSTANCE_ID) * 2.4 : arc);
+	float seed = fract(phase * 19.761);
+	vec3 shift;
+	float diameter;
+	float density;
+	float weight = 1.0;
+	if (impact) {
+		// Lower lobes push out around the blast. The hotter central ones
+		// climb faster, roll over and catch more wind as they cool.
+		float lift = fract(float(INSTANCE_ID) * 0.713 + 0.35);
+		float spread = 1.0 - exp(-age * 5.4);
+		float angle = phase + age * (seed - 0.5);
+		vec2 radial = vec2(cos(angle), sin(angle)) * (2.8 - lift * 2.1);
+		// Scale the blast itself. Wind still moves every plume in world metres.
+		float size = length(MODEL_MATRIX[0].xyz);
+		// The large drone plumes cover each other during a hail. Keep all
+		// lobes for ignition, then merge as they fill the same space.
+		if (size > 1.5) {
+			weight = merge_pair(INSTANCE_ID, 1, smoothstep(0.10, 0.33, age));
+			weight *= merge_pair(INSTANCE_ID, 2, smoothstep(0.47, 0.90, age));
+		}
+		vec2 path = radial * size * spread + wind_path * (0.11 + lift * 0.13) * spread;
+		float rise = spread * (0.22 + 1.85 * lift) + age * (0.55 + 1.48 * lift);
+		shift = vec3(path.x, rise * size, path.y);
+		diameter = size * (1.1 + 2.7 * spread + 1.5 * age) * (0.81 + 0.39 * seed);
+		density = smoothstep(0.025, 0.19, age) * (0.84 - 0.33 * t);
+		density *= 1.0 - smoothstep(0.29 + 0.18 * seed, 1.0, t);
+		heat = (1.0 - smoothstep(0.06, 0.67, age)) * (0.63 - 0.42 * lift);
+	} else {
+		// The fast jet catches the wind gradually. Neighbouring samples
+		// roll together, then shear into smaller wisps.
+		float launch = 1.0 - smoothstep(0.0, 2.0, arc);
+		vec2 wind = (wind_path - INSTANCE_CUSTOM.yz) * (0.065 + 0.24 * smoothstep(0.0, 2.7, age));
+		vec3 eddy = vec3(sin(phase * 1.35 - age * 1.8),
+				cos(phase * 1.15 + age * 1.5), sin(phase * 0.87 + age * 1.7));
+		eddy += 0.36 * vec3(sin(phase * 3.1), cos(phase * 4.3), sin(phase * 3.8));
+		shift = vec3(wind.x, age * (0.44 + seed * 0.13), wind.y);
+		// Keep fresh exhaust on the nozzle axis. The same samples open
+		// into the full turbulent trail as they cool, even after impact.
+		float spread = min(age / 0.26, 1.0);
+		spread = mix(spread, smoothstep(0.0, 1.0, spread), 0.5);
+		// Keep neighbouring curls connected as the older samples merge.
+		if (!drone) {
+			eddy *= 1.0 - 0.32 * smoothstep(0.42, 2.2, age);
+		}
+		shift += eddy * (0.026 + 0.29 * age + 0.09 * age * age) * spread;
+		diameter = 1.34 + 1.02 * sqrt(age) + age * 0.77 + launch * 0.54;
+		diameter *= 0.86 + 0.27 * seed + 0.09 * sin(phase * 2.6 - age * 3.0);
+		diameter = mix(0.15, diameter, spread);
+		density = (0.87 - launch * 0.36) / (1.0 + age * 1.1 + age * age * 0.54);
+		// The exhaust condenses just behind the visible motor flame.
+		density *= mix(0.18, 1.0, smoothstep(0.0, 0.056, age));
+		density *= 1.0 - smoothstep(0.68, 1.0, t);
+		heat = (1.0 - smoothstep(0.0, 0.09, age)) * (0.21 + launch * 0.15);
+		if (drone) {
+			diameter *= 0.44;
+			density *= 0.66;
+			heat = 0.42 * (1.0 - smoothstep(0.015, 0.22, age));
+		} else {
+			// Preserve the full 40 cm spacing at the nozzle. As each puff
+			// grows, spacing increases to 80 cm, 1.6 m and finally 3.2 m.
+			weight = merge_pair(INSTANCE_ID, 1, smoothstep(0.14, 0.31, age));
+			weight *= merge_pair(INSTANCE_ID, 2, smoothstep(0.45, 0.85, age));
+			weight *= merge_pair(INSTANCE_ID, 4, smoothstep(1.42, 2.12, age));
+		}
+	}
+	vec3 eye = MODELVIEW_MATRIX[3].xyz + mat3(VIEW_MATRIX) * shift;
+	// Thin the column as the glider flies through it, before it fills the view.
+	opacity = density * smoothstep(1.35, impact ? 8.5 : 6.1, -eye.z);
+	// Approximate compositing several soft samples without making their
+	// dense cores opaque. Keep a weight of one identical to fresh exhaust.
+	opacity = min(0.98, opacity * weight / (1.0 + 0.32 * max(weight - 1.0, 0.0) * opacity));
+	// Apply the same gain to fresh and merged puffs, after the opacity cap.
+	opacity *= impact ? VFX_RESIDUAL : VFX_TRAIL;
+	vec2 q = (UV - 0.5) * vec2(1.0, -1.0);
+	sprite_size = vec2(diameter);
+	vec2 offset = q * diameter;
+	if (!impact && arc > 0.0 && diameter < 1.0) {
+		// Bridge the sample spacing only along the projected flight path.
+		vec2 tangent = MODELVIEW_MATRIX[0].xy;
+		offset += tangent * dot(q, tangent) * (1.0 - diameter);
+		sprite_size += tangent * tangent * (1.0 - diameter);
+	}
+	VERTEX = eye + vec3(offset * step(0.001, opacity), 0.0);
+	scroll = vec2(phase * 0.043 + seed * 0.27, seed * 0.69 - age * 0.052);
+}
+
+void fragment() {
+	// The number of cells grows with the plume, including stretched trails.
+	vec2 uv = vfx_uv(UV, sprite_size, VFX_SOFT_TEXELS_PER_M);
+	vec2 p = uv * 2.0 - 1.0;
+	vec2 flow = scroll + p * 0.115;
+	float curl = texture(noise_map, flow).r - 0.5;
+	vec2 warped = flow * 2.2 + vec2(curl, -curl) * 0.11 + vec2(0.0, age * 0.064);
+	float folds = texture(noise_map, warped).r;
+	float detail = texture(noise_map, warped * 3.3).r;
+	float density = clamp(0.52 + curl * 0.85 + (folds - 0.5) * 0.56 + (detail - 0.5) * 0.32, 0.0, 1.0);
+	if (!impact && !drone) {
+		density = mix(density, 0.5, 0.18 * smoothstep(0.3, 2.0, age));
+	}
+	float r2 = dot(p, p);
+	float mask = 1.0 - smoothstep(0.08, 0.96, r2 + (0.5 - density) * 0.63);
+	mask *= 1.0 - smoothstep(0.78, 1.0, r2);
+	float depth = textureLod(depth_map, SCREEN_UV, 0.0).r;
+	vec4 surface = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
+	float gap = VERTEX.z - surface.z / max(surface.w, 0.00001);
+	// Shade the dense interior with soot and leave the upper curls sunlit.
+	float shade = clamp(0.54 - 0.32 * p.y - 0.56 * (density - 0.5) + 0.45 * (folds - 0.5), 0.0, 1.0);
+	NORMAL = normalize(vec3(p.x, -p.y + (folds - 0.5) * 0.7, 0.65));
+	ALBEDO = mix(vec3(0.042, 0.038, 0.036), vec3(0.295, 0.29, 0.275), shade);
+	if (impact) {
+		ALBEDO *= 0.40;
+	}
+	vec3 glow = drone ? vec3(0.085, 0.49, 1.8) : vec3(1.14, 0.27, 0.045);
+	EMISSION = glow * heat * mask * (1.2 - density);
+	ALPHA = opacity * mask * smoothstep(0.06, 0.72, density) * smoothstep(0.0, 0.86, gap);
+}
+
+void light() {
+	float wrap = 0.25 + 0.47 * max(0.0, dot(NORMAL, LIGHT));
+	float silver = pow(max(0.0, dot(-VIEW, LIGHT)), 5.0);
+	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (wrap + 0.19 * silver) / PI;
+}

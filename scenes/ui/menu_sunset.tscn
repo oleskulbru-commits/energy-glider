@@ -1,0 +1,62 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/menu_sunset.gd" id="1_menu"]
+[ext_resource type="Environment" path="res://assets/environment/game_world_env.tres" id="2_env"]
+[ext_resource type="Script" path="res://scripts/ui/menu_terrain.gd" id="3_terrain"]
+[ext_resource type="Material" path="res://assets/materials/sand.tres" id="4_sand"]
+[ext_resource type="Script" path="res://scripts/world/day_night_cycle.gd" id="5_clock"]
+[ext_resource type="Script" path="res://scripts/world/wind_field.gd" id="6_wind"]
+[ext_resource type="Script" path="res://scripts/world/wind_streaks.gd" id="7_streaks"]
+[ext_resource type="PackedScene" path="res://scenes/player/the_glider_skin.tscn" id="8_skin"]
+[ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="9_cam_attrs"]
+
+[node name="MenuSunset" type="SubViewport"]
+own_world_3d = true
+gui_disable_input = true
+msaa_3d = 3
+screen_space_aa = 1
+use_taa = true
+use_occlusion_culling = true
+scaling_3d_mode = 5
+anisotropic_filtering_level = 1
+size = Vector2i(1920, 1080)
+render_target_update_mode = 0
+script = ExtResource("1_menu")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+shadow_enabled = true
+shadow_opacity = 0.85
+
+[node name="DayNightCycle" type="Node" parent="."]
+script = ExtResource("5_clock")
+sun_path = NodePath("../Sun")
+world_environment_path = NodePath("../WorldEnvironment")
+heat_wind_path = NodePath("../WindField")
+start_offset_sec = 228.24
+
+[node name="Terrain" type="Node3D" parent="."]
+script = ExtResource("3_terrain")
+world_seed = 1337
+sand_material = ExtResource("4_sand")
+track_node_path = NodePath("../Rider")
+stream_chunks = false
+
+[node name="WindField" type="Node" parent="."]
+script = ExtResource("6_wind")
+
+[node name="WindStreaks" type="Node3D" parent="."]
+script = ExtResource("7_streaks")
+track_node_path = NodePath("../Rider")
+
+[node name="Rider" parent="." instance=ExtResource("8_skin")]
+position = Vector3(-524.402, 0, -109.9206)
+rotation = Vector3(0.096566, -0.614478, 0.080565)
+
+[node name="Camera" type="Camera3D" parent="."]
+rotation = Vector3(0.064, 1.639734, 0)
+attributes = ExtResource("9_cam_attrs")
+fov = 34.0
+far = 4000.0

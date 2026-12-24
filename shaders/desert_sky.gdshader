@@ -8,6 +8,7 @@ uniform vec4 cloud_light : source_color = vec4(1.0, 0.99, 0.96, 1.0);
 uniform vec4 sun_color : source_color = vec4(1.0, 0.94, 0.85, 1.0);
 uniform vec3 sun_direction = vec3(0.0, 0.53, 0.848);
 uniform float local_night = 0.0;
+uniform float star_gain = 1.0;
 uniform float wind_seconds = 0.0;
 uniform sampler2D weather : repeat_enable, filter_linear_mipmap;
 uniform sampler3D cloud_noise : repeat_enable, filter_linear;
@@ -114,7 +115,7 @@ void sky() {
 			sky_color *= 1.2 + 0.85 * (1.0 - smoothstep(0.0, 0.25, abs(sun_direction.y)));
 		} else if (ray.y > -0.03) {
 			float twilight = 1.0 - smoothstep(-0.19, -0.015, sun_direction.y) * (1.0 - local_night);
-			sky_color += vec3(0.86, 0.91, 1.0) * stars(ray) * twilight * smoothstep(0.04, 0.26, altitude);
+			sky_color += vec3(0.86, 0.91, 1.0) * stars(ray) * star_gain * twilight * smoothstep(0.04, 0.26, altitude);
 			float low_sun = 1.0 - smoothstep(0.0, 0.4, sun_direction.y);
 			float halo = pow(facing, 11.0) * (0.09 + 0.90 * low_sun) + pow(facing, 160.0) * 1.35;
 			float disk = 1.0 - smoothstep(0.021, 0.025, length(ray - sun_direction));

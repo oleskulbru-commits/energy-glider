@@ -13,8 +13,17 @@
 [ext_resource type="Script" uid="uid://c7u85cdci1wwa" path="res://scripts/weapons/auto_shotgun.gd" id="16_shotgun"]
 [ext_resource type="Script" uid="uid://dq58fy171ssc5" path="res://scripts/audio/rifle_audio.gd" id="17_rifle_audio"]
 [ext_resource type="Script" uid="uid://dodxsnhoxel52" path="res://scripts/audio/enemy_audio.gd" id="18_enemy_audio"]
+[ext_resource type="Script" uid="uid://b2p7al7alw0t8" path="res://scripts/audio/shotgun_audio.gd" id="19_shotgun_audio"]
+[ext_resource type="Script" uid="uid://c5olh13jqsswb" path="res://scripts/audio/weapon_audio.gd" id="20_weapon_audio"]
+[ext_resource type="Script" path="res://scripts/player/player_effects.gd" id="21_player_effects"]
 
 [sub_resource type="AudioStreamPolyphonic" id="AudioStream_rifle"]
+polyphony = 32
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStream_shotgun"]
+polyphony = 8
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStream_weapons"]
 polyphony = 32
 
 [node name="PlayerRig" type="Node3D" unique_id=1639311098]
@@ -34,6 +43,9 @@ glider_path = NodePath("../Glider")
 
 [node name="PlayerDamageFeedback" type="Node" parent="." unique_id=272364789]
 script = ExtResource("11_damage_feedback")
+
+[node name="PlayerEffects" type="Node" parent="."]
+script = ExtResource("21_player_effects")
 
 [node name="GliderHUD" parent="." unique_id=828124853 instance=ExtResource("7_hud")]
 
@@ -57,3 +69,15 @@ script = ExtResource("15_rocket")
 
 [node name="AutoShotgun" type="Node" parent="." unique_id=860707817]
 script = ExtResource("16_shotgun")
+
+[node name="ShotgunAudio" type="AudioStreamPlayer" parent="AutoShotgun"]
+stream = SubResource("AudioStream_shotgun")
+volume_db = -5.5
+bus = &"Weapons"
+script = ExtResource("19_shotgun_audio")
+
+[node name="WeaponAudio" type="AudioStreamPlayer" parent="."]
+stream = SubResource("AudioStream_weapons")
+volume_db = -8.5
+bus = &"Weapons"
+script = ExtResource("20_weapon_audio")

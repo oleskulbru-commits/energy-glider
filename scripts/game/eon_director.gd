@@ -16,12 +16,15 @@ const WAIT_DAMAGE := 35
 const DAY_DAMAGE_PER_SEC := 4.0 / 60.0
 const NIGHT_DAMAGE_PER_SEC := 7.0 / 60.0
 const INTEGRITY_START := 100
+const INTEGRITY_LOSS_PER_DEATH := 34
 const DIFFICULTY_FIRST_BONUS := 0.10
 const DIFFICULTY_STEP := 0.05
 const EON_FIRST_SPAWN_MIN_M := 80.0
 const EON_FIRST_SPAWN_MAX_M := 150.0
 const EON_RIDGE_SAMPLE_RADIUS_M := 80.0
 const EON_RIDGE_SAMPLE_STEPS := 8
+## Leave room for the home tower's outer piers and the glider.
+const EON_HOME_CLEARANCE_M := 20.0
 const OBJECTIVE_RETRIEVE := "Retrieve the E.O.N"
 ## Heal applied when re-collecting the E.O.N after a death / Try Again.
 const RETRY_PICKUP_HEAL := 50
@@ -107,12 +110,8 @@ func _boot() -> void:
 		_track_weapons(upgrades)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	const AerialExplosionVfxScript := preload("res://scripts/vfx/aerial_explosion_vfx.gd")
-	const LaserReticle := preload("res://scripts/enemies/laser_ground_reticle.gd")
-	# The first lock-on otherwise loads all 60 textures inside a combat tick.
-	LaserReticle.warmup()
-	CrawlerDeathBurst.warmup()
-	await AerialExplosionVfxScript.warmup(get_tree())
+	const CombatWarmup := preload("res://scripts/vfx/combat_warmup.gd")
+	await CombatWarmup.run(get_viewport())
 	_capture_spawn_pose()
 	_connect_player()
 	_connect_level_progress()
@@ -297,7 +296,7 @@ func request_restart() -> void:
 	_save_distance()
 	_deposit_vestige_run()
 	var cfg := ConfigFile.new()
-	cfg.set_value("terrain", "world_seed", randi())
+	cfg.set_value("terrain", "world_seed", LevelRun.roll_world_seed())
 	cfg.save(RUN_SESSION_PATH)
 	get_tree().reload_current_scene()
 
@@ -558,7 +557,11 @@ func _spawn_eon_at(world_pos: Vector3, snap_to_ridge: bool = true) -> void:
 
 	_eon = EonPickupScene.instantiate() as EonPickupScript
 	add_child(_eon)
+	_eon.set_integrity(integrity)
+	integrity_changed.connect(_eon.set_integrity)
 	_eon.global_position = spawn_pos
+	var normal := _terrain.sample_normal(spawn_pos.x, spawn_pos.z) if _terrain else Vector3.UP
+	_eon.align_deposit(_spawn_position, normal)
 	eon_spawned.emit(spawn_pos)
 
 
@@ -569,22 +572,24 @@ func _despawn_eon() -> void:
 
 
 func _pick_ridge_xz(approx: Vector3) -> Vector2:
-	var best := Vector2(approx.x, approx.z)
+	var center := Vector2(approx.x, approx.z)
 	if _terrain == null:
-		return best
-	var best_h := _terrain.sample_height(best.x, best.y)
+		return center
+	var best := center
+	var best_h := -INF
 	var steps := maxi(EON_RIDGE_SAMPLE_STEPS, 1)
-	for i in steps:
-		var angle := float(i) / float(steps) * TAU
-		var x := approx.x + cos(angle) * EON_RIDGE_SAMPLE_RADIUS_M
-		var z := approx.z + sin(angle) * EON_RIDGE_SAMPLE_RADIUS_M
-		var h := _terrain.sample_height(x, z)
+	# Try the original position first so it wins ties with the surrounding ridge.
+	for i in steps + 1:
+		var candidate := center
+		if i > 0:
+			var angle := float(i - 1) / float(steps) * TAU
+			candidate += Vector2.from_angle(angle) * EON_RIDGE_SAMPLE_RADIUS_M
+		if candidate.distance_to(_terrain.run_origin) < EON_HOME_CLEARANCE_M:
+			continue
+		var h := _terrain.sample_height(candidate.x, candidate.y)
 		if h > best_h:
 			best_h = h
-			best = Vector2(x, z)
-	var center_h := _terrain.sample_height(approx.x, approx.z)
-	if center_h >= best_h:
-		return Vector2(approx.x, approx.z)
+			best = candidate
 	return best
 
 
@@ -594,8 +599,16 @@ func _sample_ground_y(world_x: float, world_z: float) -> float:
 	return 0.0
 
 
+static func apply_death_integrity_loss(current: int, loss: int = INTEGRITY_LOSS_PER_DEATH) -> int:
+	return maxi(current - loss, 0)
+
+
 static func can_try_again_with_integrity(current: int) -> bool:
 	return current > 0
+
+
+static func should_apply_integrity_loss_on_death(has_collected_eon: bool) -> bool:
+	return has_collected_eon
 
 
 static func should_respawn_eon_at_death(was_carrying_eon: bool) -> bool:

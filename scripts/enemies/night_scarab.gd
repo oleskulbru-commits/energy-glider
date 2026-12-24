@@ -27,6 +27,7 @@ const FULL_SIM_RANGE_M := 50.0
 const FULL_SIM_RANGE_SQ := FULL_SIM_RANGE_M * FULL_SIM_RANGE_M
 const VISIBLE_RANGE_M := 100.0
 const VISIBLE_RANGE_SQ := VISIBLE_RANGE_M * VISIBLE_RANGE_M
+const Dissolve := preload("res://scripts/vfx/scarab_dissolve.gd")
 
 
 var _pill: MeshInstance3D
@@ -326,6 +327,8 @@ func _xz_distance(point: Vector3) -> float:
 
 func _die(_from_pos: Vector3, _weapon_family: StringName = &"") -> void:
 	set_physics_process(false)
+	if _pill != null and _pill.is_visible_in_tree():
+		Dissolve.spawn(get_tree(), _pill.global_position)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
 		collision.disabled = true

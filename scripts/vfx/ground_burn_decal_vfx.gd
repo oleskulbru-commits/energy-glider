@@ -8,7 +8,38 @@ const TerrainQueryScript := preload("res://scripts/terrain/terrain_query.gd")
 const BurnShader := preload("res://assets/vfx/shaders/ground_burn_decal.gdshader")
 const DefaultAlbedoPath := "res://assets/vfx/effect_textures/decals/burnt_ground_albedo.png"
 const GROUND_LIFT_M := 0.03
-const GRID_SEGMENTS := 16
+# A secondary chain blast leaves a 1.54 m mark. Seven vertices across
+# keep the terrain samples within 27 cm, even closer than a large drone
+# scorch. Both sizes use the same world-space texture density.
+const SMALL_MARK_M := 1.6
+
+class BurnGrid:
+	var uv := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	func _init(side: int) -> void:
+		for j in side:
+			for i in side:
+				uv.append(Vector2(i, j) / float(side - 1))
+				if i == side - 1 or j == side - 1:
+					continue
+				var a := j * side + i
+				var b := a + side
+				indices.append_array(PackedInt32Array([a, a + 1, b + 1, a, b + 1, b]))
+
+	func mesh(vertices: PackedVector3Array) -> ArrayMesh:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var result := ArrayMesh.new()
+		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		return result
+
+
+static var _large := BurnGrid.new(16)
+static var _small := BurnGrid.new(7)
 
 var _mesh: MeshInstance3D
 var _material: ShaderMaterial
@@ -32,7 +63,7 @@ static func spawn_from_preset(
 	var budget := DebrisBudget.find_in_tree(tree)
 	if budget != null:
 		budget.register_scorch(fx)
-	fx.configure(world_pos, preset, scale_mult, terrain, tree)
+	fx.configure(world_pos, preset, scale_mult, terrain)
 	return fx
 
 
@@ -40,8 +71,7 @@ func configure(
 	world_pos: Vector3,
 	preset: AerialExplosionPreset,
 	scale_mult: float,
-	terrain: TerrainManager,
-	tree: SceneTree
+	terrain: TerrainManager
 ) -> void:
 	_mesh = MeshInstance3D.new()
 	_mesh.name = "GroundBurnMesh"
@@ -62,7 +92,8 @@ func configure(
 	add_child(_mesh)
 
 	var diameter := preset.world_scale * maxf(scale_mult, 0.01) * preset.ground_burn_size_mult
-	var space := _space_from_tree(tree)
+	_material.set_shader_parameter(&"diameter_m", diameter)
+	var space := get_world_3d().direct_space_state if terrain == null else null
 	var surface := TerrainQueryScript.sample_surface(
 		terrain,
 		space,
@@ -72,29 +103,26 @@ func configure(
 	)
 	var conforming := not surface.is_empty() and terrain != null
 	_place_on_surface(surface, world_pos, conforming)
-	_mesh.mesh = _build_flat_quad()
-	_mesh.scale = Vector3(diameter, diameter, 1.0)
 	if conforming:
+		# Do not draw an upright XY quad while the XZ surface is being built.
 		call_deferred(
 			"_finish_conforming_mesh",
 			surface,
-			world_pos,
 			diameter,
 			terrain,
-			space,
 			preset.ground_burn_lifetime_sec,
 			preset.ground_burn_fade_sec
 		)
 	else:
+		_mesh.mesh = _build_flat_quad()
+		_mesh.scale = Vector3(diameter, diameter, 1.0)
 		_begin_lifetime(preset.ground_burn_lifetime_sec, preset.ground_burn_fade_sec)
 
 
 func _finish_conforming_mesh(
 	surface: Dictionary,
-	world_pos: Vector3,
 	diameter: float,
 	terrain: TerrainManager,
-	space: PhysicsDirectSpaceState3D,
 	lifetime_sec: float,
 	fade_sec: float
 ) -> void:
@@ -103,18 +131,8 @@ func _finish_conforming_mesh(
 	if not is_instance_valid(terrain):
 		queue_free()
 		return
-	_mesh.mesh = _build_conforming_mesh(surface, world_pos, diameter, terrain, space)
-	_mesh.scale = Vector3.ONE
+	_mesh.mesh = _build_conforming_mesh(surface, diameter, terrain)
 	_begin_lifetime(lifetime_sec, fade_sec)
-
-
-func _space_from_tree(tree: SceneTree) -> PhysicsDirectSpaceState3D:
-	if tree == null or tree.root == null:
-		return null
-	var world := tree.root.get_world_3d()
-	if world == null:
-		return null
-	return world.direct_space_state
 
 
 func _place_on_surface(surface: Dictionary, world_pos: Vector3, conforming: bool) -> void:
@@ -132,39 +150,27 @@ func _place_on_surface(surface: Dictionary, world_pos: Vector3, conforming: bool
 		global_basis = TerrainQueryScript.basis_from_up(normal) * Basis.from_euler(Vector3(-PI * 0.5, 0.0, 0.0))
 
 
-func _build_conforming_mesh(
-	surface: Dictionary,
-	world_pos: Vector3,
-	diameter: float,
-	terrain: TerrainManager,
-	space: PhysicsDirectSpaceState3D
-) -> ArrayMesh:
+static func warmup_mesh() -> ArrayMesh:
+	var vertices := PackedVector3Array()
+	for uv in _large.uv:
+		vertices.append(Vector3(uv.x - 0.5, 0.5 - uv.y, 0.0))
+	return _large.mesh(vertices)
+
+
+func _build_conforming_mesh(surface: Dictionary, diameter: float, terrain: TerrainManager) -> ArrayMesh:
+	var grid := _small if diameter <= SMALL_MARK_M else _large
 	var center: Vector3 = surface.position
-	var basis := TerrainQueryScript.basis_from_up(surface.normal)
-	# A 16 x 16 grid has 256 unique samples shared by 450 triangles.
+	var basis := global_basis
 	var inverse := global_transform.affine_inverse()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in GRID_SEGMENTS:
-		for i in GRID_SEGMENTS:
-			var uv := Vector2(i, j) / float(GRID_SEGMENTS - 1)
-			var offset := basis.x * ((uv.x - 0.5) * diameter) + basis.z * ((uv.y - 0.5) * diameter)
-			var point := center + offset
-			var height := TerrainQueryScript.sample_height(terrain, space, point.x, point.z, world_pos.y + 2.0)
-			point.y = center.y if is_nan(height) else height
-			st.set_uv(uv)
-			st.add_vertex(inverse * (point + basis.y * GROUND_LIFT_M))
-	for j in GRID_SEGMENTS - 1:
-		for i in GRID_SEGMENTS - 1:
-			var corner := j * GRID_SEGMENTS + i
-			st.add_index(corner)
-			st.add_index(corner + 1)
-			st.add_index(corner + GRID_SEGMENTS + 1)
-			st.add_index(corner)
-			st.add_index(corner + GRID_SEGMENTS + 1)
-			st.add_index(corner + GRID_SEGMENTS)
-	st.generate_normals()
-	return st.commit()
+	var vertices := PackedVector3Array()
+	vertices.resize(grid.uv.size())
+	for i in grid.uv.size():
+		var offset := (grid.uv[i] - Vector2(0.5, 0.5)) * diameter
+		var point := center + basis.x * offset.x + basis.z * offset.y
+		var height := terrain.sample_height(point.x, point.z)
+		point.y = center.y if is_nan(height) else height
+		vertices[i] = inverse * (point + basis.y * GROUND_LIFT_M)
+	return grid.mesh(vertices)
 
 
 func _build_flat_quad() -> QuadMesh:

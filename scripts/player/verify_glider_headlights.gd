@@ -5,6 +5,7 @@ const GliderPlayerScript = preload("res://scripts/player/glider_player.gd")
 const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
 const GliderSkinScene = preload("res://scenes/player/the_glider_skin.tscn")
 const GliderScene = preload("res://scenes/player/glider.tscn")
+const NIGHT_ENERGY := 60.0
 
 const HEADLIGHTS_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights"
 const SPOTLIGHT_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights/SpotLight3D"
@@ -89,6 +90,8 @@ func _assert_surface_emission(
 		% [lens_should_emit, night_blend]
 	)
 	if lens_should_emit:
+		_fail_unless(lens_material.emission.is_equal_approx(Color("209cff")),
+			"The lens should glow the same cyan as the beam core")
 		_fail_unless(
 			lens_material.emission_energy_multiplier >= 3.0 * night_blend - 0.05,
 			"Headlights surface should glow at night (energy %.3f, night %.3f)"
@@ -108,10 +111,66 @@ func _assert_surface_emission(
 	)
 
 
+## Project a ray from the lamp onto its mask. The glider faces +Z, so right is -X.
+func _beam_at(spot: SpotLight3D, mask: Image, right: float, down: float) -> Color:
+	var ray := spot.global_basis.orthonormalized().inverse() * Vector3(-right, -down, 1.0)
+	if ray.z >= 0.0:
+		return Color.BLACK
+	var width := -2.0 * ray.z * tan(deg_to_rad(spot.spot_angle))
+	var uv := Vector2(0.5, 0.5) + Vector2(ray.x, -ray.y) / width
+	if not Rect2(0, 0, 1, 1).has_point(uv):
+		return Color.BLACK
+	return mask.get_pixelv(Vector2i(uv * Vector2(mask.get_size()))).srgb_to_linear()
+
+
+func _verify_low_beam(spot: SpotLight3D) -> void:
+	_fail_unless(spot.shadow_enabled, "Forward+ needs the shadow matrix to project the beam")
+	_fail_unless(spot.light_projector != null, "Missing low-beam projector")
+	if spot.light_projector == null:
+		return
+	var mask := spot.light_projector.get_image()
+	_fail_unless(spot.light_color.is_equal_approx(Color.WHITE), "The projector supplies the beam colors")
+	# Both tints have full blue, so this channel retains the original intensity profile.
+	for side in [-1.0, 1.0]:
+		var core := _beam_at(spot, mask, side * 0.17, 0.08)
+		var fringe := _beam_at(spot, mask, side * 0.65, 0.12)
+		_fail_unless(core.b > 0.7 and core.g > core.b * 0.3 and core.r < core.b * 0.03,
+			"Missing cyan reflector hotspot")
+		_fail_unless(fringe.b > 0.12 and fringe.g < fringe.b * 0.15 and fringe.r > fringe.b * 0.02,
+			"Missing violet shoulder light")
+		_fail_unless(_beam_at(spot, mask, side * 0.17, 0.0).b < 0.01, "Light above the cutoff")
+	_fail_unless(_beam_at(spot, mask, 0.17, 0.04).b > _beam_at(spot, mask, -0.17, 0.04).b + 0.2,
+		"The right edge of the cutoff should reach farther than the left")
+	_fail_unless(_beam_at(spot, mask, 0.0, 0.55).b < 0.05, "Near-field wash should fade out")
+
+
+func _verify_banked_turns(glider: GliderPlayerScript, spot: SpotLight3D) -> void:
+	glider.set_physics_process(false)
+	var visual := glider.get_node("Visual") as Node3D
+	var mount := spot.position
+	var level_beam := spot.global_basis.orthonormalized()
+	for up in [Vector3.UP, Vector3(0.28, 1.0, -0.18).normalized()]:
+		glider._ground_normal = up
+		glider._predictive_pitch_normal = up
+		for bank in [-GliderPlayerScript.BANK_ANGLE, GliderPlayerScript.BANK_ANGLE, 0.0]:
+			glider._yaw = deg_to_rad(bank + 55.0)
+			glider.rotation.y = glider._yaw
+			var deck := glider._build_deck_world_basis(up, 0.0)
+			visual.global_basis = glider._build_deck_world_basis(up, deg_to_rad(bank))
+			await process_frame
+			_fail_unless(spot.position.is_equal_approx(mount), "The light should stay on the nose")
+			# Allow slight idle movement of the animated board.
+			var expected := (deck * level_beam).get_rotation_quaternion()
+			var actual := spot.global_basis.get_rotation_quaternion()
+			_fail_unless(actual.angle_to(expected) < deg_to_rad(0.5),
+				"Low beam should follow heading and slope without banking (bank %s, up %s)" % [bank, up])
+
+
 func _run_tests() -> void:
 	await process_frame
 
 	var cycle := _spawn_day_night()
+	cycle.set_process(false)
 
 	var skin: Node3D = GliderSkinScene.instantiate()
 	root.add_child(skin)
@@ -124,6 +183,7 @@ func _run_tests() -> void:
 
 	var spot := skin.get_node_or_null(SPOTLIGHT_PATH) as SpotLight3D
 	_fail_unless(spot != null, "SpotLight3D should live under Glider_Headlights")
+	_verify_low_beam(spot)
 
 	await process_frame
 	await process_frame
@@ -149,6 +209,12 @@ func _run_tests() -> void:
 	)
 	_assert_surface_emission(headlights_node, day_night, false)
 
+	cycle.time_normalized = cycle.get_day_fraction() - DayNightCycleScript.TRANSITION_BLEND * 0.5
+	cycle.call("_apply_time_visuals")
+	await process_frame
+	_fail_unless(spot.visible and absf(spot.light_energy - NIGHT_ENERGY * 0.5) < 0.05,
+		"The beam should fade in at dusk")
+
 	cycle.time_normalized = cycle.get_day_fraction() + 0.25
 	cycle.call("_apply_time_visuals")
 	await process_frame
@@ -157,9 +223,9 @@ func _run_tests() -> void:
 	_fail_unless(night_blend > 0.9, "Night sample should have high night blend (got %.3f)" % night_blend)
 	_fail_unless(spot.visible, "Headlight should be visible at night")
 	_fail_unless(
-		absf(spot.light_energy - 3.5 * night_blend) < 0.05,
+		absf(spot.light_energy - NIGHT_ENERGY * night_blend) < 0.05,
 		"Headlight energy should scale with night blend (got %.3f, expected %.3f)"
-		% [spot.light_energy, 3.5 * night_blend]
+		% [spot.light_energy, NIGHT_ENERGY * night_blend]
 	)
 	_fail_unless(
 		headlights.get_emission_energy() >= 3.0 * night_blend - 0.05,
@@ -172,6 +238,7 @@ func _run_tests() -> void:
 
 	var glider := GliderScene.instantiate() as GliderPlayerScript
 	_fail_unless(glider != null, "Glider scene should root on GliderPlayer")
+	glider.get_node("HoverboardAudio").free()
 	root.add_child(glider)
 	await process_frame
 	await process_frame
@@ -188,6 +255,7 @@ func _run_tests() -> void:
 	cycle.call("_apply_time_visuals")
 	await process_frame
 	_fail_unless(glider_spot.visible, "Headlight should be visible at night on glider scene")
+	await _verify_banked_turns(glider, glider_spot)
 
 	glider.end_run("verify")
 	await process_frame

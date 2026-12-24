@@ -3,6 +3,7 @@ extends Node3D
 
 ## Short-lived physics chips spawned on non-lethal enemy hits.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const DebrisBudgetScript := preload("res://scripts/game/debris_budget.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 const CrawlerDebrisSandScript := preload("res://scripts/enemies/crawler_debris_sand.gd")
@@ -13,6 +14,7 @@ const UpgradeCatalogScript := preload("res://scripts/game/upgrade_catalog.gd")
 
 const LIFETIME_SEC := 1.0
 const KILL_LIFETIME_SEC := 2.0
+const WRECKAGE_LIFETIME_SEC := 3.0
 const IMPULSE_MIN := 2.0
 const IMPULSE_MAX := 5.0
 const KILL_IMPULSE_MIN := 3.0
@@ -58,7 +60,8 @@ static func spawn(
 	weapon_family: StringName = &"",
 	spark_color: Color = Color(0.0, 0.0, 0.0, 0.0),
 	death_sand_on_land: bool = false,
-	priority: DebrisBudgetScript.Priority = DebrisBudgetScript.Priority.NORMAL
+	priority: DebrisBudgetScript.Priority = DebrisBudgetScript.Priority.NORMAL,
+	launch_piece: Callable = Callable()
 ) -> Node3D:
 	if tree == null or kit == null or count <= 0:
 		return null
@@ -89,8 +92,9 @@ static func spawn(
 		wrapper._impulse_max = KILL_IMPULSE_MAX
 		wrapper._up_impulse = KILL_UP_IMPULSE
 		wrapper._torque_max = KILL_TORQUE_MAX
-		wrapper._lifetime_sec = KILL_LIFETIME_SEC
-	wrapper._spawn_pieces(entries, hit_pos, hit_dir, count, scale_mult)
+		# Airborne wreckage needs time to land on the downslope of a dune.
+		wrapper._lifetime_sec = WRECKAGE_LIFETIME_SEC if spark_color.a > 0.0 else KILL_LIFETIME_SEC
+	wrapper._spawn_pieces(entries, hit_pos, hit_dir, count, scale_mult, launch_piece)
 	wrapper._schedule_cleanup()
 	return wrapper
 
@@ -147,14 +151,17 @@ func _spawn_pieces(
 	hit_pos: Vector3,
 	hit_dir: Vector3,
 	count: int,
-	scale_mult: float
+	scale_mult: float,
+	launch_piece: Callable
 ) -> void:
 	for i in count:
-		var entry_idx := randi() % entries.size()
-		_spawn_piece(entries[entry_idx], hit_pos, hit_dir, scale_mult)
+		var entry_idx := RunRandom.effects.randi_range(0, entries.size() - 1)
+		_spawn_piece(entries[entry_idx], hit_pos, hit_dir, scale_mult, launch_piece)
 
 
-func _spawn_piece(entry: Dictionary, hit_pos: Vector3, hit_dir: Vector3, scale_mult: float) -> void:
+func _spawn_piece(
+	entry: Dictionary, hit_pos: Vector3, hit_dir: Vector3, scale_mult: float, launch_piece: Callable
+) -> void:
 	var mesh: Mesh = entry.get("mesh")
 	if mesh == null:
 		return
@@ -185,18 +192,22 @@ func _spawn_piece(entry: Dictionary, hit_pos: Vector3, hit_dir: Vector3, scale_m
 	add_child(body)
 	if _budget != null:
 		_budget.register(body, _priority)
+	var rng := RunRandom.effects
 	body.global_position = hit_pos + Vector3(
-		randf_range(-SPAWN_JITTER_M, SPAWN_JITTER_M),
-		randf_range(0.0, SPAWN_JITTER_M * 2.0),
-		randf_range(-SPAWN_JITTER_M, SPAWN_JITTER_M)
+		rng.randf_range(-SPAWN_JITTER_M, SPAWN_JITTER_M),
+		rng.randf_range(0.0, SPAWN_JITTER_M * 2.0),
+		rng.randf_range(-SPAWN_JITTER_M, SPAWN_JITTER_M)
 	)
 	body.rotation = Vector3(
-		randf_range(-0.4, 0.4),
-		randf_range(0.0, TAU),
-		randf_range(-0.4, 0.4)
+		rng.randf_range(-0.4, 0.4),
+		rng.randf_range(0.0, TAU),
+		rng.randf_range(-0.4, 0.4)
 	)
 
-	_apply_burst_impulse(body, hit_pos, hit_dir)
+	if launch_piece.is_valid():
+		launch_piece.call(body, hit_dir)
+	else:
+		_apply_burst_impulse(body, hit_pos, hit_dir)
 	if _death_sand_on_land:
 		CrawlerDebrisSandScript.attach(body, _terrain, SandParticleVfxScript.BurstPreset.DEATH)
 	elif _spawn_landing_sand:
@@ -223,6 +234,7 @@ func _mesh_instance_from_entry(entry: Dictionary, scale_mult: float) -> MeshInst
 
 
 func _apply_burst_impulse(body: RigidBody3D, hit_pos: Vector3, hit_dir: Vector3) -> void:
+	var rng := RunRandom.effects
 	var origin := hit_pos
 	if origin == Vector3.ZERO:
 		origin = body.global_position
@@ -234,17 +246,17 @@ func _apply_burst_impulse(body: RigidBody3D, hit_pos: Vector3, hit_dir: Vector3)
 			dir = hit_dir
 			dir.y = 0.0
 		else:
-			dir = Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+			dir = Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
 	dir = dir.normalized()
 
-	var strength := randf_range(_impulse_min, _impulse_max)
+	var strength := rng.randf_range(_impulse_min, _impulse_max)
 	var impulse := dir * strength + Vector3.UP * _up_impulse
 	body.apply_central_impulse(impulse)
 	body.apply_torque_impulse(
 		Vector3(
-			randf_range(-_torque_max, _torque_max),
-			randf_range(-_torque_max, _torque_max),
-			randf_range(-_torque_max, _torque_max)
+			rng.randf_range(-_torque_max, _torque_max),
+			rng.randf_range(-_torque_max, _torque_max),
+			rng.randf_range(-_torque_max, _torque_max)
 		)
 	)
 

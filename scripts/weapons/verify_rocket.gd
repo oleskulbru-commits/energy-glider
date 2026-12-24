@@ -8,6 +8,14 @@ const SwarmPillScript = preload("res://scripts/enemies/swarm_pill.gd")
 var _failed := false
 
 
+class Dune extends TerrainManager:
+	func _ready() -> void:
+		add_to_group(&"terrain_manager")
+
+	func sample_height(world_x: float, _world_z: float) -> float:
+		return world_x * 0.25
+
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -25,6 +33,12 @@ func _run() -> void:
 	_verify_retarget()
 	if _failed:
 		return
+	_verify_exhaust()
+	if _failed:
+		return
+	_verify_blast()
+	if _failed:
+		return
 	print("Rocket verification passed.")
 	quit(0)
 
@@ -34,10 +48,6 @@ func _verify_stats() -> void:
 	_fail_unless(
 		missile_source.find("DroneMissileProjectileScene") != -1,
 		"RocketMissile should use drone missile projectile visual"
-	)
-	_fail_unless(
-		missile_source.find("material_for_rocket_trail") != -1,
-		"RocketMissile should configure sand-texture smoke trail"
 	)
 	var auto_rocket_source := FileAccess.get_file_as_string("res://scripts/weapons/auto_rocket.gd")
 	_fail_unless(
@@ -352,6 +362,118 @@ func _verify_retarget_cap_goes_straight() -> void:
 	missile.free()
 	for pill in pills:
 		pill.free()
+
+
+func _verify_exhaust() -> void:
+	_fail_unless(RocketTrail.CAPACITY % 8 == 0, "Smoke sample groups must stay aligned when the trail wraps")
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var budget := DebrisBudget.new()
+	var wind := WindField.new()
+	var missile := AutoRocketScript.RocketMissileScene.instantiate() as RocketMissile
+	world.add_child(budget)
+	world.add_child(wind)
+	world.add_child(missile)
+	wind.set_wind_direction(Vector2.RIGHT)
+	var origin := Vector3(70, 8, 24)
+	missile.launch(origin, null, 28, AutoRocketScript.speed_for(1.0))
+	var trail := missile._trail
+	_fail_unless(trail.get_parent() == world, "Exhaust should outlive its missile in the same world")
+	_fail_unless(missile.global_position == origin and trail.global_position == missile._motor.global_position,
+			"Smoke should start on the visible nozzle without moving the collision body")
+	missile._physics_process(0.10)
+	_fail_unless(trail.multimesh.visible_instance_count >= 16, "Fast loft should fill the space between physics ticks")
+	trail._physics_process(0.25)
+	wind.set_wind_direction(Vector2.DOWN)
+	trail.trace_to(origin + Vector3(3, 6, 0))
+	_fail_unless(trail._last_trace == 0.25 and trail._drift == Vector2.RIGHT * wind.wind_strength * 0.25,
+			"A turn should lay fresh smoke in the accumulated wind")
+	# Godot's headless renderer has no instance buffer to read back.
+	if DisplayServer.get_name() != "headless":
+		var last := trail.multimesh.get_instance_custom_data(trail.multimesh.visible_instance_count - 1)
+		_fail_unless(is_equal_approx(last.g, trail._drift.x), "Fresh smoke inherited earlier wind")
+	missile.free()
+	trail._physics_process(0.25)
+	_fail_unless(trail.visible and trail._drift.is_equal_approx(Vector2.ONE * wind.wind_strength * 0.25),
+			"Old exhaust must continue drifting with the changing wind")
+	trail._physics_process(RocketTrail.LIFE)
+	_fail_unless(not trail.visible and budget.rocket_trails.active == 0, "Old smoke did not retire")
+	var recycled := RocketTrail.start(world, Vector3.ZERO)
+	_fail_unless(recycled == trail and recycled._drift == Vector2.ZERO and
+			recycled.multimesh.visible_instance_count == 1, "Reused exhaust kept the previous path")
+	var incoming := RocketTrail.start(world, origin, true)
+	incoming._physics_process(0.5)
+	incoming.trace_to(origin)
+	incoming._physics_process(0.5)
+	_fail_unless(budget.drone_trails.active == 1, "A slow missile still owns its trail")
+	incoming._physics_process(RocketTrail.DRONE_LIFE)
+	_fail_unless(budget.drone_trails.active == 0 and budget.rocket_trails.active == 1,
+			"Short drone trails should retire independently of player trails")
+	current_scene = null
+	world.free()
+
+
+func _verify_blast() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var budget := DebrisBudget.new()
+	world.add_child(budget)
+	world.add_child(Dune.new())
+	var wind := WindField.new()
+	world.add_child(wind)
+	wind.set_wind_direction(Vector2.RIGHT)
+	var hit := Vector3(12, 4, 0)
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT, true)
+	var effect := world.get_child(-1) as RocketBlast
+	_fail_unless(effect._flash.visible and effect._debris.visible and effect._sand.visible,
+			"A low rocket hit should throw fragments and a sand wave")
+	_fail_unless(is_equal_approx(effect._sand.global_position.y, 3.0), "Sand should start on the dune")
+	_fail_unless(is_equal_approx(effect._sand.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.rocket_wave.density),
+			"Rocket waves should use the rolling dust profile")
+	if DisplayServer.get_name() != "headless":
+		var spoke := effect._sand.multimesh.get_instance_custom_data(3)
+		_fail_unless(is_equal_approx(spoke.b, spoke.r * 0.125) and is_equal_approx(spoke.a, spoke.r * 0.25),
+				"Sand wave should follow the dune slope")
+	effect._physics_process(0.4)
+	_fail_unless(not effect._flash.visible and effect._sand.visible, "Dust should linger after the hot flash")
+	wind.set_wind_direction(Vector2.DOWN)
+	effect._physics_process(RocketBlast.DEBRIS_SEC)
+	_fail_unless(effect._smoke.visible and not effect._debris.visible and effect._drift.x > 0.0 and effect._drift.y > 0.0,
+			"Smoke should follow the changing wind after the fragments fade")
+	effect._physics_process(RocketBlast.BLAST_SEC)
+	_fail_unless(budget.rocket_blasts.active == 0, "Expired impact did not return to the pool")
+	RocketBlast.spawn(world, hit + Vector3.UP * 8.0, RocketBlast.Kind.IMPACT)
+	_fail_unless(effect.visible and effect._flash.visible and not effect._sand.visible,
+			"Recycled airborne blasts should flash without the old ground wave")
+	_fail_unless(effect._smoke.visible and effect._drift == Vector2.ZERO, "Airburst kept the old plume's drift")
+	effect._physics_process(RocketBlast.BLAST_SEC)
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.LAUNCH)
+	_fail_unless(effect._sand.visible and not effect._debris.visible and not effect._smoke.visible,
+			"Launch should kick up sand without a blast plume or shrapnel")
+	effect._physics_process(RocketBlast.LAUNCH_SEC)
+	_fail_unless(budget.rocket_blasts.active == 0, "Expired launch did not return to the pool")
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.DRONE_IMPACT)
+	RocketBlast.spawn(world, hit + Vector3.RIGHT, RocketBlast.Kind.DRONE_IMPACT)
+	_fail_unless(budget.rocket_blasts.active == 1, "Overlapping drone impacts should share one plume")
+	_fail_unless(is_equal_approx(effect.scale.x, RocketBlast.DRONE_IMPACT_SCALE)
+			and is_equal_approx(effect._sand.global_position.y, 3.0),
+			"Scaled drone plumes must keep their sand on the dune")
+	if DisplayServer.get_name() != "headless":
+		var spoke := effect._sand.multimesh.get_instance_custom_data(3)
+		var reach := Vector2(spoke.r, spoke.g).length()
+		# Each spoke varies by up to six percent of the nominal radius.
+		_fail_unless(absf(reach / (6.2 * RocketBlast.DRONE_IMPACT_SCALE) - 1.0) <= 0.061
+				and is_equal_approx(spoke.a, spoke.r * 0.25),
+				"Drone dust should follow the slope across the larger blast")
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT)
+	_fail_unless(budget.rocket_blasts.active == 2, "A drone salvo should not suppress the player's blast")
+	effect._physics_process(RocketBlast.BLAST_SEC)
+	_fail_unless(get_node_count_in_group(RocketBlast.DRONE_PLUMES) == 0, "Retired drone plume still active")
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT)
+	_fail_unless(effect.visible and effect.scale.is_equal_approx(Vector3.ONE),
+			"A pooled drone effect should return to normal size for player rockets")
+	world.free()
 
 
 func _marker_at(pos: Vector3) -> Node3D:

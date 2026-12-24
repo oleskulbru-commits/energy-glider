@@ -2,6 +2,7 @@ class_name GliderPlayer
 extends RigidBody3D
 
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
+const GliderHeadLookScript = preload("res://scripts/player/glider_head_look.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const QuicksandField := preload("res://scripts/world/quicksand_field.gd")
 const Whirlwind := preload("res://scripts/vfx/whirlwind.gd")
@@ -19,6 +20,8 @@ const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
 const PlayerDeathSequenceScript = preload("res://scripts/player/player_death_sequence.gd")
 const SandParticleVfxScript = preload("res://scripts/vfx/sand_particle_vfx.gd")
+const GliderSandScript = preload("res://scripts/player/glider_sand.gd")
+const LandingSandWave = preload("res://scripts/player/landing_sand_wave.gd")
 const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_controller.gd")
 
 enum State { GROUNDED, GLIDING, VORTEX }
@@ -142,14 +145,21 @@ const HOVER_IDLE_SETTLE_SPEED := 0.35
 @export var use_jump_hold_release := false
 
 signal run_ended
+signal boost_unlocked
 signal jumped
 signal landed(approach_speed: float)
+signal ground_contact(inward_speed: float, sliding_speed: float)
+signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+
+var _tower_impact_cooldown := 0.0
 
 var _terrain_manager: TerrainManager
 var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
+var _head_look: GliderHeadLookScript
 var _impact_dust: GPUParticles3D
+@onready var _landing_wave := get_node_or_null("LandingSandWave") as LandingSandWave
 var _contact_sparks: CPUParticles3D
 
 var _state: State = State.GROUNDED
@@ -245,6 +255,11 @@ func _ready() -> void:
 	_camera = get_node_or_null("GliderCamera") as GliderCameraScript
 	if _camera == null:
 		_camera = get_node_or_null("Camera3D") as GliderCameraScript
+	# The menu uses the same skin with its own idle glance.
+	var hero := get_node_or_null("Visual/GliderSkin/Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
+	if hero != null and _camera != null:
+		_head_look = GliderHeadLookScript.new(self, _camera)
+		hero.add_child(_head_look)
 	_impact_dust = get_node_or_null("ImpactDust") as GPUParticles3D
 	if _impact_dust != null:
 		SandParticleVfxScript.configure_gpu_impact_dust(_impact_dust)
@@ -346,6 +361,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _piloted and not _run_ended:
+		_check_tower_impact(state)
 	if _run_ended and _death_physics_active:
 		_apply_pending_knockback(state)
 		return
@@ -682,6 +699,27 @@ func _finish_vortex_entry() -> void:
 	_smoothed_clearance = GliderPhysicsScript.BASE_HEIGHT
 	_sync_visual_basis_from_ground()
 	freeze = false
+
+
+func _check_tower_impact(state: PhysicsDirectBodyState3D) -> void:
+	_tower_impact_cooldown = maxf(0.0, _tower_impact_cooldown - state.step)
+	if _tower_impact_cooldown > 0.0:
+		return
+	# Jolt reports the pre-solve velocity at each contact. Use only motion into
+	# the steel, and combine the contacts along the board into one hit.
+	var best := -1
+	var speed := 3.0
+	for i in state.get_contact_count():
+		var body := state.get_contact_collider_object(i) as StaticBody3D
+		if body == null or not body.is_in_group(&"tower_structure"):
+			continue
+		var inward := -state.get_contact_local_velocity_at_position(i).dot(state.get_contact_local_normal(i))
+		if inward > speed:
+			speed = inward
+			best = i
+	if best >= 0:
+		_tower_impact_cooldown = 0.22
+		tower_impact.emit(state.get_contact_collider_position(best), state.get_contact_local_normal(best), speed)
 
 
 func _quicksand_limit(pos: Vector3, motion: Vector3, delta: float) -> float:
@@ -1210,6 +1248,13 @@ func _enforce_floor_contact(state: PhysicsDirectBodyState3D) -> void:
 	min_clearance = _live_board_min_clearance_at(origin, false)
 	if climbing:
 		min_clearance = minf(min_clearance, _live_board_min_clearance_at(origin, true))
+	# Sample the actual deck before the floor correction removes inward velocity.
+	if min_clearance < GliderPhysicsScript.TOUCH_CLEARANCE:
+		var velocity_at_contact := state.linear_velocity
+		ground_contact.emit(
+			maxf(0.0, -velocity_at_contact.dot(_ground_normal)),
+			velocity_at_contact.slide(_ground_normal).length()
+		)
 	var clip_max := (
 		BOOST_CLIMB_CLIP_MAX
 		if boost_climb or climbing
@@ -1599,20 +1644,23 @@ func _land() -> void:
 		_landing_feedback_timer = LANDING_FEEDBACK_DURATION
 		_landing_feedback_label = "HEAVY" if keep <= 0.8 else "ROUGH"
 	else:
-		_landing_feedback_timer = 0.0
-		_landing_feedback_label = ""
-	_play_touchdown_juice(result.approach, keep, perfect)
+		_clear_landing_feedback()
+	_play_touchdown_juice(result.approach, keep < 0.995)
 	landed.emit(result.approach)
 
 
-func _play_touchdown_juice(approach: float, keep: float, perfect: bool) -> void:
-	if not perfect and approach < 3.0 and keep >= 0.995:
+func _play_touchdown_juice(approach: float, heavy: bool) -> void:
+	if approach < 3.0 and not heavy:
 		return
 	if _impact_dust != null:
 		_impact_dust.visible = true
 		_impact_dust.restart()
 		_impact_dust.emitting = true
-	if keep < 0.995 and _contact_sparks != null:
+	if not heavy:
+		return
+	if _landing_wave and _terrain_manager:
+		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw)
+	if _contact_sparks != null:
 		_contact_sparks.restart()
 		_contact_sparks.emitting = true
 
@@ -1715,7 +1763,7 @@ func _align_air_attitude() -> Vector3:
 	return up
 
 
-func _deck_world_up() -> Vector3:
+func get_unbanked_deck_up() -> Vector3:
 	if _state == State.GROUNDED:
 		if _predictive_pitch_normal.length_squared() > 0.0001:
 			return _slerp_normal(
@@ -1823,7 +1871,7 @@ func _update_visual_tilt(delta: float) -> void:
 			if absf(misalign_angle) >= deg_to_rad(SLIDE_BANK_MIN_MISALIGN_DEG):
 				bank += clampf(misalign_angle / PI, -1.0, 1.0) * deg_to_rad(SLIDE_BANK_ANGLE)
 
-	var target_world := _build_deck_world_basis(_deck_world_up(), bank)
+	var target_world := _build_deck_world_basis(get_unbanked_deck_up(), bank)
 	var target_basis := Basis.from_euler(Vector3(0.0, -_yaw, 0.0)) * target_world
 	var rise_lead := _ahead_rise_lead() if _state == State.GROUNDED else 0.0
 	var tilt_rate := lerpf(VISUAL_TILT_RATE, VISUAL_TILT_RATE * 1.75, rise_lead)
@@ -2084,9 +2132,19 @@ func _update_brake_ramp(delta: float) -> void:
 		_brake_hold_time = 0.0
 
 
+func _clear_landing_feedback() -> void:
+	_landing_feedback_timer = 0.0
+	_landing_feedback_label = ""
+	if _landing_wave:
+		_landing_wave.hide()
+
+
 func _update_landing_feedback(delta: float) -> void:
 	if _landing_feedback_timer > 0.0:
 		_landing_feedback_timer = maxf(_landing_feedback_timer - delta, 0.0)
+		if _landing_wave and _landing_wave.visible:
+			var progress := 1.0 - _landing_feedback_timer / LANDING_FEEDBACK_DURATION
+			_landing_wave.set_age(progress * LandingSandWave.IMPACT_SEC)
 	if _landing_stabilize_timer > 0.0:
 		_landing_stabilize_timer = maxf(_landing_stabilize_timer - delta, 0.0)
 	if _grounded_lock_timer > 0.0:
@@ -2281,6 +2339,7 @@ func end_run(reason: String = "") -> void:
 		return
 	_finish_vortex_entry()
 	_clear_jump_input()
+	_clear_landing_feedback()
 	_end_reason = reason
 	_run_ended = true
 	if reason == "death":
@@ -2317,6 +2376,7 @@ func reset_for_respawn() -> void:
 	_wind = GliderPhysicsScript.WindMomentum.new()
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
+	_clear_landing_feedback()
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
 	_death_physics_active = false
@@ -2334,7 +2394,6 @@ func reset_for_respawn() -> void:
 	_overheat_timer = 0.0
 	_coast_timer = 0.0
 	_brake_hold_time = 0.0
-	_landing_feedback_timer = 0.0
 	_landing_stabilize_timer = 0.0
 	_grounded_lock_timer = 0.0
 	_airborne_time = 0.0
@@ -2349,7 +2408,6 @@ func reset_for_respawn() -> void:
 	_was_brake_active = false
 	_air_hold_horizontal_speed = 0.0
 	_hull_integrity = 1.0
-	_landing_feedback_label = ""
 	if _terrain_manager != null:
 		var spawn_x := global_position.x
 		var spawn_z := global_position.z
@@ -2366,6 +2424,12 @@ func reset_for_respawn() -> void:
 		_smoothed_clearance = _get_raw_clearance()
 		_sync_visual_basis_from_ground()
 	_reset_animation_controllers()
+
+
+func clear_accumulated_sand() -> void:
+	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
+	if sand != null:
+		sand.clear()
 
 
 func _reset_animation_controllers() -> void:
@@ -2399,6 +2463,9 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	_chain_grace = 0.0
 	_dive_recovery = 0.0
 	_air_hold_horizontal_speed = 0.0
+	if _head_look != null:
+		_head_look.reset()
+	_tower_impact_cooldown = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
 	_turn_rate = 0.0
@@ -2433,6 +2500,7 @@ func set_piloted(active: bool) -> void:
 		collision_layer = _saved_collision_layer
 	else:
 		_clear_jump_input()
+		_clear_landing_feedback()
 		_crest_jump_timer = 0.0
 		_saved_collision_layer = collision_layer
 		collision_layer = 0
@@ -2575,9 +2643,12 @@ func is_boost_unlocked() -> bool:
 
 
 func set_boost_unlocked(enabled: bool) -> void:
+	var unlocked := enabled and not _boost_unlocked
 	_boost_unlocked = enabled
 	if _input != null:
 		_input.set_boost_input_enabled(enabled)
+	if unlocked:
+		boost_unlocked.emit()
 
 
 func is_boost_available() -> bool:

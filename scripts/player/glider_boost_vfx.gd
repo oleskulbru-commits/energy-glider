@@ -5,6 +5,7 @@ extends Node3D
 const GliderPlayerScript = preload("res://scripts/player/glider_player.gd")
 const GliderThrusterVfxScript = preload("res://scripts/player/glider_thruster_vfx.gd")
 const GliderVfxFlipbookScript = preload("res://scripts/player/glider_vfx_flipbook.gd")
+const VfxIntensity := preload("res://scripts/vfx/vfx_intensity.gd")
 const GliderVfxFadeEnvelopeScript = preload("res://scripts/player/glider_vfx_fade.gd")
 
 const BASE_DIR := "res://assets/vfx/glider/fbx_boost_fbx/"
@@ -21,6 +22,7 @@ const ORB_FBX_PATH := CYLINDER_FBX_PATH
 const START_COUNT := 11
 const LOOP_COUNT := 71
 const END_COUNT := 11
+const FLAME_SURFACE_M := Vector2(PI * 0.522, 3.994)
 const ORB_NODE_NAME := "Shape3D1"
 const CYLINDER_NODE_NAME := "Shape3D1_1"
 
@@ -506,7 +508,7 @@ func _capture_cylinder_scene_material() -> void:
 		return
 	var src: Material = _cylinder_mesh.material_override
 	if src is StandardMaterial3D:
-		_cylinder_scene_material = (src as StandardMaterial3D).duplicate()
+		_cylinder_scene_material = VfxIntensity.exhaust_material(src, VfxIntensity.BOOST_EXHAUST)
 		_cylinder_base_emission_energy = _cylinder_scene_material.emission_energy_multiplier
 		_cylinder_base_albedo_alpha = _cylinder_scene_material.albedo_color.a
 
@@ -595,18 +597,21 @@ func _ensure_assets_loaded() -> bool:
 	_start_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		START_CLIP_DIR,
 		START_PREFIX,
-		START_COUNT
+		START_COUNT,
+		FLAME_SURFACE_M
 	)
 	_loop_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		LOOP_CLIP_DIR,
 		LOOP_PREFIX,
 		LOOP_COUNT,
+		FLAME_SURFACE_M,
 		LOOP_FRAME_OFFSET
 	)
 	_end_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		END_CLIP_DIR,
 		END_PREFIX,
 		END_COUNT,
+		FLAME_SURFACE_M,
 		END_FRAME_OFFSET
 	)
 	_assets_loaded = (

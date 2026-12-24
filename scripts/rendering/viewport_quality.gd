@@ -1,0 +1,35 @@
+extends RefCounted
+
+## Shared by the gameplay viewport and the live title scene. Preserve each
+## scene's authored anti-aliasing when switching back to a scaled preset.
+const SCALES := [0.6, 0.8, 1.0]
+
+var native := false
+var _view: SubViewport
+var _msaa: Viewport.MSAA
+var _screen_aa: Viewport.ScreenSpaceAA
+var _taa: bool
+
+
+func _init(view: SubViewport) -> void:
+	_view = view
+	_msaa = view.msaa_3d
+	_screen_aa = view.screen_space_aa
+	_taa = view.use_taa
+
+
+func apply() -> void:
+	var level := GameSettings.render_quality()
+	native = level >= GameSettings.NATIVE_UNFILTERED
+	_view.scaling_3d_scale = 1.0 if native else SCALES[level]
+	_view.use_taa = (level == GameSettings.NATIVE_TAA) if native else _taa
+	_view.msaa_3d = Viewport.MSAA_DISABLED if native else _msaa
+	_view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if native else _screen_aa
+
+
+func output_size(display: Viewport) -> Vector2:
+	var extent := display.get_visible_rect().size
+	if native:
+		# One render pixel per output pixel, excluding any letterbox bars.
+		extent *= display.get_stretch_transform().get_scale()
+	return extent.round()

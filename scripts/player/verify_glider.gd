@@ -143,6 +143,7 @@ func _run_tests() -> void:
 	_verify_chase_camera_math()
 	_verify_landing_recovery()
 	await _verify_fall_pitch_moves_camera()
+	_verify_camera_ground_clearance()
 	_verify_brake_boost_time_scale()
 	_verify_handheld_camera()
 	_verify_impact_camera_shake()
@@ -651,6 +652,73 @@ func _verify_fall_pitch_moves_camera() -> void:
 	target.queue_free()
 
 
+func _verify_camera_ground_clearance() -> void:
+	var terrain := _spawn_terrain("camera")
+	var cam := GliderCameraScript.new()
+	cam.speed_shake_enabled = false
+	root.add_child(cam)
+	var target := Node3D.new()
+	root.add_child(target)
+	var west := -PI / 2.0
+	var pivot_offset := Vector3.UP * cam.pivot_height
+	# Seed 42, steep westbound descent between towers 7 and 8.
+	target.position = Vector3(-12528.0, _hover_spawn_y(terrain, -12528.0, 95.0), 95.0)
+	for distance in [6.0, 9.5, 3.8]:
+		cam.reset_follow_state()
+		cam.request_hard_snap()
+		cam.follow(target, west, Vector3.ZERO, PHYSICS_DT, true, terrain)
+		var p := cam.global_position
+		var gap := p.y - terrain.sample_height(p.x, p.z)
+		_fail_unless(gap >= cam.min_camera_ground_clearance - 0.001, "Camera buried on descent")
+		var arm := p - target.position - pivot_offset
+		_fail_unless(absf(arm.length() - distance) < 0.01, "Dune changed chase distance")
+		cam.cycle_distance_preset()
+
+	# Leave the crest. The view should ease back without crossing the rest angle.
+	cam.request_hard_snap()
+	cam.follow(target, west, Vector3.ZERO, PHYSICS_DT, true, terrain)
+	var previous := cam.global_position - target.position - pivot_offset
+	target.position.y += 10.0
+	var rest := deg_to_rad(cam.default_pitch_deg)
+	for frame in 90:
+		cam.follow(target, west, Vector3.ZERO, PHYSICS_DT, false, terrain)
+		var arm := cam.global_position - target.position - pivot_offset
+		_fail_unless(previous.angle_to(arm) < deg_to_rad(1.0), "Camera snapped off crest")
+		_fail_unless(arm.y >= arm.length() * sin(rest) - 0.001, "Camera overshot rest pitch")
+		previous = arm
+	_fail_unless(absf(previous.y - 6.0 * sin(rest)) < 0.01, "Camera stayed raised after crest")
+
+	target.position = Vector3(40.0, _hover_spawn_y(terrain, 40.0), 0.0)
+	cam.apply_look_input(0.0, -380.0)
+	cam.follow(target, west, Vector3.ZERO, PHYSICS_DT, true, terrain)
+	var lens := cam.global_position
+	_fail_unless(
+		lens.y - terrain.sample_height(lens.x, lens.z) >= cam.min_camera_ground_clearance - 0.001,
+		"Low mouse look put the camera in the sand"
+	)
+
+	# Follow the sharp ridge at speed, even more tightly than the board can.
+	cam.reset_follow_state()
+	cam.apply_zoom(20.0)
+	cam.request_hard_snap()
+	for frame in 60:
+		var x := -11985.0 - frame * 32.0 * PHYSICS_DT
+		var y := _hover_spawn_y(terrain, x, 95.0)
+		var next_y := _hover_spawn_y(terrain, x - 32.0 * PHYSICS_DT, 95.0)
+		target.position = Vector3(x, y, 95.0)
+		var velocity := Vector3(-32.0, (next_y - y) / PHYSICS_DT, 0.0)
+		cam.follow(target, west, velocity, PHYSICS_DT, true, terrain)
+		var p := cam.global_position
+		var arm := p - target.position - pivot_offset
+		_fail_unless(p.y > terrain.sample_height(p.x, p.z), "Camera clipped the fast ridge")
+		if frame > 0:
+			_fail_unless(previous.angle_to(arm) < deg_to_rad(2.0), "Camera jumped over ridge")
+		previous = arm
+	cam.queue_free()
+	target.queue_free()
+	terrain.queue_free()
+
+
 func _verify_brake_boost_time_scale() -> void:
 	var boost_scale := 1.35
 	var brake_loop_scale := 0.25
@@ -813,10 +881,6 @@ func _verify_speed_wind_streaks() -> void:
 		"SpeedWindStreaks should use mode speed cap"
 	)
 	_fail_unless(
-		streak_source.find("radial_smoke_puff.png") != -1,
-		"Speed streaks should use the sand puff texture"
-	)
-	_fail_unless(
 		streak_source.find("particle_flag_align_y") != -1,
 		"Hull streaks should align along travel"
 	)
@@ -835,6 +899,14 @@ func _verify_speed_wind_streaks() -> void:
 	root.add_child(glider)
 	var streaks := glider.get_node("Visual/HullSpeedStreaks") as SpeedWindStreaksScript
 	var particles := streaks.get_node("Streaks") as CPUParticles3D
+	var streak_material := (particles.mesh as QuadMesh).material as ShaderMaterial
+	var sand := SandParticleVfx.material_for_emitter()
+	_fail_unless(
+		streak_material != null and streak_material.shader == sand.shader
+		and streak_material.get_shader_parameter("puff") == sand.get_shader_parameter("puff")
+		and streak_material.get_shader_parameter("align_to_motion") == true,
+		"Hull streaks should use the sand puff and retain their direction"
+	)
 	_fail_unless(not particles.visible and not particles.emitting, "Hull streaks visible at spawn")
 	for speed: float in [cap * 0.2, cap, 0.0, cap * 0.5]:
 		glider.velocity = Vector3.LEFT * speed
@@ -2880,10 +2952,14 @@ func _verify_tower_five_crest() -> void:
 		"Tower 5 crest launched the board (peak %.1f m/s up, %.1f m above dunes)" % [peak_up, peak_clearance]
 	)
 	_fail_unless(airborne and glider.is_grounded(), "Crest jump should take off and land")
+	# This last fixture exits on the touchdown frame, while the landing cue is playing.
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(glider)
 	glider.queue_free()
 	upgrades.queue_free()
 	terrain.queue_free()
 	await process_frame
+	_fail_unless(await audio.wait_for_release(self), "Glider playback survived teardown")
 
 
 # Exercise actual input, body playback and touchdown on a repeatable surface.

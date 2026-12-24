@@ -14,6 +14,8 @@ func _init() -> void:
 func _run() -> void:
 	_verify_crawler_sand_wiring()
 	var terrain: TerrainManager = TerrainManagerScript.new()
+	# Only sample heights here. Mesh jobs could outlive this short test.
+	terrain.stream_chunks = false
 	root.add_child(terrain)
 
 	var pill: SwarmPill = SwarmPillScene.instantiate() as SwarmPill
@@ -34,13 +36,12 @@ func _run() -> void:
 	var footsteps := pill.get_node_or_null("Visual/CrawlerSandFootsteps") as CrawlerSandFootstepsScript
 	_fail_unless(footsteps != null, "Missing CrawlerSandFootsteps on swarm pill")
 
-	SandParticleVfxScript.spawn_burst(
-		self,
-		pill.global_position,
-		terrain,
-		pill.get_walk_dust_preset(),
-		pill.get_sand_burst_scale_mult()
-	)
+	footsteps._spawn_at_marker(pill)
+	var step := root.get_child(-1) as SandImpactDust
+	_fail_unless(step != null and step._burst.get_instance_shader_parameter(&"sand_soil") == SandParticleVfx.crawler.soil,
+		"Footsteps should use the crawler palette")
+	_fail_unless(step._burst.get_instance_shader_parameter(&"density_scale") < SandParticleVfx.heavy_impact.density,
+		"Footsteps sharing a heavy emitter should be softer than a shockwave")
 	await process_frame
 
 	var player := pill.get_node_or_null("Visual/Model/AnimationPlayer") as AnimationPlayer
@@ -48,6 +49,7 @@ func _run() -> void:
 
 	if player.has_animation("Crawler_ClimbUp"):
 		_fail_unless(anim.is_spawn_active(), "Spawn gate should stay active while ClimbUp plays")
+		_fail_unless(anim.is_processing(), "Climb dust timer did not start")
 		var waited := 0.0
 		while waited < 5.0 and anim.is_spawn_active():
 			await create_timer(0.1).timeout
@@ -56,6 +58,9 @@ func _run() -> void:
 	else:
 		_fail_unless(not anim.is_spawn_active(), "Spawn gate should unlock immediately when ClimbUp is absent")
 
+	_fail_unless(
+		not anim.is_processing(), "Climb dust timer kept ticking after the spawn"
+	)
 	_fail_unless(
 		player.is_playing() and player.current_animation == &"Crawler_Forward",
 		"Crawler should play Forward after spawn (got %s)" % player.current_animation
@@ -76,6 +81,19 @@ func _run() -> void:
 
 	var charger: ChargerPill = ChargerPillScene.instantiate() as ChargerPill
 	root.add_child(charger)
+	charger.configure(terrain, target)
+	var charger_steps := charger.get_node("Visual/CrawlerSandFootsteps") as CrawlerSandFootstepsScript
+	charger_steps._spawn_at_marker(charger)
+	var walk := root.get_child(-1) as SandImpactDust
+	_fail_unless(walk != null and is_equal_approx(walk._burst.get_instance_shader_parameter(&"density_scale"),
+		SandParticleVfx.charger_step.density), "Charger footsteps should use their walking intensity")
+	charger.velocity = Vector3.BACK * 12.0
+	charger._spawn_charge_dust()
+	var trail := root.get_child(-1) as SandImpactDust
+	_fail_unless(trail != null and trail._burst.get_instance_shader_parameter(&"sand_fines") == SandParticleVfx.charger.dust
+		and trail.global_basis.y.dot(charger.velocity) < 0.0, "Charge dust should blow back behind the charger")
+	_fail_unless(trail._burst.get_instance_shader_parameter(&"density_scale") > walk._burst.get_instance_shader_parameter(&"density_scale"),
+		"A charge should kick up denser dust than a step")
 	_fail_unless(
 		charger.get_walk_dust_preset() == SandParticleVfxScript.BurstPreset.MG,
 		"ChargerPill walk dust should use MG preset"

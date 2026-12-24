@@ -3,13 +3,14 @@ extends SwarmPill
 
 ## Flying cube enemy. Kites ahead of the player; no melee contact.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const AutoRifleScript = preload("res://scripts/weapons/auto_rifle.gd")
-const CameraImpactShakeScript := preload("res://scripts/player/camera_impact_shake.gd")
 const DroneHitSparkVfxScript := preload("res://scripts/vfx/drone_hit_spark_vfx.gd")
 const DroneDamageSparkVfxScript := preload("res://scripts/vfx/drone_damage_spark_vfx.gd")
 const DroneStreakVfxScript := preload("res://scripts/enemies/drone_streak_vfx.gd")
 const DroneTypeFlareScript := preload("res://scripts/vfx/drone_type_flare.gd")
 const DRONE_FRAGMENT_KIT := preload("res://assets/vfx/meshes/enemy_fragments/drone_fragments.glb")
+const DESTRUCTION := preload("res://assets/vfx/explosions/presets/drone_destruction.tres")
 
 const DRONE_MAX_HEALTH := 40
 const WEAPON_RANGE_M := 40.0
@@ -29,6 +30,14 @@ const FACE_SLERP_RATE := 10.0
 const HIT_SPARK_COUNT := 8
 const HIT_SPARK_CRIT_COUNT := 12
 const HIT_SPARK_KILL_COUNT := 14
+const KILL_FRAGMENT_COUNT := 4
+# Lateral spread, vertical kick (m/s) and tumble speed (rad/s). The two
+# smoking pieces (0 and 2) peel away on opposite sides of the shot.
+const WRECKAGE_ARCS := [
+	Vector3(-1.0, 2.2, 3.0), Vector3(0.43, -1.25, 10.0),
+	Vector3(1.0, -0.35, 6.25), Vector3(-0.43, 3.55, 14.0),
+]
+const HULL_PLATE_SCALE := 1.30
 const HIT_SPARK_FALLBACK_COLOR := Color(1.6, 0.75, 0.2, 1.0)
 
 enum FlyState { APPROACH, KITE, CATCH_UP }
@@ -68,6 +77,7 @@ func configure(terrain: TerrainManager, target: Node3D, speed: float = BASE_MOVE
 	_snap_to_cruise_height(true, 0.0)
 	_init_flight_heading_from_transform()
 	EnemyAudio.follow(self, &"drone_engine")
+	EnemyAudio.follow(self, &"drone_pursuit")
 
 
 func bind_garrison(anchor: Vector3, tower_index: int = -1, shield: Node3D = null) -> void:
@@ -389,17 +399,23 @@ func xz_distance_to_target() -> float:
 	return AutoRifleScript.xz_distance(global_position, _target.global_position)
 
 
-func get_hit_fragment_count(_is_crit: bool, _weapon_family: StringName = &"", is_lethal := false) -> int:
-	return 4 if is_lethal else 1
-
-
 func get_hit_fragment_kit() -> PackedScene:
 	return DRONE_FRAGMENT_KIT
 
 
+func get_hit_fragment_count(
+	is_crit: bool,
+	weapon_family: StringName = &"",
+	is_lethal: bool = false
+) -> int:
+	if is_lethal:
+		return KILL_FRAGMENT_COUNT
+	return super.get_hit_fragment_count(is_crit, weapon_family, false)
+
+
 func get_hit_fragment_scale_mult(is_lethal: bool = false) -> float:
 	var size_mult := (
-		HIT_FRAGMENT_KILL_SCALE_MULT if is_lethal else HIT_FRAGMENT_SCALE_MULT
+		HULL_PLATE_SCALE if is_lethal else HIT_FRAGMENT_SCALE_MULT
 	)
 	return DRONE_SIZE_MULT * size_mult
 
@@ -419,8 +435,8 @@ func _try_spawn_hit_fragments(
 	var count := get_hit_fragment_count(is_crit, weapon_family, is_lethal)
 	if count <= 0:
 		return
-	var spark_color := _resolve_damage_spark_color() if is_lethal else Color(0.0, 0.0, 0.0, 0.0)
-	EnemyHitFragmentVfxScript.spawn(
+	var spark_color := Color(1.6, 0.58, 0.12) if is_lethal else Color.TRANSPARENT
+	var debris := EnemyHitFragmentVfxScript.spawn(
 		get_tree(),
 		kit,
 		hit_pos,
@@ -432,9 +448,40 @@ func _try_spawn_hit_fragments(
 		weapon_family,
 		spark_color,
 		is_lethal,
-		_hit_fragment_priority(is_crit, is_lethal)
+		_hit_fragment_priority(is_crit, is_lethal),
+		_launch_wreckage if is_lethal else Callable()
 	)
+	if debris != null:
+		# Keep the terrain mask. Neither a nearby chip nor a sibling shard
+		# should trigger landing dust and extinguish the sparks midair.
+		for shard: RigidBody3D in debris.get_children():
+			shard.collision_layer = 0
 	_hit_fragment_cooldown_left = HIT_FRAGMENT_COOLDOWN_SEC
+
+
+func _launch_wreckage(shard: RigidBody3D, hit_dir: Vector3) -> void:
+	var rng := RunRandom.effects
+	var index := shard.get_index()
+	var arc: Vector3 = WRECKAGE_ARCS[index % WRECKAGE_ARCS.size()]
+	var launch := (velocity * 0.32).limit_length(3.4)
+	if hit_dir.is_zero_approx():
+		# Damage with no incoming projectile still scatters around the hull.
+		var angle := rotation.y + TAU * index / KILL_FRAGMENT_COUNT + rng.randf_range(-0.4, 0.4)
+		launch += Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(4.0, 7.5)
+	else:
+		var forward := hit_dir.normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		if side.is_zero_approx():
+			side = Vector3.RIGHT
+		launch += forward * rng.randf_range(6.5, 10.8)
+		launch += side * arc.x * rng.randf_range(3.0, 5.2)
+	launch.y = clampf(launch.y, -5.0, 4.2) + arc.y + rng.randf_range(-0.55, 0.55)
+	shard.linear_velocity = launch
+	# Control angular speed directly so a small hull's inertia can't turn
+	# the same torque impulse into a blur.
+	var axis := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+	shard.angular_velocity = axis.normalized() * (arc.z + rng.randf_range(-0.85, 0.85))
+	shard.angular_damp = rng.randf_range(0.18, 0.52)
 
 
 func _try_spawn_hit_sparks(
@@ -456,11 +503,9 @@ func _try_spawn_hit_sparks(
 	var glow := DroneHitSparkVfxScript.DEFAULT_GLOW_STRENGTH
 	var spark_length := DroneHitSparkVfxScript.SPARK_LENGTH_M
 	if is_lethal:
-		spark_color = _resolve_damage_spark_color()
-		glow = DroneDamageSparkVfxScript.DEBRIS_GLOW_STRENGTH
-		spark_length = DroneDamageSparkVfxScript.debris_spark_length_for_chunk(
-			get_hit_fragment_scale_mult(true)
-		)
+		# The first discharge retains the thruster colour. The metal cools to amber.
+		glow = 3.0
+		spark_length *= 2.2
 	DroneHitSparkVfxScript.spawn(
 		get_tree(),
 		_hit_fragment_spawn_pos(hit_dir),
@@ -526,15 +571,19 @@ func take_damage(
 	return died
 
 
-func _die(from_pos: Vector3, _weapon_family: StringName = &"") -> void:
-	_try_spawn_hit_fragments(from_pos.direction_to(global_position), false, _weapon_family, true)
+func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	EnemyAudio.play(self, &"drone_death", global_position)
+	var hit_dir := global_position - from_pos
+	_try_spawn_hit_fragments(hit_dir, false, weapon_family, true)
+	# A homing rocket already supplies its own fireball, pressure wave and camera kick.
+	if weapon_family != UpgradeCatalog.FAMILY_ROCKET:
+		AerialExplosionVfx.spawn(get_tree(), global_position, DESTRUCTION, 1.0, _terrain, hit_dir, self)
+		RocketBlast.spawn(SceneUtil.world_parent(get_tree()), global_position, RocketBlast.Kind.DRONE_DEATH)
 	_clear_damage_sparks()
 	set_physics_process(false)
 	var collision := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if collision != null:
 		collision.disabled = true
-	CameraImpactShakeScript.request(get_tree(), global_position, 0.25, 15.0)
 	if _visual != null:
 		var streak_vfx := _visual.get_node_or_null("Body") as DroneStreakVfx
 		if streak_vfx != null:

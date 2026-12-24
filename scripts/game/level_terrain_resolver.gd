@@ -42,6 +42,27 @@ static func slab_at(index: int, origin_x: float) -> Slab:
 	return pair
 
 
+## A second view of the desert (e.g. the title screen) must not replace the
+## active LevelRun or read its caches while a new run is loading.
+static func slab_for_segments(index: int, segments: Array) -> Slab:
+	return Slab.new(_sample_segments(index, segments), _sample_segments(index + 1, segments))
+
+
+static func _sample_segments(index: int, segments: Array) -> Dictionary:
+	var west := (index + 0.5) * SLAB_M
+	var east := 0.0
+	for segment: LevelRunSegment in segments:
+		var end := east + segment.length_m
+		if west <= end or segment.index == segments.size():
+			var primary := _build_params(segment)
+			var blend := _edge_blend(west, segment.index, east, end, segments.size())
+			if blend.is_empty():
+				return primary
+			return lerp_params(primary, _build_params(segments[blend.other_index - 1]), blend.t)
+		east = end
+	return _band_params(0.5)
+
+
 static func params_at_world_x(world_x: float, origin_x: float = 0.0) -> Dictionary:
 	var blend := param_blend_at_world_x(world_x, origin_x)
 	if float(blend.t) <= 0.0001:
@@ -116,19 +137,24 @@ static func _params_for_segment(segment) -> Dictionary:
 	var key: int = segment.index
 	if _segment_param_cache.has(key):
 		return _segment_param_cache[key]
-	var base := _band_params(segment.intensity)
-	var mods := _profile_modifiers(segment.profile_id)
-	var params := _apply_modifiers(base, mods)
+	var params := _build_params(segment)
 	_segment_param_cache[key] = params
 	return params
+
+
+static func _build_params(segment: LevelRunSegment) -> Dictionary:
+	return _apply_modifiers(_band_params(segment.intensity), _profile_modifiers(segment.profile_id))
 
 
 static func _boundary_blend(west_m: float, segment_index: int) -> Dictionary:
 	var bounds: Vector2 = LevelRunScript.segment_east_west_x(segment_index)
 	# bounds are relative X (east, west) with west more negative; convert to west_m.
-	var east_west_m := maxf(-bounds.x, 0.0)
-	var west_west_m := maxf(-bounds.y, 0.0)
-	if segment_index < LevelRunScript.segment_count():
+	return _edge_blend(west_m, segment_index, -bounds.x, -bounds.y, LevelRunScript.segment_count())
+
+
+static func _edge_blend(west_m: float, segment_index: int, east_west_m: float,
+		west_west_m: float, segment_count: int) -> Dictionary:
+	if segment_index < segment_count:
 		var dist_west := absf(west_m - west_west_m)
 		if dist_west < BLEND_WIDTH_M:
 			var t := 1.0 - (dist_west / BLEND_WIDTH_M)

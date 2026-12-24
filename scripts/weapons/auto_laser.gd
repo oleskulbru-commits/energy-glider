@@ -3,6 +3,8 @@ extends Node
 
 ## Always-on second weapon. Independent clock from the rifle.
 
+signal beam_started(beam: LaserBeam)
+
 const DAMAGE := 7
 const RANGE_M := 45.0
 const FIRE_SEC := 2.0
@@ -12,6 +14,7 @@ const TICK_SEC := 0.5
 const BOUNCE_DAMAGE_KEEP := 0.7
 
 var _rig: PlayerRig
+var _targeting: WeaponTargeting
 var _charge := 0.0
 var _pending := 0
 var _stagger := 0.0
@@ -19,9 +22,15 @@ var _in_volley := false
 var _beams: Array[LaserBeam] = []
 var _rng := RandomNumberGenerator.new()
 
+# The rod follows the sail's lean, including when it is folded.
+@onready var _emitter_socket := get_node_or_null(
+	^"../Glider/Visual/GliderSkin/Model/GliderRoot/SailPivot/MastBase/MastBaseRod"
+) as Node3D
+
 
 func _ready() -> void:
 	_rig = get_parent() as PlayerRig
+	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
 	_rng.randomize()
 
 
@@ -74,19 +83,16 @@ func _spawn_beam(allow_repeat := false) -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var range_m := _current_range()
-	var target := pick_unique_target(
-		_pills(),
-		origin,
-		facing,
-		range_m,
-		{} if allow_repeat else _claimed_lock_ids(),
-		_rng,
-		_is_aiming()
-	)
+	var scan := _targeting.scan_for(get_tree(), origin, facing)
+	var aimed := _is_aiming()
+	var exclude := {} if allow_repeat or aimed else _claimed_lock_ids()
+	var target := scan.pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, null, exclude)
 	if target == null:
 		return false
 	var beam := LaserBeam.new()
+	beam.emitter_socket = _emitter_socket
 	add_child(beam)
+	beam_started.emit(beam)
 	beam.begin(
 		fire_time_for(_duration_bonus()),
 		target,
@@ -95,11 +101,21 @@ func _spawn_beam(allow_repeat := false) -> bool:
 		_rng,
 		_bounce_count(),
 		AutoRifle.bounce_range_for(range_m),
-		_pills(),
-		range_m
+		scan.pills,
+		range_m,
+		origin
 	)
+	scan.invalidate()
+	_targeting.track(beam, UpgradeCatalog.FAMILY_LASER)
 	_beams.append(beam)
 	return true
+
+
+func has_active_beam() -> bool:
+	for beam in _beams:
+		if is_instance_valid(beam) and beam.has_contact():
+			return true
+	return false
 
 
 func _claimed_lock_ids() -> Dictionary:
@@ -111,38 +127,22 @@ func _claimed_lock_ids() -> Dictionary:
 	return exclude
 
 
-## Only shared by beams at the same muzzle during this synchronous update.
-## Damage can kill a lock, change a boss phase or spawn more collision shapes.
+## A standalone beam (including previews) still uses the nearest eligible lock.
 class LockScan:
-	var _valid := false
-	var _magnet: Node3D
-	var _candidates: Array[Node3D] = []
-	var _distances: Array[float] = []
+	var shared: WeaponTargeting.Scan
+	var aimed := true
 
 	func invalidate() -> void:
-		_valid = false
+		if shared != null:
+			shared.invalidate()
 
 	func closest(
-		pills: Array, origin: Vector3, facing: Vector3, range_m: float, exclude: Dictionary
+		pills: Array, origin: Vector3, facing: Vector3, range_m: float, exclude: Dictionary,
+		current: Node3D = null
 	) -> Node3D:
-		if not _valid:
-			_magnet = WeaponTargeting.find_magnet(pills, origin, facing, range_m)
-			if _magnet == null:
-				var points: Array[Vector3] = []
-				_candidates = AutoRifle.collect_candidates(pills, origin, facing, range_m, points)
-				_distances.clear()
-				for pos in points:
-					_distances.append(AutoRifle.xz_distance(origin, pos))
-			_valid = true
-		if _magnet != null:
-			return _magnet
-		var best: Node3D
-		var distance := INF
-		for i in _candidates.size():
-			if _distances[i] < distance and not exclude.has(_candidates[i].get_instance_id()):
-				distance = _distances[i]
-				best = _candidates[i]
-		return best
+		if shared == null:
+			shared = WeaponTargeting.Scan.new(pills, origin, facing)
+		return shared.pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, null, exclude, current)
 
 
 func _tick_beams(delta: float) -> void:
@@ -152,7 +152,9 @@ func _tick_beams(delta: float) -> void:
 	var acquire_range := _current_range()
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
-	var pills := _pills()
+	scan.shared = _targeting.scan_for(get_tree(), origin, facing)
+	scan.aimed = _is_aiming()
+	var pills := scan.shared.pills
 	var bonus := _damage_bonus()
 	var crit := _crit_chance()
 	for beam in _beams:
@@ -209,10 +211,6 @@ func is_weapon_aiming() -> bool:
 
 func _is_aiming() -> bool:
 	return is_weapon_aiming()
-
-
-func _pills() -> Array:
-	return get_tree().get_nodes_in_group("swarm_pill")
 
 
 func _extra_projectiles() -> int:
@@ -353,9 +351,5 @@ func preview_lock() -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	return preview_primary_target(
-		tree.get_nodes_in_group("swarm_pill"),
-		_muzzle_origin(),
-		_facing_xz(),
-		_current_range()
-	)
+	var scan := _targeting.scan_for(tree, _muzzle_origin(), _facing_xz())
+	return scan.pick(UpgradeCatalog.FAMILY_LASER, _current_range(), true)

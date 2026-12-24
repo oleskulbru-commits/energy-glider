@@ -2,8 +2,10 @@ class_name PauseMenu
 extends CanvasLayer
 
 const UI := preload("res://scripts/ui/menu_style.gd")
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _options := preload("res://scripts/ui/options_panel.gd").new()
 var _report: VBoxContainer
+var _report_scroll: ScrollContainer
 var _layout: PanelContainer
 var _restart: Button
 var _options_button: Button
@@ -19,8 +21,7 @@ var _rig: PlayerRig
 var _fade_dir := 0
 var _amount := 0.0
 var _dim_color := Color(0.02, 0.02, 0.03, 0.72)
-var _master_bus := -1
-var _master_db := 0.0
+var _music_fade: AudioEffectAmplify
 var _holding_music := false
 
 
@@ -36,12 +37,18 @@ func _ready() -> void:
 	blur.shader = preload("res://shaders/pause_blur.gdshader")
 	_dim.material = blur
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, 0.0)
-	_master_bus = AudioServer.get_bus_index("Master")
-	if _master_bus >= 0:
-		_master_db = AudioServer.get_bus_volume_db(_master_bus)
+	# Eve ducks this bus's fader. Keep the pause envelope independent of it.
+	var bus := AudioServer.get_bus_index(&"MusicUnderDialogue")
+	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
+		_music_fade = AudioServer.get_bus_effect(bus, 0) as AudioEffectAmplify
 	_build_layout()
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_main_menu_button.pressed.connect(_on_main_menu_pressed)
+
+
+func _exit_tree() -> void:
+	if _amount > 0.0 and _music_fade != null:
+		_music_fade.volume_db = 0.0
 
 
 func _process(delta: float) -> void:
@@ -104,6 +111,9 @@ func toggle_for_rig(rig: PlayerRig) -> void:
 
 
 func open(rig: PlayerRig) -> void:
+	if is_open():
+		return
+	_menu_audio.play(&"pause")
 	if rig != null:
 		_rig = rig
 	_restart.text = "RESTART RUN"
@@ -113,7 +123,7 @@ func open(rig: PlayerRig) -> void:
 	_root.visible = true
 	_center.visible = true
 	_resume_button.grab_focus()
-	# Keep the theme audible while the tree is paused so the master fade can finish.
+	# Keep the theme playing until the fade finishes.
 	_hold_music(true)
 	get_tree().paused = true
 	var viewport := get_viewport()
@@ -132,6 +142,7 @@ func close() -> void:
 		return
 	if not is_open() and _fade_dir == 0 and _amount <= 0.0:
 		return
+	_menu_audio.play(&"resume")
 	_center.visible = false
 	_fade_dir = -1
 	# Unpause before releasing the music hold, so the stream does not click off.
@@ -160,14 +171,8 @@ func _complete_resume() -> void:
 func _apply_amount(amount: float) -> void:
 	_dim.color = Color(_dim_color.r, _dim_color.g, _dim_color.b, _dim_color.a * amount)
 	_dim.material.set_shader_parameter("fade",amount)
-	if _master_bus < 0:
-		return
-	if amount <= 0.0:
-		AudioServer.set_bus_volume_db(_master_bus, _master_db)
-		return
-	var full := db_to_linear(_master_db)
-	var linear := lerpf(0.0, full, 1.0 - amount)
-	AudioServer.set_bus_volume_db(_master_bus, linear_to_db(maxf(linear, 0.0001)))
+	if _music_fade != null:
+		_music_fade.volume_db = linear_to_db(maxf(1.0 - amount, 0.0001))
 
 
 func _hold_music(hold: bool) -> void:
@@ -219,6 +224,7 @@ func _on_resume_pressed() -> void:
 
 
 func _on_main_menu_pressed() -> void:
+	_menu_audio.play(&"back")
 	_fade_dir = 0
 	_apply_amount(0.0)
 	_hold_music(false)
@@ -248,28 +254,29 @@ func _build_layout() -> void:
 	for b in [_resume_button, _main_menu_button]:
 		b.custom_minimum_size.y = 68
 		UI.style(b, b == _resume_button)
+		_menu_audio.watch(b)
 	_resume_button.text = "RESUME"
 	_main_menu_button.text = "MAIN MENU"
 	_options_button = UI.button(nav,"OPTIONS",_open_options)
 	_restart = UI.button(nav,"RESTART RUN",_restart_run)
+	_menu_audio.watch(_options_button)
+	_menu_audio.watch(_restart)
 	nav.move_child(_main_menu_button,-1)
 	var details := UI.stack(split,18)
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UI.label(details,"EXPEDITION",38,UI.GOLD)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	details.add_child(scroll)
-	_report = UI.stack(scroll,12)
+	_report_scroll = ScrollContainer.new()
+	_report_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_report_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(_report_scroll)
+	var inset := MarginContainer.new()
+	inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inset.add_theme_constant_override("margin_right", 18)
+	_report_scroll.add_child(inset)
+	_report = UI.stack(inset,12)
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_center.add_child(_options)
 	_options.dismissed.connect(_return_to_pause)
-	_options.master_changed.connect(_adjust_master)
-
-
-func _adjust_master(linear: float) -> void:
-	_master_db = linear_to_db(maxf(linear,0.0001))
-	_apply_amount(_amount)
 
 
 func _open_options() -> void:
@@ -285,10 +292,12 @@ func _return_to_pause() -> void:
 
 func _restart_run() -> void:
 	if _restart.text != "CONFIRM RESTART":
+		_menu_audio.play(&"select")
 		_restart.text = "CONFIRM RESTART"
 		return
 	var director := get_tree().get_first_node_in_group("eon_director") as EonDirector
 	if director != null:
+		_menu_audio.play(&"confirm")
 		_fade_dir = 0
 		_apply_amount(0.0)
 		_hold_music(false)
@@ -300,7 +309,7 @@ func _populate_report() -> void:
 	for child in _report.get_children():
 		_report.remove_child(child)
 		child.queue_free()
-	_report.get_parent().scroll_vertical = 0
+	_report_scroll.scroll_vertical = 0
 	var tree := get_tree()
 	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
 	var director := tree.get_first_node_in_group("eon_director") as EonDirector
@@ -347,6 +356,7 @@ func _populate_report() -> void:
 			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			UI.label(line,"LV %d" % level,25,UI.ICE)
 			UI.label(line,"+%d%% damage     %d%% crit" % [roundi(state.damage_bonus_for(family)*100),roundi(minf(1,state.crit_chance_for(family))*100)],24)
+	_add_permanent_rewards(state)
 	UI.label(_report,"UPGRADES",28,UI.GOLD)
 	var entries: Array = state.death_upgrade_summary() if state else []
 	if entries.is_empty():
@@ -359,6 +369,26 @@ func _populate_report() -> void:
 		var line := UI.row(grid)
 		_add_icon(line,entry.icon,42)
 		UI.label(line,entry.label,24)
+
+
+func _add_permanent_rewards(state: RunUpgradeState) -> void:
+	if state == null or state.permanent_bonuses.is_empty():
+		return
+	var grid: GridContainer
+	for id in state.permanent_reward_ids():
+		var total := state.permanent_bonuses[id]
+		if grid == null:
+			UI.label(_report, "PERMANENT RUN REWARDS", 28, UI.GOLD)
+			grid = GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 40)
+			_report.add_child(grid)
+		var line := UI.row(grid, 12)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_add_icon(line, state.keep_going_rewards.icon_for(id), 42)
+		var title := UI.label(line, String(id).capitalize(), 24)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UI.label(line, "+%d%%" % total, 24, UI.ICE)
 
 
 func _add_icon(parent: Control, texture: Texture2D, side: int) -> void:

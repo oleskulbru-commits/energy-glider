@@ -8,10 +8,11 @@ const MIN_EMISSION_ENERGY := 3.0
 
 @export var spot_light_path: NodePath = ^"SpotLight3D"
 @export var emission_energy := 3.0
-@export var emission_color := Color(1.0, 0.95, 0.82, 1.0)
+@export var emission_color := Color("209cff")
 @export var emission_surface_names: Array[String] = ["Headlights"]
 
 var _spot_light: SpotLight3D
+var _mount_basis := Basis.IDENTITY
 var _day_night: DayNightCycle
 var _base_energy := -1.0
 var _mesh_entries: Array[Dictionary] = []
@@ -36,6 +37,8 @@ func get_emission_energy() -> float:
 func _ensure_spot_light() -> void:
 	if _spot_light == null or not is_instance_valid(_spot_light):
 		_spot_light = get_node_or_null(spot_light_path) as SpotLight3D
+		if _spot_light != null:
+			_mount_basis = _spot_light.basis
 
 
 func _resolve_day_night() -> void:
@@ -120,7 +123,17 @@ func _sync_headlights() -> void:
 
 	_spot_light.light_energy = _base_energy * night
 	_spot_light.visible = night > VISIBILITY_THRESHOLD
+	if _spot_light.visible:
+		_level_beam(glider.get_unbanked_deck_up() if glider != null else Vector3.UP)
 	_sync_mesh_emission(night)
+
+
+func _level_beam(up: Vector3) -> void:
+	# Counter-roll around the board's local +Z. Keep the nose position, pitch
+	# and steering, and measure roll relative to the dune beneath the glider.
+	var local_up := global_basis.inverse() * up
+	var correction := atan2(-local_up.x, local_up.y)
+	_spot_light.basis = Basis(Vector3.BACK, correction) * _mount_basis
 
 
 func _sync_mesh_emission(night: float) -> void:

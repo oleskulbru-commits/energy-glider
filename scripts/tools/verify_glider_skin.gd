@@ -9,13 +9,14 @@ const SAIL_LAYER_PREFIX := "GliderRoot/SailPivot/"
 const PIVOT_PATH := "GliderRoot/SailPivot"
 const DEPLOY_WAIT_FRAMES := 120
 const RETRACT_WAIT_FRAMES := 48
-const JUMP_AIR_WAIT_FRAMES := 30
+const JUMP_AIR_WAIT_SEC := 0.5
 const BOOST_WAIT_FRAMES := 24
 const BRAKE_BLEND_WAIT_FRAMES := 36
 const TURN_SWAP_WAIT_FRAMES := 240
 const TURN_LEAN_WAIT_FRAMES := 60
 const STRAFE_LEAN_WAIT_FRAMES := 90
-const AIR_STEER_LEAN_WAIT_FRAMES := 96
+const AIR_STEER_LEAN_SEC := 1.2
+const AIR_BOOST_SETTLE_SEC := 0.4
 const EXPECTED_AIR_STEER_LEAN := 0.35
 const AIR_LEAN_TOLERANCE := 0.22
 const PARAM_SAIL_DOWN_SEEK := "parameters/sail/sail_down/seek/seek_request"
@@ -26,12 +27,47 @@ const LEG_IK_LEFT_PATH := "Model/GliderRoot/Hero_Rig/Skeleton3D/Left_LegIK"
 const LEG_IK_RIGHT_PATH := "Model/GliderRoot/Hero_Rig/Skeleton3D/Right_LegIK"
 
 
+class FlatTerrain extends TerrainManager:
+	func _init() -> void:
+		stream_chunks = false
+
+	func sample_height(_x: float, _z: float) -> float:
+		return 0.0
+
+	func sample_normal(_x: float, _z: float, _epsilon: float = 1.0) -> Vector3:
+		return Vector3.UP
+
+
 func _blend_position(tree: AnimationTree) -> Vector2:
 	return tree.get(PARAM_BLEND_POSITION) as Vector2
 
 
 func _glide_blend_position(tree: AnimationTree) -> float:
 	return tree.get(PARAM_GLIDE_BLEND) as float
+
+
+func _verify_takeoff(
+	glider: GliderPlayer, playback: AnimationNodeStateMachinePlayback, from_state: StringName
+) -> bool:
+	if not glider.is_grounded() or playback.get_current_node() != from_state:
+		push_error("Expected grounded %s before takeoff, got %s" % [from_state, playback.get_current_node()])
+		return false
+	Input.action_press("jump")
+	# physics_frame fires just before each step. Sample after exactly one tick,
+	# even when a rendered frame contains multiple physics updates.
+	await physics_frame
+	await physics_frame
+	Input.action_release("jump")
+	# Godot reports the destination immediately, even during a crossfade.
+	if not glider.is_gliding() or glider.velocity.y <= 0.0:
+		push_error("Jump from %s must launch on the first physics tick" % from_state)
+		return false
+	if playback.get_current_node() != &"jump" or playback.get_fading_from_node() != from_state:
+		push_error("Takeoff should blend from %s into jump (state=%s fading_from=%s)" % [
+			from_state, playback.get_current_node(), playback.get_fading_from_node()
+		])
+		return false
+	return true
 
 
 func _assert_blendspace_locomotion(locomotion_sm: AnimationNodeStateMachine) -> void:
@@ -58,6 +94,13 @@ func _assert_blendspace_locomotion(locomotion_sm: AnimationNodeStateMachine) -> 
 func _initialize() -> void:
 	var scene: PackedScene = load(PLAYER_RIG)
 	var rig: Node = scene.instantiate()
+	# Keep real-time audio playback out of the animation-only test.
+	rig.get_node("Glider/HoverboardAudio").free()
+	var terrain := FlatTerrain.new()
+	terrain.name = "FlatTerrain"
+	rig.add_child(terrain)
+	rig.terrain_manager_path = ^"FlatTerrain"
+	rig.get_node("Glider").terrain_manager_path = ^"../FlatTerrain"
 	root.add_child(rig)
 	await process_frame
 	await process_frame
@@ -459,18 +502,12 @@ func _initialize() -> void:
 	for _i in 12:
 		await process_frame
 
-	Input.action_press("jump")
-	await process_frame
-	if root_playback.get_current_node() == &"jump":
-		push_error(
-			"Jump from locomotion should crossfade, not snap on first frame (state=%s)"
-			% root_playback.get_current_node()
-		)
+	if not await _verify_takeoff(glider_player, root_playback, &"locomotion"):
 		quit(1)
 		return
-	Input.action_release("jump")
-	for _i in JUMP_AIR_WAIT_FRAMES:
-		await process_frame
+	# Simulate leaving a high dune so the steering, boost and brake checks all run in air.
+	glider_player.global_position.y += 100.0
+	await create_timer(JUMP_AIR_WAIT_SEC).timeout
 
 	if not glider_player.is_gliding():
 		push_error("Jump input did not enter gliding state")
@@ -494,8 +531,7 @@ func _initialize() -> void:
 		return
 
 	Input.action_press("steer_left")
-	for _i in AIR_STEER_LEAN_WAIT_FRAMES:
-		await process_frame
+	await create_timer(AIR_STEER_LEAN_SEC).timeout
 	var air_lean := _glide_blend_position(tree)
 	if air_lean > -0.12:
 		push_error(
@@ -521,16 +557,18 @@ func _initialize() -> void:
 	Input.action_release("steer_left")
 
 	Input.action_press("move_forward")
-	for _i in 12:
-		await process_frame
-	if glider_player.is_gliding() and sail_playback.get_current_node() in [&"deploy_forward", &"sail_up"]:
+	await create_timer(0.2).timeout
+	if not glider_player.is_gliding():
+		push_error("Airborne mast and boost checks require the glider to still be in flight")
+		quit(1)
+		return
+	if not glider_player.is_sail_deployed() or sail_playback.get_current_node() not in [&"deploy_forward", &"sail_up"]:
 		push_error(
-			"Mast should stay stowed while airborne even with W held (state=%s)"
+			"Forward input should deploy the sail during glide (state=%s)"
 			% sail_playback.get_current_node()
 		)
 		quit(1)
 		return
-	Input.action_release("move_forward")
 
 	for state_name in ["jump_charge", "jump", "glide", "landing", "boost", "brake"]:
 		if not body_sm.has_node(StringName(state_name)):
@@ -539,13 +577,6 @@ func _initialize() -> void:
 			return
 
 	Input.action_press("boost")
-	await process_frame
-	var air_boost_root := root_playback.get_current_node()
-	if air_boost_root == &"boost":
-		push_error("Air boost should crossfade from glide, not snap on first frame (state=%s)" % air_boost_root)
-		quit(1)
-		return
-
 	var saw_air_boost := false
 	for _i in BOOST_WAIT_FRAMES:
 		await process_frame
@@ -553,8 +584,8 @@ func _initialize() -> void:
 			saw_air_boost = true
 			break
 
-	if not saw_air_boost:
-		push_error("Air boost should reach boost root while gliding (state=%s)" % root_playback.get_current_node())
+	if not saw_air_boost or root_playback.get_fading_from_node() != &"glide":
+		push_error("Air boost should blend from glide (state=%s)" % root_playback.get_current_node())
 		quit(1)
 		return
 
@@ -570,14 +601,21 @@ func _initialize() -> void:
 		quit(1)
 		return
 
+	if not glider_player.is_gliding() or root_playback.get_current_node() != &"boost":
+		push_error("Air boost leg IK must be checked during airborne boost")
+		quit(1)
+		return
 	if foot_ik.is_leg_ik_active() or left_leg_ik.active or right_leg_ik.active:
 		push_error("Leg IK should be inactive during air boost")
 		quit(1)
 		return
 
-	for _i in BOOST_WAIT_FRAMES:
-		await process_frame
-
+	await create_timer(AIR_BOOST_SETTLE_SEC).timeout
+	if glider_player.is_sail_deployed() or sail_playback.get_current_node() not in [&"deploy_reverse", &"sail_down"]:
+		push_error("Air boost should stow the sail even with forward held")
+		quit(1)
+		return
+	Input.action_release("move_forward")
 	Input.action_release("boost")
 	var saw_glide_after_boost := false
 	for _i in BOOST_WAIT_FRAMES:
@@ -620,17 +658,9 @@ func _initialize() -> void:
 		quit(1)
 		return
 	Input.action_release("boost")
-	for _i in BOOST_WAIT_FRAMES:
-		await process_frame
+	await create_timer(AIR_BOOST_SETTLE_SEC).timeout
 
 	Input.action_press("brake")
-	await process_frame
-	var air_brake_root := root_playback.get_current_node()
-	if air_brake_root == &"brake":
-		push_error("Air brake should crossfade from glide, not snap on first frame (state=%s)" % air_brake_root)
-		quit(1)
-		return
-
 	var saw_air_brake := false
 	for _i in BRAKE_BLEND_WAIT_FRAMES:
 		await process_frame
@@ -638,8 +668,8 @@ func _initialize() -> void:
 			saw_air_brake = true
 			break
 
-	if not saw_air_brake:
-		push_error("Air brake should reach brake root while gliding (state=%s)" % root_playback.get_current_node())
+	if not saw_air_brake or not glider_player.is_gliding() or root_playback.get_fading_from_node() != &"glide":
+		push_error("Air brake should blend from glide (state=%s)" % root_playback.get_current_node())
 		quit(1)
 		return
 	if not foot_ik.is_leg_ik_active() or not left_leg_ik.active or not right_leg_ik.active:
@@ -693,8 +723,7 @@ func _initialize() -> void:
 		await process_frame
 	for _tap in 10:
 		Input.action_press("boost")
-		await process_frame
-		Input.action_release("boost")
+		await physics_frame
 		await process_frame
 		if glider_player.is_grounded() and root_playback.get_current_node() == &"glide":
 			push_error(
@@ -711,6 +740,9 @@ func _initialize() -> void:
 			)
 			quit(1)
 			return
+		Input.action_release("boost")
+		await physics_frame
+		await process_frame
 	Input.action_release("steer_left")
 	Input.action_release("move_forward")
 	for _i in 24:
@@ -729,45 +761,7 @@ func _initialize() -> void:
 		await process_frame
 	Input.action_release("jump")
 	await process_frame
-	Input.action_press("jump")
-	await process_frame
-	if root_playback.get_current_node() == &"jump":
-		push_error(
-			"Jump from boost should crossfade, not snap on first frame (state=%s)"
-			% root_playback.get_current_node()
-		)
-		quit(1)
-		return
-	Input.action_release("jump")
-	var saw_boost_for_jump := false
-	var saw_jump_from_boost := false
-	for _i in JUMP_AIR_WAIT_FRAMES:
-		await process_frame
-		var body_state := root_playback.get_current_node()
-		if body_state == &"boost":
-			saw_boost_for_jump = true
-		if body_state == &"jump":
-			saw_jump_from_boost = true
-			break
-		if (
-			glider_player.is_gliding()
-			and anim_controller.get_body_root_state() == &"jump"
-		):
-			saw_jump_from_boost = true
-			break
-	if not saw_boost_for_jump and not saw_jump_from_boost:
-		push_error("Boost-to-jump test needs boost or jump (state=%s)" % root_playback.get_current_node())
-		quit(1)
-		return
-	if not glider_player.is_gliding():
-		push_error("Boost-to-jump test needs gliding after jump")
-		quit(1)
-		return
-	if not saw_jump_from_boost:
-		push_error(
-			"Jump from boost should reach jump with Shift held (state=%s)"
-			% root_playback.get_current_node()
-		)
+	if not await _verify_takeoff(glider_player, root_playback, &"boost"):
 		quit(1)
 		return
 
@@ -871,9 +865,7 @@ func _initialize() -> void:
 		quit(1)
 		return
 	Input.action_release("jump")
-	await process_frame
-	for _i in JUMP_AIR_WAIT_FRAMES:
-		await process_frame
+	await create_timer(JUMP_AIR_WAIT_SEC).timeout
 	if not glider_player.is_gliding():
 		push_error("Jump charge release did not enter gliding state")
 		quit(1)
@@ -1010,7 +1002,7 @@ func _initialize() -> void:
 	Input.action_release("move_forward")
 
 	print(
-		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turn/strafe, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne mast stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
+		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turn/strafe, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne sail deployment and stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
 		player.get_animation_list()
 	)
 	quit(0)

@@ -42,6 +42,7 @@ const PERMANENT_TEXT := {
 }
 const FORTUNE_LUCK := [5, 10, 20]
 const CombatBonus := preload("res://scripts/game/combat_bonus.gd")
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const SHIELD_IDS := [&"shield_bronze", &"shield_silver", &"shield_gold"]
 const SHIELD_ICONS := [
 	preload("res://assets/ui/upgrade_menu/shield_bronze.png"),
@@ -85,7 +86,7 @@ var _retry_pending := false
 
 
 func _init() -> void:
-	roll_salt = randi()
+	roll_salt = RunRandom.loot.randi()
 	# Keep the SVG column order independent of reward duration.
 	var combat_ids := PackedStringArray([
 		"overdrive", "double_trouble", "executioner", "chain_reaction", "berserker",
@@ -326,25 +327,21 @@ func apply(id: StringName, tier: int = -1, pay_tower: int = -1) -> void:
 
 
 func amount_for(id: StringName, tier: int, rng: RandomNumberGenerator = null) -> int:
+	if rng == null:
+		rng = RunRandom.loot
 	if id == EXTRA_CHOICES:
 		return tier + 2
 	if id == SATISFACTION:
-		return rng.randi_range(2, 4) if rng != null else randi_range(2, 4)
+		return rng.randi_range(2, 4)
 	if id != VESTIGE:
 		return 0
 	if tier == TIER_GOLD:
 		return 10
-	var choices := PackedInt32Array()
 	if tier == TIER_BRONZE:
-		choices = PackedInt32Array([1, 2, 3])
-	elif tier == TIER_SILVER:
-		choices = PackedInt32Array([4, 5, 6])
-	else:
-		return 0
-	var index := randi() % choices.size()
-	if rng != null:
-		index = rng.randi_range(0, choices.size() - 1)
-	return int(choices[index])
+		return rng.randi_range(1, 3)
+	if tier == TIER_SILVER:
+		return rng.randi_range(4, 6)
+	return 0
 
 
 func _clear_promise() -> void:

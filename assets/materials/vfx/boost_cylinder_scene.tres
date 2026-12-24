@@ -9,6 +9,7 @@ blend_mode = 1
 cull_mode = 2
 albedo_color = Color(0.896988, 0.31416032, 5.7756904e-07, 1)
 albedo_texture = ExtResource("1_preview")
+texture_filter = 0
 emission_enabled = true
 emission = Color(1, 0, 0.08333349, 1)
 emission_texture = ExtResource("1_preview")

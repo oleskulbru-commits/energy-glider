@@ -3,38 +3,45 @@ extends Node3D
 
 signal collected
 
+const Transfer := preload("res://scripts/vfx/eon_transfer.gd")
 const PICKUP_RADIUS_M := 7.0
-const BOB_SPEED := 2.4
-const BOB_HEIGHT := 0.18
-const SPIN_SPEED := 1.6
 
-@onready var _visual: Node3D = $Visual
-
-var _visual_base_y := 0.0
-var _bob_time := 0.0
+var _collected := false
 
 
 func _ready() -> void:
 	add_to_group("eon")
-	if _visual != null:
-		_visual_base_y = _visual.position.y
 
 
-func _process(delta: float) -> void:
-	if _visual == null:
+func align_deposit(approach: Vector3, normal: Vector3) -> void:
+	# Face the starting rider once. Only the glass follows the dune's slope.
+	var direction := approach - global_position
+	rotation.y = atan2(direction.x, direction.z)
+	var up := global_basis.inverse() * normal
+	var slope := -Vector2(up.x, up.z) / maxf(up.y, 0.1)
+	for mesh: MeshInstance3D in [$Visual/Body, $Visual/FarBody]:
+		mesh.set_instance_shader_parameter(&"slope", slope)
+
+
+func set_integrity(percent: int) -> void:
+	if _collected:
 		return
-	_bob_time += delta
-	_visual.position.y = _visual_base_y + sin(_bob_time * BOB_SPEED) * BOB_HEIGHT
-	_visual.rotate_y(SPIN_SPEED * delta)
+	for node: MeshInstance3D in [$Visual/Body, $Visual/FarBody, $Visual/SkyBeam]:
+		node.set_instance_shader_parameter(&"integrity", percent / 100.0)
 
 
 func try_collect(body: Node3D) -> bool:
-	if body == null:
+	if _collected or body == null:
 		return false
 	var offset := body.global_position - global_position
 	offset.y = 0.0
 	if offset.length() > PICKUP_RADIUS_M:
 		return false
+	# The director removes this pickup immediately. Let the rider own its wake.
+	_collected = true
+	var transfer := Transfer.new()
+	body.add_child(transfer)
+	transfer.start($Visual/Body.global_position, $Visual/Body)
 	collected.emit()
 	return true
 

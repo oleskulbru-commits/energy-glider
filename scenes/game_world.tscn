@@ -25,6 +25,7 @@
 [ext_resource type="Script" path="res://scripts/world/bonus_tower_garrison.gd" id="24_garrison"]
 [ext_resource type="Script" path="res://scripts/game/boss_director.gd" id="25_boss"]
 [ext_resource type="Script" path="res://scripts/audio/gameplay_music.gd" id="25_gameplay_music"]
+[ext_resource type="AudioStream" uid="uid://dvojb14pbbb01" path="res://assets/audio/music/danger/Subsurface Howls.ogg" id="32_run_theme"]
 [ext_resource type="Script" path="res://scripts/audio/eve_dialogue.gd" id="26_eve"]
 [ext_resource type="Script" path="res://scripts/game/vestige_wallet.gd" id="27_vestige"]
 [ext_resource type="PackedScene" path="res://scenes/ui/vestige_corner.tscn" id="28_vestige_corner"]
@@ -33,11 +34,24 @@
 [ext_resource type="Script" path="res://scripts/world/mirage_field.gd" id="31_reflection"]
 [ext_resource type="Script" path="res://scripts/world/quicksand_field.gd" id="30_quicksand"]
 [ext_resource type="Script" uid="uid://bquvw781ccr81" path="res://scripts/vfx/whirlwind.gd" id="32_whirlwind"]
+[ext_resource type="Script" path="res://scripts/audio/mars_ambience.gd" id="29_mars"]
+[ext_resource type="Script" path="res://scripts/audio/tower_audio.gd" id="30_tower_audio"]
+[ext_resource type="Script" path="res://scripts/audio/eon_audio.gd" id="31_eon_audio"]
 
 [node name="GameWorld" type="Node3D"]
 
+[node name="MarsAmbience" type="Node" parent="."]
+script = ExtResource("29_mars")
+
+[node name="TowerAudio" type="Node" parent="."]
+script = ExtResource("30_tower_audio")
+
+[node name="EonAudio" type="Node" parent="."]
+script = ExtResource("31_eon_audio")
+
 [node name="GameplayMusic" type="Node" parent="."]
 script = ExtResource("25_gameplay_music")
+fixed_track = ExtResource("32_run_theme")
 
 [node name="EveDialogue" type="Node" parent="."]
 script = ExtResource("26_eve")
@@ -127,6 +141,7 @@ day_night_path = NodePath("../DayNightCycle")
 script = ExtResource("14_daynight")
 sun_path = NodePath("../Sun")
 world_environment_path = NodePath("../WorldEnvironment")
+heat_wind_path = NodePath("../WindField")
 day_phase_sec = 240.0
 night_phase_sec = 240.0
 start_offset_sec = 20.0

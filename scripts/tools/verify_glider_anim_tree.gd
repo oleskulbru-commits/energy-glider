@@ -7,6 +7,8 @@ const GliderAnimTreeSchemaScript = preload("res://scripts/tools/glider_anim_tree
 func _initialize() -> void:
 	var scene: PackedScene = load(PLAYER_RIG)
 	var rig: Node = scene.instantiate()
+	# Keep real-time audio playback out of the animation-only test.
+	rig.get_node("Glider/HoverboardAudio").free()
 	root.add_child(rig)
 	await process_frame
 	await process_frame
@@ -39,6 +41,19 @@ func _initialize() -> void:
 		push_error("Body must not allow landing -> jump")
 		quit(1)
 		return
+	for i in body.get_transition_count():
+		var source := body.get_transition_from(i)
+		if body.get_transition_to(i) != &"jump" or source == &"jump_charge":
+			continue
+		var transition := body.get_transition(i)
+		var curve := transition.xfade_curve
+		# The old curve reached 92% in 12 ms despite having a 100 ms duration.
+		if not is_equal_approx(transition.xfade_time, 0.1) or (
+			curve != null and (curve.sample_baked(0.25) > 0.35 or curve.sample_baked(0.75) < 0.65)
+		):
+			push_error("Expected a smooth 100 ms takeoff blend from %s" % source)
+			quit(1)
+			return
 
 	var controller := skin.get_node("GliderAnimController") as GliderAnimController
 	var hero := skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D

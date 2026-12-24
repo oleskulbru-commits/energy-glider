@@ -3,6 +3,8 @@ extends Node
 
 ## Lofted homing missiles. Chamber clock matches the shotgun.
 
+signal launched(missile: RocketMissile)
+
 const RocketMissileScene := preload("res://scenes/weapons/rocket_missile.tscn")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 
@@ -16,13 +18,16 @@ const AIM_FAR_BIAS := 0.65
 
 
 var _rig: PlayerRig
+var _targeting: WeaponTargeting
 var _cooldown := 0.0
 var _burst_gap := 0.0
 var _burst_remaining := 0
+var _launch_side := 1.0
 
 
 func _ready() -> void:
 	_rig = get_parent() as PlayerRig
+	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
 
 
 func _physics_process(delta: float) -> void:
@@ -135,15 +140,12 @@ func _tick_burst() -> void:
 func _fire_one() -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
-	var target := pick_best_target(
-		get_tree().get_nodes_in_group("swarm_pill"),
-		origin,
-		facing,
-		_current_range()
-	)
+	var scan := _targeting.scan_for(get_tree(), origin, facing)
+	var aimed := _rig != null and _rig.is_weapon_aiming()
+	var target := scan.pick(UpgradeCatalog.FAMILY_ROCKET, _current_range(), aimed)
 	if target == null:
 		return false
-	_fire(origin, target, facing)
+	_fire(origin, target, facing, aimed)
 	return true
 
 
@@ -170,8 +172,10 @@ func _facing_xz() -> Vector3:
 	return Vector3.ZERO
 
 
-func _fire(origin: Vector3, target: Node3D, facing: Vector3) -> void:
+func _fire(origin: Vector3, target: Node3D, facing: Vector3, aimed := false) -> void:
 	var missile: RocketMissile = RocketMissileScene.instantiate() as RocketMissile
+	missile.launch_side = _launch_side
+	_launch_side = -_launch_side
 	var parent := SceneUtilScript.world_parent(get_tree(), _rig)
 	parent.add_child(missile)
 	missile.launch(
@@ -183,6 +187,10 @@ func _fire(origin: Vector3, target: Node3D, facing: Vector3) -> void:
 		knockback_speed_for(_pushback_bonus()),
 		facing
 	)
+	missile.targeting = _targeting
+	missile.aimed_at_launch = aimed
+	_targeting.track(missile, UpgradeCatalog.FAMILY_ROCKET)
+	launched.emit(missile)
 
 
 static func aim_score(origin: Vector3, facing: Vector3, pos: Vector3, range_m: float) -> float:
@@ -229,12 +237,8 @@ func preview_lock() -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	return preview_primary_target(
-		tree.get_nodes_in_group("swarm_pill"),
-		_muzzle_origin(),
-		_facing_xz(),
-		_current_range()
-	)
+	var scan := _targeting.scan_for(tree, _muzzle_origin(), _facing_xz())
+	return scan.pick(UpgradeCatalog.FAMILY_ROCKET, _current_range(), true)
 
 
 static func rank_targets(
@@ -255,6 +259,14 @@ static func rank_targets(
 		return ranked
 	var points: Array[Vector3] = []
 	var candidates := AutoRifle.collect_candidates(pills, origin, facing, range_m, points)
+	return rank_candidates(candidates, points, origin, facing, range_m, want)
+
+
+static func rank_candidates(
+	candidates: Array[Node3D], points: Array[Vector3], origin: Vector3,
+	facing: Vector3, range_m: float, want: int
+) -> Array[Node3D]:
+	var ranked: Array[Node3D] = []
 	if candidates.is_empty():
 		return ranked
 	var best := 0

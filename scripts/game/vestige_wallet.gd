@@ -6,6 +6,8 @@ extends Node
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 
 signal balance_changed(balance: int)
+signal pickup_dropped
+signal pickup_collected
 
 var balance := 0
 var _dropped_by_level: Dictionary = {}
@@ -29,10 +31,12 @@ func dropped_count(level: int) -> int:
 func note_drop(level: int) -> void:
 	var safe := maxi(level, 1)
 	_dropped_by_level[safe] = dropped_count(safe) + 1
+	pickup_dropped.emit()
 
 
 func collect_one() -> void:
 	add(1)
+	pickup_collected.emit()
 
 
 func add(amount: int) -> void:

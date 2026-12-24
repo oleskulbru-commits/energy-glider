@@ -9,6 +9,8 @@ const CRAWLER_VISUAL_SCALE_MULT := 3.0
 const CHARGER_CONTACT_DAMAGE := 12
 const CHARGER_MAX_HEALTH := 33
 const AGGRO_RANGE_M := 15.0
+const WINDUP_LEAD_SEC := 0.62
+const WINDUP_MAX_M := 24.0
 ## 2x base (6 → 12 m/s) while aggro'd.
 const AGGRO_SPEED_MULT := 2.0
 const AGGRO_RAMP_SEC := 0.45
@@ -21,6 +23,8 @@ var _speed_mult := 1.0
 var _aggro_linger_left := 0.0
 var _aggro_latched := false
 var _charge_dust_timer := 0.0
+var _previous_range := INF
+var _winding_up := false
 
 
 func _ready() -> void:
@@ -28,6 +32,8 @@ func _ready() -> void:
 	add_to_group("charger_pill")
 	_insect_loop = &"charger_run"
 	_contact_sound = &"charger_hit"
+	_hurt_sound = &"charger_hurt"
+	_death_sound = &"charger_death"
 	contact_damage = CHARGER_CONTACT_DAMAGE
 	_max_health = CHARGER_MAX_HEALTH
 	_hp = get_max_health()
@@ -85,6 +91,7 @@ func _update_chase(delta: float) -> void:
 		var delta_pos := _target.global_position - global_position
 		dist = Vector2(delta_pos.x, delta_pos.z).length()
 
+	_update_windup(dist, delta)
 	if dist <= AGGRO_RANGE_M:
 		if not _aggro_latched:
 			EnemyAudio.play(self, &"charger_charge", global_position)
@@ -104,6 +111,25 @@ func _update_chase(delta: float) -> void:
 	_update_charge_dust(delta)
 
 
+# Predict entry into charge range, including a rider boosting toward us.
+# This is a tell only. The charge still starts at the original distance.
+func _update_windup(dist: float, delta: float) -> void:
+	var closing := (_previous_range - dist) / maxf(delta, 0.001) if is_finite(_previous_range) else 0.0
+	_previous_range = dist
+	var remaining := dist - AGGRO_RANGE_M
+	var blocked := _aggro_latched or _is_spawn_active() or is_stunned() or remaining <= 0.0
+	if _winding_up:
+		if blocked or closing < -1.0 or remaining > WINDUP_MAX_M:
+			EnemyAudio.stop(self, &"charger_windup")
+			_winding_up = false
+		return
+	if blocked or closing <= 0.0 or remaining > minf(closing * WINDUP_LEAD_SEC, WINDUP_MAX_M):
+		return
+	_winding_up = true
+	EnemyAudio.follow(self, &"charger_windup")
+	_spawn_charge_dust(true)
+
+
 func _update_charge_dust(delta: float) -> void:
 	if _is_spawn_active() or is_stunned() or not _aggro_latched:
 		_charge_dust_timer = 0.0
@@ -118,7 +144,7 @@ func _update_charge_dust(delta: float) -> void:
 	_spawn_charge_dust()
 
 
-func _spawn_charge_dust() -> void:
+func _spawn_charge_dust(windup := false) -> void:
 	var tree := get_tree()
 	if tree == null or _terrain == null:
 		return
@@ -132,10 +158,12 @@ func _spawn_charge_dust() -> void:
 		tree,
 		anchor_pos,
 		_terrain,
-		get_charge_dust_preset(),
-		get_sand_burst_scale_mult(),
+		get_climb_dust_preset() if windup else get_charge_dust_preset(),
+		get_sand_burst_scale_mult() * (0.65 if windup else 1.0),
 		get_charge_dust_shake_strength(),
-		get_charge_dust_shake_radius_m()
+		get_charge_dust_shake_radius_m(),
+		-velocity.normalized(),
+		SandParticleVfx.charger
 	)
 
 

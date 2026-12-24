@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="AerialExplosionPreset" format=3 uid="uid://cnyithc26sfks"]
+
+[ext_resource type="Script" uid="uid://df46m8pq7v7mu" path="res://scripts/vfx/aerial_explosion_preset.gd" id="1_preset"]
+[ext_resource type="Shader" uid="uid://bepfomdu0vu8p" path="res://assets/vfx/shaders/aerial_explosion.gdshader" id="2_flash"]
+
+[sub_resource type="ShaderMaterial" id="Flash"]
+render_priority = 0
+shader = ExtResource("2_flash")
+shader_parameter/color_tint = Vector3(1, 1, 1)
+shader_parameter/smoke_tint = Vector3(0.22, 0.2, 0.18)
+shader_parameter/smoke_mix = 0.28
+shader_parameter/emission_strength = 1.0
+shader_parameter/alpha_scale = 0.84
+shader_parameter/proximity_fade_enabled = true
+shader_parameter/proximity_fade_distance = 1.0
+shader_parameter/camera_fade_distance = 7.0
+shader_parameter/fire_only = true
+shader_parameter/fire_white_point = 1.0
+
+[resource]
+script = ExtResource("1_preset")
+color_frame_offset = 9
+frame_count = 20
+world_scale = 12.2
+material = SubResource("Flash")
+smoke_mix = 0.0
+spawn_sparks = false
+spawn_light = false
+shake_strength = 0.24
+shake_radius_m = 9.0
+ground_sand_burst = 1
+ground_sand_scale_mult = 1.45
+ground_burn_size_mult = 0.38
+ground_burn_opacity = 0.76
+ground_burn_lifetime_sec = 13.0
+ground_burn_fade_sec = 5.0

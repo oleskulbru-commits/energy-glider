@@ -4,6 +4,7 @@ extends Node3D
 ## One-shot aerial explosion flipbook on a camera-facing billboard quad.
 ## Tweak [member preset] or the preset's ShaderMaterial resource.
 
+const RunRandom := preload("res://scripts/game/run_random.gd")
 const VfxFlipbookScript := preload("res://scripts/vfx/vfx_flipbook.gd")
 const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
 const SandImpactDustScript := preload("res://scripts/enemies/sand_impact_dust.gd")
@@ -16,14 +17,13 @@ const DefaultPresetPath := "res://assets/vfx/explosions/presets/aerial_explode_1
 const DroneExplosionPresetPath := "res://assets/vfx/explosions/presets/aerial_explode_drone.tres"
 const DefaultPresetResource := preload("res://assets/vfx/explosions/presets/aerial_explode_1.tres")
 const DronePresetResource := preload("res://assets/vfx/explosions/presets/aerial_explode_drone.tres")
-const WARMUP_Y_OFFSET := -2048.0
+const LaserStrikePreset := preload("res://assets/vfx/explosions/presets/laser_strike.tres")
 ## Player default world_scale; keeps hover-dust parity at scale_mult 1.0.
 const PROXIMITY_FADE_REFERENCE_WORLD_SCALE := 12.0
 ## QuadMesh spans 1 unit; world_scale maps directly to outer size.
 const MESH_UNIT_EXTENT := 1.0
 const CHAIN_SCALE := 0.55
 
-const FREE_BUFFER_SEC := 0.05
 ## Hold the final flipbook frame so the smoke tail reads before cleanup (~2.0s + hold).
 const LAST_FRAME_HOLD_SEC := 0.25
 
@@ -41,42 +41,51 @@ var _flash_light: OmniLight3D
 var _last_frame_hold_left := -1.0
 var _last_frame_idx := -1
 var _chain_pool: DebrisBudget.EffectPool
-var _light_tween: Tween
 
-static var _warmup_done := false
 static var _chain_frames: Array[ShaderMaterial] = []
 static var _billboard_quad := make_billboard_quad()
 
 
-static func warmup(tree: SceneTree) -> void:
-	if _warmup_done or tree == null:
-		return
-	await _warmup_impl(tree)
-	_warmup_done = true
-
-
-static func _warmup_impl(tree: SceneTree) -> void:
-	for preset in [DefaultPresetResource, DronePresetResource]:
+static func warmup() -> void:
+	for preset in [DefaultPresetResource, DronePresetResource, LaserStrikePreset]:
 		_preload_preset_textures(preset)
 	_prepare_chain_frames()
 
-	var parent := SceneUtilScript.world_parent(tree)
-	if parent == null:
-		parent = tree.root
 
-	var holder := Node3D.new()
-	holder.name = "AerialExplosionWarmup"
-	parent.add_child(holder)
-	holder.global_position = Vector3(0.0, WARMUP_Y_OFFSET, 0.0)
+# Build one frame's worth of chain visuals without playing a blast, drawing
+# random seeds, starting timers or adding light to the gameplay camera.
+static func prepare_chain_pool(world: Node, budget: DebrisBudget) -> void:
+	budget.explosion_lights.prefill(budget)
+	budget.chain_embers.prefill(world, _make_chain_embers, DebrisBudget.FULL_FLASHES)
+	budget.chain_lights.prefill(world, _make_chain_flash.bind(budget.chain_lights), DebrisBudget.FULL_FLASHES)
+	budget.chain_billboards.prefill(
+		world, _make_chain_flash.bind(budget.chain_billboards),
+		DebrisBudget.MAX_FLASHES - DebrisBudget.FULL_FLASHES
+	)
 
+
+static func _make_chain_embers() -> ExplosionSparkVfx:
+	var fx := ExplosionSparkVfxScript.new()
+	fx._build_burst(DefaultPresetResource, CHAIN_SCALE, Vector3.UP)
+	return fx
+
+
+static func _make_chain_flash(pool: DebrisBudget.EffectPool) -> AerialExplosionVfx:
+	var fx := AerialExplosionVfx.new()
+	fx._chain_pool = pool
+	fx._preset = DefaultPresetResource
+	fx._scale_mult = CHAIN_SCALE
+	if fx._load_sequences():
+		fx._build_billboard_mesh()
+	return fx
+
+
+static func warmup_draw(holder: Node3D) -> void:
 	_warmup_explosion_draw(holder, DefaultPresetResource)
 	_warmup_explosion_draw(holder, DronePresetResource)
+	_warmup_explosion_draw(holder, LaserStrikePreset)
 	_warmup_burn_draw(holder, DefaultPresetResource)
 	ExplosionSparkVfxScript.warmup_draw(holder)
-
-	await tree.process_frame
-	await tree.process_frame
-	holder.queue_free()
 
 
 ## All secondary blasts use the same preset and scale. Share one immutable
@@ -131,9 +140,7 @@ static func _warmup_burn_draw(holder: Node3D, preset: AerialExplosionPreset) -> 
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.name = "WarmupBurn"
 	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
-	mesh_inst.mesh = quad
+	mesh_inst.mesh = GroundBurnDecalVfxScript.warmup_mesh()
 	var albedo := preset.ground_burn_albedo
 	if albedo == null:
 		albedo = load(GroundBurnDecalVfxScript.DefaultAlbedoPath) as Texture2D
@@ -168,9 +175,9 @@ static func spawn(
 	var resolved_scale := maxf(scale_mult, 0.01)
 	var frame_start := 0.0
 	if playback_variation and resolved != null:
-		resolved_scale *= randf_range(0.85, 1.15)
+		resolved_scale *= RunRandom.effects.randf_range(0.85, 1.15)
 		var max_start := mini(12.0, float(resolved.frame_count - 1) * 0.3)
-		frame_start = randf_range(0.0, max_start)
+		frame_start = RunRandom.effects.randf_range(0.0, max_start)
 	var fx := AerialExplosionVfx.new()
 	parent.add_child(fx)
 	_play_impact(fx, tree, world_pos, resolved, resolved_scale, terrain, impact_dir, hit_body, frame_start)
@@ -191,13 +198,17 @@ static func _play_impact(
 ) -> void:
 	fx.global_position = world_pos
 	fx._impact_dir = impact_dir
+	# Homing rockets only supply a contact point. Pass the same dunes to
+	# the clearance check and the decal so the latter can follow the slope.
+	if terrain == null:
+		terrain = _resolve_terrain(tree)
 	var clearance := ground_clearance_m(world_pos, terrain, tree)
 	_maybe_spawn_ground_sand(tree, world_pos, resolved, resolved_scale, terrain, clearance)
 	_maybe_spawn_ground_burn_decal(
 		tree, world_pos, resolved, resolved_scale, terrain, hit_body, clearance
 	)
 	_maybe_spawn_impact_sparks(tree, world_pos, resolved, resolved_scale, impact_dir, ember_pool)
-	fx.configure(resolved, resolved_scale, frame_start)
+	fx.configure(resolved, resolved_scale, frame_start, true, clearance)
 
 
 ## Chain Reaction can resolve dozens of hits in a single physics tick. Keep the
@@ -208,6 +219,9 @@ static func spawn_chain_flash(tree: SceneTree, center: Vector3) -> void:
 		spawn(tree, center, DefaultPresetResource, CHAIN_SCALE)
 		return
 	var detail := budget.request_chain_flash(center)
+	if detail == DebrisBudget.Flash.MERGED:
+		budget.explosion_lights.share_chain_light(center)
+		return
 	var parent := SceneUtilScript.world_parent(tree)
 	if parent == null:
 		return
@@ -220,14 +234,8 @@ static func spawn_chain_flash(tree: SceneTree, center: Vector3) -> void:
 				fx, tree, center, DefaultPresetResource, CHAIN_SCALE,
 				null, Vector3.ZERO, null, 0.0, budget.chain_embers
 			)
-			if fx._flash_light != null:
-				budget.register_chain_light(fx._flash_light)
 			return
-	budget.share_chain_light(center)
-	if DefaultPresetResource.spawn_sparks and DefaultPresetResource.spark_count > 0:
-		SparkParticleVfx.skip_burst_seeds()
-	if detail == DebrisBudget.Flash.MERGED:
-		return
+	budget.explosion_lights.share_chain_light(center)
 	fx = budget.chain_billboards.acquire(parent, AerialExplosionVfx.new) as AerialExplosionVfx
 	if fx != null:
 		fx._chain_pool = budget.chain_billboards
@@ -342,17 +350,13 @@ static func ground_clearance_m(
 	tree: SceneTree
 ) -> float:
 	var resolved_terrain := terrain if terrain != null else _resolve_terrain(tree)
-	var space := _resolve_space(tree)
-	var surface := TerrainQuery.sample_surface(
-		resolved_terrain,
-		space,
-		world_pos.x,
-		world_pos.z,
-		world_pos.y + 2.0
+	# A clearance check only needs the height. Sample the slope when
+	# placing a decal or dust emitter, after the height check passes.
+	var space := _resolve_space(tree) if resolved_terrain == null else null
+	var height := TerrainQuery.sample_height(
+		resolved_terrain, space, world_pos.x, world_pos.z, world_pos.y + 2.0, [], 2.0
 	)
-	if surface.is_empty():
-		return INF
-	return world_pos.y - (surface.position as Vector3).y
+	return INF if is_nan(height) else world_pos.y - height
 
 
 static func _maybe_spawn_impact_sparks(
@@ -415,8 +419,9 @@ static func _maybe_spawn_ground_sand(
 		world_pos,
 		resolved_terrain,
 		_ground_sand_burst_preset(preset),
-		dust_scale
-	 )
+		dust_scale, 0.0, 0.0, Vector3.ZERO,
+		SandParticleVfxScript.laser if preset == LaserStrikePreset else SandParticleVfxScript.explosion
+	)
 
 
 static func _ground_sand_burst_preset(preset: AerialExplosionPreset) -> SandParticleVfxScript.BurstPreset:
@@ -440,9 +445,10 @@ static func _resolve_terrain(tree: SceneTree) -> TerrainManager:
 
 
 static func _resolve_space(tree: SceneTree) -> PhysicsDirectSpaceState3D:
-	if tree == null or tree.root == null:
+	var parent := SceneUtilScript.world_parent(tree)
+	if parent == null:
 		return null
-	var world := tree.root.get_world_3d()
+	var world := parent.get_viewport().find_world_3d()
 	return world.direct_space_state if world != null else null
 
 
@@ -451,7 +457,9 @@ static func _load_default_preset() -> AerialExplosionPreset:
 
 
 func _ready() -> void:
-	if play_on_ready and preset != null:
+	if _chain_pool != null:
+		set_process(false)
+	elif play_on_ready and preset != null:
 		configure(preset)
 
 
@@ -459,7 +467,8 @@ func configure(
 	preset_override: AerialExplosionPreset,
 	scale_mult: float = 1.0,
 	frame_start: float = 0.0,
-	with_light := true
+	with_light := true,
+	ground_clearance := INF
 ) -> void:
 	_preset = preset_override
 	preset = preset_override
@@ -474,8 +483,9 @@ func configure(
 			queue_free()
 			return
 		_build_billboard_mesh()
+	_flash_light = null
 	if with_light and _preset.spawn_light:
-		_add_flash_light()
+		_add_flash_light(ground_clearance)
 	if _preset.shake_strength > 0.0 and _preset.shake_radius_m > 0.0:
 		CameraImpactShakeScript.request(
 			get_tree(),
@@ -504,8 +514,6 @@ func _process(delta: float) -> void:
 			queue_free()
 		else:
 			set_process(false)
-			if _light_tween != null:
-				_light_tween.kill()
 			_chain_pool.release(self)
 
 
@@ -543,22 +551,15 @@ func _build_billboard_mesh() -> void:
 	add_child(_mesh)
 
 
-func _add_flash_light() -> void:
-	if _flash_light == null:
-		_flash_light = OmniLight3D.new()
-		_flash_light.name = "FlashLight"
-		_flash_light.light_color = _preset.light_color
-		_flash_light.omni_range = _preset.light_range_m
-		_flash_light.shadow_enabled = false
-		add_child(_flash_light)
-	_flash_light.light_energy = _preset.light_energy
-	var duration := (
-		float(_preset.frame_count) / maxf(_preset.fps, 0.001)
-		+ LAST_FRAME_HOLD_SEC
-		+ FREE_BUFFER_SEC
-	)
-	_light_tween = create_tween()
-	_light_tween.tween_property(_flash_light, "light_energy", 0.0, duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+func _add_flash_light(clearance: float) -> void:
+	# A light at the exact hit point grazes the terrain. Place it inside
+	# the lower fireball using the existing clearance sample. Airbursts
+	# stay centred, and neither the impact nor the decal moves.
+	var height := minf(_preset.world_scale * _scale_mult * 0.15, 2.6)
+	var center := global_position + Vector3.UP * maxf(0.0, height - clearance)
+	var budget := DebrisBudget.find_in_tree(get_tree())
+	var pool := budget.explosion_lights if budget else DebrisBudget.ExplosionLights.new()
+	_flash_light = pool.flash(budget if budget else self, center, _preset, _scale_mult, _chain_pool != null)
 
 
 func _set_frame(frame_idx: int) -> void:

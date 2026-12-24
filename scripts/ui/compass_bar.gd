@@ -1,8 +1,11 @@
 class_name CompassBar
 extends Control
 
+const FONT := preload("res://scripts/ui/flight_hud_style.gd").FONT
 const VISIBLE_DEGREES := 120.0
-const TICK_STEP_DEG := 15.0
+const TICK_STEP_DEG := 15
+const RULE_Y := 5.0
+const DIRECTIONS := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 const CARDINALS := {
 	0: "N",
 	90: "E",
@@ -14,13 +17,6 @@ var yaw_rad := 0.0
 var poi_bearing_rad := NAN
 var eon_bearing_rad := NAN
 var outpost_bearings: Array = []
-
-
-var _font: Font
-
-
-func _ready() -> void:
-	_font = preload("res://assets/fonts/Rajdhani-Bold.ttf")
 
 
 func set_yaw(radians: float) -> void:
@@ -53,85 +49,64 @@ static func angle_diff(from_yaw: float, to_yaw: float) -> float:
 
 
 func _draw() -> void:
-	var center := size * 0.5
+	var center := size.x * 0.5
 	var px_per_deg := size.x / VISIBLE_DEGREES
 	var center_deg := rad_to_deg(yaw_rad)
-	var gold := Color("ffce76")
-	var w := size.x
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(-22, 0), Vector2(w+22, 0), Vector2(w-12, size.y),
-		Vector2(12, size.y)
-	]), Color("071328cf"))
-	draw_line(Vector2(-22, 0), Vector2(w+22, 0), Color(gold, 0.75), 2.0, true)
-	draw_colored_polygon(PackedVector2Array([Vector2(center.x-8, 0),
-		Vector2(center.x+8, 0), Vector2(center.x, 10)]), gold)
-
+	var gold := Color("ffdb91")
+	var white := Color("fff9e9")
+	var unit := size.y / 48.0
+	var stroke := clampf(unit * 0.7, 0.9, 1.2)
+	var y := RULE_Y * unit
+	var edge := size.x * 0.18
+	var rule := Color(white, 0.45)
+	var clear := Color(white, 0.0)
+	draw_polyline_colors(PackedVector2Array([
+		Vector2(0, y), Vector2(edge, y), Vector2(size.x - edge, y), Vector2(size.x, y)
+	]), PackedColorArray([clear, rule, rule, clear]), stroke, true)
 	for tick_deg in range(0, 360, 5):
 		var delta := wrapf(center_deg - float(tick_deg), -180.0, 180.0)
 		if absf(delta) > VISIBLE_DEGREES * 0.5:
 			continue
-		var x := center.x + delta * px_per_deg
-		var major := int(tick_deg) % 90 == 0
-		var tick_h := 9.0 if tick_deg % int(TICK_STEP_DEG) == 0 else 4.0
-		draw_line(
-			Vector2(x, 4.0),
-			Vector2(x, 4.0 + tick_h),
-			Color(0.92, 0.9, 0.82, 0.9 if major else 0.55),
-			2.5 if major else 1.5, true
-		)
+		var x := center + delta * px_per_deg
+		var major := tick_deg % 45 == 0
+		var alpha := 1.0 - smoothstep(37.0, 60.0, absf(delta))
+		var long_tick := tick_deg % TICK_STEP_DEG == 0
+		var tick_h := 8.0 if long_tick else 4.0
+		var tick_color := Color(white, alpha * (0.85 if long_tick else 0.58))
+		draw_line(Vector2(x, y), Vector2(x, y + tick_h * unit), tick_color, stroke, true)
 		if major:
-			var label: String = CARDINALS.get(tick_deg, "")
-			if label.is_empty():
-				label = str(tick_deg)
-			var text_size := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 18)
-			draw_string(
-				_font,
-				Vector2(x - text_size.x * 0.5, 28.0),
-				label,
-				HORIZONTAL_ALIGNMENT_LEFT,
-				-1,
-				18,
-				Color(0.98, 0.94, 0.82, 0.95)
-			)
+			var label: String = DIRECTIONS[tick_deg / 45]
+			var selected := absf(delta) < 12.0
+			var px := roundi((18 if selected else 15) * unit)
+			var at := Vector2(x - 40 * unit, 29 * unit)
+			draw_string_outline(FONT, at, label, HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, 1,
+				Color(0.03, 0.07, 0.13, 0.32 * alpha), TextServer.JUSTIFICATION_NONE,
+				TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
+			draw_string(FONT, at, label,
+				HORIZONTAL_ALIGNMENT_CENTER, 80 * unit, px, Color(gold if selected else white, alpha),
+				TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
 
-	draw_line(
-		Vector2(center.x, size.y - 6.0),
-		Vector2(center.x, size.y),
-		Color(1.0, 0.82, 0.28, 0.95),
-		2.0
-	)
-
+	# Keep the heading pointer clear of a destination directly ahead.
+	draw_polyline(PackedVector2Array([Vector2(center - 5 * unit, -7 * unit),
+		Vector2(center, -2.5 * unit), Vector2(center + 5 * unit, -7 * unit)]), gold, 1.5 * unit, true)
 	for bearing in outpost_bearings:
-		if typeof(bearing) != TYPE_FLOAT and typeof(bearing) != TYPE_INT:
-			continue
-		var out_delta := -rad_to_deg(angle_diff(yaw_rad, float(bearing)))
-		if absf(out_delta) > VISIBLE_DEGREES * 0.5:
-			continue
-		var out_x := center.x + out_delta * px_per_deg
-		draw_line(
-			Vector2(out_x, size.y - 14.0),
-			Vector2(out_x, size.y - 2.0),
-			Color(0.55, 0.85, 1.0, 0.95),
-			2.0
-		)
-		draw_circle(Vector2(out_x, size.y - 4.0), 3.0, Color(0.55, 0.85, 1.0, 0.95))
-
+		if typeof(bearing) == TYPE_FLOAT or typeof(bearing) == TYPE_INT:
+			_marker(float(bearing), Color("88ebff"), unit)
 	if not is_nan(poi_bearing_rad):
-		var poi_delta := -rad_to_deg(angle_diff(yaw_rad, poi_bearing_rad))
-		if absf(poi_delta) <= VISIBLE_DEGREES * 0.5:
-			var poi_x := center.x + poi_delta * px_per_deg
-			draw_circle(Vector2(poi_x, size.y - 6.0), 4.0, Color(1.0, 0.82, 0.28, 0.95))
-
+		_marker(poi_bearing_rad, gold, unit)
 	if not is_nan(eon_bearing_rad):
-		var eon_delta := -rad_to_deg(angle_diff(yaw_rad, eon_bearing_rad))
-		if absf(eon_delta) <= VISIBLE_DEGREES * 0.5:
-			var eon_x := center.x + eon_delta * px_per_deg
-			var eon_center := Vector2(eon_x, size.y - 8.0)
-			draw_colored_polygon(
-				PackedVector2Array([
-					eon_center + Vector2(0.0, -7.0),
-					eon_center + Vector2(-5.0, 3.0),
-					eon_center + Vector2(5.0, 3.0),
-				]),
-				Color(0.92, 0.35, 1.0, 0.98)
-			)
+		_marker(eon_bearing_rad, Color("f5a6ff"), unit)
+
+
+func _marker(bearing: float, color: Color, unit: float) -> void:
+	var offset := -rad_to_deg(angle_diff(yaw_rad, bearing))
+	if absf(offset) > VISIBLE_DEGREES * 0.5:
+		return
+	var x := size.x * (0.5 + offset / VISIBLE_DEGREES)
+	var p := Vector2(x, RULE_Y * unit)
+	var radius := 5.0 * unit
+	var diamond := PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
+		p + Vector2.DOWN * radius, p + Vector2.LEFT * radius])
+	draw_colored_polygon(diamond, Color("0a1426a6"))
+	diamond.append(diamond[0])
+	draw_polyline(diamond, color, maxf(1.1, unit), true)

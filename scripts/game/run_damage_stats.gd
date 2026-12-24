@@ -1,6 +1,7 @@
 class_name RunDamageStats
 extends Node
 
+signal damage_recorded
 signal kill_recorded
 
 var _damage: Dictionary = {}
@@ -16,6 +17,7 @@ func record(weapon: StringName, amount: int) -> void:
 		return
 	var key := String(weapon)
 	_damage[key] = int(_damage.get(key, 0)) + amount
+	damage_recorded.emit()
 
 
 func record_kill(weapon: StringName) -> void:

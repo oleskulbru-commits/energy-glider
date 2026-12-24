@@ -6,6 +6,7 @@
 [ext_resource type="Script" uid="uid://dadugd2g76c8k" path="res://scripts/player/glider_boost_vfx.gd" id="2_boost_vfx"]
 [ext_resource type="Script" uid="uid://efxcarxsgv6b" path="res://scripts/player/glider_foot_ik.gd" id="2_foot_ik"]
 [ext_resource type="Script" uid="uid://b7k6f7mu0kx4v" path="res://scripts/player/glider_headlights.gd" id="2_headlights"]
+[ext_resource type="Texture2D" path="res://assets/vfx/glider/low_beam.res" id="2_low_beam"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/gliderboard.res" id="2_m50yr"]
 [ext_resource type="Script" uid="uid://ccres3l856a06" path="res://scripts/player/glider_thruster_vfx.gd" id="2_thruster_vfx"]
 [ext_resource type="Texture2D" uid="uid://32caip4qxsom" path="res://assets/vfx/glider/fbx_boost_fbx/boost_loop/boost_loop_clip/glider_boost_loop0010.png" id="3_sfwho"]
@@ -54,6 +55,7 @@ blend_mode = 1
 cull_mode = 2
 albedo_color = Color(0.896988, 0.31416032, 5.7756904e-07, 1)
 albedo_texture = ExtResource("3_sfwho")
+texture_filter = 0
 emission_enabled = true
 emission = Color(1, 0, 0.08333349, 1)
 emission_texture = ExtResource("3_sfwho")
@@ -120,15 +122,17 @@ script = ExtResource("2_headlights")
 mesh = ExtResource("5_lwd6e")
 
 [node name="SpotLight3D" type="SpotLight3D" parent="Model/GliderRoot/GliderBoard/Glider_Headlights" unique_id=1438602756]
-transform = Transform3D(0.82068, 0, 0, 0, -0.8132722, 0.11001671, 0, -0.11001671, -0.8132722, 0.013993631, 0.33907497, 1.9940839)
+transform = Transform3D(-0.82068, 0, 0, 0, 0.8132722, 0.11001671, 0, 0.11001671, -0.8132722, 0.013993631, 0.33907497, 1.9940839)
 visible = false
-light_color = Color(1, 0.95, 0.82, 1)
-light_energy = 3.5
-light_volumetric_fog_energy = 0.6
+light_color = Color(1, 1, 1, 1)
+light_energy = 60.0
+light_volumetric_fog_energy = 0.0
+light_projector = ExtResource("2_low_beam")
+shadow_enabled = true
 spot_range = 40.0
-spot_attenuation = 0.72
-spot_angle = 34.39
-spot_angle_attenuation = 1.3660405
+spot_attenuation = 0.54
+spot_angle = 50.0
+spot_angle_attenuation = 0.24
 
 [node name="Foot_L" parent="Model/GliderRoot/GliderBoard" index="10" unique_id=1993976373]
 transform = Transform3D(0.82068, 0, -0.00024581546, 0, 0.8206797, 0, 0.00024581538, 0, 0.8206797, 0.14173935, 0.09254259, 0.41555548)

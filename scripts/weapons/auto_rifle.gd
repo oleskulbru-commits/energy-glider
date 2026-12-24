@@ -20,6 +20,7 @@ const BURST_GAP_SEC := 0.12
 const MUZZLE_UP_M := 0.85
 
 var _rig: PlayerRig
+var _targeting: WeaponTargeting
 var _cooldown := 0.0
 var _burst_remaining := 0
 var _burst_gap := 0.0
@@ -28,6 +29,7 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rig = get_parent() as PlayerRig
+	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
 	_rng.randomize()
 
 
@@ -160,14 +162,8 @@ func _tick_burst() -> void:
 func _fire_at_current_target() -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
-	var target := pick_target(
-		get_tree().get_nodes_in_group("swarm_pill"),
-		origin,
-		facing,
-		_current_range(),
-		_rng,
-		_is_aiming()
-	)
+	var scan := _targeting.scan_for(get_tree(), origin, facing)
+	var target := scan.pick(UpgradeCatalog.FAMILY_RIFLE, _current_range(), _is_aiming(), _rng)
 	if target == null:
 		return false
 	_fire(origin, target)
@@ -218,6 +214,7 @@ func _fire(origin: Vector3, target: Node3D) -> void:
 		_bounce_count(),
 		bounce_range_for(_current_range())
 	)
+	_targeting.track(bullet, UpgradeCatalog.FAMILY_RIFLE)
 	fired.emit(bullet, speed)
 
 
@@ -316,12 +313,8 @@ func preview_lock() -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	return preview_primary_target(
-		tree.get_nodes_in_group("swarm_pill"),
-		_muzzle_origin(),
-		_facing_xz(),
-		_current_range()
-	)
+	var scan := _targeting.scan_for(tree, _muzzle_origin(), _facing_xz())
+	return scan.pick(UpgradeCatalog.FAMILY_RIFLE, _current_range(), true)
 
 
 static func range_for(base: float, bonus: float) -> float:

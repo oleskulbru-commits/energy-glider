@@ -102,44 +102,44 @@ func _on_run_ended() -> void:
 func _physics_process(delta: float) -> void:
 	if _director != null and _director.is_rescuing_eon():
 		return
-	_cull_active()
 	_spawn_cooldown = maxf(_spawn_cooldown - delta, 0.0)
 	if _grace_left > 0.0:
 		_grace_left = maxf(_grace_left - delta, 0.0)
 
-	_tick_boss_night_scarabs()
-
 	var glider := _get_glider()
 	var run_ended := glider == null or glider.is_run_ended()
-	if should_spawn_boss_night_scarabs(_clock_is_night(), _has_living_boss(), run_ended):
+	var night_hunt := should_spawn_boss_night_scarabs(_clock_is_night(), _has_living_boss(), run_ended)
+	_cull_active(night_hunt)
+	if night_hunt:
+		_tick_boss_night_scarabs()
 		return
 
-	if not _should_spawn():
+	if not _should_spawn(run_ended):
 		return
 
 	var level := _current_level()
 	_try_spawn_test_mg_drone(level)
 	_try_spawn_drones(level)
+	# Drones have their own schedule. Only count ground enemies when a
+	# ground slot can actually be filled.
+	if _spawn_cooldown > 0.0:
+		return
 
 	var crawler_cap := SwarmPillScript.active_cap_for_level(level)
 	var charger_cap := charger_cap_for_level(level)
 	var leaper_cap := leaper_cap_for_level(level)
-	var crawler_alive := _count_crawlers()
-	var charger_alive := _count_chargers()
-	var leaper_alive := _count_leapers()
+	var alive := _ground_counts()
 	var spawns := ground_spawns_this_tick(
-		crawler_alive,
+		alive.x,
 		crawler_cap,
-		charger_alive,
+		alive.y,
 		charger_cap,
 		spawns_per_tick_max,
-		leaper_alive,
+		alive.z,
 		leaper_cap,
 		_ground_skip_type
 	)
-	if spawns.x <= 0 and spawns.y <= 0 and spawns.z <= 0:
-		return
-	if _spawn_cooldown > 0.0:
+	if spawns == Vector3i.ZERO:
 		return
 
 	var track := _track_body()
@@ -257,9 +257,7 @@ static func collect_due_drone_spawns(
 	}
 
 
-func _should_spawn() -> bool:
-	var glider := _get_glider()
-	var run_ended := glider == null or glider.is_run_ended()
+func _should_spawn(run_ended: bool) -> bool:
 	var run_active := _director != null and _director.is_run_active()
 	var bootstrapped := _director != null and _director.has_collected_eon()
 	if not should_spawn_stream(run_active, bootstrapped, run_ended, _boss_blocks_stream()):
@@ -302,19 +300,12 @@ static func should_spawn_boss_night_scarabs(
 
 
 func _tick_boss_night_scarabs() -> void:
-	var glider := _get_glider()
-	var run_ended := glider == null or glider.is_run_ended()
-	if not should_spawn_boss_night_scarabs(_clock_is_night(), _has_living_boss(), run_ended):
-		_clear_night_scarabs()
-		return
-	_purge_ground_except_scarabs()
 	if _spawn_cooldown > 0.0:
 		return
 	var track := _track_body()
 	if track == null:
 		return
-	var alive := _count_scarabs()
-	var need := NightScarabScript.STREAM_CAP - alive
+	var need := NightScarabScript.STREAM_CAP - _active.size()
 	if need <= 0:
 		return
 	var level := _current_level()
@@ -341,30 +332,6 @@ func _spawn_night_scarab(track: Node3D, ahead: Vector2, spread: float) -> void:
 	scarab.apply_night_speed()
 	scarab.mark_stream_hunter()
 	_active.append(scarab)
-
-
-func _purge_ground_except_scarabs() -> void:
-	var kept: Array[Node] = []
-	for node in _active:
-		if node == null or not is_instance_valid(node):
-			continue
-		if node.is_in_group("night_scarab"):
-			kept.append(node)
-			continue
-		node.queue_free()
-	_active = kept
-
-
-func _clear_night_scarabs() -> void:
-	var kept: Array[Node] = []
-	for node in _active:
-		if node == null or not is_instance_valid(node):
-			continue
-		if node.is_in_group("night_scarab"):
-			node.queue_free()
-			continue
-		kept.append(node)
-	_active = kept
 
 
 static func should_spawn_stream(
@@ -730,42 +697,29 @@ static func crawler_alive_count(
 	return maxi(active_count - charger_count - leaper_count - scarab_count, 0)
 
 
-func _count_chargers() -> int:
-	var count := 0
-	for node in _active:
-		if node != null and node.is_in_group("charger_pill"):
-			count += 1
-	return count
+## Match the crawler, charger, leaper order in ground_spawns_this_tick.
+func _ground_counts() -> Vector3i:
+	var chargers := 0
+	var leapers := 0
+	for unit in _active:
+		if unit.is_in_group(&"charger_pill"):
+			chargers += 1
+		elif unit.is_in_group(&"leaper_pill"):
+			leapers += 1
+	return Vector3i(crawler_alive_count(_active.size(), chargers, leapers), chargers, leapers)
 
 
-func _count_leapers() -> int:
-	var count := 0
-	for node in _active:
-		if node != null and node.is_in_group("leaper_pill"):
-			count += 1
-	return count
-
-
-func _count_scarabs() -> int:
-	var count := 0
-	for node in _active:
-		if node != null and node.is_in_group("night_scarab"):
-			count += 1
-	return count
-
-
-func _count_crawlers() -> int:
-	return crawler_alive_count(_active.size(), _count_chargers(), _count_leapers(), _count_scarabs())
-
-
-func _cull_active() -> void:
-	var alive: Array[Node] = []
-	for node in _active:
-		if node != null and is_instance_valid(node) and not node.is_queued_for_deletion():
-			alive.append(node)
-	_active = alive
-	var drones: Array[Node] = []
-	for node in _active_drones:
-		if node != null and is_instance_valid(node) and not node.is_queued_for_deletion():
-			drones.append(node)
-	_active_drones = drones
+func _cull_active(night_hunt: bool) -> void:
+	# Remove casualties and retire the previous wave in one pass. During
+	# a boss night only scarabs remain, so the whole array is their count.
+	for i in range(_active.size() - 1, -1, -1):
+		var unit := _active[i]
+		if not is_instance_valid(unit) or unit.is_queued_for_deletion():
+			_active.remove_at(i)
+		elif unit.is_in_group(&"night_scarab") != night_hunt:
+			unit.queue_free()
+			_active.remove_at(i)
+	for i in range(_active_drones.size() - 1, -1, -1):
+		var drone := _active_drones[i]
+		if not is_instance_valid(drone) or drone.is_queued_for_deletion():
+			_active_drones.remove_at(i)
