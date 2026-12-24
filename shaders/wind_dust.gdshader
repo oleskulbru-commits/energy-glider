@@ -28,6 +28,10 @@ void vertex() {
 	float side = radius * cos(roll) + 0.65 * sin(spin * 0.64) + grain.y - 0.5;
 	vec2 xz = anchor.xz + relative + wind_dir * (along + 0.26 * flutter) + across * side;
 	vec3 current = tunnel_current(xz);
+	float pull;
+	vec4 vortex = sand_vortex(xz, pull);
+	pull = contested_pull(pull, current.z);
+	current.z *= 1.0 - pull;
 	float lane_fade = 1.0;
 	if (current.z > 0.0) {
 		float age = fract(grain.z + group.x + travel * 0.21);
@@ -36,8 +40,6 @@ void vertex() {
 		xz += current.xy * (age - 0.5) * 15.0 * current.z * mix(lane_fade, 1.0, capture);
 		lane_fade = mix(1.0, lane_fade, capture);
 	}
-	float pull;
-	vec4 vortex = sand_vortex(xz, pull);
 	vec2 heading = wind_dir;
 	float rise = 0.0;
 	float envelope = 1.0;

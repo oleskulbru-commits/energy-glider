@@ -319,7 +319,8 @@ func _physics_process(delta: float) -> void:
 	_dive_recovery = maxf(0.0, _dive_recovery - delta)
 	if is_diving():
 		_dive_recovery = 0.15
-	_apply_steering(delta)
+	if _captor == null:
+		_apply_steering(delta)
 	if _jump_cooldown > 0.0:
 		_jump_cooldown = maxf(_jump_cooldown - delta, 0.0)
 	if _jump_landing_grace_timer > 0.0:
@@ -449,6 +450,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
 
 
+func is_caught_in_whirlwind() -> bool:
+	return is_instance_valid(_captor)
+
+
 func _apply_whirlwind(state: PhysicsDirectBodyState3D, delta: float) -> bool:
 	_whirl_grace = maxf(0.0, _whirl_grace - delta)
 	if _whirl_grace > 0.0 or _state == State.VORTEX or _great_jump:
@@ -469,6 +474,8 @@ func _apply_whirlwind(state: PhysicsDirectBodyState3D, delta: float) -> bool:
 			state.apply_central_force(-offset.normalized() * strongest * 48.0 * mass)
 			return false
 		_captor = nearest
+		_turn_rate = 0.0
+		_yaw_velocity = 0.0
 		_spin_radial = offset.normalized() if offset.length_squared() > 0.001 else Vector3.RIGHT
 		_spin_time = 0.0
 		_clear_jump_input()
@@ -494,9 +501,14 @@ func _apply_whirlwind(state: PhysicsDirectBodyState3D, delta: float) -> bool:
 	var target := tangent * speed - _spin_radial * inward + Vector3.UP * lerpf(16.0, 24.0, size)
 	state.linear_velocity = state.linear_velocity.lerp(target, 1.0 - exp(-12.0 * delta))
 	_jump_landing_grace_timer = 0.2
-	state.angular_velocity = Vector3.UP * _yaw_velocity
+	# Follow the orbit, then lead the outward throw so release needs no snap.
+	var release := (tangent + _spin_radial * 0.45).normalized()
+	var heading := _yaw_from_horizontal(state.linear_velocity)
+	heading = lerp_angle(heading, _yaw_from_horizontal(release), smoothstep(0.68, 1.0, progress))
+	_yaw = lerp_angle(_yaw, heading, smoothstep(0.0, 0.24, _spin_time))
+	state.transform = Transform3D(Basis(Vector3.UP, _yaw), state.transform.origin)
+	state.angular_velocity = Vector3.ZERO
 	if progress >= 1.0:
-		var release := (tangent + _spin_radial * 0.45).normalized()
 		_launch_speed = speed + 10.0
 		_launch_hold = 0.6
 		state.linear_velocity = release * _launch_speed + Vector3.UP * 8.0

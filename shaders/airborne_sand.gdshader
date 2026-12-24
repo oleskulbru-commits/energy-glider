@@ -33,15 +33,35 @@ void vertex() {
 		float width = (1.0 + seed * 0.85 + spread) * scale;
 		float sway = sin(d * 0.14 - travel * 0.52 + seed * TAU);
 		float lateral = (lane * (4.4 + 8.0 * spread) + sway * 0.45) * scale;
-		vec2 xz = line.xy + axis * d + across * (tunnel_bend(t, tunnel_shapes[i].x) + lateral + side * width);
-		float y = height_at(xz) + 0.25 + scale * (0.4 + seed * 1.4 + 0.32 * sway + lifted * UV.y * 1.6);
+		vec2 center = line.xy + axis * d + across * (tunnel_bend(t, tunnel_shapes[i].x) + lateral);
+		vec2 xz = center + across * side * width;
+		float gust = sand_gust(i, t);
+		float loft = 0.0;
+		float retained = 1.0;
+		if (storm_count > 0 && gust > 0.0) {
+			float pull;
+			vec4 storm = sand_vortex(center, pull);
+			// Different strands break away at slightly different distances.
+			float capture = contested_pull(pull, gust * (0.65 + 0.35 * seed));
+			if (capture > 0.0) {
+				vec2 heading;
+				float path = min(32.0, storm.z * 1.35 + 5.0) * capture;
+				vec2 swept = spiral_path(center, storm, path, heading);
+				xz += (swept - center) * capture;
+				float rise = sand_lift(xz, storm) * capture;
+				loft = rise * sqrt(storm.z) * (2.5 + 2.0 * seed);
+				retained = 1.0 - smoothstep(0.5, 0.96, rise);
+			}
+		}
+		float y = height_at(xz) + 0.25 + loft + scale * (0.4 + seed * 1.4 + 0.32 * sway + lifted * UV.y * 1.6);
 		VERTEX = vec3(xz.x, y, xz.y) - anchor;
 		float flow = d - travel * (2.6 + 1.4 * seed);
 		stream_uv = vec2(flow, side * width) + INSTANCE_CUSTOM.xy * 95.0;
-		density = strength * sand_gust(i, t) * (1.0 - smoothstep(87.0, 120.0, length(VERTEX.xz)));
+		density = strength * gust * retained * (1.0 - smoothstep(87.0, 120.0, length(VERTEX.xz)));
 		density *= 0.6 + 3.2 * smoothstep(-0.4, 1.0, sin(flow * 0.27 + TAU * seed));
 	} else if (spiral) {
 		vec4 storm = storms[INSTANCE_ID / 12];
+		float power = storm_strengths[INSTANCE_ID / 12];
 		int index = INSTANCE_ID % 12;
 		float t = UV.x;
 		float seed = INSTANCE_CUSTOM.z;
@@ -52,11 +72,19 @@ void vertex() {
 		float angle = TAU * float(index) / 12.0 + seed * 0.32 + t * t * 4.7;
 		angle += travel * 0.023 + 0.11 * sin(9.0 * t - travel * 0.13 + seed * TAU);
 		vec2 xz = storm.xy + vec2(cos(angle), sin(angle)) * radius;
-		float lift = rise * rise * sqrt(storm.z) * (7.0 + 5.0 * seed);
+		float retained = 1.0;
+		if (tunnel_count > 0) {
+			vec3 current = tunnel_current(xz);
+			float pull = 1.0 - smoothstep(storm.z, storm.w, radius);
+			float diverted = current.z * (1.0 - contested_pull(pull, current.z));
+			xz += current.xy * diverted * min(10.0, width * 2.0);
+			retained -= 0.8 * diverted;
+		}
+		float lift = power * rise * rise * sqrt(storm.z) * (7.0 + 5.0 * seed);
 		float y = height_at(xz) + 0.28 + lift + UV.y * width * (0.4 + rise);
 		VERTEX = vec3(xz.x, y, xz.y) - anchor;
 		stream_uv = vec2(t * storm.w * 1.6 - travel * (1.85 + seed), side * width) + INSTANCE_CUSTOM.xy * 95.0;
-		density = strength * (1.0 - smoothstep(88.0, 120.0, length(VERTEX.xz)));
+		density = strength * power * retained * (1.0 - smoothstep(88.0, 120.0, length(VERTEX.xz)));
 		density *= 2.4 * (0.65 + 0.35 * sin(seed * TAU + travel * 0.22));
 	} else {
 		float seed = INSTANCE_CUSTOM.z;
@@ -81,6 +109,7 @@ void vertex() {
 		vec2 xz = center + direction * along + across * (bend + side * width * mix(1.0, 0.48, lifted));
 		float pull;
 		vec4 vortex = sand_vortex(center, pull);
+		pull = contested_pull(pull, current.z);
 		float rise = 0.0;
 		if (pull > 0.0) {
 			vec2 heading;

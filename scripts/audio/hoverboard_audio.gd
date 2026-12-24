@@ -14,6 +14,7 @@ const LOOPS := {
 }
 # These layers only need a mixer voice while their movement is audible.
 const MOTION_LOOPS := {
+	&"Whirlwind": preload("res://assets/audio/hoverboard/loops/whirlwind.wav"),
 	&"Thruster": preload("res://assets/audio/hoverboard/loops/thruster.wav"),
 	&"EngineLoad": preload("res://assets/audio/hoverboard/loops/engine_load.wav"),
 	&"Carve": preload("res://assets/audio/hoverboard/loops/carve.wav"),
@@ -50,6 +51,8 @@ const HEAVY_LANDINGS := [
 @onready var _sail := $"../Visual/GliderSkin/SailAnimController" as SailAnimController
 @onready var _lights := $"../Visual/GliderSkin/Model/GliderRoot/GliderBoard/Glider_Headlights" as GliderHeadlights
 @onready var _jump := _voice("Jump", preload("res://assets/audio/hoverboard/one_shots/jump.wav"))
+@onready var _capture := _voice("WhirlwindCapture", preload("res://assets/audio/hoverboard/one_shots/whirlwind_capture.wav"))
+var _caught := false
 # A single seek keeps the telescoping motors and solar film together on reversals.
 @onready var _deploy := _voice("Deploy", preload("res://assets/audio/hoverboard/one_shots/sail_deploy_mix.tres"))
 @onready var _retract := _voice("Retract", preload("res://assets/audio/hoverboard/one_shots/sail_retract_mix.tres"))
@@ -149,6 +152,7 @@ func _stop_all() -> void:
 	for player: AudioStreamPlayer in get_children():
 		player.stop()
 	_running = false
+	_caught = false
 	_boosting = false
 	_boost_seconds = 0.0
 	_braking = false
@@ -209,11 +213,49 @@ func _update_boost(delta: float) -> void:
 		_boost_seconds += delta
 
 
+func _mix_whirlwind(delta: float) -> void:
+	# Mix the strongest storm only. Overlapping outskirts shouldn't stack roars.
+	var pressure := 0.0
+	var size := 0.0
+	for storm in get_tree().get_nodes_in_group("sand_whirlwinds"):
+		var radius: float = storm.core_diameter * 0.5
+		var offset: Vector3 = _glider.global_position - storm.global_position
+		offset.y = maxf(0.0, offset.y - 56.0 * sqrt(radius / 5.0))
+		# The low rumble carries well beyond the suction zone. Measure from the rim.
+		var gap := maxf(0.0, offset.length() - radius)
+		var reach := 350.0 + 5.0 * radius
+		if gap >= reach:
+			continue
+		var rumble := 1.0 - smoothstep(0.0, reach, gap)
+		var near := 1.0 - smoothstep(0.0, 120.0 + radius, gap)
+		var intensity: float = 0.38 * rumble + 0.42 * near + 0.10 * storm.pull_strength(_glider.global_position)
+		intensity *= storm.sand_strength
+		if intensity > pressure:
+			pressure = intensity
+			size = inverse_lerp(10.0, 50.0, radius)
+	var caught := _glider.is_caught_in_whirlwind()
+	if caught and not _caught:
+		_capture.volume_db = -4.0
+		_capture.pitch_scale = lerpf(1.12, 0.93, size)
+		_capture.play()
+	_caught = caught
+	var pitch := 0.76 + pressure * 0.35 - size * 0.16
+	var gain := pressure
+	if caught:
+		gain = 0.95
+		pitch += 0.21
+	_mix_loop(&"Whirlwind", gain, pitch, delta, 12.0 if caught else 5.0)
+
+
 func _mix_movement(delta: float) -> void:
 	if _glider.is_underground():
+		if _capture.playing:
+			_capture.stop()
+		_caught = false
 		for key in _loops:
 			_mix_loop(key, 0.0, _loops[key].pitch_scale, delta)
 		return
+	_mix_whirlwind(delta)
 	var horizontal := _glider.get_horizontal_speed()
 	var top := GliderPhysics.hard_speed_cap(_glider.get_speed_bonus())
 	var speed := clampf(horizontal / top, 0.0, 1.0)

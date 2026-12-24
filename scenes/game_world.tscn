@@ -33,7 +33,7 @@
 [ext_resource type="Script" path="res://scripts/world/wind_tunnel_spawner.gd" id="29_wind"]
 [ext_resource type="Script" path="res://scripts/world/mirage_field.gd" id="31_reflection"]
 [ext_resource type="Script" path="res://scripts/world/quicksand_field.gd" id="30_quicksand"]
-[ext_resource type="Script" uid="uid://bquvw781ccr81" path="res://scripts/vfx/whirlwind.gd" id="32_whirlwind"]
+[ext_resource type="Script" path="res://scripts/world/whirlwind_field.gd" id="32_whirlwind"]
 [ext_resource type="Script" path="res://scripts/audio/mars_ambience.gd" id="29_mars"]
 [ext_resource type="Script" path="res://scripts/audio/tower_audio.gd" id="30_tower_audio"]
 [ext_resource type="Script" path="res://scripts/audio/eon_audio.gd" id="31_eon_audio"]
@@ -73,35 +73,8 @@ track_node_path = NodePath("../PlayerRig/Glider")
 [node name="QuicksandField" type="Node" parent="."]
 script = ExtResource("30_quicksand")
 
-[node name="Whirlwind20" type="MultiMeshInstance3D" parent="."]
+[node name="WhirlwindField" type="Node3D" parent="."]
 script = ExtResource("32_whirlwind")
-size_override = 20
-preview_west_m = 180.0
-preview_z_m = 110.0
-
-[node name="Whirlwind40" type="MultiMeshInstance3D" parent="."]
-script = ExtResource("32_whirlwind")
-size_override = 40
-preview_west_m = 340.0
-preview_z_m = -130.0
-
-[node name="Whirlwind60" type="MultiMeshInstance3D" parent="."]
-script = ExtResource("32_whirlwind")
-size_override = 60
-preview_west_m = 500.0
-preview_z_m = 150.0
-
-[node name="Whirlwind80" type="MultiMeshInstance3D" parent="."]
-script = ExtResource("32_whirlwind")
-size_override = 80
-preview_west_m = 680.0
-preview_z_m = -170.0
-
-[node name="Whirlwind100" type="MultiMeshInstance3D" parent="."]
-script = ExtResource("32_whirlwind")
-size_override = 100
-preview_west_m = 840.0
-preview_z_m = 190.0
 
 [node name="MirageField" type="Node3D" parent="."]
 script = ExtResource("31_reflection")

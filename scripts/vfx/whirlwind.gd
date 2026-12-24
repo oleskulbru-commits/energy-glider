@@ -1,17 +1,22 @@
 extends MultiMeshInstance3D
 
 const DUST := preload("res://shaders/whirlwind.gdshader")
-const TEST_IN_NORMAL_PLAY := true
+const Sand := preload("res://scripts/world/quicksand_field.gd")
+const RIM_BUFFER := 6.0
+var _sand: Sand
 const DIAMETERS := [20, 40, 60, 80, 100]
 const SPEEDS := [Vector2(12, 20), Vector2(10, 17), Vector2(8, 14), Vector2(6, 11), Vector2(4, 8)]
-@export_enum("Random:0", "20 m:20", "40 m:40", "60 m:60", "80 m:80", "100 m:100") var size_override := 0
-## West of the run origin. Level 1 ends at the first tower, 1000 m west.
-@export var preview_west_m := 205.0
-## North is positive, south is negative, measured from the westbound trail.
-@export var preview_z_m := 0.0
+var anchor: Vector2
 var core_diameter: float
-@onready var terrain := $"../TerrainManager" as TerrainManager
+var terrain: TerrainManager
 var dust_material := ShaderMaterial.new()
+var formation_seconds: float
+var dissipation_seconds: float
+var sand_strength := 0.0
+var _formation := 0.0
+var _dissipation := 0.0
+var _dispersing := false
+var _spin_clock := 0.0
 var _rng := RandomNumberGenerator.new()
 var _cruise: float
 var _turn_rate: float
@@ -25,20 +30,27 @@ var _gust_duration: float
 var _gust_strength: float
 
 
+func configure(world: TerrainManager, sand: Sand, center: Vector2, diameter: int, motion_seed: int) -> void:
+	terrain = world
+	_sand = sand
+	anchor = center
+	core_diameter = diameter
+	_rng.seed = motion_seed
+	_offset = Vector2.RIGHT.rotated(_rng.randf_range(0.0, TAU)) * 30.0
+	_heading = _offset.orthogonal().normalized()
+
+
 func _ready() -> void:
-	var director := $"../EonDirector" as EonDirector
-	director.attempt_started.connect(_sync_pull.bind(director))
-	director.eon_collected.connect(_sync_pull.bind(director))
-	director.player_died.connect(_sync_pull.bind(director).unbind(1))
-	_sync_pull(director)
+	add_to_group("active_whirlwinds")
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	visibility_range_end = 1400.0
+	visibility_range_end = 2300.0
 	dust_material.shader = DUST
-	core_diameter = size_override if size_override != 0 else DIAMETERS.pick_random()
 	add_to_group("sand_whirlwinds")
 	var width_factor := core_diameter / 10.0
 	var height_factor := sqrt(width_factor)
 	var size_fraction := inverse_lerp(20.0, 100.0, core_diameter)
+	formation_seconds = lerpf(7.0, 10.0, size_fraction)
+	dissipation_seconds = lerpf(6.0, 8.0, size_fraction)
 	var speeds: Vector2 = SPEEDS[DIAMETERS.find(int(core_diameter))]
 	_cruise = _rng.randf_range(speeds.x, speeds.y)
 	_turn_rate = lerpf(1.15, 0.28, size_fraction)
@@ -58,23 +70,42 @@ func _ready() -> void:
 	for i in batch.instance_count:
 		batch.set_instance_transform(i, Transform3D.IDENTITY)
 	multimesh = batch
+	_avoid_sinkholes(_heading, 0.0)
 	_follow_dunes()
+	_advance_funnel(0.0)
 
 
-func _sync_pull(director: EonDirector) -> void:
-	if TEST_IN_NORMAL_PLAY or director.is_rescuing_eon():
-		if not is_in_group("active_whirlwinds"):
-			add_to_group("active_whirlwinds")
-	elif is_in_group("active_whirlwinds"):
-		remove_from_group("active_whirlwinds")
+func disperse() -> void:
+	if _dispersing:
+		return
+	_dispersing = true
+	remove_from_group("active_whirlwinds")
+
+
+func _advance_funnel(delta: float) -> void:
+	# Freeze the growth stage if the E.O.N. is retrieved mid-formation.
+	if _dispersing:
+		_dissipation = minf(1.0, _dissipation + delta / dissipation_seconds)
+		if _dissipation >= 1.0:
+			queue_free()
+	else:
+		_formation = minf(1.0, _formation + delta / formation_seconds)
+	sand_strength = smoothstep(0.0, 0.85, _formation) * (1.0 - smoothstep(0.0, 0.95, _dissipation))
+	# Integrate speed rather than multiplying absolute shader time by a changing rate.
+	_spin_clock += delta * lerpf(0.32, 1.0, sand_strength) * (1.0 - _dissipation)
+	dust_material.set_shader_parameter("spin_clock", _spin_clock)
+	dust_material.set_shader_parameter("formation", _formation)
+	dust_material.set_shader_parameter("dissipation", _dissipation)
 
 
 func pull_strength(pos: Vector3) -> float:
+	if _dispersing:
+		return 0.0
 	var radius := core_diameter * 0.5
 	var distance := Vector2(pos.x - global_position.x, pos.z - global_position.z).length()
-	var height := 56.0 * sqrt(core_diameter / 10.0)
+	var height := 56.0 * sqrt(core_diameter / 10.0) * maxf(0.05, smoothstep(0.18, 1.0, _formation))
 	var vertical := 1.0 - smoothstep(height * 0.65, height, pos.y - global_position.y)
-	return vertical * (1.0 - smoothstep(radius, radius * 1.6 + 20.0, distance))
+	return smoothstep(0.25, 1.0, _formation) * vertical * (1.0 - smoothstep(radius, radius * 1.6 + 20.0, distance))
 
 
 func _schedule_gust() -> void:
@@ -84,13 +115,14 @@ func _schedule_gust() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_advance_funnel(delta)
 	_gust_time += delta
 	if _gust_time >= _gust_duration:
 		_schedule_gust()
 	var pulse := sin(PI * maxf(_gust_time, 0.0) / _gust_duration)
 	var speed := _cruise * (1.0 + _gust_strength * pulse * pulse)
 
-	# Drift around the preview area, with a gradual correction back toward the route.
+	# Drift around the original site independently of the rider.
 	_drift_timer -= delta
 	if _drift_timer <= 0.0:
 		_drift_target = _rng.randf_range(-0.85, 0.85)
@@ -98,15 +130,47 @@ func _physics_process(delta: float) -> void:
 	_drift = lerpf(_drift, _drift_target, 1.0 - exp(-_turn_rate * delta))
 	var correction := atan((_offset.length() - 90.0) / 32.0)
 	var desired := _offset.orthogonal().rotated(_drift - correction)
+	desired = _avoid_sinkholes(desired.normalized(), speed)
 	var turn := _turn_rate * delta
 	_heading = _heading.rotated(clampf(_heading.angle_to(desired), -turn, turn)).normalized()
 	_offset += _heading * speed * delta
 	_follow_dunes()
 
 
+func _avoid_sinkholes(desired: Vector2, speed: float) -> Vector2:
+	var point := anchor + _offset
+	var key := Vector2i((point / Sand.CHUNK).floor())
+	# A rim can be in the adjacent chunk. Begin turning at least a turn radius early.
+	var lead := 14.0 + 1.6 * speed / _turn_rate
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			var site: Sand.Site = _sand.sites.get(key + Vector2i(x, z))
+			if site == null:
+				continue
+			var radial := point - site.center
+			var clearance := site.radius + core_diameter * 0.5 + RIM_BUFFER
+			var gap := radial.length() - clearance
+			if gap >= lead:
+				continue
+			var outward := radial.normalized() if not radial.is_zero_approx() else Vector2.RIGHT
+			# Also handle a whirlwind starting inside a procedurally placed sinkhole.
+			if gap < 0.0:
+				_offset -= outward * gap
+			var tangent := outward.orthogonal()
+			if tangent.dot(_heading) < 0.0:
+				tangent = -tangent
+			var around := (tangent + outward * 0.25).normalized()
+			if gap <= 0.0 and _heading.dot(outward) < 0.0:
+				_heading = around
+			if desired.dot(outward) >= 0.0 and _heading.dot(outward) >= 0.0:
+				return desired
+			return desired.slerp(around, 1.0 - smoothstep(0.0, lead, gap))
+	return desired
+
+
 func _follow_dunes() -> void:
-	var x := terrain.run_origin.x - preview_west_m + _offset.x
-	var z := terrain.run_origin.y + preview_z_m + _offset.y
+	var x := anchor.x + _offset.x
+	var z := anchor.y + _offset.y
 	global_position = Vector3(x, terrain.sample_height(x, z), z)
 	# Estimate the slope under the broad dust skirt separately from the funnel.
 	var r := core_diameter * 0.5

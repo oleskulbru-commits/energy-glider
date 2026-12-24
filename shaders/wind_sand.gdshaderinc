@@ -9,6 +9,12 @@ uniform float travel;
 uniform float strength = 0.0;
 uniform sampler2D ground : repeat_enable, filter_linear;
 
+// A full gust holds the outer sand in its lane. At the core the funnel
+// always wins. Weak or dissolving gusts surrender their sand sooner.
+float contested_pull(float pull, float gust) {
+	return mix(pull, smoothstep(0.42, 0.96, pull), gust);
+}
+
 // Finite segments in world space. Only existing grains and wisps scatter light.
 uniform int beam_count = 0;
 uniform vec4 beam_origins[8]; // xyz = start, w = reciprocal squared length

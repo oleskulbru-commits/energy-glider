@@ -8,6 +8,9 @@ uniform vec2 ground_slope;
 uniform float width_factor = 1.0;
 uniform float height_factor = 1.0;
 uniform float spin_rate = 1.0;
+uniform float formation = 1.0;
+uniform float dissipation = 0.0;
+uniform float spin_clock;
 
 float hash(float n) {
 	return fract(sin(n) * 43758.5453);
@@ -31,26 +34,38 @@ void vertex() {
 	bool plume = id <= 1180.0;
 	bool wisp = !plume && id <= 1340.0;
 	cloud = plume ? 1.0 : 0.0;
-	float age = fract(phase + TIME * (skirt ? 0.32 : 0.135) * (0.85 + 0.3 * seed));
-	float h = skirt ? 0.085 * age * age : age;
+	float age = fract(phase + spin_clock * (skirt ? 0.32 : 0.135) * (0.85 + 0.3 * seed));
+	float growth = smoothstep(0.18, 1.0, formation);
+	// The crown frays first, with individual clumps peeling off at different times.
+	float breakup = smoothstep(0.36 - 0.36 * age + 0.08 * seed, 0.92 - 0.31 * age, dissipation);
+	float h = skirt ? 0.085 * age * age : age * mix(0.04, 1.0, growth);
+	h *= 1.0 - smoothstep(0.12, 0.96, dissipation) * (1.0 - seed * 0.18);
 	// A narrow, wandering foot opens into a windswept crown.
 	vec2 bend = vec2(sin(h * 6.0 - TIME * 0.83), cos(h * 5.0 + TIME * 1.1)) * h * 3.6;
 	bend.y += 6.0 * h * h;
 	float width = 0.5 * width_factor * 10.0 + height_factor * (10.0 * h * h - 2.8 * (1.0 - exp(-h * 19.0)));
 	float radius = skirt ? 3.0 * width_factor + 13.0 * height_factor * (1.0 - age) : width * (0.44 + lane * 0.76);
 	// Two winding bands, with loose grains breaking away from the core.
-	float a = TIME * spin_rate * 2.7 - h * 14.0 + PI * mod(id, 2.0) + seed * 2.3;
+	float a = spin_clock * spin_rate * 2.7 - h * 14.0 + PI * mod(id, 2.0) + seed * 2.3;
 	// Fill the gaps between the sunlit outer spirals with churning, shaded sand.
 	if (core) {
-		a = TIME * spin_rate * 3.1 - h * 10.0 + seed * TAU;
+		a = spin_clock * spin_rate * 3.1 - h * 10.0 + seed * TAU;
 		radius = width * 0.52 * sqrt(lane);
 	}
 	if (skirt || !plume) {
-		a = TIME * spin_rate * 1.8 + age * 5.0 + lane * TAU;
+		a = spin_clock * spin_rate * 1.8 + age * 5.0 + lane * TAU;
 		radius *= 0.9 + seed * 0.65;
+	}
+	if (skirt) {
+		radius += height_factor * (9.0 * (1.0 - smoothstep(0.0, 0.4, formation)) + 12.0 * dissipation);
+	} else {
+		radius *= mix(0.54, 1.0, growth);
+		radius += breakup * height_factor * (3.0 + 13.0 * lane);
+		a += breakup * (seed - 0.5) * 3.0;
 	}
 	vec2 radial = vec2(cos(a), sin(a));
 	vec2 p = bend * height_factor + radius * radial;
+	p += vec2(1.0, 0.38) * height_factor * breakup * (skirt ? 3.0 : 9.0);
 	vec3 pos = vec3(p.x, h * 56.0 * height_factor - 0.6, p.y);
 	pos.y += dot(p, ground_slope) * (1.0 - smoothstep(0.0, 0.16, h));
 	float size = (0.7 + seed * 0.65) * (skirt ? 7.0 : 3.6 + h * 9.0);
@@ -77,7 +92,9 @@ void vertex() {
 	if (core) { sand *= vec3(0.48, 0.36, 0.31); }
 	if (wisp) { sand = vec3(1.0, 0.79, 0.48); }
 	float fade = smoothstep(0.0, core ? 0.035 : 0.1, age) * (1.0 - smoothstep(0.69, 1.0, age));
-	tint = vec4(sand, alpha * fade);
+	float reveal = skirt ? smoothstep(0.0, 0.29, formation) : smoothstep(0.17, 0.73, formation);
+	float remaining = skirt ? 1.0 - smoothstep(0.36, 1.0, dissipation) : 1.0 - breakup;
+	tint = vec4(sand, alpha * fade * reveal * remaining);
 }
 
 void fragment() {

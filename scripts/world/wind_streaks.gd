@@ -55,7 +55,12 @@ var _tunnel_count := 0
 var _lanes := MultiMeshInstance3D.new()
 var _lane_material: ShaderMaterial
 var _storms := PackedVector4Array()
+var _storm_strengths := PackedFloat32Array()
+var _crest_strengths := PackedFloat32Array()
 var _storm_count := 0
+var _crest_storms := PackedVector4Array()
+var _crest_storm_count := 0
+var _overlap := false
 var _light_count := 0
 var _light_origins := PackedVector4Array()
 var _light_vectors := PackedVector4Array()
@@ -66,6 +71,9 @@ var _far := HeightWindow.new(FAR_GRID_SIZE, FAR_CELL_M)
 func _ready() -> void:
 	top_level = true
 	_storms.resize(MAX_STORMS)
+	_storm_strengths.resize(MAX_STORMS)
+	_crest_strengths.resize(MAX_STORMS)
+	_crest_storms.resize(MAX_STORMS)
 	_tunnel_lines.resize(MAX_TUNNELS)
 	_tunnel_shapes.resize(MAX_TUNNELS)
 	_tunnel_fades.resize(MAX_TUNNELS)
@@ -240,35 +248,77 @@ func _update_tunnels(pos: Vector2) -> void:
 	_tunnel_count = count
 	_lanes.multimesh.visible_instance_count = count * LANES
 	for material in [_material, _dust_material, _far_material, _lane_material]:
-		material.set_shader_parameter("tunnel_count", count)
-		if count > 0:
-			material.set_shader_parameter("tunnel_lines", _tunnel_lines)
-			material.set_shader_parameter("tunnel_shapes", _tunnel_shapes)
-			material.set_shader_parameter("tunnel_fades", _tunnel_fades)
+		_send_tunnels(material, count)
+
+
+func _send_tunnels(material: ShaderMaterial, count: int) -> void:
+	material.set_shader_parameter("tunnel_count", count)
+	if count > 0:
+		material.set_shader_parameter("tunnel_lines", _tunnel_lines)
+		material.set_shader_parameter("tunnel_shapes", _tunnel_shapes)
+		material.set_shader_parameter("tunnel_fades", _tunnel_fades)
+
+
+func _touches_tunnel(center: Vector2, reach: float) -> bool:
+	for i in _tunnel_count:
+		var line := _tunnel_lines[i]
+		var shape := _tunnel_shapes[i]
+		var point := Geometry2D.get_closest_point_to_segment(center, Vector2(line.x, line.y), Vector2(line.z, line.w))
+		# Conservative bounds include the S-bend, flared mouth and dispersing tail.
+		if center.distance_to(point) <= reach + absf(shape.x) + 26.0 + 17.0 * shape.y:
+			return true
+	return false
 
 
 func _update_whirlwinds(pos: Vector2) -> void:
 	var count := 0
+	var crest_count := 0
+	var overlap := false
 	for storm in get_tree().get_nodes_in_group("sand_whirlwinds"):
 		if not storm.is_visible_in_tree():
 			continue
 		var center := Vector2(storm.global_position.x, storm.global_position.z)
 		var radius: float = storm.core_diameter * 0.5
 		var reach := 30.0 + 3.0 * radius
-		if pos.distance_squared_to(center) > (reach + 520.0) ** 2:
+		var distance := pos.distance_to(center)
+		if distance > reach + 520.0:
 			continue
-		_storms[count] = Vector4(center.x, center.y, radius, reach)
+		var data := Vector4(center.x, center.y, radius, reach)
+		if crest_count < MAX_STORMS:
+			_crest_storms[crest_count] = data
+			_crest_strengths[crest_count] = storm.sand_strength
+			crest_count += 1
+		# Only ridge plumes are visible beyond the local sand window.
+		if distance > reach + 145.0:
+			continue
+		overlap = overlap or _touches_tunnel(center, reach)
+		_storms[count] = data
+		_storm_strengths[count] = storm.sand_strength
 		count += 1
 		if count == MAX_STORMS:
 			break
+	if crest_count != _crest_storm_count:
+		_plume_material.set_shader_parameter("storm_count", crest_count)
+		_crest_storm_count = crest_count
+	if crest_count > 0:
+		_plume_material.set_shader_parameter("storms", _crest_storms)
+		_plume_material.set_shader_parameter("storm_strengths", _crest_strengths)
+	if overlap or _overlap:
+		_send_tunnels(_spiral_material, _tunnel_count if overlap else 0)
+		_lane_material.set_shader_parameter("storm_count", count if overlap else 0)
+		if overlap:
+			_lane_material.set_shader_parameter("storms", _storms)
+			_lane_material.set_shader_parameter("storm_strengths", _storm_strengths)
+		_overlap = overlap
 	if count == 0 and _storm_count == 0:
 		return
 	_storm_count = count
 	_spirals.multimesh.visible_instance_count = count * 12
-	for material in [_material, _dust_material, _far_material, _plume_material, _spiral_material]:
+	for material in [_material, _dust_material, _far_material, _spiral_material]:
 		material.set_shader_parameter("storm_count", count)
 		if count > 0:
 			material.set_shader_parameter("storms", _storms)
+			material.set_shader_parameter("storm_strengths", _storm_strengths)
 
 
 func _clear_haze() -> void:

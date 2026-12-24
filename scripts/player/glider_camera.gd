@@ -99,6 +99,10 @@ var _impact_trauma := 0.0
 var _impact_time := 0.0
 var _impact_rot := Vector3.ZERO
 var _impact_rot_noise: FastNoiseLite
+var _storm_time := 0.0
+var _storm_strength := 0.0
+var _storm_sand: MultiMeshInstance3D
+var _storm_material := ShaderMaterial.new()
 
 
 func _ready() -> void:
@@ -118,6 +122,7 @@ func get_camera_node() -> Camera3D:
 
 
 func follow_underground(pos: Vector3, yaw: float) -> void:
+	_reset_storm()
 	var forward := MathUtil.yaw_forward(yaw)
 	global_position = pos - forward * 5.0 + Vector3.UP * 1.65
 	look_at(pos + Vector3.UP * 1.4 + forward * 4.0, Vector3.UP)
@@ -215,6 +220,7 @@ func follow(
 	look_at(_look_focus, Vector3.UP)
 	_apply_handheld_offset(delta, speed, snap, speed_bonus)
 	_apply_impact_offset(delta, snap)
+	_apply_storm(target, delta, snap)
 
 	var speed_t := clampf(speed / SPEED_FOV_REF, 0.0, 1.0)
 	var fov_t := 1.0 if snap else clampf(FOV_RATE * delta, 0.0, 1.0)
@@ -222,6 +228,60 @@ func follow(
 	fov = lerpf(camera_fov, camera_fov + camera_fov_speed_boost, _fov_blend)
 	if target is GliderPlayer:
 		fov += tunnel_fov_boost * target.get_wind_visual_strength()
+
+
+func _build_storm_sand() -> void:
+	_storm_material.shader = preload("res://shaders/whirlwind_camera_sand.gdshader")
+	var quad := QuadMesh.new()
+	quad.material = _storm_material
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = quad
+	batch.instance_count = 560
+	batch.custom_aabb = AABB(Vector3(-10, -6, -9), Vector3(20, 12, 9))
+	for i in batch.instance_count:
+		batch.set_instance_transform(i, Transform3D.IDENTITY)
+	_storm_sand = MultiMeshInstance3D.new()
+	_storm_sand.name = "WhirlwindSand"
+	_storm_sand.multimesh = batch
+	_storm_sand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_storm_sand.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	add_child(_storm_sand)
+
+
+func _reset_storm() -> void:
+	_storm_strength = 0.0
+	_storm_time = 0.0
+	if _storm_sand != null:
+		_storm_sand.hide()
+
+
+func _apply_storm(target: Node3D, delta: float, snap: bool) -> void:
+	if snap or not target is GliderPlayer or target.is_run_ended() or not target.is_piloted():
+		_reset_storm()
+		return
+	var caught: bool = target.is_caught_in_whirlwind()
+	if not caught and _storm_strength <= 0.0:
+		return
+	if _storm_sand == null:
+		_build_storm_sand()
+	_storm_strength = move_toward(_storm_strength, 1.0 if caught else 0.0, delta * (9.0 if caught else 3.5))
+	if _storm_strength <= 0.0:
+		_reset_storm()
+		return
+	_storm_time += delta
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	_storm_sand.show()
+	_storm_material.set_shader_parameter("elapsed", _storm_time)
+	_storm_material.set_shader_parameter("intensity", _storm_strength * (0.28 if reduced else 1.0))
+	if not impact_shake_enabled or reduced:
+		return
+	# Slow rolling buffets beneath rapid grit impacts. Never change the orbit or steering.
+	var shake := sample_handheld_rotation(_storm_time * 13.0, _impact_rot_noise, deg_to_rad(3.2), _storm_strength)
+	var buffet := sin(_storm_time * 11.0) * deg_to_rad(3.6) * _storm_strength
+	rotate_object_local(Vector3.UP, shake.y)
+	rotate_object_local(Vector3.RIGHT, shake.x)
+	rotate_object_local(Vector3.FORWARD, buffet + shake.z)
 
 
 func add_impact_trauma(amount: float) -> void:
@@ -311,6 +371,7 @@ func request_hard_snap() -> void:
 
 
 func reset_follow_state() -> void:
+	_reset_storm()
 	_focus_initialized = false
 	_orbit_initialized = false
 	_terrain_pitch = -PI / 2.0

@@ -2,6 +2,7 @@ extends SceneTree
 
 class TestStorm extends Node3D:
 	var core_diameter := 20.0
+	var sand_strength := 1.0
 
 
 class TestTerrain extends TerrainManager:
@@ -229,11 +230,33 @@ func _verify_tunnel(effect: WindStreaks, terrain: TerrainManager, pos: Vector3) 
 		var line: Vector4 = layer.get_shader_parameter("tunnel_lines")[0]
 		var shape: Vector4 = layer.get_shader_parameter("tunnel_shapes")[0]
 		_check(line.x < line.z and shape.is_equal_approx(Vector4(-14, 2, 0.66, 0)), "Respect eastbound curves, size and gust fronts")
+	var storm := TestStorm.new()
+	root.add_child(storm)
+	storm.add_to_group("sand_whirlwinds")
+	storm.position = pos + Vector3(0, 0, 16)
+	effect._process(0.0)
+	_check(effect._lane_material.get_shader_parameter("storm_count") == 1
+			and effect._spiral_material.get_shader_parameter("tunnel_count") == 1,
+			"Intersecting spirals and lanes should share both fields")
+	storm.position.z = pos.z + 165.0
+	effect._process(0.0)
+	_check(effect._lane_material.get_shader_parameter("storm_count") == 0
+			and effect._spiral_material.get_shader_parameter("tunnel_count") == 0,
+			"Separated fields should skip cross-sampling")
+	storm.position.z = pos.z + 320.0
+	effect._process(0.0)
+	_check(effect._spirals.multimesh.visible_instance_count == 0
+			and effect._plume_material.get_shader_parameter("storm_count") == 1,
+			"Distant storms should affect crests without drawing local spirals")
+	storm.position = pos
 	var fade := tunnel.fade_out()
 	_check(not tunnel.is_in_group("wind_tunnels"), "Pickup ends gameplay wind immediately")
 	fade.custom_step(1.0)
 	effect._process(0.0)
 	_check(is_equal_approx(effect._lane_material.get_shader_parameter("tunnel_fades")[0], 0.5), "Sand follows the two-second tunnel fade")
+	_check(is_equal_approx(effect._spiral_material.get_shader_parameter("tunnel_fades")[0], 0.5), "Spirals inherit fading gust strength")
 	tunnel.free()
 	effect._process(0.0)
+	_check(effect._spiral_material.get_shader_parameter("tunnel_count") == 0, "Release spirals after pickup")
+	storm.free()
 	_check(effect._tunnel_count == 0 and effect._lanes.multimesh.visible_instance_count == 0, "Clear vanished tunnels")

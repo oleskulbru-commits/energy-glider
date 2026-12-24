@@ -1,4 +1,5 @@
 uniform int storm_count = 0;
+uniform float storm_strengths[8];
 uniform vec4 storms[8]; // World XZ, core radius and outer reach in metres.
 
 // Use one centre per strip so its vertices cannot split between vortices.
@@ -7,7 +8,7 @@ vec4 sand_vortex(vec2 point, out float pull) {
 	pull = 0.0;
 	for (int i = 0; i < storm_count; i++) {
 		vec4 s = storms[i];
-		float weight = 1.0 - smoothstep(s.z, s.w, distance(point, s.xy));
+		float weight = storm_strengths[i] * (1.0 - smoothstep(s.z, s.w, distance(point, s.xy)));
 		if (weight > pull) {
 			pull = weight;
 			vortex = s;
