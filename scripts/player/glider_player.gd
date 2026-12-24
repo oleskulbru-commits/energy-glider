@@ -2232,6 +2232,10 @@ func is_grounded() -> bool:
 	return _state == State.GROUNDED
 
 
+func get_airtime() -> float:
+	return _airborne_time if is_gliding() else 0.0
+
+
 func is_gliding() -> bool:
 	return _state == State.GLIDING
 

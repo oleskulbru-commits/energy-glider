@@ -69,21 +69,12 @@ const Readouts := preload("res://scripts/ui/flight_readouts.gd")
 @onready var _permanent_rows: GridContainer = %PermanentRows
 @onready var _temporary_rows: VBoxContainer = %TemporaryRows
 const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
-@onready var _speed_panel: Panel = %SpeedPanel
-@onready var _speed_label: Label = %SpeedLabel
-@onready var _wind_speed_label: Label = %WindSpeedLabel
-var _wind_slide := 0.0
 @onready var _aim_chip: PanelContainer = %AimChip
 @onready var _aim_reticle_layer: Control = %AimReticleLayer
 @onready var _laser_target_reticle: LaserTargetReticleUIScript = %LaserTargetReticle
 
 var _rig: PlayerRig
 @onready var _landing_tip: PanelContainer = $LandingTip
-@onready var _board_chip: Label = %BoardChip
-@onready var _dive_chip: Label = %DiveChip
-var _ground_chip_style := HUD_STYLE.plate(Color("818891"), 12, 10)
-var _air_chip_style := HUD_STYLE.plate(HUD_STYLE.ICE, 12, 10)
-var _held_chip_style := HUD_STYLE.plate(AIM_BORDER_ACTIVE, 12, 10)
 # A fresh run reloads the HUD. Recovering the EON also emits run_started.
 var _landing_tip_shown := false
 var _landing_tip_remaining := 0.0
@@ -189,11 +180,6 @@ func apply_preferences() -> void:
 func _ready() -> void:
 	add_to_group("preferences_listener")
 	HUD_STYLE.apply(self)
-	_ground_chip_style.bg_color = Color("20252cdb")
-	_held_chip_style.border_color = AIM_BORDER_ACTIVE
-	_held_chip_style.set_border_width_all(AIM_BORDER_ACTIVE_PX)
-	_set_air_chip(_board_chip, false, false)
-	_set_air_chip(_dive_chip, false, false)
 	get_viewport().size_changed.connect(_layout_flight_hud)
 	_upgrade_panel.minimum_size_changed.connect(_layout_upgrade_panel)
 	_upgrade_panel.visibility_changed.connect(_layout_upgrade_panel)
@@ -372,9 +358,6 @@ func _process(delta: float) -> void:
 	if _player == null:
 		return
 
-	var airborne := _player.is_gliding() and not _player.is_run_ended()
-	_set_air_chip(_board_chip, airborne, _player.is_manually_tilting())
-	_set_air_chip(_dive_chip, airborne, _player.is_diving())
 	_update_landing_tip(delta)
 	_update_landing_guide(delta)
 	_update_landing_feedback()
@@ -385,7 +368,6 @@ func _process(delta: float) -> void:
 	_update_bonus_radar(delta)
 	_update_safe_chip(delta)
 	_update_eon_tracker()
-	_update_speedometer(delta)
 	_update_instruments(delta)
 
 	var show_death_overlay := _is_death_overlay_active()
@@ -1005,16 +987,6 @@ func _bearing_to_compass_label(bearing_rad: float) -> String:
 	return dirs[idx]
 
 
-func _set_air_chip(chip: Label, airborne: bool, active: bool) -> void:
-	var style := _ground_chip_style
-	if airborne:
-		style = _held_chip_style if active else _air_chip_style
-	if chip.get_theme_stylebox("normal") == style:
-		return
-	chip.add_theme_stylebox_override("normal", style)
-	chip.add_theme_color_override("font_color", HUD_STYLE.ICE if airborne else Color("a0a6af"))
-
-
 func _update_landing_tip(delta: float) -> void:
 	if _player.is_run_ended():
 		_landing_tip_remaining = 0.0
@@ -1284,27 +1256,6 @@ static func _apply_aim_border_to(panel: StyleBoxFlat, aiming: bool) -> void:
 	panel.border_width_right = width
 	panel.border_width_bottom = width
 	panel.border_color = AIM_BORDER_ACTIVE if aiming else AIM_BORDER_IDLE
-
-
-func _update_speedometer(delta: float) -> void:
-	if _speed_label == null or _player == null:
-		return
-	_speed_label.text = "%d m/s" % roundi(_player.get_travel_speed())
-	var bonus := _player.get_active_wind_bonus()
-	if not is_zero_approx(bonus):
-		var amount := maxi(1, roundi(absf(bonus)))
-		var caption := ("-%d m/s" if bonus < 0.0 else "+%d m/s") % amount
-		if _wind_speed_label.text != caption:
-			_wind_speed_label.text = caption
-			_wind_speed_label.add_theme_color_override("font_color", Color("ff6767") if bonus < 0.0 else Color("65f58a"))
-	elif _wind_slide == 0.0:
-		return
-	# Reveal the bonus inside one expanding frame while keeping the total fixed.
-	_wind_slide = move_toward(_wind_slide, 0.0 if is_zero_approx(bonus) else 1.0, delta / 0.32)
-	var progress := smoothstep(0.0, 1.0, _wind_slide)
-	_speed_panel.size.x = _speed_label.size.x + _wind_speed_label.size.x * progress
-	_wind_speed_label.modulate.a = progress
-	_wind_speed_label.visible = _wind_slide > 0.0
 
 
 func _update_upgrades(state: RunUpgradeState) -> void:

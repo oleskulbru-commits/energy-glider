@@ -3,6 +3,8 @@ render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled;
 
 uniform float field_width;
 uniform bool distant = false;
+uniform bool spiral = false;
+uniform bool tunnel_lane = false;
 #include "res://shaders/wind_sand.gdshaderinc"
 
 varying vec2 stream_uv;
@@ -13,47 +15,110 @@ void vertex() {
 	// The lower streams spread over the surface. The others curl
 	// upwards, carrying more sand where the wind crosses a convex ridge.
 	lifted = float(INSTANCE_ID % 2 == 0);
-	float seed = INSTANCE_CUSTOM.z;
-	float transport = mix(0.18, 0.42, INSTANCE_CUSTOM.w);
 	vec3 anchor = MODEL_MATRIX[3].xyz;
-	vec2 relative = mod(INSTANCE_CUSTOM.xy * field_width + drift.xz * transport
-			- anchor.xz, field_width) - 0.5 * field_width;
-	vec2 center = anchor.xz + relative;
-	vec2 across = vec2(-wind_dir.y, wind_dir.x);
-	float len = distant ? mix(18.0, 36.0, seed) : mix(7.0, 21.0, seed);
-	float width = distant ? mix(3.2, 6.4, INSTANCE_CUSTOM.w) : mix(0.75, 2.65, INSTANCE_CUSTOM.w);
-	float along = (UV.x - 0.5) * len;
-	float side = UV.y - 0.5;
-	float phase = seed * TAU + along * (distant ? 0.19 : 0.46) - travel * 0.16;
-	float bend = 0.32 * sin(phase) + 0.14 * sin(phase * 1.8 + seed);
-	vec2 xz = center + wind_dir * along + across * (bend + side * width * mix(1.0, 0.48, lifted));
+	if (tunnel_lane) {
+		int i = INSTANCE_ID / 12;
+		vec4 line = tunnel_lines[i];
+		vec2 axis = line.zw - line.xy;
+		float len = length(axis);
+		axis /= len;
+		vec2 across = vec2(axis.y, -axis.x);
+		float seed = INSTANCE_CUSTOM.z;
+		float scale = tunnel_shapes[i].y;
+		float d = mix(-16.0, len + 24.0, UV.x);
+		float t = d / len;
+		float side = UV.y - 0.5;
+		float spread = 1.0 - smoothstep(-16.0, 19.0, d) + smoothstep(len - 9.0, len + 24.0, d);
+		float lane = (float(INSTANCE_ID % 12) + seed) / 6.0 - 1.0;
+		float width = (1.0 + seed * 0.85 + spread) * scale;
+		float sway = sin(d * 0.14 - travel * 0.52 + seed * TAU);
+		float lateral = (lane * (4.4 + 8.0 * spread) + sway * 0.45) * scale;
+		vec2 xz = line.xy + axis * d + across * (tunnel_bend(t, tunnel_shapes[i].x) + lateral + side * width);
+		float y = height_at(xz) + 0.25 + scale * (0.4 + seed * 1.4 + 0.32 * sway + lifted * UV.y * 1.6);
+		VERTEX = vec3(xz.x, y, xz.y) - anchor;
+		float flow = d - travel * (2.6 + 1.4 * seed);
+		stream_uv = vec2(flow, side * width) + INSTANCE_CUSTOM.xy * 95.0;
+		density = strength * sand_gust(i, t) * (1.0 - smoothstep(87.0, 120.0, length(VERTEX.xz)));
+		density *= 0.6 + 3.2 * smoothstep(-0.4, 1.0, sin(flow * 0.27 + TAU * seed));
+	} else if (spiral) {
+		vec4 storm = storms[INSTANCE_ID / 12];
+		int index = INSTANCE_ID % 12;
+		float t = UV.x;
+		float seed = INSTANCE_CUSTOM.z;
+		float side = UV.y - 0.5;
+		float rise = smoothstep(0.45, 1.0, t);
+		float width = (2.5 + 3.5 * seed) * sqrt(storm.z / 10.0);
+		float radius = mix(storm.w, storm.z * 0.58, t) + width * side;
+		float angle = TAU * float(index) / 12.0 + seed * 0.32 + t * t * 4.7;
+		angle += travel * 0.023 + 0.11 * sin(9.0 * t - travel * 0.13 + seed * TAU);
+		vec2 xz = storm.xy + vec2(cos(angle), sin(angle)) * radius;
+		float lift = rise * rise * sqrt(storm.z) * (7.0 + 5.0 * seed);
+		float y = height_at(xz) + 0.28 + lift + UV.y * width * (0.4 + rise);
+		VERTEX = vec3(xz.x, y, xz.y) - anchor;
+		stream_uv = vec2(t * storm.w * 1.6 - travel * (1.85 + seed), side * width) + INSTANCE_CUSTOM.xy * 95.0;
+		density = strength * (1.0 - smoothstep(88.0, 120.0, length(VERTEX.xz)));
+		density *= 2.4 * (0.65 + 0.35 * sin(seed * TAU + travel * 0.22));
+	} else {
+		float seed = INSTANCE_CUSTOM.z;
+		float transport = mix(0.18, 0.42, INSTANCE_CUSTOM.w);
+		vec2 relative = mod(INSTANCE_CUSTOM.xy * field_width + drift.xz * transport
+				- anchor.xz, field_width) - 0.5 * field_width;
+		vec2 center = anchor.xz + relative;
+		vec3 current = tunnel_current(center);
+		vec2 direction = wind_dir;
+		if (current.z > 0.0) {
+			// Keep strips from flipping when a headwind crosses 180 degrees.
+			vec2 blended = mix(wind_dir, current.xy, current.z);
+			direction = blended / max(0.25, length(blended));
+		}
+		vec2 across = vec2(-direction.y, direction.x);
+		float len = distant ? mix(18.0, 36.0, seed) : mix(7.0, 21.0, seed);
+		float width = distant ? mix(3.2, 6.4, INSTANCE_CUSTOM.w) : mix(0.75, 2.65, INSTANCE_CUSTOM.w);
+		float along = (UV.x - 0.5) * len;
+		float side = UV.y - 0.5;
+		float phase = seed * TAU + along * (distant ? 0.19 : 0.46) - travel * 0.16;
+		float bend = 0.32 * sin(phase) + 0.14 * sin(phase * 1.8 + seed);
+		vec2 xz = center + direction * along + across * (bend + side * width * mix(1.0, 0.48, lifted));
+		float pull;
+		vec4 vortex = sand_vortex(center, pull);
+		float rise = 0.0;
+		if (pull > 0.0) {
+			vec2 heading;
+			vec2 curve = spiral_path(center, vortex, along, heading);
+			vec2 swept = curve + vec2(-heading.y, heading.x) * (bend + side * width * mix(1.0, 0.48, lifted));
+			xz = mix(xz, swept, pull);
+			rise = sand_lift(xz, vortex) * pull;
+		}
 
-	float floor_y = height_at(xz);
-	float upwind = height_at(xz - wind_dir * 4.0);
-	float downwind = height_at(xz + wind_dir * 4.0);
-	float crest = smoothstep(0.03, 0.7, 2.0 * floor_y - upwind - downwind);
-	float wake = clamp(upwind - floor_y, 0.0, 1.6);
-	float loft = (0.62 + seed * 1.12 + crest * 1.65 + wake) * strength;
-	loft *= 0.9 + 0.18 * sin(phase * 0.73 + 3.0 * side);
-	float arc = 0.32 + 0.68 * sin(UV.x * 2.65);
-	float skim = 0.09 + 0.09 * arc + 0.05 * sin(phase);
-	if (distant) {
-		skim += 0.24;
-		loft *= 1.75;
-	}
-	float height = mix(skim, -0.12 + UV.y * loft * arc, lifted);
-	VERTEX = vec3(xz.x, floor_y + height, xz.y) - anchor;
+		float floor_y = height_at(xz);
+		float upwind = height_at(xz - wind_dir * 4.0);
+		float downwind = height_at(xz + wind_dir * 4.0);
+		float crest = smoothstep(0.03, 0.7, 2.0 * floor_y - upwind - downwind);
+		float wake = clamp(upwind - floor_y, 0.0, 1.6);
+		float loft = (0.62 + seed * 1.12 + crest * 1.65 + wake) * strength;
+		loft *= 0.9 + 0.18 * sin(phase * 0.73 + 3.0 * side);
+		float arc = 0.32 + 0.68 * sin(UV.x * 2.65);
+		float skim = 0.09 + 0.09 * arc + 0.05 * sin(phase);
+		if (distant) {
+			skim += 0.24;
+			loft *= 1.75;
+		}
+		float height = mix(skim, -0.12 + UV.y * loft * arc, lifted);
+		height += rise * sqrt(vortex.z) * (1.0 + 2.8 * seed + 1.7 * UV.y * lifted);
+		VERTEX = vec3(xz.x, floor_y + height, xz.y) - anchor;
 
-	// Noise moves through each stream faster than the gust itself.
-	stream_uv = vec2(along - travel * (0.68 - transport), side * mix(width, 1.65, lifted));
-	stream_uv += INSTANCE_CUSTOM.xy * 95.0;
-	float gust = sand_noise_at((center - drift.xz * 0.38) * 0.006);
-	float edge = 1.0 - smoothstep(0.30, 0.50, length(relative) / field_width);
-	if (distant) {
-		// Fade where the near streams end, keeping large cards off the rider.
-		edge *= smoothstep(27.0, 44.0, length(xz - anchor.xz));
+		// Noise moves through each stream faster than the gust itself.
+		stream_uv = vec2(along - travel * (0.68 - transport), side * mix(width, 1.65, lifted));
+		stream_uv += INSTANCE_CUSTOM.xy * 95.0;
+		float gust = sand_noise_at((center - drift.xz * 0.38) * 0.006);
+		float edge = 1.0 - smoothstep(0.30, 0.50, length(relative) / field_width);
+		if (distant) {
+			// Fade where the near streams end, keeping large cards off the rider.
+			edge *= smoothstep(27.0, 44.0, length(xz - anchor.xz));
+		}
+		density = edge * strength * (0.28 + 1.28 * smoothstep(0.30, 0.72, gust) + crest * 0.65);
+		density *= (1.0 + pull * 1.9) * (1.0 - smoothstep(0.78, 1.0, rise));
 	}
-	density = edge * strength * (0.28 + 1.28 * smoothstep(0.30, 0.72, gust) + crest * 0.65);
 }
 
 void fragment() {
@@ -67,6 +132,9 @@ void fragment() {
 	float grit = distant ? 0.5 : sand_noise_at(p * vec2(0.23, 1.15));
 	float sand = smoothstep(0.42, 0.69, body * 0.48 + strands * 0.35 + grit * 0.17);
 	vec2 edge = UV * (1.0 - UV) * 4.0;
+	if (tunnel_lane) {
+		edge.x = smoothstep(0.0, 0.10, UV.x) * (1.0 - smoothstep(0.86, 1.0, UV.x));
+	}
 	float taper = edge.x * edge.y * edge.y;
 	float opacity = taper * density * (0.012 + mix(0.28, 0.31, lifted) * sand);
 

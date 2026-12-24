@@ -25,6 +25,11 @@ var _right: ShaderMaterial
 var _hp := 0
 var _hp_ratio := 1.0
 var _speed := -1
+var _wind_value := 0
+var _wind_slide := 0.0
+var _air_alpha := 0.0
+var _diving := false
+var _adjusting := false
 var _charge := -1
 var _mode := ""
 var _energy_color := ICE
@@ -144,6 +149,7 @@ func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, solar: b
 	scale = Vector2.ONE * zoom
 	_feedback(delta)
 	_read_drive(board)
+	_update_hints(board, delta)
 	_update_energy_effects(board, solar, delta)
 
 
@@ -166,8 +172,28 @@ func _update_energy_effects(board: GliderPlayer, solar: bool, delta: float) -> v
 		_right.set_shader_parameter(&"solar_head", -1.0)
 
 
+func _update_hints(board: GliderPlayer, delta: float) -> void:
+	var air := smoothstep(1.0, 1.28, board.get_airtime())
+	var diving := board.is_diving()
+	var adjusting := not diving and board.is_manually_tilting()
+	var bonus := board.get_active_wind_bonus()
+	var wind := _wind_value
+	var active := not is_zero_approx(bonus)
+	if active:
+		wind = (-1 if bonus < 0.0 else 1) * maxi(1, roundi(absf(bonus)))
+	var slide := move_toward(_wind_slide, 1.0 if active else 0.0, delta / 0.32)
+	if air == _air_alpha and diving == _diving and adjusting == _adjusting and wind == _wind_value and slide == _wind_slide:
+		return
+	_air_alpha = air
+	_diving = diving
+	_adjusting = adjusting
+	_wind_value = wind
+	_wind_slide = slide
+	queue_redraw()
+
+
 func _read_drive(board: GliderPlayer) -> void:
-	var speed := roundi(board.get_horizontal_speed())
+	var speed := roundi(board.get_travel_speed())
 	var charge := roundi(board.get_charge_ratio() * 100.0)
 	var mode := ""
 	var color := ICE
@@ -197,7 +223,26 @@ func _text(value: String, x: float, baseline: float, px: int, tint: Color) -> vo
 	Style.instrument(self, Vector2(x, baseline), value, px, tint)
 
 
+func _key_hint(x: float, width: float, key: String, action: String, tint: Color) -> void:
+	var box := StyleBoxFlat.new()
+	box.set_corner_radius_all(9)
+	box.set_border_width_all(3)
+	box.border_color = Color(tint, _air_alpha)
+	box.bg_color = Color(0.03, 0.07, 0.12, 0.55 * _air_alpha)
+	if tint == MINT and not _reduced:
+		box.shadow_color = Color(tint, _air_alpha * 0.4)
+		box.shadow_size = 10
+	draw_style_box(box, Rect2(x, -21, width, 42))
+	var key_width := Style.FONT.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+	_text(key, x + (width - key_width) * 0.5, 10, 28, box.border_color)
+	_text(action, x + width + 16, 10, 28, box.border_color)
+
+
 func _draw() -> void:
+	if _air_alpha > 0.0:
+		draw_set_transform(Vector2(0, 170.0 / _hud_scale))
+		_key_hint(-190, 54, "F", "DIVE", MINT if _diving else ICE)
+		_key_hint(-12, 84, "LMB", "ADJUST", MINT if _adjusting else (Color("9ca9b2") if _diving else ICE))
 	var critical := PlayerHealth.is_critical(_hp_ratio)
 	var life := CRITICAL_RED if critical else MINT
 	draw_set_transform(Vector2(-172 - GAP, 0), 0.085)
@@ -216,6 +261,11 @@ func _draw() -> void:
 	# Keep the unit stationary when the speed changes digit count.
 	_text(str(_speed), 22 - speed_width, 6, speed_size, WHITE)
 	_text("m/s", 27, 3, 22, WHITE)
+	if _wind_slide > 0.0:
+		var fade := smoothstep(0.0, 1.0, _wind_slide)
+		var x := 94.0 if _reduced else lerpf(72.0, 94.0, fade)
+		var tint := MINT if _wind_value > 0 else CRITICAL_RED
+		_text("%+d m/s" % _wind_value, x, 2, 34, Color(tint, fade))
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-19, 16), Vector2(-14, 16), Vector2(-18, 25), Vector2(-15, 25),
 		Vector2(-24, 39), Vector2(-21, 30), Vector2(-25, 30)

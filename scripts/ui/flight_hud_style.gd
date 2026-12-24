@@ -50,7 +50,6 @@ static func draw_rule(label: Label) -> void:
 
 
 static func apply(hud: CanvasLayer) -> void:
-	hud.get_node("%SpeedPanel").add_theme_stylebox_override("panel", plate(ICE, 10, 2))
 	var accents := {
 		"EonTracker": GOLD, "OutpostBoard": GOLD, "UpgradePanel": ICE,
 		"NightWarningPanel": RED, "DaySummaryPanel": GOLD,
@@ -79,8 +78,6 @@ static func apply(hud: CanvasLayer) -> void:
 				lettering(label, 18, ICE)
 			"EonTrackerLabel", "BossHealthLabel":
 				lettering(label, 21, WHITE)
-			"SpeedLabel", "WindSpeedLabel":
-				lettering(label, 23, Color("65f58a") if label.name == &"WindSpeedLabel" else ICE)
 				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			"DayLabel":
 				lettering(label, 15, WHITE)

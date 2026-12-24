@@ -733,6 +733,9 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 	return v
 
 
+const GRADED_AIRTIME := 3.0
+
+
 static func perfect_landing(ctx: Context, airtime: float, approach: float) -> bool:
 	return landing_blocker(ctx, airtime, approach).is_empty()
 
@@ -742,7 +745,7 @@ static func landing_blocker(ctx: Context, airtime: float, approach: float) -> St
 		return "RELEASE BRAKE"
 	if ctx.diving:
 		return "PULL OUT"
-	if airtime < 0.25 or ctx.velocity.y >= 0.0:
+	if airtime < GRADED_AIRTIME or ctx.velocity.y >= 0.0:
 		return "NEED AIRTIME"
 	var travel := horizontal_velocity(ctx.velocity)
 	if travel.length() < 10.0:
@@ -774,6 +777,8 @@ static func apply_touchdown(ctx: Context, airtime: float = 0.0) -> Dictionary:
 		keep = minf(keep, lerpf(0.75, 0.60, smoothstep(HEAVY_ANGLE_DEG, 75.0, ctx.deck_error_deg)))
 	elif not ctx.automatic_tilt and ctx.deck_error_deg > GOOD_ANGLE_DEG:
 		keep = minf(keep, lerpf(0.90, 0.81, smoothstep(GOOD_ANGLE_DEG, HEAVY_ANGLE_DEG, ctx.deck_error_deg)))
+	if airtime < GRADED_AIRTIME:
+		keep = 1.0
 	var speed_out := horizontal_speed * keep
 
 	var dir := horizontal

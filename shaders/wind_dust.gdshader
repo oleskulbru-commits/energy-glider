@@ -27,18 +27,47 @@ void vertex() {
 	float radius = 0.36 + 0.87 * grain.z;
 	float side = radius * cos(roll) + 0.65 * sin(spin * 0.64) + grain.y - 0.5;
 	vec2 xz = anchor.xz + relative + wind_dir * (along + 0.26 * flutter) + across * side;
+	vec3 current = tunnel_current(xz);
+	float lane_fade = 1.0;
+	if (current.z > 0.0) {
+		float age = fract(grain.z + group.x + travel * 0.21);
+		lane_fade = smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.78, 1.0, age));
+		float capture = smoothstep(0.0, 0.2, current.z);
+		xz += current.xy * (age - 0.5) * 15.0 * current.z * mix(lane_fade, 1.0, capture);
+		lane_fade = mix(1.0, lane_fade, capture);
+	}
+	float pull;
+	vec4 vortex = sand_vortex(xz, pull);
+	vec2 heading = wind_dir;
+	float rise = 0.0;
+	float envelope = 1.0;
+	if (pull > 0.0) {
+		// Stagger short flights so particles recycle invisibly within the height grid.
+		float age = fract(group.y + grain.y * 0.21 + travel * 0.082);
+		float path = age * (9.0 + 14.0 * pull);
+		vec2 swept = spiral_path(xz, vortex, path, heading);
+		envelope = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.74, 1.0, age));
+		float capture = smoothstep(0.0, 0.18, pull);
+		xz = mix(xz, swept, pull * mix(envelope, 1.0, capture));
+		rise = sand_lift(xz, vortex) * pull * age * age;
+		envelope = mix(1.0, envelope, capture);
+	}
 	float ground_y = height_at(xz);
 	float lee = clamp(height_at(xz - wind_dir * 3.0) - ground_y, 0.0, 1.0);
 	float gust = smoothstep(-0.9, 1.0, sin(0.54 * spin + group.z * TAU));
 	float swirl = 0.5 + 0.5 * sin(roll);
 	float lift = (0.45 + gust * 1.95 + lee) * radius * swirl;
 	float height = 0.10 + (0.24 * grain.w + lift + flutter * 0.09) * strength;
+	height += rise * sqrt(vortex.z) * (3.0 + 3.0 * grain.z);
 	vec3 center = vec3(xz.x, ground_y + height, xz.y);
 
 	// Align flecks with the projected flow, including the updraft. Soft
 	// patches of finer dust give depth to the spaces between grains.
 	vec3 flow = vec3(wind_dir.x, 0.34 * cos(roll), wind_dir.y);
 	flow.xz -= across * (0.42 * sin(roll));
+	flow.xz = mix(flow.xz, current.xy * 2.6, current.z);
+	flow.xz = mix(flow.xz, heading * 2.0, pull);
+	flow.y += rise * 3.0;
 	vec2 axis = (VIEW_MATRIX * vec4(flow, 0.0)).xy;
 	float projected = length(axis);
 	// Dust rolls gently even when viewed straight into the wind, where
@@ -58,6 +87,8 @@ void vertex() {
 	shade = grain.y;
 	density = strength * (1.0 - smoothstep(13.0, span * 0.5, length(relative)));
 	density *= mix(0.36, 1.0, gust);
+	density *= (1.0 + 1.2 * pull) * envelope;
+	density *= lane_fade * (1.0 + 0.6 * current.z);
 }
 
 void fragment() {

@@ -58,6 +58,8 @@ var _length: float
 var _size_multiplier := 1.0
 var _centers := PackedVector2Array()
 var _fronts := Vector2(1.0 + FEATHER, 0.0)
+var sand_route: Route
+var sand_opacity := 1.0
 
 
 func update_gust(route: Route, seconds: float) -> void:
@@ -70,15 +72,19 @@ func update_gust(route: Route, seconds: float) -> void:
 		(material_override as ShaderMaterial).set_shader_parameter("fronts", fronts)
 
 
-func fade_out() -> void:
+func fade_out() -> Tween:
 	remove_from_group("wind_tunnels")
 	if not visible:
 		queue_free()
-		return
+		return null
 	var fade := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	var material := material_override as ShaderMaterial
-	fade.tween_method(func(value: float): material.set_shader_parameter("opacity", value), 1.0, 0.0, 2.0)
+	fade.tween_method(func(value: float):
+		sand_opacity = value
+		material.set_shader_parameter("opacity", value)
+	, 1.0, 0.0, 2.0)
 	fade.tween_callback(queue_free)
+	return fade
 
 
 func radius_at(distance: float) -> float:
@@ -107,6 +113,8 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 
 
 func build(terrain: TerrainManager, route: Route) -> void:
+	sand_route = route
+	add_to_group("sand_tunnels")
 	var heading := route.start.direction_to(route.finish)
 	_length = route.start.distance_to(route.finish)
 	_size_multiplier = route.size_multiplier

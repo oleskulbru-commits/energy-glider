@@ -4,6 +4,11 @@ const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
 const TOWER_CLEARANCE := 115.0
 const STREAM_RADIUS := 550.0
 const UNLOAD_RADIUS := 650.0
+const TEST_IN_NORMAL_PLAY := true
+## Mouth sits west of spawn so a short westbound ride enters the tunnel.
+const PREVIEW_WEST_M := 70.0
+const PREVIEW_LENGTH_M := 120.0
+const PREVIEW_Z_M := 0.0
 
 @onready var _terrain: TerrainManager = $"../TerrainManager"
 @onready var _board: GliderPlayer = $"../PlayerRig/Glider"
@@ -12,6 +17,7 @@ var _plans := {}
 var _live := {}
 var _last_position := Vector2.INF
 var _wind_time := 0.0
+var _preview: Tunnel
 
 
 func _ready() -> void:
@@ -19,6 +25,18 @@ func _ready() -> void:
 	_director.attempt_started.connect(_begin_recovery)
 	_director.eon_collected.connect(_end_recovery)
 	_director.player_died.connect(_end_recovery.unbind(1))
+	if TEST_IN_NORMAL_PLAY:
+		_spawn_preview()
+
+
+func _spawn_preview() -> void:
+	var start := _terrain.run_origin + Vector2(-PREVIEW_WEST_M, PREVIEW_Z_M)
+	var finish := start + Vector2(-PREVIEW_LENGTH_M, 0.0)
+	var route := Tunnel.Route.new(start, finish)
+	_preview = Tunnel.new()
+	_preview.name = "OpeningWindTunnel"
+	add_child(_preview)
+	_preview.build(_terrain, route)
 
 
 func _begin_recovery() -> void:

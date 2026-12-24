@@ -36,6 +36,8 @@ var _terrain: TerrainManager
 var _material := ShaderMaterial.new()
 var _dust_material := ShaderMaterial.new()
 var _far_material := ShaderMaterial.new()
+var _spiral_material := ShaderMaterial.new()
+var _spirals := MultiMeshInstance3D.new()
 @onready var _far_sand := MultiMeshInstance3D.new()
 @onready var _plumes := MultiMeshInstance3D.new()
 var _plume_material := ShaderMaterial.new()
@@ -43,6 +45,17 @@ var _crest_revision := -1
 var _crest_center: Vector2i
 var _drift := Vector3.ZERO
 var _travel := 0.0
+const MAX_STORMS := 8
+const MAX_TUNNELS := 8
+const LANES := 12
+var _tunnel_lines := PackedVector4Array()
+var _tunnel_shapes := PackedVector4Array()
+var _tunnel_fades := PackedFloat32Array()
+var _tunnel_count := 0
+var _lanes := MultiMeshInstance3D.new()
+var _lane_material: ShaderMaterial
+var _storms := PackedVector4Array()
+var _storm_count := 0
 var _light_count := 0
 var _light_origins := PackedVector4Array()
 var _light_vectors := PackedVector4Array()
@@ -52,6 +65,10 @@ var _far := HeightWindow.new(FAR_GRID_SIZE, FAR_CELL_M)
 
 func _ready() -> void:
 	top_level = true
+	_storms.resize(MAX_STORMS)
+	_tunnel_lines.resize(MAX_TUNNELS)
+	_tunnel_shapes.resize(MAX_TUNNELS)
+	_tunnel_fades.resize(MAX_TUNNELS)
 	_light_origins.resize(MAX_LIT_SEGMENTS)
 	_light_vectors.resize(MAX_LIT_SEGMENTS)
 	if not track_node_path.is_empty():
@@ -83,6 +100,22 @@ func _ready() -> void:
 	_far_sand.name = "DistantSand"
 	_setup_batch(_far_sand, wide_strip, _far_material, FAR_STREAMS, 1, FAR_WIDTH)
 	_sand.add_child(_far_sand)
+	# Reuse the same terrain window and grain texture for longer spiralling streams.
+	_spiral_material = _far_material.duplicate() as ShaderMaterial
+	_spiral_material.set_shader_parameter("spiral", true)
+	var curl := PlaneMesh.new()
+	curl.subdivide_width = 63
+	curl.subdivide_depth = 2
+	_spirals.name = "SpirallingSand"
+	_setup_batch(_spirals, curl, _spiral_material, MAX_STORMS * 12, 1, FAR_WIDTH)
+	_spirals.multimesh.visible_instance_count = 0
+	_far_sand.add_child(_spirals)
+	_lane_material = _far_material.duplicate() as ShaderMaterial
+	_lane_material.set_shader_parameter("tunnel_lane", true)
+	_lanes.name = "TunnelSand"
+	_setup_batch(_lanes, curl, _lane_material, MAX_TUNNELS * LANES, 1, FAR_WIDTH)
+	_lanes.multimesh.visible_instance_count = 0
+	_sand.add_child(_lanes)
 	_setup_plumes()
 
 	# Dust and heavier grains travel together, then separate in each eddy.
@@ -167,21 +200,75 @@ func _process(delta: float) -> void:
 
 	var pos := Vector2(global_position.x, global_position.z)
 	_near.update(_terrain, pos)
+	_update_tunnels(pos)
 	_far_sand.visible = distant_sand
-	if distant_sand:
+	if distant_sand or _tunnel_count > 0:
 		_far.update(_terrain, pos)
 	# Integrate the wind vector so a change of direction bends existing paths.
 	_drift += wind * delta
 	_travel += speed * delta
 	var direction := Vector2(wind.x, wind.z).normalized()
+	_update_whirlwinds(pos)
 	_update_distant_wind(pos, direction, strength * sand_opacity if distant_sand else 0.0)
 	_update_laser_light(strength)
-	for material in [_material, _dust_material, _far_material]:
+	for material in [_material, _dust_material, _far_material, _spiral_material, _lane_material]:
 		material.set_shader_parameter("drift", _drift)
 		material.set_shader_parameter("travel", _travel)
 		material.set_shader_parameter("wind_dir", direction)
 		material.set_shader_parameter("strength", strength)
 		material.set_shader_parameter("sand_opacity", sand_opacity)
+
+
+func _update_tunnels(pos: Vector2) -> void:
+	var count := 0
+	# Visual membership lasts through the pickup fade, after gameplay forces stop.
+	for tunnel in get_tree().get_nodes_in_group("sand_tunnels"):
+		if not tunnel.is_visible_in_tree() or tunnel.is_queued_for_deletion():
+			continue
+		var route = tunnel.sand_route
+		var nearest := Geometry2D.get_closest_point_to_segment(pos, route.start, route.finish)
+		if pos.distance_to(nearest) > 155.0 + absf(route.bend) + 13.0 * route.size_multiplier:
+			continue
+		_tunnel_lines[count] = Vector4(route.start.x, route.start.y, route.finish.x, route.finish.y)
+		_tunnel_shapes[count] = Vector4(route.bend, route.size_multiplier, tunnel._fronts.x, tunnel._fronts.y)
+		_tunnel_fades[count] = tunnel.sand_opacity
+		count += 1
+		if count == MAX_TUNNELS:
+			break
+	if count == 0 and _tunnel_count == 0:
+		return
+	_tunnel_count = count
+	_lanes.multimesh.visible_instance_count = count * LANES
+	for material in [_material, _dust_material, _far_material, _lane_material]:
+		material.set_shader_parameter("tunnel_count", count)
+		if count > 0:
+			material.set_shader_parameter("tunnel_lines", _tunnel_lines)
+			material.set_shader_parameter("tunnel_shapes", _tunnel_shapes)
+			material.set_shader_parameter("tunnel_fades", _tunnel_fades)
+
+
+func _update_whirlwinds(pos: Vector2) -> void:
+	var count := 0
+	for storm in get_tree().get_nodes_in_group("sand_whirlwinds"):
+		if not storm.is_visible_in_tree():
+			continue
+		var center := Vector2(storm.global_position.x, storm.global_position.z)
+		var radius: float = storm.core_diameter * 0.5
+		var reach := 30.0 + 3.0 * radius
+		if pos.distance_squared_to(center) > (reach + 520.0) ** 2:
+			continue
+		_storms[count] = Vector4(center.x, center.y, radius, reach)
+		count += 1
+		if count == MAX_STORMS:
+			break
+	if count == 0 and _storm_count == 0:
+		return
+	_storm_count = count
+	_spirals.multimesh.visible_instance_count = count * 12
+	for material in [_material, _dust_material, _far_material, _plume_material, _spiral_material]:
+		material.set_shader_parameter("storm_count", count)
+		if count > 0:
+			material.set_shader_parameter("storms", _storms)
 
 
 func _clear_haze() -> void:
@@ -243,7 +330,7 @@ func _update_laser_light(strength := 1.0) -> void:
 			count += 1
 	if count == 0 and _light_count == 0:
 		return
-	for material in [_material, _dust_material, _far_material]:
+	for material in [_material, _dust_material, _far_material, _spiral_material, _lane_material]:
 		if count > 0:
 			material.set_shader_parameter(&"beam_origins", _light_origins)
 			material.set_shader_parameter(&"beam_vectors", _light_vectors)

@@ -372,7 +372,7 @@ func _verify_downhill_momentum() -> void:
 	ctx.boost_active = false
 	Physics.apply_velocity_constraints(ctx, ctx.velocity, Physics.MODE_GLIDING)
 	_fail_unless(is_equal_approx(-ctx.velocity.z, 44.58), "Jump keeps downhill speed")
-	var landing := Physics.apply_touchdown(ctx)
+	var landing := Physics.apply_touchdown(ctx, 3.0)
 	_fail_unless(is_equal_approx(-landing.velocity.z, 44.58), "Flat landing keeps downhill speed")
 	ctx.downhill_bonus = Physics.advance_downhill_bonus(ctx, 2.0)
 	_fail_unless(ctx.downhill_bonus == 5.0, "Flat ground sheds 2.5 m/s each second")
@@ -2633,7 +2633,7 @@ func _verify_land_speed_keep_kernel() -> void:
 	flat_ctx.downhill = Vector3.ZERO
 	flat_ctx.board_forward = Vector3(0.0, 0.0, 1.0)
 	flat_ctx.velocity = Vector3(0.0, -16.0, 20.0)
-	var flat := GliderPhysicsScript.apply_touchdown(flat_ctx)
+	var flat := GliderPhysicsScript.apply_touchdown(flat_ctx, 3.0)
 	_fail_unless(
 		absf(Vector2(flat.velocity.x, flat.velocity.z).length() - 20.0) < 0.05,
 		"Flat hard fall should keep horizontal speed"
@@ -2648,21 +2648,21 @@ func _verify_land_speed_keep_kernel() -> void:
 	down_ctx.downhill = Vector3(0.0, 0.0, 1.0)
 	down_ctx.board_forward = Vector3(0.0, 0.0, 1.0)
 	down_ctx.velocity = Vector3(0.0, -8.0, 20.0)
-	var down := GliderPhysicsScript.apply_touchdown(down_ctx)
+	var down := GliderPhysicsScript.apply_touchdown(down_ctx, 3.0)
 	_fail_unless(
 		absf(Vector2(down.velocity.x, down.velocity.z).length() - 20.0) < 0.05,
 		"Downhill land should keep horizontal speed"
 	)
 
 	## Into rising terrain: tax.
-	var up_n := Vector3(0.0, 0.9, 0.435).normalized()
+	var up_n := Vector3(0.0, 0.9, -0.435).normalized()
 	var up_ctx := GliderPhysicsScript.Context.new()
 	up_ctx.ground_normal = up_n
 	up_ctx.slope_grade = up_n.angle_to(Vector3.UP)
 	up_ctx.downhill = Vector3(0.0, 0.0, -1.0)
 	up_ctx.board_forward = Vector3(0.0, 0.0, 1.0)
 	up_ctx.velocity = Vector3(0.0, -8.0, 20.0)
-	var up := GliderPhysicsScript.apply_touchdown(up_ctx)
+	var up := GliderPhysicsScript.apply_touchdown(up_ctx, 3.0)
 	var up_h := Vector2(up.velocity.x, up.velocity.z).length()
 	_fail_unless(
 		up_h < 20.0 * 0.9,
@@ -3080,7 +3080,7 @@ func _verify_quicksand() -> void:
 		if board.is_grounded():
 			break
 	_fail_unless(board.is_grounded() and board.get_horizontal_speed() > 48.0, "Launch momentum survives touchdown")
-	_fail_unless(board._landing_feedback_label == "PERFECT" and board._launch_hold > 3.9, "Aligned landing refreshes launch speed")
+	_fail_unless(board._landing_feedback_label.is_empty() and board._launch_hold < 3.9, "Short sinkhole flight lands ungraded without refreshing launch speed")
 	for i in 500:
 		await physics_frame
 	_fail_unless(board._launch_speed == 0.0, "Launch speed expires")
@@ -3292,26 +3292,29 @@ func _verify_stage_two() -> void:
 	_fail_unless(Physics.dive_gain(ctx, 1.0) == 0.0, "Climbing cannot generate dive speed")
 	ctx.velocity.y = -18.0
 	ctx.ground_normal = Vector3.UP
-	_fail_unless(Physics.apply_touchdown(ctx).keep < 0.8, "Unrecovered dive has a heavy impact")
+	_fail_unless(Physics.apply_touchdown(ctx, 3.0).keep < 0.8, "Unrecovered dive has a heavy impact")
 	ctx.diving = false
 	ctx.velocity = Vector3(0, -2, 20)
-	_fail_unless(Physics.apply_touchdown(ctx, 0.5).perfect, "Soft flat touchdown earns perfect")
+	_fail_unless(not Physics.apply_touchdown(ctx, 2.99).perfect, "Short hops cannot earn perfect")
+	_fail_unless(Physics.apply_touchdown(ctx, 3.0).perfect, "Soft flat touchdown earns perfect")
 	ctx.slope_grade = 0.22
 	ctx.downhill = Vector3.FORWARD
 	ctx.ground_normal = Vector3(0, 1, -0.22).normalized()
-	var uphill := Physics.apply_touchdown(ctx, 0.5)
+	var uphill := Physics.apply_touchdown(ctx, 3.0)
 	_fail_unless(uphill.perfect and uphill.keep == 1.0, "Perfect uphill landing preserves momentum")
 	ctx.velocity.y = -10
-	var hard := Physics.apply_touchdown(ctx, 0.5)
+	var hard := Physics.apply_touchdown(ctx, 3.0)
 	_fail_unless(not hard.perfect and hard.keep < 1.0, "Hard uphill impact still costs speed")
 	ctx.slope_grade = 0.0
 	ctx.deck_error_deg = 28.0
-	_fail_unless(Physics.apply_touchdown(ctx).keep == 1.0, "Good board angle preserves speed")
+	_fail_unless(Physics.apply_touchdown(ctx, 3.0).keep == 1.0, "Good board angle preserves speed")
 	ctx.deck_error_deg = 35.0
-	var rough: float = Physics.apply_touchdown(ctx).keep
+	var rough: float = Physics.apply_touchdown(ctx, 3.0).keep
 	_fail_unless(rough > 0.8 and rough < 1.0, "Misaligned board lands rough")
+	_fail_unless(Physics.apply_touchdown(ctx, 2.99).keep == 1.0, "Short hops cannot land rough")
 	ctx.deck_error_deg = 45.0
-	_fail_unless(Physics.apply_touchdown(ctx).keep <= 0.8, "Severe bank lands heavy")
+	_fail_unless(Physics.apply_touchdown(ctx, 2.99).keep == 1.0, "Short hops cannot land heavy")
+	_fail_unless(Physics.apply_touchdown(ctx, 3.0).keep <= 0.8, "Severe bank lands heavy")
 	ctx.chain_grace = true
 	_fail_unless(Physics.advance_downhill_bonus(ctx, 1.0) == 9.5, "Perfect chain carries across flat ground")
 
@@ -3348,7 +3351,7 @@ func _verify_stage_two() -> void:
 		board._update_visual_tilt(PHYSICS_DT)
 	_fail_unless(board._downhill_bonus > 0.0 and board.get_horizontal_speed() > 24.0, "Dive adds real speed through air hold")
 	board._dive_recovery = 0.0
-	board._airborne_time = 0.8
+	board._airborne_time = 3.0
 	board._charge = 0.5
 	board._downhill_bonus = 8.0
 	board._ground_normal = terrain.sample_normal(0, 0)
@@ -3356,11 +3359,11 @@ func _verify_stage_two() -> void:
 	board.velocity = Vector3(0, -6, 25)
 	var landing := board._build_touchdown_context()
 	landing.velocity = Vector3(18, -5, 18)
-	_fail_unless(Physics.perfect_landing(landing, 0.3, 8.0), "Diagonal descent allows a short, faster touchdown")
+	_fail_unless(Physics.perfect_landing(landing, 3.0, 8.0), "Diagonal descent allows a faster touchdown")
 	landing.deck_error_deg = 15.0
-	_fail_unless(Physics.perfect_landing(landing, 0.8, 1.0), "Fifteen degrees allows perfect")
+	_fail_unless(Physics.perfect_landing(landing, 3.0, 1.0), "Fifteen degrees allows perfect")
 	landing.deck_error_deg = 16.0
-	_fail_unless(not Physics.perfect_landing(landing, 0.8, 1.0), "Sixteen degrees misses perfect")
+	_fail_unless(not Physics.perfect_landing(landing, 3.0, 1.0), "Sixteen degrees misses perfect")
 	var initial_up := board.get_deck_world_basis().y
 	board.adjust_air_board(Vector2(800, -800))
 	board._update_visual_tilt(PHYSICS_DT)

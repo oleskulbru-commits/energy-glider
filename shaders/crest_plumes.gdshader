@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled, shadows_disabled;
 
 #include "res://shaders/sand_pixels.gdshaderinc"
+#include "res://shaders/sand_whirlwind.gdshaderinc"
 uniform vec4 wind; // Direction in XZ, distance travelled, opacity.
 
 varying vec2 flow_uv;
@@ -23,15 +24,24 @@ void vertex() {
 		// this exposes its width instead of a flickering, edge-on strip.
 		vec2 view = normalize(CAMERA_POSITION_WORLD.xz - crest.xz);
 		vec2 right = vec2(view.y, -view.x);
-		vec2 across = vec2(-wind.y, wind.x);
-		float side = dot(right, wind.xy);
+		float pull;
+		vec4 vortex = sand_vortex(crest.xz, pull);
+		vec2 direction = wind.xy;
+		if (pull > 0.0) {
+			vec2 heading;
+			spiral_path(crest.xz, vortex, 0.0, heading);
+			float angle = atan(heading.y * wind.x - heading.x * wind.y, dot(wind.xy, heading) + 0.00001) * pull;
+			direction = wind.xy * cos(angle) + vec2(-wind.y, wind.x) * sin(angle);
+		}
+		vec2 across = vec2(-direction.y, direction.x);
+		float side = dot(right, direction);
 		float crosswind = dot(right, across);
 		float width_sq = 0.12;
 		float span = sqrt(side * side + width_sq * crosswind * crosswind);
 		float length_m = mix(50.0, 88.0, seed.y);
 		float offset = (UV.x - 0.5) * span + 0.37 * side;
-		VERTEX.xz = (wind.xy * side + across * width_sq * crosswind) * (length_m * offset / (span * span));
-		float along = dot(VERTEX.xz, wind.xy);
+		VERTEX.xz = (direction * side + across * width_sq * crosswind) * (length_m * offset / (span * span));
+		float along = dot(VERTEX.xz, direction);
 		float lateral = dot(VERTEX.xz, across);
 		float wave = sin(0.15 * along - 0.109 * wind.z + seed.y * TAU);
 		// Start lifting at the lip so even end-on gusts clear the skyline.
@@ -41,6 +51,7 @@ void vertex() {
 		float top = lift * (0.46 + 0.54 * arch) + 0.045 * along;
 		// Carry the tail upward with the gust while the base stays on the dune.
 		VERTEX.y = mix(bottom, top, UV.y) + arch * (1.5 + 3.0 * gust);
+		VERTEX.y += pull * arch * 12.0;
 		flow_uv = vec2(along - 0.85 * wind.z + lateral, UV.y * 11.0 + lateral * 0.22) + seed * 115.0;
 		float range = length(crest.xz + VERTEX.xz - CAMERA_POSITION_WORLD.xz);
 		density = fade * smoothstep(62.0, 100.0, range) * wind.w * (0.42 + 0.58 * gust);

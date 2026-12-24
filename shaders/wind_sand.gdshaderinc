@@ -1,4 +1,6 @@
 #include "res://shaders/sand_scattering.gdshaderinc"
+#include "res://shaders/sand_whirlwind.gdshaderinc"
+#include "res://shaders/sand_tunnel.gdshaderinc"
 
 uniform float cell_m;
 uniform vec2 wind_dir;

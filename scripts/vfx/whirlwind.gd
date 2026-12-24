@@ -35,6 +35,7 @@ func _ready() -> void:
 	visibility_range_end = 1400.0
 	dust_material.shader = DUST
 	core_diameter = size_override if size_override != 0 else DIAMETERS.pick_random()
+	add_to_group("sand_whirlwinds")
 	var width_factor := core_diameter / 10.0
 	var height_factor := sqrt(width_factor)
 	var size_fraction := inverse_lerp(20.0, 100.0, core_diameter)

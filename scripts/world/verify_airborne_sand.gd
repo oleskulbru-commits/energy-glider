@@ -1,5 +1,9 @@
 extends SceneTree
 
+class TestStorm extends Node3D:
+	var core_diameter := 20.0
+
+
 class TestTerrain extends TerrainManager:
 	var samples := 0
 
@@ -100,6 +104,24 @@ func _run() -> void:
 	var mesh := sand.multimesh
 	var size := WindStreaks.GRID_SIZE
 	_check_ground(effect, terrain, size * size + far_size * far_size)
+	var storm := TestStorm.new()
+	root.add_child(storm)
+	storm.add_to_group("sand_whirlwinds")
+	var spirals := far_sand.get_node("SpirallingSand") as MultiMeshInstance3D
+	for i in 5:
+		storm.core_diameter = 20.0 * (i + 1)
+		storm.position = Vector3(-10 * i, 0, 18 * i)
+		effect._process(0.0)
+		var expected := Vector4(storm.position.x, storm.position.z, storm.core_diameter / 2, 60 + 30 * i)
+		for layer in [material, dust_material, far_material, plumes.material_override, spirals.material_override]:
+			_check(layer.get_shader_parameter("storm_count") == 1 and layer.get_shader_parameter("storms")[0] == expected,
+					"Each layer should follow the whirlwind and scale its reach")
+		_check(spirals.multimesh.visible_instance_count == 12, "One set of spirals per whirlwind")
+	storm.free()
+	effect._process(0.0)
+	_check(material.get_shader_parameter("storm_count") == 0 and spirals.multimesh.visible_instance_count == 0,
+			"Removed whirlwinds must release the sand")
+	_check_ground(effect, terrain, 0)
 	effect.sand_opacity = 0.55
 	rider.position = Vector3(0.25, 26, 0.5)
 	effect._process(0.0)
@@ -174,6 +196,7 @@ func _run() -> void:
 	field.wind_strength = 8.0
 	effect._process(0.0)
 	_check(sand.visible and material.get_shader_parameter("drift") == drift, "Resume from the same field")
+	_verify_tunnel(effect, terrain, rider.position)
 	rider.free()
 	effect._process(0.1)
 	_check(not sand.visible, "No sand around a freed rider")
@@ -184,3 +207,33 @@ func _run() -> void:
 	if not _failed:
 		print("Airborne sand verification passed.")
 	quit(1 if _failed else 0)
+
+
+func _verify_tunnel(effect: WindStreaks, terrain: TerrainManager, pos: Vector3) -> void:
+	const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
+	var origin := Vector2(pos.x, pos.z)
+	var route := Tunnel.Route.new(origin - Vector2(100, 0), origin + Vector2(100, 0), -14.0)
+	route.size_multiplier = 2.0
+	route.gust = Tunnel.Gust.new(RandomNumberGenerator.new(), 2.0)
+	route.gust.phase = 0.0
+	var tunnel := Tunnel.new()
+	root.add_child(tunnel)
+	tunnel.build(terrain, route)
+	tunnel.update_gust(route, 0.0)
+	effect._process(0.0)
+	_check(effect._tunnel_count == 0, "Dormant tunnels leave sand alone")
+	tunnel.update_gust(route, route.gust.formation * 0.5)
+	effect._process(0.0)
+	_check(effect._lanes.multimesh.visible_instance_count == WindStreaks.LANES, "Stream sand along a forming tunnel")
+	for layer in [effect._material, effect._dust_material, effect._far_material, effect._lane_material]:
+		var line: Vector4 = layer.get_shader_parameter("tunnel_lines")[0]
+		var shape: Vector4 = layer.get_shader_parameter("tunnel_shapes")[0]
+		_check(line.x < line.z and shape.is_equal_approx(Vector4(-14, 2, 0.66, 0)), "Respect eastbound curves, size and gust fronts")
+	var fade := tunnel.fade_out()
+	_check(not tunnel.is_in_group("wind_tunnels"), "Pickup ends gameplay wind immediately")
+	fade.custom_step(1.0)
+	effect._process(0.0)
+	_check(is_equal_approx(effect._lane_material.get_shader_parameter("tunnel_fades")[0], 0.5), "Sand follows the two-second tunnel fade")
+	tunnel.free()
+	effect._process(0.0)
+	_check(effect._tunnel_count == 0 and effect._lanes.multimesh.visible_instance_count == 0, "Clear vanished tunnels")
