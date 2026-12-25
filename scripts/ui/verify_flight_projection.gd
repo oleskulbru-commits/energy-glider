@@ -64,6 +64,17 @@ func _run() -> void:
 
 	rig.get_node("GliderInput").set_locomotion_enabled(true)
 	_verify_energy(hud, board)
+	var previous_velocity := board.linear_velocity
+	board._storm_drift = Vector3.RIGHT * 15.6
+	for direction in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD]:
+		board.linear_velocity = direction * 30.0 + board._storm_drift
+		hud._update_instruments(0.4)
+		var expected := roundi(board.get_travel_speed() - 30.0)
+		_check(gauges._wind_value == expected and gauges._wind_slide == 1.0, "Storm speed readout")
+	board._storm_drift = Vector3.ZERO
+	board.linear_velocity = previous_velocity
+	hud._update_instruments(0.4)
+	_check(gauges._wind_slide == 0.0, "Storm speed readout retracts")
 	Input.action_press("brake")
 	hud._update_instruments(0.1)
 	_check(board.is_braking() and gauges._mode == "BRAKE", "The brake action must still work without STOP")

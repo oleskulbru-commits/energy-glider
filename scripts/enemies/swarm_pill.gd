@@ -7,6 +7,7 @@ signal damage_confirmed(critical: bool, lethal: bool)
 ## Stream enemy: animated crawler that chases the player and deals contact damage.
 
 const CrawlerDeathBurstScript := preload("res://scripts/enemies/crawler_death_burst.gd")
+const Sandstorm := preload("res://scripts/world/sandstorm_wall.gd")
 const CrawlerSandFootstepsScript := preload("res://scripts/enemies/crawler_sand_footsteps.gd")
 const DebrisBudgetScript := preload("res://scripts/game/debris_budget.gd")
 const EnemyHitFragmentVfxScript := preload("res://scripts/vfx/enemy_hit_fragment_vfx.gd")
@@ -516,7 +517,28 @@ func _tick_shield_push(delta: float, grounded := true) -> bool:
 	return true
 
 
+func _shelter_from_storm(delta: float) -> bool:
+	var storm = Sandstorm.at(self)
+	if storm == null or storm.exposure(global_position) < 0.5:
+		return false
+	velocity = Vector3.ZERO
+	_hit_velocity = Vector3.ZERO
+	_tick_hit_effect_cooldowns(delta)
+	# A stationary enemy hurts on impact only, without a bite or repeated hits.
+	var touching := contact_damage > 0 and _is_touching_target()
+	if touching and not _in_contact:
+		_apply_contact_damage(0.5)
+		_damage_timer = DAMAGE_INTERVAL_SEC
+	_in_contact = touching
+	return true
+
+
 func _physics_process(delta: float) -> void:
+	if not _shelter_from_storm(delta):
+		_tick_swarm(delta)
+
+
+func _tick_swarm(delta: float) -> void:
 	_tick_hit_effect_cooldowns(delta)
 	if _tick_shield_push(delta):
 		return
@@ -1091,11 +1113,11 @@ func _apply_knockback() -> void:
 		rigid.apply_central_impulse(away * maxf(rigid.mass, 0.01))
 
 
-func _apply_contact_damage() -> void:
+func _apply_contact_damage(scale_factor := 1.0) -> void:
 	var health := get_tree().get_first_node_in_group("player_health")
 	if health == null or not health.has_method("take_damage"):
 		return
-	health.take_damage(contact_damage)
+	health.take_damage(roundi(contact_damage * scale_factor))
 
 
 ## Horizontal shove (+ slight up) applied as velocity delta via GliderPlayer.queue_knockback.

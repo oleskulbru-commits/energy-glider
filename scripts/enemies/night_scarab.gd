@@ -171,6 +171,8 @@ func _is_spawn_active() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if _shelter_from_storm(delta):
+		return
 	if _tick_shield_push(delta):
 		return
 	if _target == null or not is_instance_valid(_target):
@@ -197,7 +199,7 @@ func _physics_process(delta: float) -> void:
 		_cheap_move(delta)
 		return
 	_set_full_sim(true)
-	super._physics_process(delta)
+	_tick_swarm(delta)
 
 
 func _is_far_from_target() -> bool:

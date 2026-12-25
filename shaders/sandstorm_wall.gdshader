@@ -4,8 +4,17 @@ render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, shadows
 uniform sampler3D billows : repeat_enable, filter_linear;
 uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec3 bounds;
+uniform float wake;
 uniform float age;
 uniform float immersion;
+
+void vertex() {
+	// The back faces only provide ray coverage. Keep them inside clip depth
+	// even when the far side of a long storm exceeds the camera's far plane.
+	// The fragment shader still clips dust against real terrain depth.
+	POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION.z = 0.5 * POSITION.w;
+}
 
 // Local +X is the advancing face. Wind scours the ground, curls upward
 // against the front, and rolls over the crest into the storm's wake.
@@ -23,7 +32,7 @@ float dust_field(vec3 p) {
 	float front = 125.0 + foot * 116.0 - crown * 134.0 + turbulence - p.x;
 	float top = 439.0 + 42.0 * sin(p.z * 0.006 + 0.6) + turbulence * 0.89 - y;
 	float edge = min(front, top);
-	edge = min(edge, p.x + 310.0 + turbulence * 0.45);
+	edge = min(edge, p.x + wake + turbulence * 0.45);
 	edge = min(edge, bounds.z - abs(p.z) - 80.0 + turbulence * 0.32);
 	return smoothstep(-42.0, 72.0, edge) * clamp(0.64 + broad + curl * 0.65 + grit * 0.6, 0.08, 1.0);
 }
@@ -35,7 +44,8 @@ void fragment() {
 	vec3 ray = to_local * (mat3(INV_VIEW_MATRIX) * normalize(VERTEX));
 	vec3 inv_ray = 1.0 / (ray + vec3(0.000001));
 	vec3 a = (-bounds - origin) * inv_ray;
-	vec3 b = (bounds - origin) * inv_ray;
+	// Extra storm depth extends behind the front. Skip empty space ahead of it.
+	vec3 b = (vec3(620.0, bounds.yz) - origin) * inv_ray;
 	vec3 entry = min(a, b);
 	vec3 exit_at = max(a, b);
 	float start = max(0.0, max(entry.x, max(entry.y, entry.z)));

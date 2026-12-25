@@ -176,7 +176,7 @@ func _update_hints(board: GliderPlayer, delta: float) -> void:
 	var air := smoothstep(1.0, 1.28, board.get_airtime())
 	var diving := board.is_diving()
 	var adjusting := not diving and board.is_manually_tilting()
-	var bonus := board.get_active_wind_bonus()
+	var bonus := board.get_wind_speed_change()
 	var wind := _wind_value
 	var active := not is_zero_approx(bonus)
 	if active:

@@ -362,7 +362,7 @@ func _process(delta: float) -> void:
 	_update_landing_guide(delta)
 	_update_landing_feedback()
 	_update_aim_chip(delta)
-	_update_compass()
+	_update_compass(delta)
 	_update_outpost_board()
 	_update_night_warning(delta)
 	_update_bonus_radar(delta)
@@ -442,6 +442,7 @@ func _update_eon_tracker() -> void:
 	var should_show_tracker := _director.should_show_eon_tracker(track_pos)
 	var camera := get_viewport().get_camera_3d()
 	var rescue := should_show_tracker and _director.is_rescuing_eon() and camera != null
+	_eon_tracker.modulate.a = _compass_bar.tracker_signal if rescue and _compass_bar != null else 1.0
 	if rescue != _rescue_marker_active:
 		_rescue_marker_active = rescue
 		_eon_tracker.queue_redraw()
@@ -871,7 +872,7 @@ func _update_stopped_overlay() -> void:
 			_stopped_summary.text = "Score %d" % _expedition.total_score
 
 
-func _update_compass() -> void:
+func _update_compass(delta: float) -> void:
 	if _compass_bar == null:
 		return
 	_ensure_camera()
@@ -882,7 +883,10 @@ func _update_compass() -> void:
 	_compass_bar.set_yaw(yaw)
 
 	var track_pos := _tracking_position()
-
+	var storm = GliderPlayer.Sandstorm.at(_player)
+	var noise: float = storm.interference(track_pos) if storm != null else 0.0
+	var inside: float = storm.exposure(track_pos) if storm != null else 0.0
+	_compass_bar.update_signal(delta, noise, inside, GameSettings.preferences.get("reduced", false))
 	_compass_bar.set_poi_bearing(NAN)
 	_compass_bar.set_outpost_bearings(_resolve_outpost_bearings(track_pos))
 

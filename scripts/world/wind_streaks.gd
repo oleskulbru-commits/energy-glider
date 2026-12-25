@@ -30,7 +30,10 @@ const LASER_LAYERS := [&"laser_primary_light", &"drone_laser_light", &"laser_bou
 @export_range(0.0, 1.0, 0.01) var sand_opacity := 0.70
 
 var _wind_field: WindField
-var storm_wind := Vector3.ZERO
+var storm_direction := Vector3.RIGHT
+var storm_alignment := 0.0
+var storm_boost := 0.0
+var storm_surge := 0.0
 var _track_node: Node3D
 var _terrain: TerrainManager
 @onready var _sand := MultiMeshInstance3D.new()
@@ -101,7 +104,9 @@ func _ready() -> void:
 	strip.subdivide_width = 11
 	strip.subdivide_depth = 2
 	_sand.name = "AirborneSand"
-	_setup_batch(_sand, strip, _material, STREAMS, 1)
+	_setup_batch(_sand, strip, _material, STREAMS * 2, 1)
+	_sand.multimesh.visible_instance_count = STREAMS
+	_material.set_shader_parameter("base_streams", STREAMS)
 	add_child(_sand)
 
 	var wide_strip := PlaneMesh.new()
@@ -198,7 +203,14 @@ func _process(delta: float) -> void:
 
 	global_position = _track_node.global_position
 	var wind := _wind_field.get_wind_at(global_position)
-	wind = wind.lerp(storm_wind, clampf(storm_wind.length() / 32.0, 0.0, 1.0))
+	if storm_alignment > 0.0:
+		# Rotate instead of cancelling opposing winds halfway through the turn.
+		var heading := wind.normalized() if wind.length_squared() > 0.0001 else storm_direction
+		var turn := heading.signed_angle_to(storm_direction, Vector3.UP)
+		wind = heading.rotated(Vector3.UP, turn * storm_alignment) * (wind.length() + storm_boost)
+	_sand.multimesh.visible_instance_count = STREAMS + ceili(STREAMS * storm_surge)
+	for layer in [_material, _far_material, _plume_material]:
+		layer.set_shader_parameter("surge", storm_surge)
 	var speed := wind.length()
 	var strength := smoothstep(0.0, 8.0, speed)
 	_sand.visible = strength > 0.001

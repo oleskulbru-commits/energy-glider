@@ -1,13 +1,20 @@
 extends MeshInstance3D
 
-## Audiovisual preview. Later storm gameplay should reduce spawns, stop living
-## enemies until they have a cower animation, halve collision damage to the rider,
-## and leave no extra whirlwinds behind.
+## The advancing face and wake use the same local coordinates for visuals and physics.
+const SPAWN_RATE := 0.25
+const SOLAR_RATE := 0.10
+const PUSH_SPEED := 15.6
+const GUST_SPEED := 26.0
 const SKY := preload("res://assets/materials/desert_sky.tres")
 const WALL := preload("res://shaders/sandstorm_wall.gdshader")
-const SIZE := Vector3(920.0, 850.0, 4800.0)
+const DEPTHS := [900.0, 1200.0, 1600.0, 2000.0, 2500.0]
+const WEIGHTS := [30, 30, 20, 15, 5]
 const SPEED := 50.0
-const START_DISTANCE := 1900.0
+const FRONT_M := 239.5
+var intercept: Vector3
+var lead_seconds: float
+var depth_m: float
+var _wake_m: float
 
 var _origin: Vector3
 var _age := 0.0
@@ -19,22 +26,37 @@ var _gale: AudioStreamPlayer
 var _impact: AudioStreamPlayer
 var _struck := false
 @onready var _cycle: DayNightCycle = $"../DayNightCycle"
-@onready var _streams := $"../WindStreaks"
+@onready var _streams: WindStreaks = $"../WindStreaks"
+
+
+static func depth_for_roll(roll: int) -> float:
+	for i in WEIGHTS.size():
+		roll -= WEIGHTS[i]
+		if roll < 0:
+			return DEPTHS[i]
+	return DEPTHS.back()
+
+
+func _set_depth(depth: float) -> void:
+	# At ground level the half-exposure boundaries are x=239.5 and x=-wake-30.
+	_wake_m = depth - FRONT_M - 30.0
+	var volume := BoxMesh.new()
+	volume.size = Vector3(2.0 * (_wake_m + 300.0), 850.0, 4800.0)
+	mesh = volume
+	_dust.set_shader_parameter("bounds", volume.size * 0.5)
+	_dust.set_shader_parameter("wake", _wake_m)
 
 
 func _ready() -> void:
+	add_to_group(&"sandstorm_walls")
 	process_priority = -5
-	var terrain := $"../TerrainManager" as TerrainManager
-	_origin = Vector3(terrain.run_origin.x, 255.0, terrain.run_origin.y)
-	rotation.y = deg_to_rad(19.0)
-	var volume := BoxMesh.new()
-	volume.size = SIZE
-	mesh = volume
+	_origin = Vector3(intercept.x, 255.0, intercept.z)
+	extra_cull_margin = 2000.0
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_dust.shader = WALL
 	_dust.set_shader_parameter("billows", SKY.get_shader_parameter("cloud_noise"))
-	_dust.set_shader_parameter("bounds", SIZE * 0.5)
+	_set_depth(depth_m)
 	_dust.render_priority = -20
 	material_override = _dust
 	_sand.shader = preload("res://shaders/storm_grains.gdshader")
@@ -58,29 +80,99 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_age += delta
-	var distance := _age * SPEED - START_DISTANCE
+	var distance := (_age - lead_seconds) * SPEED - FRONT_M
 	global_position = _origin + global_basis.x * distance
 	_dust.set_shader_parameter("age", _age)
 	var camera := get_viewport().get_camera_3d()
 	if camera:
 		_update_weather(camera.global_position)
-	if distance > 2900.0 and _cycle.storm_shadow <= 0.0:
-		queue_free()
+		var p := to_local(camera.global_position)
+		if p.x < -_wake_m - 1400.0 or (_age > lead_seconds + 60.0 and (absf(p.z) > 3000.0 or p.x > 1500.0)):
+			queue_free()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_cycle):
+		_cycle.storm_shadow = 0.0
+		_cycle.storm_dust = 0.0
+	if is_instance_valid(_streams):
+		_streams.storm_alignment = 0.0
+		_streams.storm_boost = 0.0
+		_streams.storm_surge = 0.0
+
+
+static func at(body: Node3D) -> Node3D:
+	if not is_instance_valid(body) or not body.is_inside_tree():
+		return null
+	return body.get_tree().get_first_node_in_group(&"sandstorm_walls") as Node3D
+
+
+func exposure(point: Vector3) -> float:
+	var p := to_local(point)
+	return _span(p) * smoothstep(-65.0, 68.0, _front(p, point.y)) * smoothstep(-95.0, 35.0, p.x + _wake_m)
+
+
+func _span(p: Vector3) -> float:
+	return (1.0 - smoothstep(2090.0, 2400.0, absf(p.z))) * (1.0 - smoothstep(20.0, 210.0, p.y))
+
+
+func _front(p: Vector3, altitude: float) -> float:
+	return 125.0 + 116.0 * (1.0 - smoothstep(20.0, 190.0, altitude)) - p.x
+
+
+## Weak radio noise precedes the wall and lingers briefly behind it.
+func interference(point: Vector3) -> float:
+	var p := to_local(point)
+	return _span(p) * smoothstep(-520.0, 0.0, _front(p, point.y)) * smoothstep(-260.0, 0.0, p.x + _wake_m)
+
+
+func push_velocity(point: Vector3, airborne: bool, brake: float) -> Vector3:
+	var strength := exposure(point)
+	if strength <= 0.0:
+		return Vector3.ZERO
+	var pulse := smoothstep(0.55, 0.94, _gust(to_local(point).z))
+	var speed := lerpf(PUSH_SPEED, GUST_SPEED, pulse)
+	return global_basis.x * speed * strength * (1.25 if airborne else 1.0) * (1.0 - 0.6 * brake)
+
+
+func _gust(lateral: float) -> float:
+	return 0.5 + 0.29 * sin(_age * 2.7 + lateral * 0.04) + 0.21 * sin(_age * 5.1)
+
+
+func crosswind(point: Vector3, nose: Vector3) -> float:
+	var strength := exposure(point)
+	if strength <= 0.0:
+		return 0.0
+	# Roll the outflow sideways in irregular gusts, independent of frame rate.
+	var phase := _age * 1.83 + point.z * 0.017
+	var eddy := sin(phase) * 0.6 + sin(phase * 2.17 + _age * 0.37) * 0.4
+	var wind := global_basis.x.rotated(Vector3.UP, eddy * 1.15)
+	return strength * Vector3.UP.cross(nose).dot(wind) * (0.24 + 0.28 * absf(eddy))
 
 
 func _update_weather(eye: Vector3) -> void:
 	var p := to_local(eye)
-	var span := (1.0 - smoothstep(2090.0, 2400.0, absf(p.z))) * (1.0 - smoothstep(20.0, 210.0, p.y))
-	var front := 125.0 + 116.0 * (1.0 - smoothstep(20.0, 190.0, eye.y)) - p.x
-	var wake := p.x + 310.0
+	var span := _span(p)
+	var front := _front(p, eye.y)
+	var wake := p.x + _wake_m
 	var cover := span * smoothstep(-510.0, 55.0, front) * smoothstep(-1100.0, 0.0, wake)
-	var inside := span * smoothstep(-65.0, 68.0, front) * smoothstep(-95.0, 35.0, wake)
-	var gust := 0.5 + 0.29 * sin(_age * 2.7 + p.z * 0.04) + 0.21 * sin(_age * 5.1)
+	var inside := exposure(eye)
+	var gust := _gust(p.z)
 	var grit := lerpf(cover * 0.31, 0.78 + 0.22 * gust, inside)
 	_mix_storm(front, wake, span, inside, gust)
 	_cycle.storm_shadow = cover
 	_cycle.storm_dust = grit
-	_streams.storm_wind = global_basis.x * 32.0 * grit
+	# The outflow reaches the surface well ahead of the visible dust front.
+	var influence := span * smoothstep(-720.0, 0.0, wake)
+	var warning := smoothstep(-1500.0, -650.0, front) * influence
+	var buildup := smoothstep(-800.0, -120.0, front) * influence
+	var surge := smoothstep(-300.0, 0.0, front) * influence
+	var burst := smoothstep(0.55, 0.94, gust)
+	var yaw := (0.035 * warning + 0.15 * surge) * sin(_age * 1.83 + gust)
+	_streams.storm_direction = global_basis.x.rotated(Vector3.UP, yaw)
+	_streams.storm_alignment = warning
+	_streams.storm_boost = warning * (2.0 + 6.0 * burst) + buildup * 10.0 + surge * (6.0 + 9.0 * gust)
+	_streams.storm_surge = buildup * (0.48 + 0.12 * burst) + surge * (0.2 + 0.2 * gust)
 	_dust.set_shader_parameter("immersion", inside)
 	_grains.visible = grit > 0.001
 	if _grains.visible:

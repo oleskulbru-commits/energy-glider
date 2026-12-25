@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled;
 
 uniform float field_width;
+uniform float surge;
+uniform int base_streams;
 uniform bool distant = false;
 uniform bool spiral = false;
 uniform bool tunnel_lane = false;
@@ -101,6 +103,7 @@ void vertex() {
 		}
 		vec2 across = vec2(-direction.y, direction.x);
 		float len = distant ? mix(18.0, 36.0, seed) : mix(7.0, 21.0, seed);
+		len *= 1.0 + 0.38 * surge;
 		float width = distant ? mix(3.2, 6.4, INSTANCE_CUSTOM.w) : mix(0.75, 2.65, INSTANCE_CUSTOM.w);
 		float along = (UV.x - 0.5) * len;
 		float side = UV.y - 0.5;
@@ -126,6 +129,7 @@ void vertex() {
 		float wake = clamp(upwind - floor_y, 0.0, 1.6);
 		float loft = (0.62 + seed * 1.12 + crest * 1.65 + wake) * strength;
 		loft *= 0.9 + 0.18 * sin(phase * 0.73 + 3.0 * side);
+		loft *= 1.0 + surge * (0.75 + crest);
 		float arc = 0.32 + 0.68 * sin(UV.x * 2.65);
 		float skim = 0.09 + 0.09 * arc + 0.05 * sin(phase);
 		if (distant) {
@@ -146,6 +150,11 @@ void vertex() {
 			edge *= smoothstep(27.0, 44.0, length(xz - anchor.xz));
 		}
 		density = edge * strength * (0.28 + 1.28 * smoothstep(0.30, 0.72, gust) + crest * 0.65);
+		density *= 1.0 + 0.55 * surge;
+		if (!distant && INSTANCE_ID >= base_streams) {
+			float onset = float(INSTANCE_ID - base_streams) / float(base_streams);
+			density *= smoothstep(onset, onset + 0.12, surge);
+		}
 		density *= (1.0 + pull * 1.9) * (1.0 - smoothstep(0.78, 1.0, rise));
 	}
 }

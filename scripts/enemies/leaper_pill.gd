@@ -142,6 +142,8 @@ func reset_for_next_hop(run_lead_m: float = 50.0) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _shelter_from_storm(delta):
+		return
 	_tick_hit_effect_cooldowns(delta)
 	_stun_left = maxf(_stun_left - delta, 0.0)
 	if _hold_perimeter():

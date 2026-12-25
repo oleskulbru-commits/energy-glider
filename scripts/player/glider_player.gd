@@ -6,6 +6,7 @@ const GliderHeadLookScript = preload("res://scripts/player/glider_head_look.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const QuicksandField := preload("res://scripts/world/quicksand_field.gd")
 const Whirlwind := preload("res://scripts/vfx/whirlwind.gd")
+const Sandstorm := preload("res://scripts/world/sandstorm_wall.gd")
 const SPIN_DURATION := 1.15
 var _captor: Whirlwind
 var _spin_time := 0.0
@@ -165,6 +166,7 @@ var _contact_sparks: CPUParticles3D
 var _state: State = State.GROUNDED
 var _yaw: float = 0.0
 var _yaw_velocity: float = 0.0
+var _storm_drift := Vector3.ZERO
 var _turn_rate: float = 0.0
 var _ground_normal := Vector3.UP
 var _predictive_surface: TerrainProbesScript.SurfaceResult = null
@@ -319,6 +321,9 @@ func _physics_process(delta: float) -> void:
 	_dive_recovery = maxf(0.0, _dive_recovery - delta)
 	if is_diving():
 		_dive_recovery = 0.15
+	# Steering and landing rewards act on the rider's own momentum.
+	if _storm_drift != Vector3.ZERO:
+		velocity -= _storm_drift
 	if _captor == null:
 		_apply_steering(delta)
 	if _jump_cooldown > 0.0:
@@ -334,6 +339,8 @@ func _physics_process(delta: float) -> void:
 		_airborne_time += delta
 	else:
 		_airborne_time = 0.0
+	if _storm_drift != Vector3.ZERO:
+		velocity += _storm_drift
 	_update_charge(delta)
 	_update_overheat(delta)
 	_update_coast(delta)
@@ -371,6 +378,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		return
 
 	var ctx := _physics_ctx
+	# Remove last step's transport before acceleration, braking and speed caps.
+	if _storm_drift != Vector3.ZERO:
+		state.linear_velocity -= _unblocked_drift(state, _storm_drift)
+		_storm_drift = Vector3.ZERO
 	ctx.velocity = state.linear_velocity
 	ctx.downhill_bonus = _downhill_bonus
 	## Live input — ctx may be one physics frame stale vs IntegrateForces order.
@@ -437,17 +448,36 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
 	if _state == State.GLIDING:
 		_apply_air_strafe(state, delta)
+	if not is_finite(ctx.sand_limit) and _state != State.VORTEX:
+		var storm = Sandstorm.at(self)
+		if storm != null:
+			_storm_drift = storm.push_velocity(state.transform.origin, _state == State.GLIDING, ctx.brake_strength)
+			_storm_drift = _unblocked_drift(state, _storm_drift)
+	if _state == State.GLIDING:
 		if _great_jump and is_finite(_jump_eon_x):
 			# Exceptional airtime (upgrades or a deep valley): ease off westward
 			# momentum before the horde, leaving steering and descent intact.
 			var remaining := state.transform.origin.x - _jump_eon_x - 60.0
 			var west_limit := maxf(remaining, 0.0) * 0.6
+			_storm_drift.x = maxf(_storm_drift.x, minf(0.0, -west_limit - state.linear_velocity.x))
 			if state.linear_velocity.x < -west_limit:
 				state.linear_velocity.x = -west_limit
 				_air_hold_horizontal_speed = MathUtil.horizontal_speed(state.linear_velocity)
 				_launch_hold = 0.0
 				_launch_speed = 0.0
+	if _storm_drift != Vector3.ZERO:
+		state.linear_velocity += _storm_drift
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
+
+
+func _unblocked_drift(state: PhysicsDirectBodyState3D, drift: Vector3) -> Vector3:
+	# The solver already removed motion into solid walls. Subtracting it again
+	# would give the rider a kick in the opposite direction.
+	for i in state.get_contact_count():
+		var normal := state.get_contact_local_normal(i)
+		if absf(normal.y) < 0.7 and drift.dot(normal) < 0.0:
+			drift = drift.slide(MathUtil.horizontal(normal).normalized())
+	return drift
 
 
 func is_caught_in_whirlwind() -> bool:
@@ -567,6 +597,7 @@ func _try_vortex_entry() -> bool:
 		_manual_tilt = false
 		_tilt_returning = false
 		_physics_ctx = null
+		_storm_drift = Vector3.ZERO
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		_turn_rate = 0.0
@@ -1706,6 +1737,12 @@ func _apply_steering(delta: float) -> void:
 
 	var steering := absf(steer) > 0.01
 	var target_turn_rate := -steer * turn_rate_max if steering else 0.0
+	var storm = Sandstorm.at(self)
+	if storm != null:
+		var drift: float = storm.crosswind(global_position, _flat_yaw_forward())
+		# Keep enough steering authority to counter a gust even in midair.
+		var limit := turn_rate_max * 0.65
+		target_turn_rate += clampf(drift, -limit, limit) * smoothstep(2.0, 12.0, _horizontal_velocity().length())
 	var turn_response := TURN_RESPONSE if steering else TURN_RELEASE_RESPONSE
 	_turn_rate = lerpf(_turn_rate, target_turn_rate, 1.0 - exp(-turn_response * delta))
 	var turn := _turn_rate * delta
@@ -2113,6 +2150,9 @@ func _update_charge(delta: float) -> void:
 		return
 	var solar := CHARGE_SOLAR_RECHARGE * delta
 	if _is_daytime():
+		var storm = Sandstorm.at(self)
+		if storm != null:
+			solar *= lerpf(1.0, Sandstorm.SOLAR_RATE, storm.exposure(global_position))
 		if _charge < CHARGE_MAX:
 			_charge = minf(_charge + solar, CHARGE_MAX)
 		else:
@@ -2351,6 +2391,7 @@ func _apply_pending_knockback(state: PhysicsDirectBodyState3D) -> void:
 
 
 func end_run(reason: String = "") -> void:
+	_storm_drift = Vector3.ZERO
 	if _run_ended:
 		return
 	_finish_vortex_entry()
@@ -2378,6 +2419,7 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_storm_drift = Vector3.ZERO
 	_captor = null
 	_whirl_grace = 0.0
 	_finish_vortex_entry()
@@ -2462,6 +2504,7 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_storm_drift = Vector3.ZERO
 	_captor = null
 	_whirl_grace = 0.0
 	_finish_vortex_entry()
@@ -2510,6 +2553,7 @@ func is_piloted() -> bool:
 
 func set_piloted(active: bool) -> void:
 	if not active:
+		_storm_drift = Vector3.ZERO
 		_finish_vortex_entry()
 	_piloted = active
 	if active:
@@ -2582,6 +2626,17 @@ func clear_wind_momentum() -> void:
 
 func get_active_wind_bonus() -> float:
 	return _wind.bonus if not _run_ended and _state != State.VORTEX else 0.0
+
+
+func get_wind_speed_change() -> float:
+	if _run_ended or _state == State.VORTEX or not _piloted:
+		return 0.0
+	if _storm_drift.is_zero_approx():
+		return get_active_wind_bonus()
+	# Compare ground speed with and without the applied drift, including crosswinds.
+	var motion := _horizontal_velocity()
+	var change := motion.length() - (motion - _storm_drift).length()
+	return change if absf(change) >= 0.5 else 0.0
 
 
 func get_speed_bonus() -> float:

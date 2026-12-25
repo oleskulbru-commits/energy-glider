@@ -4,6 +4,7 @@ render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled, shado
 #include "res://shaders/sand_pixels.gdshaderinc"
 #include "res://shaders/sand_whirlwind.gdshaderinc"
 uniform vec4 wind; // Direction in XZ, distance travelled, opacity.
+uniform float surge;
 
 varying vec2 flow_uv;
 varying float density;
@@ -38,7 +39,7 @@ void vertex() {
 		float crosswind = dot(right, across);
 		float width_sq = 0.12;
 		float span = sqrt(side * side + width_sq * crosswind * crosswind);
-		float length_m = mix(50.0, 88.0, seed.y);
+		float length_m = mix(50.0, 88.0, seed.y) * (1.0 + 0.32 * surge);
 		float offset = (UV.x - 0.5) * span + 0.37 * side;
 		VERTEX.xz = (direction * side + across * width_sq * crosswind) * (length_m * offset / (span * span));
 		float along = dot(VERTEX.xz, direction);
@@ -47,6 +48,7 @@ void vertex() {
 		// Start lifting at the lip so even end-on gusts clear the skyline.
 		float arch = smoothstep(-0.15, 0.34, along / length_m);
 		float lift = mix(7.0, 15.0, seed.x) * (0.68 + 0.54 * gust + 0.13 * wave);
+		lift *= 1.0 + surge * (0.65 + 0.55 * gust);
 		float bottom = -1.8 - 2.5 * arch;
 		float top = lift * (0.46 + 0.54 * arch) + 0.045 * along;
 		// Carry the tail upward with the gust while the base stays on the dune.
@@ -55,6 +57,7 @@ void vertex() {
 		flow_uv = vec2(along - 0.85 * wind.z + lateral, UV.y * 11.0 + lateral * 0.22) + seed * 115.0;
 		float range = length(crest.xz + VERTEX.xz - CAMERA_POSITION_WORLD.xz);
 		density = fade * smoothstep(62.0, 100.0, range) * wind.w * (0.42 + 0.58 * gust);
+		density *= 1.0 + surge;
 		density *= 1.0 - smoothstep(0.1, 0.87, along / length_m);
 	}
 }

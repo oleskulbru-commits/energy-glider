@@ -20,6 +20,7 @@ class Encounter:
 var pending: Array[Encounter] = []
 var live: Array[Storm] = []
 var recovering := false
+var storm_active := false
 var destination := Vector2.ZERO
 
 
@@ -90,6 +91,13 @@ static func plan(towers: Array[float], start: float, finish: float, rescue: bool
 	return result
 
 
+func clear_for_sandstorm() -> void:
+	storm_active = true
+	for storm in live:
+		storm.disperse()
+	live.clear()
+
+
 func _physics_process(_delta: float) -> void:
 	if rider.is_run_ended() or rider.freeze or not rider.is_piloted():
 		return
@@ -97,7 +105,7 @@ func _physics_process(_delta: float) -> void:
 	var west := terrain.run_origin.x - pos.x
 	while not pending.is_empty() and pending[0].first <= west + LOOKAHEAD:
 		var event: Encounter = pending.pop_front()
-		if event.first - west >= MIN_LEAD:
+		if not storm_active and event.first - west >= MIN_LEAD:
 			_spawn(event, pos)
 	for i in range(live.size() - 1, -1, -1):
 		var storm := live[i]

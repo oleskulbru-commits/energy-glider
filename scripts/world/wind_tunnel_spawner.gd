@@ -12,6 +12,8 @@ var _plans := {}
 var _live := {}
 var _last_position := Vector2.INF
 var _wind_time := 0.0
+var storm_active := false
+var _swept := {}
 
 
 func _ready() -> void:
@@ -22,6 +24,7 @@ func _ready() -> void:
 
 
 func _begin_recovery() -> void:
+	_swept.clear()
 	if _director.is_rescuing_eon():
 		_last_position = Vector2.INF
 		set_physics_process(true)
@@ -37,9 +40,21 @@ func _end_recovery() -> void:
 	_board.clear_wind_momentum()
 
 
+func clear_for_sandstorm() -> void:
+	storm_active = true
+	for route in _live:
+		_swept[route] = true
+		_live[route].fade_out()
+	_live.clear()
+	_last_position = Vector2.INF
+	_board.clear_wind_momentum()
+
+
 func _physics_process(delta: float) -> void:
 	# Run time keeps advancing for unloaded routes, but pauses with gameplay.
 	_wind_time += delta
+	if storm_active:
+		return
 	var pos := Vector2(_board.global_position.x, _board.global_position.z)
 	if pos.distance_squared_to(_last_position) >= 20.0 * 20.0:
 		_last_position = pos
@@ -49,6 +64,8 @@ func _physics_process(delta: float) -> void:
 
 
 func refresh(pos: Vector2) -> void:
+	if storm_active:
+		return
 	var west := _terrain.run_origin.x - pos.x
 	var wanted := {}
 	var east_edge := 0.0
@@ -60,6 +77,8 @@ func refresh(pos: Vector2) -> void:
 			if not _plans.has(offset):
 				_plans[offset] = plan_segment(_terrain, east_edge, west_edge)
 			for route: Tunnel.Route in _plans[offset]:
+				if _swept.has(route):
+					continue
 				var nearest := Geometry2D.get_closest_point_to_segment(pos, route.start, route.finish)
 				var radius := UNLOAD_RADIUS if _live.has(route) else STREAM_RADIUS
 				if pos.distance_squared_to(nearest) > radius * radius:

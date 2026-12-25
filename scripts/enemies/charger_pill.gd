@@ -80,9 +80,9 @@ func get_charge_dust_shake_radius_m() -> float:
 
 
 func _physics_process(delta: float) -> void:
-	if _hold_perimeter():
+	if _shelter_from_storm(delta) or _hold_perimeter():
 		return
-	super._physics_process(delta)
+	_tick_swarm(delta)
 
 
 func _update_chase(delta: float) -> void:

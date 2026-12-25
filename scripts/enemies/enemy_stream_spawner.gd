@@ -5,6 +5,7 @@ extends Node3D
 ## Both initial pickup and rescue must finish before the stream starts.
 
 const SwarmPillScene := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
+const Sandstorm := preload("res://scripts/world/sandstorm_wall.gd")
 const ChargerPillScene := preload("res://scenes/enemies/crawler/charger_pill.tscn")
 const LeaperPillScene := preload("res://scenes/enemies/leaper_pill.tscn")
 const LeaperPillScript := preload("res://scripts/enemies/leaper_pill.gd")
@@ -102,11 +103,15 @@ func _on_run_ended() -> void:
 func _physics_process(delta: float) -> void:
 	if _director != null and _director.is_rescuing_eon():
 		return
-	_spawn_cooldown = maxf(_spawn_cooldown - delta, 0.0)
+	var glider := _get_glider()
+	var storm = Sandstorm.at(glider)
+	var rate := 1.0
+	if storm != null:
+		rate = lerpf(1.0, Sandstorm.SPAWN_RATE, storm.exposure(glider.global_position))
+	_spawn_cooldown = maxf(_spawn_cooldown - delta * rate, 0.0)
 	if _grace_left > 0.0:
 		_grace_left = maxf(_grace_left - delta, 0.0)
 
-	var glider := _get_glider()
 	var run_ended := glider == null or glider.is_run_ended()
 	var night_hunt := should_spawn_boss_night_scarabs(_clock_is_night(), _has_living_boss(), run_ended)
 	_cull_active(night_hunt)
@@ -514,7 +519,11 @@ func _try_spawn_next_drone_slot(level: int) -> void:
 		level
 	)
 	_drones_spawned_in_level = int(result.cursor)
+	# Consume skipped distance slots so drones don't pile up behind the storm.
+	var storm = Sandstorm.at(track)
 	for slot in result.spawns:
+		if storm != null and storm.exposure(track.global_position) >= 0.5 and _rng.randf() >= Sandstorm.SPAWN_RATE:
+			continue
 		if slot is DroneSpawnSlot:
 			_spawn_drone_slot(slot, track, level)
 
