@@ -30,6 +30,7 @@ const LASER_LAYERS := [&"laser_primary_light", &"drone_laser_light", &"laser_bou
 @export_range(0.0, 1.0, 0.01) var sand_opacity := 0.70
 
 var _wind_field: WindField
+var storm_wind := Vector3.ZERO
 var _track_node: Node3D
 var _terrain: TerrainManager
 @onready var _sand := MultiMeshInstance3D.new()
@@ -197,6 +198,7 @@ func _process(delta: float) -> void:
 
 	global_position = _track_node.global_position
 	var wind := _wind_field.get_wind_at(global_position)
+	wind = wind.lerp(storm_wind, clampf(storm_wind.length() / 32.0, 0.0, 1.0))
 	var speed := wind.length()
 	var strength := smoothstep(0.0, 8.0, speed)
 	_sand.visible = strength > 0.001

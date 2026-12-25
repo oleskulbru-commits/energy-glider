@@ -54,6 +54,8 @@ var time_normalized := 0.0
 
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
+var storm_shadow := 0.0
+var storm_dust := 0.0
 var _sky_material: Material
 var _heat: DesertHeat
 var _night_haze: NightVolume.Haze
@@ -256,6 +258,8 @@ func _apply_time_visuals() -> void:
 		_sun.basis = Basis.looking_at(-light_dir, Vector3.UP)
 		_sun.light_energy = lerpf(lerpf(a[ENERGY], b[ENERGY], weight), MIDNIGHT[ENERGY], local_night)
 		_sun.light_color = sunlight
+		_sun.light_energy *= 1.0 - 0.76 * storm_shadow
+		_sun.light_color = sunlight.lerp(Color("ffdfbf"), storm_shadow)
 
 	var top := _sky_color(a, b, weight, ZENITH, local_night)
 	var horizon := _sky_color(a, b, weight, HORIZON, local_night)
@@ -282,6 +286,11 @@ func _apply_time_visuals() -> void:
 		_environment.environment.fog_light_color = _sky_color(a, b, weight, HAZE, local_night)
 		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - darkness)
 		_environment.environment.fog_density = lerpf(0.0022, 0.00085, daylight)
+		var env := _environment.environment
+		env.fog_light_color = env.fog_light_color.lerp(Color("aa9988") * lerpf(0.36, 1.0, daylight), smoothstep(0.0, 0.78, storm_dust))
+		env.fog_density += 0.035 * storm_dust * storm_dust
+		env.fog_sky_affect = smoothstep(0.0, 0.72, storm_dust)
+		env.ambient_light_energy = 1.0 - 0.63 * storm_shadow
 
 
 func _update_night_haze(opacity: float) -> void:

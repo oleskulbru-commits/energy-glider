@@ -1,0 +1,81 @@
+shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, shadows_disabled, fog_disabled;
+
+uniform sampler3D billows : repeat_enable, filter_linear;
+uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
+uniform vec3 bounds;
+uniform float age;
+uniform float immersion;
+
+// Local +X is the advancing face. Wind scours the ground, curls upward
+// against the front, and rolls over the crest into the storm's wake.
+float dust_field(vec3 p) {
+	float y = p.y + 255.0;
+	float foot = 1.0 - smoothstep(20.0, 190.0, y);
+	float crown = smoothstep(230.0, 520.0, y);
+	vec3 q = p + vec3(age * 6.0, -age * 16.0, age * 5.0);
+	q.x += 43.0 * sin(y * 0.018 - age * 0.34 + p.z * 0.007);
+	float broad = textureLod(billows, q * vec3(0.00115, 0.00095, 0.00072), 0.0).r - 0.5;
+	q += vec3(46.0, 105.0, 64.0) * broad;
+	float curl = textureLod(billows, q * 0.0032 + vec3(0.0, -age * 0.018, 0.0), 0.0).r - 0.5;
+	float grit = textureLod(billows, q * 0.0105 + curl * 0.14, 0.0).r - 0.5;
+	float turbulence = broad * 325.0 + curl * 116.0 + grit * 39.0;
+	float front = 125.0 + foot * 116.0 - crown * 134.0 + turbulence - p.x;
+	float top = 439.0 + 42.0 * sin(p.z * 0.006 + 0.6) + turbulence * 0.89 - y;
+	float edge = min(front, top);
+	edge = min(edge, p.x + 310.0 + turbulence * 0.45);
+	edge = min(edge, bounds.z - abs(p.z) - 80.0 + turbulence * 0.32);
+	return smoothstep(-42.0, 72.0, edge) * clamp(0.64 + broad + curl * 0.65 + grit * 0.6, 0.08, 1.0);
+}
+
+void fragment() {
+	// Clip each view ray against both the moving volume and opaque dunes.
+	mat3 to_local = transpose(mat3(MODEL_MATRIX));
+	vec3 origin = to_local * (CAMERA_POSITION_WORLD - MODEL_MATRIX[3].xyz);
+	vec3 ray = to_local * (mat3(INV_VIEW_MATRIX) * normalize(VERTEX));
+	vec3 inv_ray = 1.0 / (ray + vec3(0.000001));
+	vec3 a = (-bounds - origin) * inv_ray;
+	vec3 b = (bounds - origin) * inv_ray;
+	vec3 entry = min(a, b);
+	vec3 exit_at = max(a, b);
+	float start = max(0.0, max(entry.x, max(entry.y, entry.z)));
+	float end = min(exit_at.x, min(exit_at.y, exit_at.z));
+	float depth = textureLod(scene_depth, SCREEN_UV, 0.0).r;
+	vec4 scene = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
+	float scene_distance = length(scene.xyz) / max(scene.w, 0.000001);
+	end = min(end, scene_distance);
+	if (end <= start) { discard; }
+
+	float jitter = fract(52.982 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711, 0.00584))));
+	float stride = clamp((end - start) / 38.0, 4.0, 60.0);
+	float t = start + stride * (0.25 + 0.5 * jitter);
+	float transmittance = 1.0;
+	vec3 color = vec3(0.0);
+	for (int i = 0; i < 46; i++) {
+		if (immersion >= 1.0) { break; }
+		if (t >= end || transmittance < 0.015) { break; }
+		vec3 p = origin + ray * t;
+		float density = dust_field(p);
+		float step_m = stride * (density > 0.001 ? 0.54 : 1.0);
+		if (density > 0.001) {
+			float h = smoothstep(-245.0, 275.0, p.y);
+			float light = dust_field(p + vec3(22.0, 50.0, -25.0));
+			float sun = clamp(0.06 + 0.42 * h + 0.87 * (density - light), 0.0, 1.0);
+			vec3 shade = mix(vec3(0.061, 0.018, 0.018), vec3(0.23, 0.059, 0.023), h);
+			vec3 dust = mix(shade, vec3(0.98, 0.32, 0.092), sun * sun);
+			dust += vec3(0.54, 0.26, 0.097) * h * h * (1.0 - density) * (1.0 - light);
+			float opacity = 1.0 - exp(-density * min(step_m, end - t) * 0.028);
+			color += transmittance * opacity * dust;
+			transmittance *= 1.0 - opacity;
+		}
+		t += step_m;
+	}
+	float alpha = 1.0 - transmittance;
+	vec3 lit = color / max(alpha, 0.001);
+	vec3 outer = mix(lit, vec3(0.52, 0.29, 0.23), 0.42 * smoothstep(50.0, 2200.0, start));
+	// Inside, lose contrast with distance in every direction. Leave nearby grit visible.
+	vec3 haze = vec3(0.385, 0.315, 0.248) * (1.0 + 0.14 * ray.y);
+	float veil = smoothstep(6.0, 38.0, scene_distance);
+	ALPHA = mix(alpha, veil, immersion);
+	ALBEDO = mix(outer * alpha, haze * veil, immersion) / max(ALPHA, 0.001);
+}
