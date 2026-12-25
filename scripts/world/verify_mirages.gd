@@ -79,10 +79,19 @@ func _lifecycle() -> void:
 	field._process(0.0)
 	_check(field.live == null, "No announcement beyond 1500 m")
 	rider.global_position = center + Vector3.RIGHT * 1500.0
+	var storm := Node3D.new()
+	game.add_child(storm)
+	storm.add_to_group("sandstorm_walls")
+	field._process(0.0)
+	_check(field.live == null and not site.consumed, "Storm blocks the announcement without consuming the trial")
+	storm.free()
 	field._process(0.0)
 	if field.live == null:
 		_check(false, "Recovery did not load an eligible trial")
 		return
+	var weather := game.get_node("SandstormField")
+	weather._spawn(center, Vector3.RIGHT, 45.0, 0)
+	_check(weather._wall == null and weather._last_storm == 0, "Live trial blocks storm without starting cooldown")
 	field.live._process(0.0)
 	_check(not field.live.gathering[0].emitting, "Announcement precedes gathering")
 	rider.global_position = center + Vector3.RIGHT * 1000.0
@@ -114,11 +123,13 @@ func _lifecycle() -> void:
 	rider.global_position = field.live.rings[field.live.odd_index].global_position
 	field.live._process(0.0)
 	_check(next.consumed and field.terrain.jump_dune != null, "Correct choice must consume and raise a jump")
+	field._clear_trial()
+	_check(field.trial_active(), "Ramp protects the reward after the mirage disappears")
 	director.phase = EonDirector.Phase.RUNNING
 	director.eon_collected.emit()
 	_check(field.live == null and not field.is_processing(), "Collection must stop trials")
 	paused = false
-	# Give the audio mixer time to release the just-triggered effects.
-	game.queue_free()
-	for i in 30:
-		await process_frame
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(game)
+	game.free()
+	_check(await audio.wait_for_release(self), "Mirage audio survived teardown")

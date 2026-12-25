@@ -7,13 +7,19 @@ const PUSH_SPEED := 15.6
 const GUST_SPEED := 26.0
 const SKY := preload("res://assets/materials/desert_sky.tres")
 const WALL := preload("res://shaders/sandstorm_wall.gdshader")
-const DEPTHS := [900.0, 1200.0, 1600.0, 2000.0, 2500.0]
+const LENGTHS_M := [900.0, 1200.0, 1600.0, 2000.0, 2500.0]
+const MAX_LIFETIMES_SEC := [64.0, 64.0, 64.0, 80.0, 100.0]
+const WIDTHS := [3200.0, 4000.0, 4800.0, 4800.0, 4800.0]
 const WEIGHTS := [30, 30, 20, 15, 5]
 const SPEED := 50.0
 const FRONT_M := 239.5
 var intercept: Vector3
 var lead_seconds: float
-var depth_m: float
+var size_index := 0
+var _entered_at := -1.0
+var _intensity := 1.0
+var _half_width: float
+@onready var _board: GliderPlayer = $"../PlayerRig/Glider"
 var _wake_m: float
 
 var _origin: Vector3
@@ -29,19 +35,21 @@ var _struck := false
 @onready var _streams: WindStreaks = $"../WindStreaks"
 
 
-static func depth_for_roll(roll: int) -> float:
+static func size_for_roll(roll: int) -> int:
 	for i in WEIGHTS.size():
 		roll -= WEIGHTS[i]
 		if roll < 0:
-			return DEPTHS[i]
-	return DEPTHS.back()
+			return i
+	return WEIGHTS.size() - 1
 
 
-func _set_depth(depth: float) -> void:
+func _set_size(index: int) -> void:
+	size_index = index
+	_half_width = WIDTHS[index] * 0.5
 	# At ground level the half-exposure boundaries are x=239.5 and x=-wake-30.
-	_wake_m = depth - FRONT_M - 30.0
+	_wake_m = LENGTHS_M[index] - FRONT_M - 30.0
 	var volume := BoxMesh.new()
-	volume.size = Vector3(2.0 * (_wake_m + 300.0), 850.0, 4800.0)
+	volume.size = Vector3(2.0 * (_wake_m + 300.0), 850.0, WIDTHS[index])
 	mesh = volume
 	_dust.set_shader_parameter("bounds", volume.size * 0.5)
 	_dust.set_shader_parameter("wake", _wake_m)
@@ -56,7 +64,7 @@ func _ready() -> void:
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_dust.shader = WALL
 	_dust.set_shader_parameter("billows", SKY.get_shader_parameter("cloud_noise"))
-	_set_depth(depth_m)
+	_set_size(size_index)
 	_dust.render_priority = -20
 	material_override = _dust
 	_sand.shader = preload("res://shaders/storm_grains.gdshader")
@@ -83,6 +91,17 @@ func _process(delta: float) -> void:
 	var distance := (_age - lead_seconds) * SPEED - FRONT_M
 	global_position = _origin + global_basis.x * distance
 	_dust.set_shader_parameter("age", _age)
+	# First contact starts a one-way clock, even if the rider leaves and re-enters.
+	if _entered_at < 0.0 and _intensity == 1.0 and exposure(_board.global_position) >= 0.5:
+		_entered_at = _age
+	# Also retire missed storms if the rider stays just ahead of the front.
+	var start := _entered_at if _entered_at >= 0.0 else lead_seconds + 60.0
+	var limit: float = MAX_LIFETIMES_SEC[size_index]
+	_intensity = 1.0 - smoothstep(limit - 10.0, limit, _age - start)
+	_dust.set_shader_parameter("intensity", _intensity)
+	if _intensity <= 0.0:
+		queue_free()
+		return
 	var camera := get_viewport().get_camera_3d()
 	if camera:
 		_update_weather(camera.global_position)
@@ -113,7 +132,7 @@ func exposure(point: Vector3) -> float:
 
 
 func _span(p: Vector3) -> float:
-	return (1.0 - smoothstep(2090.0, 2400.0, absf(p.z))) * (1.0 - smoothstep(20.0, 210.0, p.y))
+	return _intensity * (1.0 - smoothstep(_half_width - 310.0, _half_width, absf(p.z))) * (1.0 - smoothstep(20.0, 210.0, p.y))
 
 
 func _front(p: Vector3, altitude: float) -> float:
@@ -173,7 +192,7 @@ func _update_weather(eye: Vector3) -> void:
 	_streams.storm_alignment = warning
 	_streams.storm_boost = warning * (2.0 + 6.0 * burst) + buildup * 10.0 + surge * (6.0 + 9.0 * gust)
 	_streams.storm_surge = buildup * (0.48 + 0.12 * burst) + surge * (0.2 + 0.2 * gust)
-	_dust.set_shader_parameter("immersion", inside)
+	_dust.set_shader_parameter("immersion", inside / _intensity)
 	_grains.visible = grit > 0.001
 	if _grains.visible:
 		_grains.global_position = eye

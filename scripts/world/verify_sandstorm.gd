@@ -47,12 +47,13 @@ func _check_push(storm: GliderPlayer.Sandstorm) -> void:
 func _check_sizes(storm: GliderPlayer.Sandstorm) -> void:
 	var counts := {}
 	for roll in 100:
-		var depth := GliderPlayer.Sandstorm.depth_for_roll(roll)
-		counts[depth] = counts.get(depth, 0) + 1
-	_check(counts == {900.0: 30, 1200.0: 30, 1600.0: 20, 2000.0: 15, 2500.0: 5}, "Storm weights")
+		var index := GliderPlayer.Sandstorm.size_for_roll(roll)
+		counts[index] = counts.get(index, 0) + 1
+	_check(counts == {0: 30, 1: 30, 2: 20, 3: 15, 4: 5}, "Storm weights")
 	var entry := storm.to_global(Vector3(239.5, -235.0, 0.0))
-	for seconds: int in [18, 24, 32, 40, 50]:
-		storm._set_depth(seconds * 50.0)
+	for index in 5:
+		var seconds: int = [18, 24, 32, 40, 50][index]
+		storm._set_size(index)
 		var exit := entry - storm.global_basis.x * seconds * GliderPlayer.Sandstorm.SPEED
 		_check(absf(storm.exposure(entry) - 0.5) < 0.001, "Fixed storm front")
 		_check(absf(storm.exposure(exit) - 0.5) < 0.001, "Storm duration %s" % seconds)
@@ -72,8 +73,8 @@ func _run() -> void:
 	const Field = preload("res://scripts/world/sandstorm_field.gd")
 	var counts := {}
 	for roll in 100:
-		_check(Field.eligible(roll, false, 1, 0) == (roll < 2), "Normal storm odds")
-		_check(Field.eligible(roll, true, 12, 6) == (roll < 5), "Recovery storm odds")
+		_check(Field.eligible(roll, false, 1, 0) == (roll < 5), "Normal storm odds")
+		_check(Field.eligible(roll, true, 12, 6) == (roll < 10), "Recovery storm odds")
 		_check(not Field.eligible(roll, true, 11, 6), "Five quiet levels")
 		var direction := Field.travel_direction(roll)
 		counts[direction] = counts.get(direction, 0) + 1
@@ -94,7 +95,7 @@ func _run() -> void:
 	tunnel.build(world.get_node("TerrainManager"), route)
 	field._tunnels._live[route] = tunnel
 	_check(tunnel.is_in_group("wind_tunnels") and get_nodes_in_group("active_whirlwinds").size() == 3, "Weather fixture")
-	field._spawn(point, Vector3.RIGHT.rotated(Vector3.UP, deg_to_rad(19.0)), 33.21, 900.0)
+	field._spawn(point, Vector3.RIGHT.rotated(Vector3.UP, deg_to_rad(19.0)), 33.21, 0)
 	var storm := world.get_node("Sandstorm")
 	_check(field._funnels.storm_active and field._tunnels.storm_active, "Suppress competing weather")
 	field._tunnels.refresh(Vector2.ZERO)
@@ -136,11 +137,34 @@ func _run() -> void:
 				enemy._physics_process(1.0 / 60.0)
 			_check(before - health.current == roundi(enemy.contact_damage * 0.5), "One half-damage hit")
 	enemy.queue_free()
-	storm._age = 115.0
+	# Keep the rider in the core at matching speed until the storm expires.
+	var entry_time: float = storm._entered_at
+	_check(entry_time == 37.0, "First entry starts lifetime")
+	for index in 5:
+		storm._set_size(index)
+		var limit: float = [64, 64, 64, 80, 100][index]
+		for remaining: float in [10.0, 5.0, 1.0]:
+			storm._age = entry_time + limit - remaining
+			storm._origin = Vector3(0, 255, 0) - storm.global_basis.x * ((storm._age - storm.lead_seconds) * 50.0 - 239.5)
+			storm._process(0.0)
+			_check(is_equal_approx(storm.exposure(Vector3.ZERO), smoothstep(0.0, 10.0, remaining)), "Lifetime fade")
+	storm._age = entry_time + 100.0
 	storm._process(0.0)
+	_check(storm.is_queued_for_deletion(), "Riding the storm cannot extend its lifetime")
 	for i in 150:
 		await process_frame
 	_check(not field._funnels.storm_active and not field._tunnels.storm_active, "Weather resumes after passage")
+	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0)
+	field._wall._age = 40.0
+	field._wall._process(0.0)
+	var cycle := world.get_node("DayNightCycle") as DayNightCycle
+	_check(cycle.storm_dust > 0.0, "Storm active before tower rest")
+	paused = true
+	world.get_node("UpgradeTowerMenu")._wait_until_dawn()
+	_check(field._wall == null and GliderPlayer.Sandstorm.at(board) == null, "Rest removes the wall immediately")
+	_check(cycle.storm_shadow == 0.0 and cycle.storm_dust == 0.0, "Dawn clears storm lighting")
+	_check(not field._funnels.storm_active and not field._tunnels.storm_active, "Rest restores weather spawning")
+	paused = false
 
 	# Free every scene audio owner before waiting on the mixer's real-time clock.
 	audio.track(world)

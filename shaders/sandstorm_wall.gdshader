@@ -7,6 +7,7 @@ uniform vec3 bounds;
 uniform float wake;
 uniform float age;
 uniform float immersion;
+uniform float intensity = 1.0;
 
 void vertex() {
 	// The back faces only provide ray coverage. Keep them inside clip depth
@@ -53,7 +54,14 @@ void fragment() {
 	float depth = textureLod(scene_depth, SCREEN_UV, 0.0).r;
 	vec4 scene = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float scene_distance = length(scene.xyz) / max(scene.w, 0.000001);
-	end = min(end, scene_distance);
+	// Distant dunes rise to camera height and fade into the sky at the rim.
+	// Let dust show through that haze, retaining full depth occlusion nearby.
+	float rim = smoothstep(1150.0, 1750.0, scene_distance);
+	float horizon = rim * smoothstep(1050.0, 1800.0, start);
+	float behind = smoothstep(0.0, 180.0, start - scene_distance);
+	if (depth > 0.0) {
+		end = min(end, scene_distance + horizon * 4800.0);
+	}
 	if (end <= start) { discard; }
 
 	float jitter = fract(52.982 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711, 0.00584))));
@@ -88,4 +96,6 @@ void fragment() {
 	float veil = smoothstep(6.0, 38.0, scene_distance);
 	ALPHA = mix(alpha, veil, immersion);
 	ALBEDO = mix(outer * alpha, haze * veil, immersion) / max(ALPHA, 0.001);
+	float ground_fade = smoothstep(-0.088, -0.035, ray.y);
+	ALPHA *= intensity * mix(1.0, ground_fade, horizon) * mix(1.0, rim, behind);
 }

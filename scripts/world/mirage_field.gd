@@ -55,6 +55,10 @@ func _consume(_choice: int, site: Site) -> void:
 	cursor += 1
 
 
+func trial_active() -> bool:
+	return is_instance_valid(live) or is_instance_valid(terrain.jump_dune) or rider.is_great_jump_active()
+
+
 func _process(_delta: float) -> void:
 	if not director.is_rescuing_eon() or rider.is_run_ended():
 		_end_recovery()
@@ -73,6 +77,9 @@ func _process(_delta: float) -> void:
 		var side := absf(pos.z - site.center.y)
 		var lateral := minf(side, absf(side - Mirage.SPACING))
 		if Vector2(ahead, lateral).length() > ANNOUNCE or not Jump.has_clearance(director, site.center.x):
+			return
+		# Keep advancing past missed sites, but never announce one during a storm.
+		if GliderPlayer.Sandstorm.at(rider) != null:
 			return
 		if not is_instance_valid(live) and not rider.freeze and rider.is_piloted():
 			live = Mirage.new()

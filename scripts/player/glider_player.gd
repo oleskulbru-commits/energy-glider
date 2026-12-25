@@ -662,6 +662,10 @@ func assist_jump_climb() -> void:
 	_launch_hold = maxf(_launch_hold, 0.25)
 
 
+func is_great_jump_active() -> bool:
+	return _great_jump
+
+
 func launch_great_jump(eon_x := -INF) -> void:
 	_jump_eon_x = eon_x
 	var speed := clampf(52.0 + get_horizontal_speed() * 0.55, 60.0, 84.0)

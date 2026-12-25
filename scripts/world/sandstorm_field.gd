@@ -9,6 +9,7 @@ const QUIET_LEVELS := 5
 @onready var _boss: BossDirector = $"../BossDirector"
 @onready var _funnels := $"../WhirlwindField"
 @onready var _tunnels := $"../WindTunnels"
+@onready var _mirages := $"../MirageField"
 var _wall: Wall
 var _visited := {}
 var _last_storm := 0
@@ -16,6 +17,13 @@ var _last_storm := 0
 
 func _ready() -> void:
 	_director.player_died.connect(_on_death.unbind(1))
+	$"../DayNightCycle".skipped_to_dawn.connect(_on_time_skip)
+
+
+func _on_time_skip() -> void:
+	# Release the storm's lighting overrides before dawn is rendered, even while paused.
+	if is_instance_valid(_wall):
+		_wall.free()
 
 
 func _on_death() -> void:
@@ -26,7 +34,7 @@ func _on_death() -> void:
 static func eligible(roll: int, rescue: bool, level: int, last_storm: int) -> bool:
 	if last_storm > 0 and absi(level - last_storm) <= QUIET_LEVELS:
 		return false
-	return roll < (5 if rescue else 2)
+	return roll < (10 if rescue else 5)
 
 
 static func travel_direction(roll: int) -> Vector3:
@@ -71,18 +79,20 @@ func _physics_process(_delta: float) -> void:
 	var speed := GliderPhysics.cruise_speed_for(_board.get_speed_bonus())
 	var direction := travel_direction(rng.randi_range(0, 99)).rotated(
 		Vector3.UP, deg_to_rad(rng.randf_range(-20.0, 20.0)))
-	_last_storm = level
-	_spawn(predict(start, target, speed, seconds), direction, seconds, Wall.depth_for_roll(rng.randi_range(0, 99)))
+	_spawn(predict(start, target, speed, seconds), direction, seconds, Wall.size_for_roll(rng.randi_range(0, 99)))
 
 
-func _spawn(point: Vector3, direction: Vector3, seconds: float, depth: float) -> void:
+func _spawn(point: Vector3, direction: Vector3, seconds: float, size_index: int) -> void:
+	if _mirages.trial_active():
+		return
+	_last_storm = LevelRun.level_at_world_x(_board.global_position.x, _terrain.run_origin.x)
 	_funnels.clear_for_sandstorm()
 	_tunnels.clear_for_sandstorm()
 	_wall = Wall.new()
 	_wall.name = "Sandstorm"
 	_wall.intercept = point
 	_wall.lead_seconds = seconds
-	_wall.depth_m = depth
+	_wall.size_index = size_index
 	_wall.rotation.y = atan2(-direction.z, direction.x)
 	_wall.tree_exited.connect(_on_passed, CONNECT_ONE_SHOT)
 	get_parent().add_child(_wall)

@@ -5,6 +5,7 @@ signal phase_elapsed(seconds: float, night: bool)
 signal dawn
 signal dusk
 signal natural_dawn
+signal skipped_to_dawn
 signal time_changed(normalized: float)
 
 const DesertHeat := preload("res://scripts/world/desert_heat.gd")
@@ -156,6 +157,7 @@ func get_day_fraction() -> float:
 
 
 func skip_to_dawn() -> void:
+	skipped_to_dawn.emit()
 	_ensure_visual_bindings()
 	time_normalized = _boot_time_normalized()
 	_begin_daylight()
