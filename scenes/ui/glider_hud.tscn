@@ -227,12 +227,14 @@ alignment = 1
 [node name="TryAgainButton" type="Button" parent="StoppedOverlay/Margin/VBox/DeathButtons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 36)
-text = "Try again"
+text = "Continue"
+tooltip_text = "Your journey is not over. I am alive. Pick me up."
 
 [node name="RestartButton" type="Button" parent="StoppedOverlay/Margin/VBox/DeathButtons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 36)
 text = "New game"
+tooltip_text = "Abandon the E.O.N and forsake your duty"
 
 [node name="MainMenuButton" type="Button" parent="StoppedOverlay/Margin/VBox/DeathButtons"]
 unique_name_in_owner = true

@@ -657,7 +657,7 @@ func _check_second_opinion() -> bool:
 		rewards.set_pool(tier, PackedStringArray([KeepGoingRewards.SECOND_OPINION]))
 		rewards.keep_going(tower - 1, false)
 		state.pay_keep_going_arrival(tower, false)
-		if state.rerolls_left != tier + 1 or state.reroll_tower(tower + 1):
+		if state.rerolls_left != tier + 1:
 			failed = true
 		state._offers[tower] = PackedStringArray(["damage_common", "health_uncommon",
 			"glide_rare", "crit_epic", "steering_legendary", ""])
@@ -677,6 +677,28 @@ func _check_second_opinion() -> bool:
 				failed = true
 		if state.reroll_tower(tower) or state.rerolls_left != 0:
 			failed = true
+	rewards.set_pool(0, PackedStringArray([KeepGoingRewards.SECOND_OPINION]))
+	rewards.keep_going(5, false)
+	state.pay_keep_going_arrival(6, false)
+	state.pay_keep_going_arrival(7, false)
+	state._offers[7] = PackedStringArray(["damage_common", "health_uncommon",
+		"glide_rare", "crit_epic", "steering_legendary", ""])
+	if state.rerolls_left != 1 or not state.reroll_tower(7) or state.rerolls_left != 0:
+		failed = true
+	rewards.set_pool(1, PackedStringArray([KeepGoingRewards.SECOND_OPINION]))
+	rewards.keep_going(7, false)
+	state.pay_keep_going_arrival(8, false)
+	rewards.set_pool(2, PackedStringArray([KeepGoingRewards.SECOND_OPINION]))
+	rewards.keep_going(8, false)
+	state.pay_keep_going_arrival(9, false)
+	if state.rerolls_left != 5:
+		failed = true
+	state._on_player_died(Vector3.ZERO)
+	if state.rerolls_left != 5:
+		failed = true
+	state.reset_run()
+	if state.rerolls_left != 0:
+		failed = true
 	var locked := PackedStringArray(["", UpgradeCatalog.ID_UNLOCK_LASER])
 	var families := UpgradeCatalog.eligible_shop_families(true, false)
 	if UpgradeCatalog.reroll_shop(locked, families, RandomNumberGenerator.new()) != locked:

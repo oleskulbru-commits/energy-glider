@@ -163,7 +163,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 		_reroll.icon = state.keep_going_rewards.icon_for(KeepGoingRewards.SECOND_OPINION)
 		_reroll.add_theme_color_override("icon_normal_color", Color("152234"))
 		_reroll.add_theme_color_override("icon_hover_color", Color("152234"))
-		_reroll.set_meta("reward_tip", "Second Opinion\nChange all upgrades and keep each rarity.\nWeapon unlocks and empty slots stay in place.")
+		_reroll.set_meta("reward_tip", "Second Opinion\nChange all upgrades and keep each rarity.\nWeapon unlocks and empty slots stay in place.\nUnused rerolls are kept.")
 	_refresh_cards()
 	_set_action_tips(restored_hp)
 	visible = true
@@ -1093,8 +1093,6 @@ func _wait_until_dawn() -> void:
 
 func _close() -> void:
 	_wait_confirmation.hide()
-	if _state != null:
-		_state.end_rerolls()
 	_keep_flash = 0.0
 	_reward_hover = false
 	set_process(false)

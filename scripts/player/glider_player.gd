@@ -2547,6 +2547,21 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	)
 
 
+## Tower visits can pause the rider in the air, then place them back on the sand.
+## Resume grounded without grading that placement as a landing.
+func settle_grounded() -> void:
+	_jumped_into_air = false
+	_crest_jump_timer = 0.0
+	_state = State.GROUNDED
+	_airborne_time = 0.0
+	_manual_tilt = false
+	_tilt_returning = false
+	_smoothed_clearance = _get_raw_clearance()
+	_landing_stabilize_timer = LANDING_STABILIZE_DURATION
+	_grounded_lock_timer = GROUNDED_LOCK_DURATION
+	_clear_landing_feedback()
+
+
 func get_end_reason() -> String:
 	return _end_reason
 

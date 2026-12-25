@@ -303,6 +303,7 @@ func teleport_in_front_of(tower_pos: Vector3) -> void:
 	# Carry the approach speed down the route, dropping any vertical motion.
 	var speed := _glider.get_horizontal_speed()
 	_glider.teleport_to(Vector3(spawn_xz.x, spawn_y, spawn_xz.y), SPAWN_YAW_WEST)
+	_glider.settle_grounded()
 	_glider.velocity = Vector3.LEFT * speed
 	if _camera != null:
 		_camera.reset_follow_state()

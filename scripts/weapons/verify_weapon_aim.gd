@@ -182,6 +182,19 @@ func _verify_aim_lock_reticles_hud() -> void:
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Always-on reticles need an actual target")
 	var near := _make_pill(Vector3.LEFT * 10)
 	var far := _make_pill(Vector3.LEFT * 25)
+	var preview_rig := PlayerRigScript.new()
+	root.add_child(preview_rig)
+	var preview_rifle := PreviewWeapon.new()
+	preview_rifle.name = "AutoRifle"
+	preview_rifle.lock = near
+	preview_rig.add_child(preview_rifle)
+	hud._rig = preview_rig
+	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Always-on reticles should preview the current lock")
+	_fail_unless(hud._aim_reticle_pool[0].target == near, "Always-on preview should match held aim")
+	hud._rig = null
+	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
+	preview_rig.free()
 	var missile := AutoRocketScript.RocketMissileScene.instantiate() as RocketMissile
 	var bullet := AutoRifleScript.RifleBulletScene.instantiate() as RifleBullet
 	root.add_child(missile)
@@ -190,16 +203,20 @@ func _verify_aim_lock_reticles_hud() -> void:
 	missile.launch(Vector3.ZERO, far)
 	bullet.launch(Vector3.ZERO, far, Vector3.LEFT)
 	_fail_unless(hud._collect_fired_targets() == [far], "Mark the actual shared target only once")
+	hud._bracket_for(far, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Shared lock draws only once")
 	var original := hud._aim_reticle_pool[0]
 	_fail_unless(original.get_instance_shader_parameter(&"cues") == Vector2(0.5, 0.0),
 			"Always-on reticles should animate through the same acquisition as manual aim")
+	hud._bracket_for(far, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
 	_fail_unless(original.self_modulate == Bracket.MINT and original.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
-			"Automatic fire should show the full mint lock")
+			"Always-on preview should show the full mint lock")
 	missile._target = near
 	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
+	hud._bracket_for(far, false).tracked = true
+	hud._bracket_for(near, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 2, "Both current targets need brackets")
 	_fail_unless(original.target == far, "Reordering must not move a lock to another enemy")
@@ -306,11 +323,14 @@ func _verify_bracket_feedback() -> void:
 	tesla._recent_shots.record(pill)
 	_fail_unless(marker.target == pill and hud._aim_reticle_pool.size() == 1, "Reuse the inactive slot")
 	pill.take_damage(1)
+	marker.tracked = true
 	hud._update_aim_lock_reticles(true, false, 0.016)
 	_fail_unless(marker.self_modulate == Color.WHITE and marker.get_instance_shader_parameter(&"cues") == Vector2.ONE,
 			"Auto hits should flash white and kick the chevrons")
 	var impact := marker._half_px
+	marker.tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.HIT_SEC)
+	marker.tracked = true
 	hud._update_aim_lock_reticles(true, false, 0.016)
 	_fail_unless(marker._half_px.x > impact.x and marker.self_modulate == Bracket.MINT, "Recover after hit twitch")
 	var settled := marker._half_px
@@ -431,6 +451,13 @@ func _verify_terrain_cover() -> void:
 	ridge.free()
 	hidden.free()
 	visible.free()
+
+
+class PreviewWeapon extends Node:
+	var lock: Node3D
+
+	func preview_lock() -> Node3D:
+		return lock
 
 
 func _make_pill(pos: Vector3) -> SwarmPill:

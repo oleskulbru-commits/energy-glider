@@ -145,7 +145,7 @@ func _reward_description(id: StringName, amount: int, tier: int) -> String:
 		return "Fortune   /   +%d Luck\nApplies once to the next new set of cards\nat a non-boss westbound tower." % FORTUNE_LUCK[tier]
 	if id == SECOND_OPINION:
 		var count := tier + 1
-		return "Second Opinion   /   %s\nReroll all upgrades at this tower.\nEach card keeps its rarity.\nWeapon unlocks stay in place." % (
+		return "Second Opinion   /   %s\nReroll all upgrades at a tower.\nEach card keeps its rarity.\nWeapon unlocks stay in place.\nUnused rerolls are kept." % (
 			"1 reroll" if count == 1 else "%d rerolls" % count)
 	if CombatBonus.VALUES.has(id):
 		var effect := CombatBonus.describe(id, tier)

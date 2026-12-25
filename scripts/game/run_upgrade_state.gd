@@ -40,7 +40,6 @@ var _pending_guarantees: Array[Dictionary] = []
 var _guarantee_tower := -1
 var guarantee_summary := ""
 var rerolls_left := 0
-var _reroll_tower := -1
 var momentum_retention := 0.0
 var crit_chance := 0.0
 var duration_bonus := 0.0
@@ -123,7 +122,6 @@ func _on_player_died(_position: Vector3) -> void:
 
 
 func _clear_temporary_rewards() -> void:
-	end_rerolls()
 	combat_bonus.clear()
 	wild_regen_hp = 0
 	shield_charges = 0
@@ -179,8 +177,6 @@ func pay_keep_going_arrival(tower_index: int, is_bonus: bool) -> StringName:
 
 func _resolve_arrival(tower_index: int, is_bonus: bool) -> StringName:
 	fortune_used = 0
-	if _reroll_tower != tower_index:
-		end_rerolls()
 	if keep_going_rewards == null:
 		return &""
 	if not is_bonus:
@@ -198,8 +194,7 @@ func _resolve_arrival(tower_index: int, is_bonus: bool) -> StringName:
 		if id == &"critical_eye":
 			crit_chance += points / 100.0
 	if id == KeepGoingRewardsScript.SECOND_OPINION:
-		_reroll_tower = tower_index
-		rerolls_left = tier + 1
+		rerolls_left += tier + 1
 	if id == KeepGoingRewardsScript.FORTUNE:
 		pending_fortune.append(KeepGoingRewardsScript.FORTUNE_LUCK[tier])
 	# The menu resolves arrival before requesting its cards. Leave visited
@@ -325,6 +320,7 @@ func reset_run() -> void:
 	_vampirism_remainder = 0
 	pending_fortune.clear()
 	fortune_used = 0
+	end_rerolls()
 	_clear_temporary_rewards()
 	extra_projectiles = 0
 	attack_speed_reduction = 0.0
@@ -594,11 +590,10 @@ func ensure_tower(tower_index: int, fortune_luck := 0) -> void:
 
 func end_rerolls() -> void:
 	rerolls_left = 0
-	_reroll_tower = -1
 
 
 func reroll_tower(tower_index: int) -> bool:
-	if tower_index != _reroll_tower or rerolls_left <= 0:
+	if rerolls_left <= 0:
 		return false
 	var offers := get_offers(tower_index)
 	var families := UpgradeCatalog.eligible_shop_families(

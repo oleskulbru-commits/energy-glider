@@ -378,14 +378,24 @@ func _verify_rescue() -> void:
 	director.death_overlay_delay_sec = 0.0
 	director.phase = EonDirectorScript.Phase.RUNNING
 	rig.get_glider().global_position = Vector3(-18000, 0, 25)
+	var stats := preload("res://scripts/game/run_damage_stats.gd").new()
+	root.add_child(stats)
+	stats.record(&"rifle", 40)
+	stats.record_kill(&"rifle")
 	rig.get_glider().end_run("death")
 	_fail_unless(director.remaining_integrity() == 100.0, "First death preserves full integrity")
 	director.request_try_again()
+	_fail_unless(stats.damage_for(&"rifle") == 40 and stats.kills_for(&"rifle") == 1,
+		"Continue should keep weapon damage and kills for the whole run")
 	_fail_unless(rig.get_tracking_position().x == start.x, "Unbeaten boss must not unlock a checkpoint")
 	_fail_unless(director.is_rescuing_eon(), "Try Again should enter rescue")
 	_fail_unless(director.remaining_integrity() == 100.0, "Retry preserves full integrity")
+	stats.record(&"rifle", 15)
+	stats.record_kill(&"rifle")
 	director._damage_eon(33.5)
 	rig.get_glider().end_run("death")
+	_fail_unless(stats.damage_for(&"rifle") == 55 and stats.kills_for(&"rifle") == 2,
+		"Second death should show kills and damage from the whole run")
 	director.request_try_again()
 	_fail_unless(director.remaining_integrity() == 66.5, "Failed rescue preserves fractional integrity")
 	director._damage_eon(0.5)
@@ -488,6 +498,7 @@ func _verify_rescue() -> void:
 	bosses.free()
 	director.free()
 	rig.free()
+	stats.free()
 
 
 func _verify_late_horde(director: EonDirector, player: GliderPlayer, dropped: Vector3) -> void:

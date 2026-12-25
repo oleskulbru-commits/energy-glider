@@ -64,7 +64,6 @@ func _initialize() -> void:
 	sound._process(0.12)
 	_check(sound._hum.volume_linear > first, "Relay should get louder near the tower")
 	state._offers[1] = UpgradeCatalog.default_offers()
-	state._reroll_tower = 1
 	state.rerolls_left = 1
 	var bus := AudioServer.get_bus_index(&"UI")
 	var tap := AudioEffectCapture.new()

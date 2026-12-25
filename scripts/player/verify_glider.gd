@@ -192,6 +192,7 @@ func _run_tests() -> void:
 	await _verify_air_steering_weaker()
 	await _verify_touchdown_slope_momentum()
 	await _verify_touchdown_soft()
+	await _verify_tower_departure_skips_landing()
 	_verify_land_speed_keep_kernel()
 	await _verify_soft_land_keeps_speed()
 	await _verify_uphill_land_speed_tax()
@@ -2590,6 +2591,31 @@ func _verify_touchdown_soft() -> void:
 		absf(clearance - GliderPhysicsScript.BASE_HEIGHT) < 0.35,
 		"After landing should settle near hover rest (clearance %.2f)" % clearance
 	)
+	glider.queue_free()
+	terrain.queue_free()
+
+
+func _verify_tower_departure_skips_landing() -> void:
+	_release_all_input()
+	var terrain := _spawn_terrain("tower_depart")
+	await physics_frame
+	var glider := _spawn_glider(terrain)
+	_get_input(glider)
+	var hover_y := _hover_spawn_y(terrain)
+	glider.teleport_to(Vector3(0.0, hover_y + 8.0, 0.0), -PI / 2.0)
+	glider._state = GliderPlayerScript.State.GLIDING
+	glider._airborne_time = 4.0
+	glider.velocity = Vector3.LEFT * 26.0
+	glider.teleport_to(Vector3(-25.0, hover_y, 0.0), -PI / 2.0)
+	glider.settle_grounded()
+	glider.velocity = Vector3.LEFT * 26.0
+	for i in 30:
+		await physics_frame
+		_fail_unless(
+			glider.get_landing_feedback().label.is_empty(),
+			"Tower departure from the air should not grade a landing"
+		)
+	_fail_unless(glider.is_grounded(), "Tower departure should resume grounded")
 	glider.queue_free()
 	terrain.queue_free()
 

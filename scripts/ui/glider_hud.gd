@@ -541,17 +541,24 @@ func _update_death_overlay() -> void:
 		if can_retry and _director != null:
 			var pct := int(round(_director.next_try_again_bonus() * 100.0))
 			if pct > 0:
-				_try_again_button.text = "Try again (+%d%% difficulty)" % pct
+				_try_again_button.text = "Continue (+%d%% difficulty)" % pct
 			else:
-				_try_again_button.text = "Try again"
+				_try_again_button.text = "Continue"
 		else:
-			_try_again_button.text = "Try again"
+			_try_again_button.text = "Continue"
+		_try_again_button.tooltip_text = (
+			"Your journey is not over. I am alive. Pick me up." if can_retry else ""
+		)
 		_try_again_button.modulate = (
 			Color(1, 1, 1, 1) if can_retry else Color(0.55, 0.55, 0.55, 0.85)
 		)
 	if _restart_button != null:
 		_restart_button.text = "New game"
 		_restart_button.disabled = false
+		_restart_button.tooltip_text = (
+			"Abandon the E.O.N and forsake your duty" if can_retry
+			else "You have failed. Try again."
+		)
 		_restart_button.modulate = Color(1, 1, 1, 1)
 
 
@@ -1122,7 +1129,8 @@ func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -
 			remove_from_group(WeaponTargeting.RETICLE_OBSERVERS)
 	var active := enabled
 	if enabled:
-		var locks := _collect_aim_lock_targets() if aiming else _collect_fired_targets()
+		# Always-on reticles use the same live locks as held aim.
+		var locks := _collect_aim_lock_targets()
 		for target in locks:
 			_bracket_for(target, aiming).tracked = true
 	if _aim_reticle_pool.is_empty():

@@ -17,6 +17,7 @@ func _init() -> void:
 func _run() -> void:
 	await _verify_populate_keeps_rows_and_scroll()
 	await _verify_hud_death_overlay_populates_once()
+	await _verify_death_button_copy()
 	if _failed:
 		quit(1)
 		return
@@ -141,6 +142,40 @@ func _verify_hud_death_overlay_populates_once() -> void:
 	)
 
 	_free_nodes([hud, upgrade_state, damage_stats])
+
+
+func _verify_death_button_copy() -> void:
+	var director := preload("res://scripts/game/eon_director.gd").new()
+	root.add_child(director)
+	var hud: GliderHUD = HUDScene.instantiate() as GliderHUD
+	_fail_unless(hud != null, "Glider HUD scene should instantiate")
+	if _failed:
+		director.queue_free()
+		return
+	root.add_child(hud)
+	await process_frame
+	hud._director = director
+	var continue_btn := hud.get_node("%TryAgainButton") as Button
+	var new_game_btn := hud.get_node("%RestartButton") as Button
+	director.integrity = 66
+	hud.call("_update_death_overlay")
+	_fail_unless(continue_btn.text == "Continue", "Death retry should be labeled Continue")
+	_fail_unless(
+		continue_btn.tooltip_text == "Your journey is not over. I am alive. Pick me up.",
+		"Continue should explain that E.O.N. can still be recovered"
+	)
+	_fail_unless(
+		new_game_btn.tooltip_text == "Abandon the E.O.N and forsake your duty",
+		"New game should warn that E.O.N. still has integrity"
+	)
+	director.integrity = 0
+	hud.call("_update_death_overlay")
+	_fail_unless(continue_btn.disabled, "Continue should stay locked at 0 integrity")
+	_fail_unless(
+		new_game_btn.tooltip_text == "You have failed. Try again.",
+		"New game should say the run is lost at 0 integrity"
+	)
+	_free_nodes([hud, director])
 
 
 func _free_nodes(nodes: Array) -> void:
