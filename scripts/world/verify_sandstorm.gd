@@ -59,6 +59,34 @@ func _check_sizes(storm: GliderPlayer.Sandstorm) -> void:
 		_check(absf(storm.exposure(exit) - 0.5) < 0.001, "Storm duration %s" % seconds)
 
 
+func _check_lightning(wall: GliderPlayer.Sandstorm) -> void:
+	const Bolt = preload("res://scripts/world/storm_lightning.gd")
+	var bolt := wall._lightning as Bolt
+	var counts := {}
+	bolt._rng.seed = 17
+	for roll in 100:
+		var band := Bolt.band_for_roll(roll)
+		counts[band] = counts.get(band, 0) + 1
+		for origin in [Vector3.ZERO, Vector3(230, 0, 1400), Vector3(-620, 0, -1400)]:
+			var point := bolt._sample_band(origin, band, 1600.0, 630.5)
+			var radius := point.distance_to(origin)
+			_check(radius >= band.x and radius <= band.y, "Lightning stays in the selected band")
+	_check(counts == {Vector2(0, 40): 25, Vector2(40, 200): 40, Vector2(200, 1500): 35}, "Strike odds")
+	# Pick a repeatable nearby roll for the spatial audio and timing checks.
+	for seed_value in 100:
+		bolt._rng.seed = seed_value
+		if bolt._rng.randi_range(0, 99) < 25:
+			bolt._rng.seed = seed_value
+			break
+	bolt._next = 0.0
+	wall._process(0.0)
+	var target := bolt._target
+	wall._process(0.49)
+	_check(bolt._pending and bolt._elapsed > 0.5, "No discharge before half a second")
+	wall._process(0.011)
+	_check(not bolt._pending and bolt._target == target and bolt._elapsed == 0.0, "Fixed world strike after delay")
+
+
 func _run() -> void:
 	var world := preload("res://scenes/game_world.tscn").instantiate()
 	root.add_child(world)
@@ -76,6 +104,8 @@ func _run() -> void:
 		_check(Field.eligible(roll, false, 1, 0) == (roll < 5), "Normal storm odds")
 		_check(Field.eligible(roll, true, 12, 6) == (roll < 10), "Recovery storm odds")
 		_check(not Field.eligible(roll, true, 11, 6), "Five quiet levels")
+		_check(not Field.is_wrath(roll, false), "Wrath requires EON recovery")
+		_check(Field.is_wrath(roll, true) == (roll < 20), "Wrath share during recovery")
 		var direction := Field.travel_direction(roll)
 		counts[direction] = counts.get(direction, 0) + 1
 	_check(counts == {Vector3.RIGHT: 50, Vector3.FORWARD: 20, Vector3.BACK: 20, Vector3.LEFT: 10}, "Source weights")
@@ -97,6 +127,7 @@ func _run() -> void:
 	_check(tunnel.is_in_group("wind_tunnels") and get_nodes_in_group("active_whirlwinds").size() == 3, "Weather fixture")
 	field._spawn(point, Vector3.RIGHT.rotated(Vector3.UP, deg_to_rad(19.0)), 33.21, 0)
 	var storm := world.get_node("Sandstorm")
+	_check(storm._howl == null, "Ordinary storms have no Wrath howl")
 	_check(field._funnels.storm_active and field._tunnels.storm_active, "Suppress competing weather")
 	field._tunnels.refresh(Vector2.ZERO)
 	_check(field._tunnels._live.is_empty() and field._tunnels._swept.has(route), "Remove active routes")
@@ -154,9 +185,36 @@ func _run() -> void:
 	for i in 150:
 		await process_frame
 	_check(not field._funnels.storm_active and not field._tunnels.storm_active, "Weather resumes after passage")
-	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0)
+	field._last_storm = 0
+	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0, true)
+	_check(field._last_storm > 0, "Wrath starts the shared storm cooldown")
 	field._wall._age = 40.0
-	field._wall._process(0.0)
+	_check_lightning(field._wall)
+	_check(field._wall._howl.playing, "Wrath howl starts")
+	var reports: Array[Node] = field._wall.find_children("*", "AudioStreamPlayer3D", false, false)
+	_check(reports.size() == 1, "Nearby flash has one immediate crack")
+	await create_timer(0.25).timeout
+	reports = field._wall.find_children("*", "AudioStreamPlayer3D", false, false)
+	_check(reports.size() == 2, "Delayed thunder follows the crack")
+	board._charge = 0.0
+	board._update_charge(1.0)
+	_check(board._charge == 0.0 and not board.is_solar_charging(), "Wrath shuts down solar charging")
+	board._charge = board.CHARGE_MAX
+	board._battery = 0.0
+	board._update_charge(1.0)
+	_check(board._battery == 0.0, "Wrath stops battery charging")
+	health.current = 50
+	field._wall._damage_time = 0.0
+	field._wall._tick_damage(0.75)
+	_check(health.current == 50, "No early damage")
+	field._wall._tick_damage(1.25)
+	_check(health.current == 48, "One damage per second")
+	var pos := board.global_position
+	field._wall._on_bolt(PackedVector3Array([pos + Vector3(4, 30, 0), pos + Vector3(4, -1, 0)]))
+	_check(health.current == 48, "Lightning near miss")
+	field._wall._on_bolt(PackedVector3Array([pos + Vector3.UP * 30.0, pos, pos + Vector3.DOWN]))
+	_check(health.current >= 8 and health.current <= 23, "One lightning hit per bolt")
+	audio.track(field._wall)
 	var cycle := world.get_node("DayNightCycle") as DayNightCycle
 	_check(cycle.storm_dust > 0.0, "Storm active before tower rest")
 	paused = true
@@ -164,6 +222,13 @@ func _run() -> void:
 	_check(field._wall == null and GliderPlayer.Sandstorm.at(board) == null, "Rest removes the wall immediately")
 	_check(cycle.storm_shadow == 0.0 and cycle.storm_dust == 0.0, "Dawn clears storm lighting")
 	_check(not field._funnels.storm_active and not field._tunnels.storm_active, "Rest restores weather spawning")
+	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0, true)
+	_check(not field._wall.wrath, "A second Wrath becomes an ordinary storm even after resting")
+	field._on_time_skip()
+	field._on_eon_collected()
+	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0, true)
+	_check(field._wall.wrath, "EON pickup restores Wrath eligibility")
+	field._on_time_skip()
 	paused = false
 
 	# Free every scene audio owner before waiting on the mixer's real-time clock.

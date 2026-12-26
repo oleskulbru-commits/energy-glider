@@ -8,6 +8,9 @@ uniform float wake;
 uniform float age;
 uniform float immersion;
 uniform float intensity = 1.0;
+uniform bool wrath = false;
+uniform vec3 discharge;
+uniform float flash;
 
 void vertex() {
 	// The back faces only provide ray coverage. Keep them inside clip depth
@@ -82,6 +85,11 @@ void fragment() {
 			vec3 shade = mix(vec3(0.061, 0.018, 0.018), vec3(0.23, 0.059, 0.023), h);
 			vec3 dust = mix(shade, vec3(0.98, 0.32, 0.092), sun * sun);
 			dust += vec3(0.54, 0.26, 0.097) * h * h * (1.0 - density) * (1.0 - light);
+			if (wrath) {
+				dust = dust * vec3(0.22, 0.29, 0.41) + vec3(0.011, 0.012, 0.019);
+				vec3 d = (p - discharge) / vec3(310.0, 180.0, 250.0);
+				dust += vec3(0.42, 0.52, 1.0) * flash * exp(-dot(d,d)) * (1.2 - density);
+			}
 			float opacity = 1.0 - exp(-density * min(step_m, end - t) * 0.028);
 			color += transmittance * opacity * dust;
 			transmittance *= 1.0 - opacity;
@@ -94,6 +102,13 @@ void fragment() {
 	// Inside, lose contrast with distance in every direction. Leave nearby grit visible.
 	vec3 haze = vec3(0.385, 0.315, 0.248) * (1.0 + 0.14 * ray.y);
 	float veil = smoothstep(6.0, 38.0, scene_distance);
+	if (wrath) {
+		outer = mix(lit, vec3(0.21, 0.155, 0.15), 0.32 * smoothstep(50.0, 2200.0, start));
+		haze = vec3(0.212, 0.20, 0.196) * (1.0 + 0.16 * ray.y);
+		float facing = max(0.0, dot(ray, normalize(discharge - origin)));
+		haze += vec3(0.23, 0.29, 0.5) * flash * (0.12 + facing * facing);
+		veil = smoothstep(5.0, 24.0, scene_distance);
+	}
 	ALPHA = mix(alpha, veil, immersion);
 	ALBEDO = mix(outer * alpha, haze * veil, immersion) / max(ALPHA, 0.001);
 	float ground_fade = smoothstep(-0.088, -0.035, ray.y);

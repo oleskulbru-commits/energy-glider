@@ -415,12 +415,15 @@ func _verify_rescue() -> void:
 	_fail_unless(menu._reward_tip_label.text.contains("27.0%"), "Hover should forecast remaining integrity")
 	menu._on_wait_pressed()
 	_fail_unless(menu._wait_confirmation.visible and director.integrity == 62, "Wait must require confirmation")
-	menu._wait_confirmation.get_cancel_button().pressed.emit()
+	_fail_unless(menu._wait_confirm_title.text == "WAIT UNTIL DAWN?", "Wait confirmation should use the menu title style")
+	_fail_unless(menu._wait_ok.text == "WAIT UNTIL DAWN" and menu._wait_cancel.text == "GO BACK",
+		"Wait confirmation should use the same button captions as the other menus")
+	menu._wait_cancel.pressed.emit()
 	cancel_processed.emit.call_deferred()
 	await cancel_processed
 	_fail_unless(menu.visible and not menu._wait_confirmation.visible and director.integrity == 62, "Backing out keeps the tower choice open")
 	menu._on_wait_pressed()
-	menu._wait_confirmation.get_ok_button().pressed.emit()
+	menu._wait_ok.pressed.emit()
 	_fail_unless(not menu.visible and director.integrity_text() == "27.0%", "Confirmed wait should charge exactly the forecast")
 	_fail_unless(menu._wait_warning(director).contains("end this run"), "Warn when waiting is fatal")
 	clock.time_normalized = 0.75

@@ -71,6 +71,10 @@ void fragment() {
 	halo *= 1.0 - smoothstep(0.12, 0.34, slug);
 	// Preserve the apparent energy of the thin streak within its centre cell.
 	float coverage = min(1.0, 0.04 * core_scale * scale_m * VFX_FINE_TEXELS_PER_M);
-	ALBEDO = core * coverage + GLOW_SCALE * (halo + ion * trail * coverage);
-	ALPHA = visibility;
+	// Fog adds light even to black additive pixels. Mask it to the luminous
+	// streak while preserving the original premultiplied brightness.
+	vec3 energy = core * coverage + GLOW_SCALE * (halo + ion * trail * coverage);
+	float mask = min(1.0, max(energy.r, max(energy.g, energy.b)));
+	ALBEDO = energy / max(mask, 0.00001);
+	ALPHA = visibility * mask;
 }

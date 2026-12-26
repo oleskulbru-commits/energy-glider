@@ -16,6 +16,13 @@ const FRONT_M := 239.5
 var intercept: Vector3
 var lead_seconds: float
 var size_index := 0
+var wrath := false
+const HIT_RADIUS := 1.5
+var _damage_time := 0.0
+var _damage_rng := RandomNumberGenerator.new()
+var _lightning: MeshInstance3D
+var _howl: AudioStreamPlayer
+var _sound_rng := RandomNumberGenerator.new()
 var _entered_at := -1.0
 var _intensity := 1.0
 var _half_width: float
@@ -63,6 +70,13 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_dust.shader = WALL
+	_dust.set_shader_parameter("wrath", wrath)
+	if wrath:
+		_lightning = preload("res://scripts/world/storm_lightning.gd").new()
+		add_child(_lightning)
+		_lightning.discharged.connect(_on_discharge)
+		_lightning.bolt_formed.connect(_on_bolt)
+		_howl = _voice(preload("res://assets/audio/sandstorm/wrath_howl.wav"))
 	_dust.set_shader_parameter("billows", SKY.get_shader_parameter("cloud_noise"))
 	_set_size(size_index)
 	_dust.render_priority = -20
@@ -103,17 +117,47 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	var camera := get_viewport().get_camera_3d()
+	if wrath:
+		_tick_damage(delta)
 	if camera:
 		_update_weather(camera.global_position)
+		if wrath:
+			_lightning.advance(delta, self, camera, $"../TerrainManager", _half_width, _wake_m, _intensity)
 		var p := to_local(camera.global_position)
 		if p.x < -_wake_m - 1400.0 or (_age > lead_seconds + 60.0 and (absf(p.z) > 3000.0 or p.x > 1500.0)):
 			queue_free()
+
+
+func _exposed_rider() -> bool:
+	return wrath and not _board.is_run_ended() and not _board.is_underground() and exposure(_board.global_position) >= 0.5
+
+
+func _tick_damage(delta: float) -> void:
+	if not _exposed_rider():
+		_damage_time = 0.0
+		return
+	_damage_time += delta
+	while _damage_time >= 1.0:
+		_damage_time -= 1.0
+		$"../PlayerRig/PlayerHealth".take_damage(1)
+
+
+func _on_bolt(path: PackedVector3Array) -> void:
+	if not _exposed_rider():
+		return
+	var rider := _board.global_position + Vector3.UP * 0.7
+	for i in path.size() - 1:
+		var closest := Geometry3D.get_closest_point_to_segment(rider, path[i], path[i + 1])
+		if closest.distance_squared_to(rider) <= HIT_RADIUS * HIT_RADIUS:
+			$"../PlayerRig/PlayerHealth".take_damage(_damage_rng.randi_range(25, 40))
+			return
 
 
 func _exit_tree() -> void:
 	if is_instance_valid(_cycle):
 		_cycle.storm_shadow = 0.0
 		_cycle.storm_dust = 0.0
+		_cycle.wrath_cover = 0.0
 	if is_instance_valid(_streams):
 		_streams.storm_alignment = 0.0
 		_streams.storm_boost = 0.0
@@ -180,6 +224,8 @@ func _update_weather(eye: Vector3) -> void:
 	var grit := lerpf(cover * 0.31, 0.78 + 0.22 * gust, inside)
 	_mix_storm(front, wake, span, inside, gust)
 	_cycle.storm_shadow = cover
+	if wrath:
+		_cycle.wrath_cover = span * smoothstep(-2200.0, 0.0, front) * smoothstep(-1100.0, 0.0, wake)
 	_cycle.storm_dust = grit
 	# The outflow reaches the surface well ahead of the visible dust front.
 	var influence := span * smoothstep(-720.0, 0.0, wake)
@@ -208,6 +254,37 @@ func _voice(stream: AudioStream) -> AudioStreamPlayer:
 	return voice
 
 
+func _on_discharge(point: Vector3, distance: float) -> void:
+	var near := 1.0 - smoothstep(32.0, 65.0, distance)
+	var roll := 1.0 - smoothstep(60.0, 3800.0, distance)
+	if near > 0.0:
+		_report(preload("res://assets/audio/sandstorm/wrath_crack.wav"), point,
+				0.62 * near, _sound_rng.randf_range(0.76, 1.08))
+	if roll > 0.0:
+		# Compress the delay at long range so thunder still reads with its flash.
+		var delay := clampf(distance / 343.0, 0.075, 2.4)
+		var pitch := _sound_rng.randf_range(0.68, 0.94) - 0.1 * (1.0 - roll)
+		create_tween().tween_callback(_report.bind(
+			preload("res://assets/audio/sandstorm/wrath_thunder.wav"), point,
+			roll * (0.84 + 0.32 * near), pitch)).set_delay(delay)
+
+
+func _report(clip: AudioStream, point: Vector3, gain: float, pitch: float) -> void:
+	var voice := AudioStreamPlayer3D.new()
+	voice.stream = clip
+	voice.bus = &"SFX"
+	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+	voice.panning_strength = 0.65
+	voice.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
+	voice.pitch_scale = pitch
+	voice.volume_db = linear_to_db(maxf(0.0001, gain * _intensity))
+	voice.top_level = true
+	add_child(voice)
+	voice.global_position = point
+	voice.finished.connect(voice.queue_free)
+	voice.play()
+
+
 func _mix_storm(front: float, wake: float, span: float, inside: float, gust: float) -> void:
 	var approach := smoothstep(-1800.0, 0.0, front)
 	var tail := smoothstep(-1100.0, 0.0, wake)
@@ -216,7 +293,14 @@ func _mix_storm(front: float, wake: float, span: float, inside: float, gust: flo
 	_loop_gain(_rumble, roar * (0.75 - 0.32 * inside))
 	var wind := span * smoothstep(-450.0, 45.0, front) * smoothstep(-570.0, 0.0, wake)
 	_gale.pitch_scale = 0.88 + 0.18 * gust
-	_loop_gain(_gale, wind * 0.22 + inside * (0.43 + 0.32 * gust))
+	var gale_gain := wind * 0.22 + inside * (0.43 + 0.32 * gust)
+	if wrath:
+		var pressure := span * tail * smoothstep(-2700.0, -80.0, front)
+		_howl.pitch_scale = 0.72 + 0.17 * gust
+		_loop_gain(_howl, pressure * (0.45 + 0.28 * gust) + 0.22 * inside)
+		_impact.pitch_scale = 0.77
+		gale_gain *= 0.74
+	_loop_gain(_gale, gale_gain)
 	# Only strike on the advancing face, never on the retreating edge.
 	if not _struck and inside >= 0.5 and wake > 0.0:
 		_struck = true

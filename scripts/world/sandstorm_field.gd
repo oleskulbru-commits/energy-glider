@@ -13,11 +13,17 @@ const QUIET_LEVELS := 5
 var _wall: Wall
 var _visited := {}
 var _last_storm := 0
+var _wrath_used := false
 
 
 func _ready() -> void:
+	_director.eon_collected.connect(_on_eon_collected)
 	_director.player_died.connect(_on_death.unbind(1))
 	$"../DayNightCycle".skipped_to_dawn.connect(_on_time_skip)
+
+
+func _on_eon_collected() -> void:
+	_wrath_used = false
 
 
 func _on_time_skip() -> void:
@@ -35,6 +41,10 @@ static func eligible(roll: int, rescue: bool, level: int, last_storm: int) -> bo
 	if last_storm > 0 and absi(level - last_storm) <= QUIET_LEVELS:
 		return false
 	return roll < (10 if rescue else 5)
+
+
+static func is_wrath(roll: int, rescue: bool) -> bool:
+	return rescue and roll < 20
 
 
 static func travel_direction(roll: int) -> Vector3:
@@ -79,10 +89,13 @@ func _physics_process(_delta: float) -> void:
 	var speed := GliderPhysics.cruise_speed_for(_board.get_speed_bonus())
 	var direction := travel_direction(rng.randi_range(0, 99)).rotated(
 		Vector3.UP, deg_to_rad(rng.randf_range(-20.0, 20.0)))
-	_spawn(predict(start, target, speed, seconds), direction, seconds, Wall.size_for_roll(rng.randi_range(0, 99)))
+	# Roll the variant last so established seeds keep their size and approach.
+	var size_index := Wall.size_for_roll(rng.randi_range(0, 99))
+	var wrath := is_wrath(rng.randi_range(0, 99), rescue)
+	_spawn(predict(start, target, speed, seconds), direction, seconds, size_index, wrath)
 
 
-func _spawn(point: Vector3, direction: Vector3, seconds: float, size_index: int) -> void:
+func _spawn(point: Vector3, direction: Vector3, seconds: float, size_index: int, wrath := false) -> void:
 	if _mirages.trial_active():
 		return
 	_last_storm = LevelRun.level_at_world_x(_board.global_position.x, _terrain.run_origin.x)
@@ -90,6 +103,9 @@ func _spawn(point: Vector3, direction: Vector3, seconds: float, size_index: int)
 	_tunnels.clear_for_sandstorm()
 	_wall = Wall.new()
 	_wall.name = "Sandstorm"
+	_wall.wrath = wrath and not _wrath_used
+	if _wall.wrath:
+		_wrath_used = true
 	_wall.intercept = point
 	_wall.lead_seconds = seconds
 	_wall.size_index = size_index

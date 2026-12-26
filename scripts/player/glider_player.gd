@@ -2154,9 +2154,7 @@ func _update_charge(delta: float) -> void:
 		return
 	var solar := CHARGE_SOLAR_RECHARGE * delta
 	if _is_daytime():
-		var storm = Sandstorm.at(self)
-		if storm != null:
-			solar *= lerpf(1.0, Sandstorm.SOLAR_RATE, storm.exposure(global_position))
+		solar *= _solar_multiplier()
 		if _charge < CHARGE_MAX:
 			_charge = minf(_charge + solar, CHARGE_MAX)
 		else:
@@ -2718,10 +2716,20 @@ func get_power_ratio() -> float:
 	return get_charge_ratio()
 
 
+func _solar_multiplier() -> float:
+	var storm = Sandstorm.at(self)
+	if storm == null:
+		return 1.0
+	var strength: float = storm.exposure(global_position)
+	if storm.wrath:
+		return 1.0 - smoothstep(0.0, 0.5, strength)
+	return lerpf(1.0, Sandstorm.SOLAR_RATE, strength)
+
+
 func is_solar_charging() -> bool:
 	if _run_ended or _is_boost_active() or not _is_daytime():
 		return false
-	return _charge < CHARGE_MAX or _battery < BATTERY_MAX
+	return (_charge < CHARGE_MAX or _battery < BATTERY_MAX) and _solar_multiplier() > 0.0
 
 
 func is_sail_deployed() -> bool:

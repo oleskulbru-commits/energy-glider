@@ -31,6 +31,7 @@ const ICON_FRAME_LEGENDARY := preload("res://assets/ui/upgrade_menu/icon_frame_l
 const IconHostScript := preload("res://scripts/ui/upgrade_icon_host.gd")
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 const ACTION_FONT := preload("res://assets/fonts/Rajdhani-Bold.ttf")
+const UI := preload("res://scripts/ui/menu_style.gd")
 const MOON := preload("res://assets/ui/upgrade_menu/wait_until_dawn_moon.png")
 const TIERS := KeepGoingRewards.TIER_COLORS
 @onready var _track: Control = %RewardTrack
@@ -64,7 +65,11 @@ var _duration_badges: Array[Control] = []
 var _reward_tip: VBoxContainer
 var _claimed_panel: PanelContainer
 var _reward_tip_label: Label
-var _wait_confirmation := ConfirmationDialog.new()
+var _wait_confirmation: Control
+var _wait_confirm_title: Label
+var _wait_confirm_body: Label
+var _wait_ok: Button
+var _wait_cancel: Button
 
 
 @onready var _art = $Root/Center/FrameHost/FrameArt
@@ -95,13 +100,7 @@ func _ready() -> void:
 	visible = false
 	_root.visible = false
 	_wait_button.pressed.connect(_on_wait_pressed)
-	_wait_confirmation.title = "Wait until dawn?"
-	_wait_confirmation.exclusive = true
-	_wait_confirmation.get_label().add_theme_font_size_override("font_size", 22)
-	_wait_confirmation.get_label().add_theme_color_override("font_color", Color("ff7777"))
-	_wait_confirmation.get_cancel_button().text = "Go back"
-	_wait_confirmation.confirmed.connect(_confirm_and_close.bind(true))
-	add_child(_wait_confirmation)
+	_build_wait_confirmation()
 	_keep_button.pressed.connect(_on_keep_pressed)
 	_reroll.name = "SecondOpinion"
 	_hint.add_child(_reroll)
@@ -166,6 +165,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 		_reroll.set_meta("reward_tip", "Second Opinion\nChange all upgrades and keep each rarity.\nWeapon unlocks and empty slots stay in place.\nUnused rerolls are kept.")
 	_refresh_cards()
 	_set_action_tips(restored_hp)
+	_hide_wait_confirmation()
 	visible = true
 	_root.visible = true
 	set_process(true)
@@ -670,6 +670,72 @@ func _wait_warning(director: EonDirector) -> String:
 	return "Waiting costs %d integrity points.\n" % EonDirector.WAIT_DAMAGE + damage
 
 
+func _build_wait_confirmation() -> void:
+	_wait_confirmation = Control.new()
+	_wait_confirmation.name = "WaitConfirmation"
+	_wait_confirmation.visible = false
+	_wait_confirmation.mouse_filter = Control.MOUSE_FILTER_STOP
+	_wait_confirmation.z_index = 40
+	_wait_confirmation.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_wait_confirmation)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.02, 0.03, 0.72)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_wait_confirmation.add_child(dim)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_wait_confirmation.add_child(center)
+	var panel := UI.panel(center, Vector2(780, 0))
+	var stack := UI.stack(panel, 22)
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	_wait_confirm_title = UI.label(stack, "WAIT UNTIL DAWN?", 43, UI.GOLD)
+	_wait_confirm_title.add_theme_font_override("font", UI.TITLE)
+	_wait_confirm_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wait_confirm_body = UI.label(stack, "", 28, Color("ff7777"))
+	_wait_confirm_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wait_confirm_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_wait_confirm_body.custom_minimum_size = Vector2(640, 72)
+	var actions := UI.row(stack, 22)
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	_wait_cancel = UI.button(actions, "GO BACK", _hide_wait_confirmation)
+	_wait_ok = UI.button(actions, "WAIT UNTIL DAWN", _confirm_wait, true)
+	for button in [_wait_cancel, _wait_ok]:
+		button.custom_minimum_size = Vector2(280, 68)
+	var menu_audio := get_node_or_null("/root/MenuAudio") as MenuAudioPlayer
+	if menu_audio != null:
+		menu_audio.watch(_wait_cancel)
+		menu_audio.watch(_wait_ok)
+
+
+func _show_wait_confirmation(director: EonDirector) -> void:
+	var fatal := director.integrity_at_dawn() <= 0.000001
+	_wait_confirm_title.text = "END THIS RUN?" if fatal else "WAIT UNTIL DAWN?"
+	_wait_confirm_body.text = _wait_warning(director)
+	_wait_ok.text = "END RUN" if fatal else "WAIT UNTIL DAWN"
+	_wait_confirmation.show()
+	_wait_cancel.grab_focus()
+
+
+func _hide_wait_confirmation() -> void:
+	if _wait_confirmation != null:
+		_wait_confirmation.hide()
+
+
+func _confirm_wait() -> void:
+	_hide_wait_confirmation()
+	_confirm_and_close(true)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _wait_confirmation == null or not _wait_confirmation.visible:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		_hide_wait_confirmation()
+		get_viewport().set_input_as_handled()
+
+
 func _on_wait_pressed() -> void:
 	if _tower != null and _tower.is_bonus:
 		return
@@ -678,11 +744,7 @@ func _on_wait_pressed() -> void:
 		if _wait_button.disabled or _wait_confirmation.visible:
 			return
 		_hide_reward_tip()
-		_wait_confirmation.dialog_text = _wait_warning(director)
-		_wait_confirmation.ok_button_text = "End run" if director.integrity_at_dawn() <= 0.000001 else "Wait until dawn"
-		_wait_confirmation.reset_size()
-		_wait_confirmation.popup_centered()
-		_wait_confirmation.get_cancel_button().grab_focus()
+		_show_wait_confirmation(director)
 		return
 	_confirm_and_close(true)
 
@@ -1092,7 +1154,7 @@ func _wait_until_dawn() -> void:
 
 
 func _close() -> void:
-	_wait_confirmation.hide()
+	_hide_wait_confirmation()
 	_keep_flash = 0.0
 	_reward_hover = false
 	set_process(false)
