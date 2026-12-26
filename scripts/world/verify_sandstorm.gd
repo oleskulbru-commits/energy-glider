@@ -196,6 +196,43 @@ func _run() -> void:
 	await create_timer(0.25).timeout
 	reports = field._wall.find_children("*", "AudioStreamPlayer3D", false, false)
 	_check(reports.size() == 2, "Delayed thunder follows the crack")
+	var wrath := field._wall as GliderPlayer.Sandstorm
+	var weather_bus := wrath._weather_bus
+	_check(wrath._chime.playing and wrath._howl.bus == weather_bus, "Opening cue and isolated Wrath mix")
+	wrath._update_opening(2.5)
+	var pos := board.global_position
+	var local := wrath.to_local(pos)
+	var centre := local.z - (wrath._passage_center(wrath.FRONT_M - local.x) - wrath._opening_z)
+	wrath._opening_z = centre + wrath.PASSAGE_RADIUS + 1.0
+	var full_push := wrath.push_velocity(pos, false, 0.0)
+	var full_drift := wrath.crosswind(pos, Vector3.BACK)
+	wrath._opening_z = centre
+	for side in [-1.0, 1.0]:
+		var aim := pos + wrath.global_basis.z * float(side) * 5.0
+		var contact := wrath.intercept_lightning(aim)
+		_check(is_equal_approx(wrath.to_local(contact).z - local.z, float(side) * wrath.PASSAGE_RADIUS), "Lightning caught on nearest curtain")
+		_check(wrath._passage_material.get_shader_parameter("strike_side") == side, "Only the struck curtain responds")
+		var outside := pos + wrath.global_basis.z * float(side) * 30.0
+		_check(wrath.intercept_lightning(outside) == outside, "Outside lightning keeps its target")
+	wrath._mix_grace(0.5)
+	_check(wrath._haven.playing and wrath._haven.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "Looping passage ambience")
+	_check(wrath._haven.bus == &"SFX" and wrath._muffle.cutoff_hz < 500.0, "Only the storm is muffled")
+	_check(wrath._chime.playing and wrath._chime.pitch_scale < 0.7, "Lower entry chime")
+	_check(wrath.exposure(pos) >= 0.5 and wrath.rider_exposure(pos) == 0.0, "Passage shelters only the rider")
+	_check(wrath.interference(pos) == 0.0, "Compass restored")
+	_check(wrath.push_velocity(pos, false, 0.0).is_equal_approx(full_push * 0.2), "Passage retains light wind")
+	_check(is_equal_approx(wrath.crosswind(pos, Vector3.BACK), full_drift * 0.2), "Passage reduces steering drift")
+	health.current = 50
+	wrath._tick_damage(2.0)
+	wrath._on_bolt(PackedVector3Array([pos + Vector3.UP * 30.0, pos, pos + Vector3.DOWN]))
+	_check(health.current == 50, "Passage blocks attrition and direct lightning")
+	board._charge = 0.0
+	board._update_charge(1.0)
+	_check(board._charge > 0.0 and board._solar_multiplier() == 1.0, "Passage restores solar charging")
+	wrath._opening_z = centre - wrath.PASSAGE_RADIUS - 1.0
+	wrath._mix_grace(0.7)
+	_check(wrath._muffle.cutoff_hz > 19000.0, "Storm returns outside the passage")
+	_check(wrath.interference(pos) > 0.0 and wrath.rider_exposure(pos) >= 0.5, "Leaving restores compass disruption")
 	board._charge = 0.0
 	board._update_charge(1.0)
 	_check(board._charge == 0.0 and not board.is_solar_charging(), "Wrath shuts down solar charging")
@@ -209,7 +246,6 @@ func _run() -> void:
 	_check(health.current == 50, "No early damage")
 	field._wall._tick_damage(1.25)
 	_check(health.current == 48, "One damage per second")
-	var pos := board.global_position
 	field._wall._on_bolt(PackedVector3Array([pos + Vector3(4, 30, 0), pos + Vector3(4, -1, 0)]))
 	_check(health.current == 48, "Lightning near miss")
 	field._wall._on_bolt(PackedVector3Array([pos + Vector3.UP * 30.0, pos, pos + Vector3.DOWN]))
@@ -220,14 +256,21 @@ func _run() -> void:
 	paused = true
 	world.get_node("UpgradeTowerMenu")._wait_until_dawn()
 	_check(field._wall == null and GliderPlayer.Sandstorm.at(board) == null, "Rest removes the wall immediately")
+	_check(AudioServer.get_bus_index(weather_bus) == -1, "Rest releases the Wrath audio bus")
 	_check(cycle.storm_shadow == 0.0 and cycle.storm_dust == 0.0, "Dawn clears storm lighting")
 	_check(not field._funnels.storm_active and not field._tunnels.storm_active, "Rest restores weather spawning")
 	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0, true)
 	_check(not field._wall.wrath, "A second Wrath becomes an ordinary storm even after resting")
+	field._wall._age = 20.0
+	field._wall._process(0.0)
+	_check(field._wall._passage_material == null, "Ordinary storms have no passage")
 	field._on_time_skip()
 	field._on_eon_collected()
 	field._spawn(board.global_position, Vector3.RIGHT, 35.0, 0, true)
 	_check(field._wall.wrath, "EON pickup restores Wrath eligibility")
+	field._wall._age = 20.0
+	field._wall._process(0.0)
+	_check(field._wall._passage_material != null, "The next recovery's Wrath also opens a passage")
 	field._on_time_skip()
 	paused = false
 

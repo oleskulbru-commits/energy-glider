@@ -20,6 +20,7 @@ var wrath := false
 var _opening_age := -1.0
 var _opening_z := 0.0
 const PASSAGE_RADIUS := 25.0
+const PASSAGE_WIND := 0.20
 var _passage_material: ShaderMaterial
 var _bend_sign := 1.0
 const HIT_RADIUS := 1.5
@@ -27,6 +28,13 @@ var _damage_time := 0.0
 var _damage_rng := RandomNumberGenerator.new()
 var _lightning: MeshInstance3D
 var _howl: AudioStreamPlayer
+var _weather_bus := &"SFX"
+var _muffle: AudioEffectLowPassFilter
+var _haven: AudioStreamPlayer
+var _chime: AudioStreamPlayer
+var _shelter_mix := 0.0
+var _was_sheltered := false
+var _next_chime := 0.0
 var _sound_rng := RandomNumberGenerator.new()
 var _entered_at := -1.0
 var _intensity := 1.0
@@ -77,6 +85,7 @@ func _ready() -> void:
 	_dust.shader = WALL
 	_dust.set_shader_parameter("wrath", wrath)
 	if wrath:
+		_setup_grace_audio()
 		_lightning = preload("res://scripts/world/storm_lightning.gd").new()
 		add_child(_lightning)
 		_lightning.discharged.connect(_on_discharge)
@@ -124,6 +133,7 @@ func _process(delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if wrath:
 		_update_opening(delta)
+		_mix_grace(delta)
 		_tick_damage(delta)
 	if camera:
 		_update_weather(camera.global_position)
@@ -148,6 +158,9 @@ func _update_opening(delta: float) -> void:
 		_build_passage()
 		_dust.set_shader_parameter("opening_z", _opening_z)
 		_opening_age = 0.0
+		_chime.pitch_scale = 0.86
+		_chime.volume_linear = 1.35
+		_chime.play()
 	_opening_age += delta
 	_dust.set_shader_parameter("opening", minf(_opening_age / 2.5, 1.0))
 	_passage_material.set_shader_parameter("age", _opening_age)
@@ -171,8 +184,11 @@ func _build_passage() -> void:
 		for i in steps + 1:
 			var metres := lerpf(-80.0, length_m + 80.0, float(i) / steps)
 			var z := _passage_center(metres) + PASSAGE_RADIUS * float(side)
+			var slope := (_passage_center(metres + 1.0) - _passage_center(metres - 1.0)) * 0.5
 			for y in [-160.0, 240.0]:
 				surface.set_uv(Vector2(metres, y))
+				surface.set_uv2(Vector2(side, 0.0))
+				surface.set_normal(Vector3(slope, 0.0, 1.0).normalized())
 				surface.add_vertex(Vector3(FRONT_M - metres, y - 255.0, z))
 			if i > 0:
 				var base := 2 * (i - 1) + (2 * (steps + 1) if side > 0 else 0)
@@ -190,8 +206,42 @@ func _build_passage() -> void:
 	add_child(curtains)
 
 
+func in_passage(point: Vector3) -> bool:
+	if not wrath or _opening_age < 0.0:
+		return false
+	var p := to_local(point)
+	var metres := FRONT_M - p.x
+	# Include the softly fading ends where the storm still affects charging.
+	if metres < -65.0 or metres > LENGTHS_M[size_index] + 65.0:
+		return false
+	var radius := PASSAGE_RADIUS * smoothstep(0.4, 2.5, _opening_age)
+	return radius > 0.0 and absf(p.z - _passage_center(metres)) <= radius
+
+
+func intercept_lightning(target: Vector3) -> Vector3:
+	if not in_passage(target):
+		return target
+	var p := to_local(target)
+	var metres := FRONT_M - p.x
+	var centre := _passage_center(metres)
+	var side := 1.0 if p.z >= centre else -1.0
+	p.z = centre + side * PASSAGE_RADIUS
+	var hit := to_global(p)
+	hit.y = $"../TerrainManager".sample_height(hit.x, hit.z) + 12.0
+	_passage_material.set_shader_parameter("strike_position", to_local(hit))
+	_passage_material.set_shader_parameter("strike_side", side)
+	_passage_material.set_shader_parameter("strike_time", _opening_age)
+	_passage_material.set_shader_parameter("strike_gain", 0.18 if GameSettings.preferences.get("reduced", false) else 1.0)
+	return hit
+
+
+# Keep the storm itself active for weather, enemies and the lifetime clock.
+func rider_exposure(point: Vector3) -> float:
+	return 0.0 if in_passage(point) else exposure(point)
+
+
 func _exposed_rider() -> bool:
-	return wrath and not _board.is_run_ended() and not _board.is_underground() and exposure(_board.global_position) >= 0.5
+	return wrath and not _board.is_run_ended() and not _board.is_underground() and rider_exposure(_board.global_position) >= 0.5
 
 
 func _tick_damage(delta: float) -> void:
@@ -216,6 +266,10 @@ func _on_bolt(path: PackedVector3Array) -> void:
 
 
 func _exit_tree() -> void:
+	if _muffle != null:
+		var index := AudioServer.get_bus_index(_weather_bus)
+		if index > 0:
+			AudioServer.remove_bus(index)
 	if is_instance_valid(_cycle):
 		_cycle.storm_shadow = 0.0
 		_cycle.storm_dust = 0.0
@@ -247,12 +301,18 @@ func _front(p: Vector3, altitude: float) -> float:
 
 ## Weak radio noise precedes the wall and lingers briefly behind it.
 func interference(point: Vector3) -> float:
+	if in_passage(point):
+		return 0.0
 	var p := to_local(point)
 	return _span(p) * smoothstep(-520.0, 0.0, _front(p, point.y)) * smoothstep(-260.0, 0.0, p.x + _wake_m)
 
 
+func _wind_strength(point: Vector3) -> float:
+	return exposure(point) * (PASSAGE_WIND if in_passage(point) else 1.0)
+
+
 func push_velocity(point: Vector3, airborne: bool, brake: float) -> Vector3:
-	var strength := exposure(point)
+	var strength := _wind_strength(point)
 	if strength <= 0.0:
 		return Vector3.ZERO
 	var pulse := smoothstep(0.55, 0.94, _gust(to_local(point).z))
@@ -265,7 +325,7 @@ func _gust(lateral: float) -> float:
 
 
 func crosswind(point: Vector3, nose: Vector3) -> float:
-	var strength := exposure(point)
+	var strength := _wind_strength(point)
 	if strength <= 0.0:
 		return 0.0
 	# Roll the outflow sideways in irregular gusts, independent of frame rate.
@@ -316,9 +376,49 @@ func _update_weather(eye: Vector3) -> void:
 		_sand.set_shader_parameter("strength", grit)
 
 
+func _setup_grace_audio() -> void:
+	# The sanctuary bypasses the storm filter but still follows the SFX slider.
+	_haven = _voice(preload("res://assets/audio/sandstorm/haven.wav"))
+	_chime = _voice(preload("res://assets/audio/sandstorm/grace.wav"))
+	_weather_bus = StringName("Wrath_%s" % get_instance_id())
+	AudioServer.add_bus()
+	var index := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(index, _weather_bus)
+	AudioServer.set_bus_send(index, &"SFX")
+	_muffle = AudioEffectLowPassFilter.new()
+	_muffle.cutoff_hz = 20000.0
+	_muffle.resonance = 0.5
+	AudioServer.add_bus_effect(index, _muffle)
+
+
+func _mix_grace(delta: float) -> void:
+	if _opening_age < 0.0:
+		return
+	var point := _board.global_position
+	var sheltered := in_passage(point)
+	if sheltered and not _was_sheltered and _age >= _next_chime:
+		_chime.pitch_scale = 0.61
+		_chime.volume_linear = 1.05 * _intensity
+		_chime.play()
+		_next_chime = _age + 7.5
+	_was_sheltered = sheltered
+	# Pull the roar away quickly on entry, then let it swell back outside.
+	var target := 1.0 if sheltered else 0.0
+	_shelter_mix = move_toward(_shelter_mix, target, delta / (0.38 if sheltered else 0.65))
+	var calm := smoothstep(0.0, 1.0, _shelter_mix)
+	_muffle.cutoff_hz = 20000.0 * pow(420.0 / 20000.0, calm)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(_weather_bus), -16.0 * calm)
+	var p := to_local(point)
+	var metres := FRONT_M - p.x
+	var edge := absf(p.z - _passage_center(metres)) - PASSAGE_RADIUS
+	var halo := (1.0 - smoothstep(0.0, 90.0, edge)) * smoothstep(-180.0, 0.0, metres)
+	halo *= smoothstep(-110.0, 0.0, LENGTHS_M[size_index] - metres)
+	_loop_gain(_haven, _intensity * (0.13 * halo + 0.52 * calm))
+
+
 func _voice(stream: AudioStream) -> AudioStreamPlayer:
 	var voice := AudioStreamPlayer.new()
-	voice.bus = &"SFX"
+	voice.bus = _weather_bus
 	voice.stream = stream
 	add_child(voice)
 	return voice
@@ -342,7 +442,7 @@ func _on_discharge(point: Vector3, distance: float) -> void:
 func _report(clip: AudioStream, point: Vector3, gain: float, pitch: float) -> void:
 	var voice := AudioStreamPlayer3D.new()
 	voice.stream = clip
-	voice.bus = &"SFX"
+	voice.bus = _weather_bus
 	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
 	voice.panning_strength = 0.65
 	voice.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
@@ -374,7 +474,8 @@ func _mix_storm(front: float, wake: float, span: float, inside: float, gust: flo
 	# Only strike on the advancing face, never on the retreating edge.
 	if not _struck and inside >= 0.5 and wake > 0.0:
 		_struck = true
-		_impact.play()
+		if not _was_sheltered:
+			_impact.play()
 
 
 func _loop_gain(voice: AudioStreamPlayer, gain: float) -> void:

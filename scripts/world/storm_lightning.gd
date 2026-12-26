@@ -19,6 +19,8 @@ var _elapsed := 1.0
 var _center: Vector3
 var _eye: Vector3
 var _width: float
+var _intercepted := false
+var _strike_origin: Vector3
 
 
 func _ready() -> void:
@@ -61,12 +63,15 @@ func advance(delta: float, wall, camera: Camera3D, terrain: TerrainManager,
 		pulse = maxf(exp(-_elapsed * 13.0), 0.72 * exp(-absf(_elapsed - 0.134) * 24.0))
 	var power := pulse * intensity * (0.18 if reduced else 1.0)
 	visible = power > 0.005
+	if visible and _intercepted:
+		# Keep the contact point attached to the moving curtain during the afterflash.
+		global_position = wall.global_position - _strike_origin
 	_arc.albedo_color = Color(1, 1, 1, power * _bolt_alpha)
 	_light.light_energy = 38.0 * power
 	var dust := wall.material_override as ShaderMaterial
 	dust.set_shader_parameter("flash", power * _flash_gain)
 	if visible:
-		dust.set_shader_parameter("discharge", wall.to_local(_center))
+		dust.set_shader_parameter("discharge", wall.to_local(_center + global_position))
 
 
 static func band_for_roll(roll: int) -> Vector2:
@@ -105,13 +110,21 @@ func _select_target(wall, eye: Vector3, terrain: TerrainManager, half_width: flo
 
 
 func _strike(wall) -> void:
-	var end := _target
+	global_position = Vector3.ZERO
+	_strike_origin = wall.global_position
+	# Resolve against the curtain at discharge, after the world-space lock delay.
+	var end: Vector3 = _target if _horizontal else wall.intercept_lightning(_target)
+	_intercepted = end != _target
 	var distance := _eye.distance_to(end)
 	_bolt_alpha = 1.0 - smoothstep(35.0, 200.0, distance) if _interior else 1.0
 	_flash_gain = lerpf(1.1, 0.25, smoothstep(40.0, 1100.0, distance)) if _interior else 1.15
 	_light.global_position = end + Vector3.UP * 8.0
 	var side: Vector3 = wall.global_basis.z
 	var start := end + Vector3.UP * _rng.randf_range(255.0, 345.0) + side * _rng.randf_range(-85.0, 85.0)
+	if _intercepted:
+		var outward := signf((end - _target).dot(side))
+		start += side * outward * 110.0
+		_light.global_position = end
 	if _horizontal:
 		start = end - side * signf(wall.to_local(end).z) * _rng.randf_range(300.0, 560.0) + Vector3.UP * 65.0
 		_light.global_position = end
@@ -135,7 +148,8 @@ func _branch(start: Vector3, end: Vector3, weight: float, forks: int) -> void:
 			refined.append((a+b)*0.5 + offset * a.distance_to(b) * 0.19)
 			refined.append(b)
 		points = refined
-	if forks > 0:
+	# The shield absorbs the whole bolt. Never redirect damage onto a nearby rider.
+	if forks > 0 and not _intercepted:
 		bolt_formed.emit(points)
 	var previous := Vector3.ZERO
 	for i in points.size() - 1:

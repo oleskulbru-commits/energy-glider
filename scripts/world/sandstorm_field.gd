@@ -2,7 +2,6 @@ extends Node
 
 const Wall := preload("res://scripts/world/sandstorm_wall.gd")
 const QUIET_LEVELS := 5
-@export var preview_wrath_at_start := true
 
 @onready var _terrain: TerrainManager = $"../TerrainManager"
 @onready var _board: GliderPlayer = $"../PlayerRig/Glider"
@@ -78,10 +77,6 @@ func _physics_process(_delta: float) -> void:
 	if _visited.has(key):
 		return
 	_visited[key] = true
-	if preview_wrath_at_start and not rescue and level == 1 and _director.retry_count == 0:
-		_spawn(start, Vector3.RIGHT, 25.0, 2, true)
-		_wrath_used = false # Preview does not consume the next recovery's Wrath.
-		return
 	if is_instance_valid(_wall) or _boss.has_living_boss():
 		return
 	var rng := RandomNumberGenerator.new()

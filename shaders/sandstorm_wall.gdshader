@@ -154,7 +154,7 @@ void fragment() {
 		haze += vec3(0.23, 0.29, 0.5) * flash * (0.12 + facing * facing);
 		veil = smoothstep(5.0, 24.0, scene_distance);
 		veil = mix(veil, smoothstep(20.0, 210.0, scene_distance), passage_clear);
-		haze = mix(haze, vec3(0.32, 0.285, 0.25), passage_clear);
+		haze = mix(haze, vec3(0.135, 0.125, 0.12), passage_clear);
 		alpha *= 1.0 - passage_clear;
 	}
 	ALPHA = mix(alpha, veil, immersion);

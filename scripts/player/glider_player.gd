@@ -2720,7 +2720,7 @@ func _solar_multiplier() -> float:
 	var storm = Sandstorm.at(self)
 	if storm == null:
 		return 1.0
-	var strength: float = storm.exposure(global_position)
+	var strength: float = storm.rider_exposure(global_position)
 	if storm.wrath:
 		return 1.0 - smoothstep(0.0, 0.5, strength)
 	return lerpf(1.0, Sandstorm.SOLAR_RATE, strength)

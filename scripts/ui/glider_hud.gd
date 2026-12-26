@@ -892,7 +892,7 @@ func _update_compass(delta: float) -> void:
 	var track_pos := _tracking_position()
 	var storm = GliderPlayer.Sandstorm.at(_player)
 	var noise: float = storm.interference(track_pos) if storm != null else 0.0
-	var inside: float = storm.exposure(track_pos) if storm != null else 0.0
+	var inside: float = storm.rider_exposure(track_pos) if storm != null else 0.0
 	_compass_bar.update_signal(delta, noise, inside, GameSettings.preferences.get("reduced", false))
 	_compass_bar.set_poi_bearing(NAN)
 	_compass_bar.set_outpost_bearings(_resolve_outpost_bearings(track_pos))
