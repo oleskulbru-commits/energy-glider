@@ -190,8 +190,9 @@ func _verify_aim_lock_reticles_hud() -> void:
 	preview_rig.add_child(preview_rifle)
 	hud._rig = preview_rig
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
-	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Always-on reticles should preview the current lock")
-	_fail_unless(hud._aim_reticle_pool[0].target == near, "Always-on preview should match held aim")
+	_fail_unless(hud.visible_aim_lock_reticle_count() == 0, "Idle auto fire should not show a preview")
+	hud._update_aim_lock_reticles(true, true, Bracket.LOCK_SEC)
+	_fail_unless(hud._aim_reticle_pool[0].target == near and hud._aim_reticle_pool[0]._weapon_mask == 1, "Held aim previews the rifle")
 	hud._rig = null
 	hud._update_aim_lock_reticles(true, false, Bracket.RELEASE_SEC)
 	preview_rig.free()
@@ -203,21 +204,19 @@ func _verify_aim_lock_reticles_hud() -> void:
 	missile.launch(Vector3.ZERO, far)
 	bullet.launch(Vector3.ZERO, far, Vector3.LEFT)
 	_fail_unless(hud._collect_fired_targets() == [far], "Mark the actual shared target only once")
-	hud._bracket_for(far, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 1, "Shared lock draws only once")
 	var original := hud._aim_reticle_pool[0]
 	_fail_unless(original.get_instance_shader_parameter(&"cues") == Vector2(0.5, 0.0),
 			"Always-on reticles should animate through the same acquisition as manual aim")
-	hud._bracket_for(far, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC * 0.5)
+	_fail_unless(original.get_instance_shader_parameter(&"weapon_mask") == 9, "Shared rifle and rocket segments")
 	_fail_unless(original.self_modulate == Bracket.MINT and original.get_instance_shader_parameter(&"cues") == Vector2.RIGHT,
 			"Always-on preview should show the full mint lock")
 	missile._target = near
 	_fail_unless(hud._collect_fired_targets().size() == 2, "Follow a missile changing targets")
-	hud._bracket_for(far, false).tracked = true
-	hud._bracket_for(near, false).tracked = true
 	hud._update_aim_lock_reticles(true, false, Bracket.LOCK_SEC)
+	_fail_unless(original._weapon_mask == 1 and hud._aim_reticle_pool[1]._weapon_mask == 8, "Rocket segment follows retargeting")
 	_fail_unless(hud.visible_aim_lock_reticle_count() == 2, "Both current targets need brackets")
 	_fail_unless(original.target == far, "Reordering must not move a lock to another enemy")
 	far.free()

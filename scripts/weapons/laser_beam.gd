@@ -68,7 +68,7 @@ func begin(
 	_next_tick = AutoLaser.TICK_SEC
 	_target = target
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
-	WeaponTargeting.watch_shot(target)
+	WeaponTargeting.watch_shot(target, self)
 	_bounce_count = maxi(bounce_count, 0)
 	_bounce_range = maxf(bounce_range, 0.0)
 	_acquire_range = maxf(acquire_range, 0.0)
@@ -134,7 +134,7 @@ func _deal_tick(
 		_hurt_living(_hops[i], damage_bonus, crit_chance, rng, false, i + 1)
 
 
-## Aimed beams share the reticle lock. Idle beams exclude other active primaries.
+## Reserve the other beams’ primaries when spreading a volley.
 func _follow_active_targets(
 	origin: Vector3, facing: Vector3, pills: Array, rng: RandomNumberGenerator, scan: AutoLaser.LockScan
 ) -> void:
@@ -142,7 +142,9 @@ func _follow_active_targets(
 	var current := _target if _is_living(_target) else null
 	var owner := get_parent() as AutoLaser
 	var exclude: Dictionary = {}
-	if owner != null and not owner.is_weapon_aiming():
+	if owner != null and scan.spread:
+		exclude = owner._claimed_lock_ids(self)
+	elif owner != null and not owner.is_weapon_aiming():
 		exclude = owner._claimed_lock_ids()
 		if current != null:
 			exclude.erase(current.get_instance_id())
@@ -150,7 +152,7 @@ func _follow_active_targets(
 	if next == _target:
 		return
 	_target = next
-	WeaponTargeting.watch_shot(next)
+	WeaponTargeting.watch_shot(next, self)
 	_rebuild_hops(pills, rng)
 
 

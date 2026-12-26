@@ -17,6 +17,11 @@ var intercept: Vector3
 var lead_seconds: float
 var size_index := 0
 var wrath := false
+var _opening_age := -1.0
+var _opening_z := 0.0
+const PASSAGE_RADIUS := 25.0
+var _passage_material: ShaderMaterial
+var _bend_sign := 1.0
 const HIT_RADIUS := 1.5
 var _damage_time := 0.0
 var _damage_rng := RandomNumberGenerator.new()
@@ -118,6 +123,7 @@ func _process(delta: float) -> void:
 		return
 	var camera := get_viewport().get_camera_3d()
 	if wrath:
+		_update_opening(delta)
 		_tick_damage(delta)
 	if camera:
 		_update_weather(camera.global_position)
@@ -126,6 +132,62 @@ func _process(delta: float) -> void:
 		var p := to_local(camera.global_position)
 		if p.x < -_wake_m - 1400.0 or (_age > lead_seconds + 60.0 and (absf(p.z) > 3000.0 or p.x > 1500.0)):
 			queue_free()
+
+
+func _update_opening(delta: float) -> void:
+	if _opening_age < 0.0:
+		var rider := to_local(_board.global_position)
+		if rider.x > FRONT_M + 800.0:
+			return
+		# Sample the full front uniformly, leaving room for the 310 m fade and the opening.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([$"../TerrainManager".world_seed, intercept, rotation.y, "grace"])
+		var limit := _half_width - 350.0
+		_opening_z = rng.randf_range(-limit, limit)
+		_bend_sign = -1.0 if _opening_z > 0.0 else 1.0
+		_build_passage()
+		_dust.set_shader_parameter("opening_z", _opening_z)
+		_opening_age = 0.0
+	_opening_age += delta
+	_dust.set_shader_parameter("opening", minf(_opening_age / 2.5, 1.0))
+	_passage_material.set_shader_parameter("age", _opening_age)
+	_passage_material.set_shader_parameter("strength", _intensity * smoothstep(0.4, 2.5, _opening_age))
+
+
+# Distance runs from the mouth to the wake in storm space. Ease into the
+# first bend so the luminous front and the passage share a straight entrance.
+func _passage_center(metres: float) -> float:
+	var t := maxf(0.0, metres - 65.0)
+	var bend := 38.0 * sin(t * TAU / 710.0) + 11.0 * sin(t * TAU / 470.0)
+	return _opening_z + _bend_sign * smoothstep(0.0, 150.0, t) * bend
+
+
+func _build_passage() -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var length_m: float = LENGTHS_M[size_index]
+	var steps := ceili((length_m + 160.0) / 5.0)
+	for side in [-1.0, 1.0]:
+		for i in steps + 1:
+			var metres := lerpf(-80.0, length_m + 80.0, float(i) / steps)
+			var z := _passage_center(metres) + PASSAGE_RADIUS * float(side)
+			for y in [-160.0, 240.0]:
+				surface.set_uv(Vector2(metres, y))
+				surface.add_vertex(Vector3(FRONT_M - metres, y - 255.0, z))
+			if i > 0:
+				var base := 2 * (i - 1) + (2 * (steps + 1) if side > 0 else 0)
+				for index in [0, 1, 2, 2, 1, 3]:
+					surface.add_index(base + index)
+	var curtains := MeshInstance3D.new()
+	curtains.mesh = surface.commit()
+	curtains.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_passage_material = ShaderMaterial.new()
+	_passage_material.shader = preload("res://shaders/grace_passage.gdshader")
+	_passage_material.render_priority = -19
+	_passage_material.set_shader_parameter("length_m", length_m)
+	_passage_material.set_shader_parameter("billows", SKY.get_shader_parameter("cloud_noise"))
+	curtains.material_override = _passage_material
+	add_child(curtains)
 
 
 func _exposed_rider() -> bool:
@@ -222,6 +284,14 @@ func _update_weather(eye: Vector3) -> void:
 	var inside := exposure(eye)
 	var gust := _gust(p.z)
 	var grit := lerpf(cover * 0.31, 0.78 + 0.22 * gust, inside)
+	if _opening_age >= 0.0:
+		var metres := FRONT_M - p.x
+		var lateral := absf(p.z - _passage_center(metres))
+		var clear := 1.0 - smoothstep(PASSAGE_RADIUS - 8.0, PASSAGE_RADIUS + 4.0, lateral)
+		clear *= smoothstep(-85.0, 0.0, metres) * smoothstep(-85.0, 0.0, LENGTHS_M[size_index] - metres)
+		clear *= smoothstep(0.4, 2.5, _opening_age)
+		_dust.set_shader_parameter("passage_clear", clear)
+		grit *= 1.0 - 0.88 * clear
 	_mix_storm(front, wake, span, inside, gust)
 	_cycle.storm_shadow = cover
 	if wrath:

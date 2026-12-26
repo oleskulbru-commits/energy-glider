@@ -9,6 +9,9 @@ uniform float age;
 uniform float immersion;
 uniform float intensity = 1.0;
 uniform bool wrath = false;
+uniform float opening = 0.0;
+uniform float opening_z;
+uniform float passage_clear = 0.0;
 uniform vec3 discharge;
 uniform float flash;
 
@@ -39,6 +42,35 @@ float dust_field(vec3 p) {
 	edge = min(edge, p.x + wake + turbulence * 0.45);
 	edge = min(edge, bounds.z - abs(p.z) - 80.0 + turbulence * 0.32);
 	return smoothstep(-42.0, 72.0, edge) * clamp(0.64 + broad + curl * 0.65 + grit * 0.6, 0.08, 1.0);
+}
+
+// A hairline of light races up the wall before the two edges pull apart.
+vec3 grace_light(vec3 p, float density) {
+	float height = max(0.0, p.y + 255.0);
+	float tip = smoothstep(0.0, 0.55, opening) * 365.0;
+	float reach = smoothstep(height - 12.0, height + 42.0, tip) * (1.0 - smoothstep(215.0, 360.0, height));
+	float spread = smoothstep(0.12, 1.0, opening - height * 0.00055);
+	float taper = 1.0 - smoothstep(60.0, 360.0, height);
+	float drift = sin(height * 0.039 - age * 1.6) * 2.4 + sin(height * 0.013 + age) * 3.2;
+	float z = abs(p.z - opening_z - drift * (1.0 - taper * 0.75));
+	float width = 2.0 + spread * taper * (25.0 + 4.0 * sin(height * 0.022 - age));
+	float edge = abs(z - width + (density - 0.5) * 7.0);
+	float silk = 0.5 + 0.5 * sin(edge * 0.75 + height * 0.11 - age * 6.0);
+	float rim = exp(-edge * 0.18) * (2.0 + silk * 3.0);
+	float glow = exp(-edge * 0.035) * (0.55 + density);
+	float core = 1.0 - smoothstep(width - 3.0, width + 3.0, z);
+	return reach * smoothstep(0.0, 0.12, opening) * smoothstep(-85.0, 100.0, p.x)
+		* (vec3(1.0, 0.96, 0.86) * (core * 2.2 + rim) + vec3(1.0, 0.56, 0.16) * glow);
+}
+
+float grace_sparks(vec2 uv, float seed) {
+	uv += vec2(sin(uv.y * 0.35 + age + seed) * 0.6, -age * seed);
+	vec2 cell = floor(uv);
+	vec2 offset = fract(sin(vec2(dot(cell, vec2(13.1, 71.7)), dot(cell, vec2(89.2, 17.3)))) * 4375.3);
+	vec2 d = fract(uv) - (0.2 + 0.6 * offset);
+	d.x *= 1.8;
+	float twinkle = smoothstep(0.05, 0.98, sin(age * 4.0 + offset.x * 38.0));
+	return twinkle * (1.0 - smoothstep(0.02, 0.19, length(d)));
 }
 
 void fragment() {
@@ -89,6 +121,9 @@ void fragment() {
 				dust = dust * vec3(0.22, 0.29, 0.41) + vec3(0.011, 0.012, 0.019);
 				vec3 d = (p - discharge) / vec3(310.0, 180.0, 250.0);
 				dust += vec3(0.42, 0.52, 1.0) * flash * exp(-dot(d,d)) * (1.2 - density);
+				if (opening > 0.0 && abs(p.z - opening_z) < 175.0 && p.x > -85.0) {
+					dust += grace_light(p, density);
+				}
 			}
 			float opacity = 1.0 - exp(-density * min(step_m, end - t) * 0.028);
 			color += transmittance * opacity * dust;
@@ -104,10 +139,23 @@ void fragment() {
 	float veil = smoothstep(6.0, 38.0, scene_distance);
 	if (wrath) {
 		outer = mix(lit, vec3(0.21, 0.155, 0.15), 0.32 * smoothstep(50.0, 2200.0, start));
+		if (opening > 0.0 && ray.x < -0.01) {
+			float t_face = (310.0 - origin.x) / ray.x;
+			vec2 face = origin.zy + ray.zy * t_face - vec2(opening_z, -255.0);
+			if (t_face > 0.0 && t_face < scene_distance && abs(face.x) < 125.0) {
+				float band = 1.0 - smoothstep(0.0, 90.0, abs(abs(face.x) - 36.0));
+				float sparks = grace_sparks(face / 8.0, 2.2) + grace_sparks(face / 13.0, 1.1);
+				outer += vec3(5.0, 3.2, 1.1) * sparks * band * smoothstep(0.2, 0.8, opening)
+					* (1.0 - smoothstep(60.0, 260.0, face.y)) * smoothstep(0.0, 90.0, t_face);
+			}
+		}
 		haze = vec3(0.212, 0.20, 0.196) * (1.0 + 0.16 * ray.y);
 		float facing = max(0.0, dot(ray, normalize(discharge - origin)));
 		haze += vec3(0.23, 0.29, 0.5) * flash * (0.12 + facing * facing);
 		veil = smoothstep(5.0, 24.0, scene_distance);
+		veil = mix(veil, smoothstep(20.0, 210.0, scene_distance), passage_clear);
+		haze = mix(haze, vec3(0.32, 0.285, 0.25), passage_clear);
+		alpha *= 1.0 - passage_clear;
 	}
 	ALPHA = mix(alpha, veil, immersion);
 	ALBEDO = mix(outer * alpha, haze * veil, immersion) / max(ALPHA, 0.001);

@@ -801,6 +801,48 @@ static func is_empty_offer(id: StringName) -> bool:
 	return String(id).is_empty()
 
 
+static func tower_tooltip(id: StringName) -> String:
+	if is_empty_offer(id):
+		return ""
+	var title := display_name(id)
+	if is_weapon_unlock(id):
+		match unlock_weapon_family(id):
+			FAMILY_RIFLE: return title + "\nUnlock rapid, accurate gunfire."
+			FAMILY_LASER: return title + "\nUnlock a sustained beam of energy."
+			FAMILY_TESLA: return title + "\nUnlock electric arcs that strike nearby enemies."
+			FAMILY_ROCKET: return title + "\nUnlock rockets that explode on impact."
+			FAMILY_SHOTGUN: return title + "\nUnlock a spread of pellets for close combat."
+	var family := family_of(id)
+	if is_weapon_family(family):
+		var lines := PackedStringArray([title + " only"])
+		for part in weapon_parts(id):
+			lines.append(_tower_stat_label(StringName(part)))
+		return "\n".join(lines)
+	return _tower_stat_label(id)
+
+
+static func _tower_stat_label(id: StringName) -> String:
+	var effect := ""
+	match family_of(id):
+		FAMILY_PROJECTILE: effect = "Fire more projectiles with each attack."
+		FAMILY_ATTACK_SPEED: effect = "Shorten the delay between attacks."
+		FAMILY_DAMAGE: effect = "Deal more damage with each hit."
+		FAMILY_PROJECTILE_SPEED: effect = "Bullets and rockets reach targets faster."
+		FAMILY_GLIDER_SPEED: effect = "Increase your glider’s cruising speed."
+		FAMILY_GLIDE: effect = "Stay airborne longer after jumping."
+		FAMILY_STEERING: effect = "Turn your glider more quickly."
+		FAMILY_HP_REGEN: effect = "Recover health automatically over time."
+		FAMILY_HEALTH: effect = "Increase your maximum health."
+		FAMILY_LUCK: effect = "Improve your odds of finding rarer upgrades."
+		FAMILY_MOMENTUM_RETENTION: effect = "Lose less speed when climbing dunes."
+		FAMILY_CRIT: effect = "Increase the chance of a critical hit."
+		FAMILY_DURATION: effect = "Keep laser beams active longer."
+		FAMILY_PUSHBACK: effect = "Knock enemies farther back on hit."
+		FAMILY_BOUNCE: effect = "Let attacks jump to more enemies."
+		FAMILY_RANGE: effect = "Target enemies from farther away."
+	return display_name(id) + "\n" + effect
+
+
 static func display_name(id: StringName) -> String:
 	if is_empty_offer(id):
 		return "Empty"
@@ -824,7 +866,7 @@ static func display_name(id: StringName) -> String:
 		return "+%d projectiles" % bonus
 	if family == FAMILY_ATTACK_SPEED:
 		var pct := int(round(attack_speed_percent(rarity_of(id)) * 100.0))
-		return "Attack Speed −%d%%" % pct
+		return "Attack Speed +%d%%" % pct
 	if family == FAMILY_DAMAGE:
 		var pct := int(round(damage_percent(rarity_of(id)) * 100.0))
 		return "Damage +%d%%" % pct

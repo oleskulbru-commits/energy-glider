@@ -53,6 +53,10 @@ func _physics_process(delta: float) -> void:
 	_try_start_volley()
 
 
+func get_projectile_count() -> int:
+	return AutoRifle.projectile_count_for(_extra_projectiles())
+
+
 func _try_start_volley() -> bool:
 	if not _spawn_beam():
 		return false
@@ -60,7 +64,7 @@ func _try_start_volley() -> bool:
 	if upgrades != null and upgrades.combat_bonus.extra_attack():
 		_spawn_beam(true)
 	_in_volley = true
-	_pending = AutoRifle.projectile_count_for(_extra_projectiles()) - 1
+	_pending = get_projectile_count() - 1
 	_stagger = AutoRifle.BURST_GAP_SEC if _pending > 0 else 0.0
 	return true
 
@@ -86,7 +90,11 @@ func _spawn_beam(allow_repeat := false) -> bool:
 	var scan := _targeting.scan_for(get_tree(), origin, facing)
 	var aimed := _is_aiming()
 	var exclude := {} if allow_repeat or aimed else _claimed_lock_ids()
-	var target := scan.pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, null, exclude)
+	var target: Node3D
+	if get_projectile_count() > 1:
+		target = scan.volley_pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, _claimed_lock_ids())
+	else:
+		target = scan.pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, null, exclude)
 	if target == null:
 		return false
 	var beam := LaserBeam.new()
@@ -118,11 +126,11 @@ func has_active_beam() -> bool:
 	return false
 
 
-func _claimed_lock_ids() -> Dictionary:
+func _claimed_lock_ids(skip: LaserBeam = null) -> Dictionary:
 	var exclude: Dictionary = {}
 	# Multiple beams may share a primary during aimed fire or Double Trouble.
 	for beam in _beams:
-		if is_instance_valid(beam) and not beam.finished and beam._is_target_alive():
+		if is_instance_valid(beam) and beam != skip and not beam.finished and beam._is_target_alive():
 			exclude[beam._target.get_instance_id()] = true
 	return exclude
 
@@ -131,6 +139,7 @@ func _claimed_lock_ids() -> Dictionary:
 class LockScan:
 	var shared: WeaponTargeting.Scan
 	var aimed := true
+	var spread := false
 
 	func invalidate() -> void:
 		if shared != null:
@@ -142,6 +151,8 @@ class LockScan:
 	) -> Node3D:
 		if shared == null:
 			shared = WeaponTargeting.Scan.new(pills, origin, facing)
+		if spread:
+			return shared.volley_pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, exclude, null if aimed else current)
 		return shared.pick(UpgradeCatalog.FAMILY_LASER, range_m, aimed, null, exclude, current)
 
 
@@ -154,6 +165,7 @@ func _tick_beams(delta: float) -> void:
 	var facing := _facing_xz()
 	scan.shared = _targeting.scan_for(get_tree(), origin, facing)
 	scan.aimed = _is_aiming()
+	scan.spread = get_projectile_count() > 1
 	var pills := scan.shared.pills
 	var bonus := _damage_bonus()
 	var crit := _crit_chance()
@@ -342,6 +354,14 @@ static func preview_primary_target(
 	range_m: float
 ) -> Node3D:
 	return AutoRifle.preview_primary_target(pills, origin, facing, range_m)
+
+
+func preview_volley() -> Array[Node3D]:
+	var state := _upgrade_state()
+	if state == null or not state.has_laser or _in_volley:
+		return []
+	var scan := _targeting.scan_for(get_tree(), _muzzle_origin(), _facing_xz())
+	return scan.preview_volley(UpgradeCatalog.FAMILY_LASER, _current_range(), get_projectile_count())
 
 
 func preview_lock() -> Node3D:

@@ -312,7 +312,7 @@ func _refresh_cards() -> void:
 		_highlight_card(i)
 		button.icon = null
 		button.text = ""
-		button.tooltip_text = _card_tooltip(id)
+		button.set_meta("reward_tip", UpgradeCatalog.tower_tooltip(id))
 		button.modulate = SELECTED_MODULATE
 		_apply_icon(button, id)
 		_apply_selection_frame(i, i in _selected_slots, false, _border_for(id))
@@ -353,7 +353,7 @@ func _apply_empty_card(button: Button, wrapper: Node) -> void:
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	button.icon = null
 	button.text = ""
-	button.tooltip_text = ""
+	button.set_meta("reward_tip", "")
 	button.modulate = EMPTY_MODULATE
 	_apply_icon(button, UpgradeCatalog.EMPTY_OFFER)
 	var slot := _card_buttons.find(button)
@@ -498,13 +498,6 @@ func _apply_bonus_label(wrapper: Node, id: StringName) -> void:
 	bonus.text = "\n".join(lines)
 
 
-func _card_tooltip(id: StringName) -> String:
-	var tip := UpgradeCatalog.display_name(id)
-	for line in UpgradeCatalog.weapon_bonus_lines(id):
-		tip += "\n%s" % line
-	return tip
-
-
 func _update_reroll_button(offers: PackedStringArray) -> void:
 	var available := false
 	for id in offers:
@@ -554,7 +547,7 @@ func _on_reroll() -> void:
 		strip.append(icon.texture)
 		reel.draw.connect(_draw_reel.bind(reel, strip, i))
 		_reels[i] = reel
-		button.tooltip_text = ""
+		button.set_meta("reward_tip", "")
 		button.get_node("../NameLabel").modulate.a = 0.0
 		button.get_node("../BonusLabel").modulate.a = 0.0
 	_update_reroll_button(offers)
@@ -1214,11 +1207,16 @@ func _process(delta: float) -> void:
 	_animate_actions(delta, still)
 	if _rolling_rewards and _actions.visible:
 		_tick_reward_roll(delta, still)
+	var hovered := get_viewport().gui_get_hovered_control()
 	for i in _card_frames.size():
 		var card := _card_frames[i]
+		var button := _card_buttons[i]
+		if hovered != null and not button.disabled and (hovered == card or card.is_ancestor_of(hovered)):
+			_show_reward_tip(button)
+		elif _reward_tip.visible and _reward_tip.get_meta("anchor", null) == button:
+			_hide_reward_tip()
 		if not card.visible:
 			continue
-		var button := _card_buttons[i]
 		var intro := smoothstep(0.0, 0.22, _elapsed - 0.32 - i * 0.06)
 		card.modulate.a = intro
 		var lift := -8.0 if not still and button.is_hovered() and not button.disabled else 0.0

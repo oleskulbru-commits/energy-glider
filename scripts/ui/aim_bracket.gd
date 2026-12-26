@@ -17,6 +17,8 @@ static var _shared_material: ShaderMaterial
 var target_id := 0
 var target: Node3D
 var tracked := false
+var _pending_mask := 0
+var _weapon_mask := 0
 var _anchor := Vector3.ZERO
 var _half_m := Vector2.ONE
 var _lift := 0.0
@@ -42,7 +44,15 @@ func _init() -> void:
 	hide()
 
 
+func track_weapon(bit: int) -> void:
+	tracked = true
+	_pending_mask |= bit
+
+
 func acquire(enemy: Node3D, aiming: bool) -> void:
+	_pending_mask = 0
+	_weapon_mask = 0
+	set_instance_shader_parameter(&"weapon_mask", 0)
 	target = enemy
 	target_id = enemy.get_instance_id()
 	_aimed = aiming
@@ -108,6 +118,11 @@ func _on_hit(critical: bool, lethal: bool) -> void:
 
 
 func advance(camera: Camera3D, delta: float, aiming: bool, reduced: bool, pixels: Vector2) -> void:
+	# Preserve the last colours through hit flashes and release fades.
+	if _pending_mask != 0 and _pending_mask != _weapon_mask:
+		_weapon_mask = _pending_mask
+		set_instance_shader_parameter(&"weapon_mask", _weapon_mask)
+	_pending_mask = 0
 	if tracked and not _destroyed and is_instance_valid(target) and not target.is_queued_for_deletion():
 		_lost = 0.0
 		_aimed = aiming
@@ -149,10 +164,12 @@ func _project(camera: Camera3D, pixels: Vector2, hit: float, reduced: bool) -> v
 		if _destroyed:
 			extent *= 1.0 + 0.34 * fade
 	# Keep the reticle in display pixels under fractional canvas stretch.
-	scale = Vector2.ONE / pixels
-	position = (center * pixels).round() * scale
+	var viewport_width := maxf(1.0, get_viewport_rect().size.x)
+	var peripheral := smoothstep(0.25, 0.5, absf(center.x / viewport_width - 0.5))
+	scale = Vector2.ONE / pixels * (1.0 - 0.16 * peripheral)
+	position = (center * pixels).round() / pixels
 	var opacity := 1.0 - (fade * fade if _destroyed else fade)
-	modulate.a = minf(1.0, _age * 3.0 / LOCK_SEC) * opacity
+	modulate.a = minf(1.0, _age * 3.0 / LOCK_SEC) * opacity * (1.0 - 0.22 * peripheral)
 	show()
 	_update_style((extent * pixels).round().max(Vector2(18, 13)), pixels.y, hit, reduced)
 

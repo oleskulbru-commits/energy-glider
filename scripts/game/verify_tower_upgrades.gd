@@ -46,6 +46,16 @@ func _run() -> void:
 
 
 func _verify_catalog() -> void:
+	for family in UpgradeCatalogScript.eligible_shop_families(true, true, true, true, true):
+		var offer := UpgradeCatalogScript.make_id(family, &"rare")
+		if UpgradeCatalogScript.is_weapon_family(family):
+			var unlock := UpgradeCatalogScript.unlock_id_for(family)
+			_fail_unless(UpgradeCatalogScript.tower_tooltip(unlock).contains("\nUnlock"), "Missing unlock tip for " + String(family))
+			offer = StringName(UpgradeCatalogScript.encode_weapon_offer(offer, &"attack_speed_rare", &"damage_rare"))
+		var tip := UpgradeCatalogScript.tower_tooltip(offer)
+		_fail_unless(tip.strip_edges().contains("\n"), "Missing explanation for " + String(family))
+		for line in UpgradeCatalogScript.weapon_bonus_lines(offer):
+			_fail_unless(tip.contains(line), "Missing weapon bonus " + line)
 	_fail_unless(
 		UpgradeCatalogScript.SLOTS_PER_TOWER == 5,
 		"Each tower should offer 5 slots"
@@ -238,16 +248,16 @@ func _verify_catalog() -> void:
 		UpgradeCatalogScript.RARITY_RARE
 	)
 	_fail_unless(
-		UpgradeCatalogScript.display_name(rare_as) == "Attack Speed −9%",
-		"Attack Speed rare should show −9%"
+		UpgradeCatalogScript.display_name(rare_as) == "Attack Speed +9%",
+		"Attack Speed rare should show +9%"
 	)
 	var uncommon_as := UpgradeCatalogScript.make_id(
 		UpgradeCatalogScript.FAMILY_ATTACK_SPEED,
 		UpgradeCatalogScript.RARITY_UNCOMMON
 	)
 	_fail_unless(
-		UpgradeCatalogScript.display_name(uncommon_as) == "Attack Speed −6%",
-		"Attack Speed uncommon should show −6%"
+		UpgradeCatalogScript.display_name(uncommon_as) == "Attack Speed +6%",
+		"Attack Speed uncommon should show +6%"
 	)
 	_fail_unless(
 		UpgradeCatalogScript.rarity_display_name(uncommon_as) == "UNCOMMON",
@@ -2604,7 +2614,7 @@ func _verify_weapon_cards() -> void:
 	_fail_unless(
 		bonus_lines.size() == 2
 		and bonus_lines[0] == "Damage +4%"
-		and bonus_lines[1] == "Attack Speed −4%",
+		and bonus_lines[1] == "Attack Speed +4%",
 		"Weapon bonus lines should use child catalog display names"
 	)
 	var tesla_families := UpgradeCatalogScript.eligible_families(UpgradeCatalogScript.FAMILY_TESLA)

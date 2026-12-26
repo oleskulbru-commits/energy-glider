@@ -74,7 +74,7 @@ func launch(
 	global_position = origin
 	_target = target
 	add_to_group(WeaponTargeting.RETICLE_SOURCES)
-	WeaponTargeting.watch_shot(target)
+	WeaponTargeting.watch_shot(target, self)
 	_damage = maxi(amount, 1)
 	_speed = maxf(speed_mps, 0.01)
 	_crit_chance = clampf(crit_chance, 0.0, UpgradeCatalog.CRIT_CAP)
@@ -196,7 +196,7 @@ func _retarget() -> void:
 		)
 	if _target != null:
 		_retarget_count += 1
-	WeaponTargeting.watch_shot(_target)
+	WeaponTargeting.watch_shot(_target, self)
 
 
 func _begin_straight_flight() -> void:

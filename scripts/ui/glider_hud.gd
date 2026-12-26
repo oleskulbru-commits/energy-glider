@@ -1129,10 +1129,9 @@ func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -
 			remove_from_group(WeaponTargeting.RETICLE_OBSERVERS)
 	var active := enabled
 	if enabled:
-		# Always-on reticles use the same live locks as held aim.
-		var locks := _collect_aim_lock_targets()
-		for target in locks:
-			_bracket_for(target, aiming).tracked = true
+		if aiming:
+			_track_aim_previews()
+		_collect_fired_targets(true, aiming)
 	if _aim_reticle_pool.is_empty():
 		_aim_reticle_layer.visible = active
 		return
@@ -1162,9 +1161,9 @@ func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -
 
 
 ## Watch for a hit before the shot is polled. Only current locks stay marked.
-func watch_primary_shot(target: Node3D) -> void:
+func watch_primary_shot(target: Node3D, source: Node = null) -> void:
 	if target.get_viewport() == get_viewport():
-		_bracket_for(target, _aim_active).tracked = true
+		_bracket_for(target, _aim_active).track_weapon(_weapon_bit(source))
 
 
 func _bracket_for(target: Node3D, aiming: bool) -> AimBracket:
@@ -1185,41 +1184,59 @@ func _bracket_for(target: Node3D, aiming: bool) -> AimBracket:
 	return available
 
 
-func _collect_fired_targets() -> Array[Node3D]:
+func _weapon_bit(source: Node) -> int:
+	if source is RifleBullet:
+		return 1
+	if source is LaserBeam:
+		return 2
+	if source is AutoTesla:
+		return 4
+	if source is RocketMissile or source is AutoRocket:
+		return 8
+	if source is AutoShotgun:
+		return 16
+	return 0
+
+
+func _collect_fired_targets(track: bool = false, aiming: bool = false) -> Array[Node3D]:
 	var targets: Array[Node3D] = []
 	var shots: Array[Node3D] = []
 	for source in get_tree().get_nodes_in_group(WeaponTargeting.RETICLE_SOURCES):
-		if source.is_queued_for_deletion():
+		if source.is_queued_for_deletion() or source.get_viewport() != get_viewport():
 			continue
+		shots.clear()
 		source.call("append_reticle_targets", shots)
-	for target in shots:
-		if not is_instance_valid(target) or target.is_queued_for_deletion():
-			continue
-		if target is SwarmPill and not target.is_alive():
-			continue
-		if not targets.has(target):
-			targets.append(target)
+		for target in shots:
+			if not is_instance_valid(target) or target.is_queued_for_deletion():
+				continue
+			if target is SwarmPill and not target.is_alive():
+				continue
+			if track:
+				_bracket_for(target, aiming).track_weapon(_weapon_bit(source))
+			elif not targets.has(target):
+				targets.append(target)
 	return targets
 
 
-func _collect_aim_lock_targets() -> Array[Node3D]:
-	var out: Array[Node3D] = []
+func _track_aim_previews() -> void:
 	if _rig == null:
-		return out
-	var seen: Dictionary = {}
-	for path in ["AutoRifle", "AutoLaser", "AutoTesla", "AutoRocket", "AutoShotgun"]:
-		var weapon := _rig.get_node_or_null(path)
+		return
+	const PATHS := ["AutoRifle", "AutoLaser", "AutoTesla", "AutoRocket", "AutoShotgun"]
+	for index in PATHS.size():
+		var weapon := _rig.get_node_or_null(PATHS[index])
 		if weapon == null or not weapon.has_method("preview_lock"):
+			continue
+		# Rocket previews come from the launcher as each lock is acquired.
+		if weapon is AutoRocket:
+			continue
+		if weapon.has_method("preview_volley") and weapon.get_projectile_count() > 1:
+			for enemy in weapon.preview_volley():
+				_bracket_for(enemy, true).track_weapon(1 << index)
 			continue
 		var lock := weapon.call("preview_lock") as Node3D
 		if lock == null or not is_instance_valid(lock):
 			continue
-		var id := lock.get_instance_id()
-		if seen.has(id):
-			continue
-		seen[id] = true
-		out.append(lock)
-	return out
+		_bracket_for(lock, true).track_weapon(1 << index)
 
 
 func _ensure_camera() -> void:

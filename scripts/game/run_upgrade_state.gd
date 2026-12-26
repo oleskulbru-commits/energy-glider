@@ -990,7 +990,7 @@ func _death_summary_label_int(family: StringName, value: int) -> String:
 func _death_summary_label_float(family: StringName, value: float) -> String:
 	var pct := int(roundf(value * 100.0))
 	if family == UpgradeCatalog.FAMILY_ATTACK_SPEED:
-		return "Attack Speed −%d%%" % pct
+		return "Attack Speed +%d%%" % pct
 	if family == UpgradeCatalog.FAMILY_DAMAGE:
 		return "Damage +%d%%" % pct
 	if family == UpgradeCatalog.FAMILY_PROJECTILE_SPEED:

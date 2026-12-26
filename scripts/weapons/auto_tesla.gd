@@ -68,10 +68,7 @@ func _try_start_burst() -> bool:
 		return false
 	var upgrades := _upgrade_state()
 	if upgrades != null and upgrades.combat_bonus.extra_attack():
-		var first_targets := _volley_exclude.duplicate()
-		_volley_exclude.clear()
 		_fire_one()
-		_volley_exclude.merge(first_targets)
 	_burst_remaining = get_projectile_count() - 1
 	if _burst_remaining <= 0:
 		_cooldown = fire_interval_for(_attack_speed_reduction())
@@ -97,14 +94,18 @@ func _fire_one() -> bool:
 	var range_m := _current_range()
 	var scan := _targeting.scan_for(get_tree(), origin, facing)
 	var aimed := _is_aiming()
-	var target := scan.pick(UpgradeCatalog.FAMILY_TESLA, range_m, aimed, null, {} if aimed else _volley_exclude)
+	var target: Node3D
+	if get_projectile_count() > 1:
+		target = scan.volley_pick(UpgradeCatalog.FAMILY_TESLA, range_m, aimed, _volley_exclude)
+	else:
+		target = scan.pick(UpgradeCatalog.FAMILY_TESLA, range_m, aimed)
 	if target == null:
 		return false
 	var bounce_n := _bounce_count()
 	var bounce_range := AutoRifle.bounce_range_for(range_m)
 	var bonus := _damage_bonus()
 	var crit := _crit_chance()
-	_recent_shots.record(target)
+	_recent_shots.record(target, self)
 	_strike_chain(target, scan.pills, bounce_n, bounce_range, bonus, crit, origin)
 	scan.invalidate()
 	_volley_exclude[target.get_instance_id()] = true
@@ -290,6 +291,14 @@ static func preview_primary_target(
 	range_m: float
 ) -> Node3D:
 	return AutoRifle.preview_primary_target(pills, origin, facing, range_m)
+
+
+func preview_volley() -> Array[Node3D]:
+	var state := _upgrade_state()
+	if state == null or not state.has_tesla:
+		return []
+	var scan := _targeting.scan_for(get_tree(), _muzzle_origin(), _facing_xz())
+	return scan.preview_volley(UpgradeCatalog.FAMILY_TESLA, _current_range(), get_projectile_count())
 
 
 func preview_lock() -> Node3D:

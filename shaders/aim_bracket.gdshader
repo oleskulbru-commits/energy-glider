@@ -6,6 +6,7 @@ instance uniform vec2 half_size = vec2(28.0, 19.0);
 instance uniform float hud_scale = 1.0;
 instance uniform vec2 cues = vec2(0.0); // Lock progress, hit response.
 varying vec2 point;
+instance uniform int weapon_mask = 0;
 
 void vertex() {
 	point = VERTEX;
@@ -36,5 +37,23 @@ void fragment() {
 	vec3 ink = mix(vec3(0.015, 0.08, 0.11), COLOR.rgb, min(1.0, stroke * 1.3));
 	ink = mix(ink, vec3(1.0), pip);
 	float strength = min(1.0, 0.68 + lock * 0.26 + hit);
-	COLOR = vec4(ink, COLOR.a * max(pip, strength * max(stroke, fringe)));
+	float alpha = max(pip, strength * max(stroke, fringe));
+	// Clockwise from noon: rifle, laser, Tesla, rocket, shotgun.
+	float radial = abs(length(point) - radius * 0.51) / hud_scale;
+	if (weapon_mask != 0 && radial < 2.6) {
+		float sector = mod(atan(point.x, -point.y) * (5.0 / TAU) + 5.5, 5.0);
+		int slot = int(floor(sector));
+		if ((weapon_mask & (1 << slot)) != 0) {
+			vec3 tint = vec3(1.0);
+			if (slot == 1) tint = vec3(1.0, 0.22, 0.29);
+			if (slot == 2) tint = vec3(0.10, 0.88, 1.0);
+			if (slot == 3) tint = vec3(1.0, 0.48, 0.08);
+			if (slot == 4) tint = vec3(1.0, 0.94, 0.22);
+			float edge = max(radial, (abs(fract(sector) - 0.5) - 0.29) * 12.0);
+			float outline = 1.0 - smoothstep(1.8, 2.6, edge);
+			ink = mix(ink, mix(vec3(0.02, 0.06, 0.09), tint, 1.0 - smoothstep(0.85, 1.65, edge)), outline);
+			alpha = max(alpha, outline);
+		}
+	}
+	COLOR = vec4(ink, COLOR.a * alpha);
 }

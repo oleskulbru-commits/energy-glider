@@ -11,6 +11,8 @@ const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
 const DAMAGE := 28
 const RANGE_M := 75.0
 const FIRE_INTERVAL_SEC := 3.3
+const LOCK_STEP_SEC := 0.05
+const LOCK_SETTLE_SEC := 0.13
 const BURST_GAP_SEC := 0.12
 const KNOCKBACK_SPEED := 20.0
 const AIM_AHEAD_BIAS := 0.35
@@ -22,10 +24,18 @@ var _targeting: WeaponTargeting
 var _cooldown := 0.0
 var _burst_gap := 0.0
 var _burst_remaining := 0
+var _locks: Array[Node3D] = []
+var _fired_ids := {}
+var _lock_wait := 0.0
+var _acquisition_time := 0.0
+var _acquiring := false
+var _settling := false
+var _volley_size := 1
 var _launch_side := 1.0
 
 
 func _ready() -> void:
+	add_to_group(WeaponTargeting.RETICLE_SOURCES)
 	_rig = get_parent() as PlayerRig
 	_targeting = _rig.weapon_targeting if _rig != null else WeaponTargeting.new()
 
@@ -37,8 +47,13 @@ func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_burst_gap = maxf(_burst_gap - delta, 0.0)
 	if not _can_fire():
+		_acquiring = false
+		_locks.clear()
 		_burst_remaining = 0
 		_burst_gap = 0.0
+		return
+	if _acquiring:
+		_advance_locks(delta)
 		return
 	if _burst_remaining > 0:
 		if _burst_gap > 0.0:
@@ -47,8 +62,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if _cooldown > 0.0:
 		return
-	if not _try_start_burst():
-		return
+	_begin_locks()
 
 
 func get_projectile_count() -> int:
@@ -112,15 +126,67 @@ func _upgrade_state() -> RunUpgradeState:
 	return get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 
 
+func append_reticle_targets(targets: Array[Node3D]) -> void:
+	for unit in _locks:
+		if is_instance_valid(unit) and WeaponTargeting.can_target(unit):
+			targets.append(unit)
+
+
+func _begin_locks() -> void:
+	_volley_size = get_projectile_count()
+	_fired_ids.clear()
+	_locks.clear()
+	_settling = false
+	_acquiring = true
+	_acquisition_time = 0.0
+	_lock_wait = 0.0
+	_advance_locks(0.0)
+
+
+func _pick_lock(used: Dictionary, reserved: Node3D = null) -> Node3D:
+	var scan := _targeting.scan_for(get_tree(), _muzzle_origin(), _facing_xz())
+	var aimed := _rig != null and _rig.is_weapon_aiming()
+	if _volley_size == 1 and reserved == null:
+		return scan.pick(UpgradeCatalog.FAMILY_ROCKET, _current_range(), aimed)
+	return scan.volley_pick(UpgradeCatalog.FAMILY_ROCKET, _current_range(), aimed, used, reserved)
+
+
+func _advance_locks(delta: float) -> void:
+	_acquisition_time += delta
+	_lock_wait -= delta
+	if _lock_wait > 0.00001:
+		return
+	if _settling:
+		_acquiring = false
+		if not _try_start_burst():
+			_locks.clear()
+		return
+	var used := {}
+	for unit in _locks:
+		if is_instance_valid(unit) and WeaponTargeting.can_target(unit):
+			used[unit.get_instance_id()] = true
+	var next := _pick_lock(used)
+	if next == null and _locks.is_empty():
+		_acquiring = false
+		return
+	if next != null and not used.has(next.get_instance_id()):
+		_locks.append(next)
+		if _locks.size() < _volley_size:
+			_lock_wait += LOCK_STEP_SEC
+			return
+	_settling = true
+	_lock_wait = LOCK_SETTLE_SEC
+
+
 func _try_start_burst() -> bool:
 	if not _fire_one():
 		return false
 	var upgrades := _upgrade_state()
 	if upgrades != null and upgrades.combat_bonus.extra_attack():
-		_fire_one()
-	_burst_remaining = get_projectile_count() - 1
+		_fire_one(false)
+	_burst_remaining = _volley_size - 1
 	if _burst_remaining <= 0:
-		_cooldown = fire_interval_for(_attack_speed_reduction())
+		_finish_burst()
 	else:
 		_burst_gap = BURST_GAP_SEC
 	return true
@@ -132,20 +198,33 @@ func _tick_burst() -> void:
 		return
 	_burst_remaining -= 1
 	if _burst_remaining <= 0:
-		_cooldown = fire_interval_for(_attack_speed_reduction())
+		_finish_burst()
 	else:
 		_burst_gap = BURST_GAP_SEC
 
 
-func _fire_one() -> bool:
-	var origin := _muzzle_origin()
-	var facing := _facing_xz()
-	var scan := _targeting.scan_for(get_tree(), origin, facing)
-	var aimed := _rig != null and _rig.is_weapon_aiming()
-	var target := scan.pick(UpgradeCatalog.FAMILY_ROCKET, _current_range(), aimed)
+func _finish_burst() -> void:
+	_locks.clear()
+	_fired_ids.clear()
+	# Include acquisition in the reload cycle.
+	_cooldown = maxf(0.0, fire_interval_for(_attack_speed_reduction()) - _acquisition_time)
+
+
+func _fire_one(consume_lock := true) -> bool:
+	var reserved: Node3D
+	if consume_lock and not _locks.is_empty():
+		if is_instance_valid(_locks[0]):
+			reserved = _locks[0]
+		_locks.pop_front()
+	var used := _fired_ids.duplicate()
+	for unit in _locks:
+		if is_instance_valid(unit) and WeaponTargeting.can_target(unit):
+			used[unit.get_instance_id()] = true
+	var target := _pick_lock(used, reserved)
 	if target == null:
 		return false
-	_fire(origin, target, facing, aimed)
+	_fired_ids[target.get_instance_id()] = true
+	_fire(_muzzle_origin(), target, _facing_xz(), _rig != null and _rig.is_weapon_aiming())
 	return true
 
 

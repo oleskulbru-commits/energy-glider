@@ -22,6 +22,7 @@ const MUZZLE_UP_M := 0.85
 var _rig: PlayerRig
 var _targeting: WeaponTargeting
 var _cooldown := 0.0
+var _volley_exclude := {}
 var _burst_remaining := 0
 var _burst_gap := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -134,6 +135,7 @@ func _upgrade_state() -> RunUpgradeState:
 
 
 func _try_start_burst() -> bool:
+	_volley_exclude.clear()
 	if not _fire_at_current_target():
 		return false
 	var upgrades := _upgrade_state()
@@ -163,9 +165,14 @@ func _fire_at_current_target() -> bool:
 	var origin := _muzzle_origin()
 	var facing := _facing_xz()
 	var scan := _targeting.scan_for(get_tree(), origin, facing)
-	var target := scan.pick(UpgradeCatalog.FAMILY_RIFLE, _current_range(), _is_aiming(), _rng)
+	var target: Node3D
+	if get_projectile_count() > 1:
+		target = scan.volley_pick(UpgradeCatalog.FAMILY_RIFLE, _current_range(), _is_aiming(), _volley_exclude)
+	else:
+		target = scan.pick(UpgradeCatalog.FAMILY_RIFLE, _current_range(), _is_aiming(), _rng)
 	if target == null:
 		return false
+	_volley_exclude[target.get_instance_id()] = true
 	_fire(origin, target)
 	return true
 
@@ -304,6 +311,14 @@ static func closest_candidate(candidates: Array, origin: Vector3) -> Node3D:
 			best_d = d
 			best = pill
 	return best
+
+
+func preview_volley() -> Array[Node3D]:
+	var state := _upgrade_state()
+	if state == null or not state.has_rifle:
+		return []
+	var scan := _targeting.scan_for(get_tree(), _muzzle_origin(), _facing_xz())
+	return scan.preview_volley(UpgradeCatalog.FAMILY_RIFLE, _current_range(), get_projectile_count())
 
 
 func preview_lock() -> Node3D:

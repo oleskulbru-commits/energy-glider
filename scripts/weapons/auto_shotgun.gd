@@ -181,7 +181,7 @@ func _fire_volley() -> bool:
 	var target := scan.pick(UpgradeCatalog.FAMILY_SHOTGUN, range_m, _is_aiming())
 	if target == null:
 		return false
-	_recent_shots.record(target)
+	_recent_shots.record(target, self)
 	var lock := WeaponTargeting.lock_point(target, origin)
 	var aim := aim_vector(origin, lock, facing)
 	var amount := damage_for(_damage_bonus())

@@ -33,6 +33,7 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
+	_verify_volley_locks()
 	_verify_loadout()
 	_verify_freed_laser_lock()
 	var world := Node3D.new()
@@ -56,6 +57,85 @@ func _run() -> void:
 	if not _failed:
 		print("Combat targeting verification passed")
 	quit(int(_failed))
+
+
+func _verify_volley_locks() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var state := RunUpgradeState.new()
+	world.add_child(state)
+	state.has_rocket = true
+	state.extra_projectiles = 2
+	var rig := TestRig.new()
+	world.add_child(rig)
+	var rocket := AutoRocket.new()
+	rocket.name = "AutoRocket"
+	rig.add_child(rocket)
+	var hud := preload("res://scenes/ui/glider_hud.tscn").instantiate() as GliderHUD
+	world.add_child(hud)
+	hud._rig = rig
+	var camera := GliderCamera.new()
+	world.add_child(camera)
+	camera.look_at(Vector3.LEFT)
+	hud._camera = camera
+	var units: Array[SwarmPill] = []
+	for pos in [Vector3(-4, 0, 4), Vector3(-15, 0, 0), Vector3(-19, 0, -3), Vector3(-6, 0, -12)]:
+		var unit := SwarmPill.new()
+		unit.position = pos
+		world.add_child(unit)
+		units.append(unit)
+	var launched: Array[Node3D] = []
+	rocket.launched.connect(func(m: RocketMissile): launched.append(m._target))
+	rocket._begin_locks()
+	for i in 3:
+		if i > 0:
+			rocket._advance_locks(0.05)
+		rig.aiming = i == 1
+		hud._update_aim_lock_reticles(true, rig.aiming, 0.05)
+		_check(hud.visible_aim_lock_reticle_count() == i + 1, "Expected sequential orange locks")
+		_check(rocket._locks == units.slice(0, i + 1), "Close flanker, then forward targets")
+	_check(launched.is_empty(), "Missile fired before last lock settled")
+	units[0].free()
+	rocket._advance_locks(0.13)
+	rocket._tick_burst()
+	rocket._tick_burst()
+	_check(launched == [units[3], units[1], units[2]], "Replace a lost lock without stealing later locks")
+	var scan := rig.weapon_targeting.scan_for(self, Vector3.ZERO, Vector3.LEFT)
+	for family in [&"rifle", &"tesla", &"laser", &"rocket"]:
+		_check(scan.preview_volley(family, 45, 3).size() == 3, "Missing volley previews for %s" % family)
+	state.has_rifle = true
+	state.has_tesla = true
+	state.has_laser = true
+	rig.aiming = true
+	var rifle := AutoRifle.new()
+	var tesla := AutoTesla.new()
+	var laser := AutoLaser.new()
+	rig.add_child(rifle)
+	rig.add_child(tesla)
+	rig.add_child(laser)
+	for i in range(1, 4):
+		units[i]._hp = 10000
+	var bullets: Array[Node3D] = []
+	rifle.fired.connect(func(b: RifleBullet, _speed: float): bullets.append(b._target))
+	for i in 3:
+		_check(rifle._fire_at_current_target(), "Missing rifle shot")
+		_check(tesla._fire_one(), "Missing Tesla strike")
+		_check(laser._spawn_beam(), "Missing laser beam")
+	laser._tick_beams(0.01)
+	var beams: Array[Node3D] = []
+	for beam in laser._beams:
+		beams.append(beam._target)
+	var strikes: Array[Node3D] = []
+	tesla.append_reticle_targets(strikes)
+	for i in range(1, 4):
+		_check(units[i] in bullets and units[i] in beams and units[i] in strikes, "Aimed volley missed a distinct primary")
+	units[3]._hp = 0
+	units[2]._hp = 0
+	var used := {units[1].get_instance_id(): true}
+	_check(scan.volley_pick(&"rocket", 45, true, used) == units[1], "Spare shots must share the last target")
+	current_scene = null
+	world.free()
 
 
 func _verify_loadout() -> void:

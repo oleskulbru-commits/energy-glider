@@ -191,6 +191,56 @@ class Scan:
 			return _aimed_rocket(range_m)
 		return _best_single(family, range_m, aimed, current, exclude, taken)
 
+	func preview_volley(family: StringName, range_m: float, count: int) -> Array[Node3D]:
+		var result: Array[Node3D] = []
+		var used := {}
+		for i in count:
+			var target := volley_pick(family, range_m, true, used)
+			if target == null or used.has(target.get_instance_id()):
+				break
+			used[target.get_instance_id()] = true
+			result.append(target)
+		return result
+
+	# Prefer unused enemies within this volley, then free targets across weapons.
+	# The lateral penalty grows with distance so nearby flankers remain threats.
+	func volley_pick(family: StringName, range_m: float, aimed: bool, used: Dictionary,
+			reserved: Node3D = null) -> Node3D:
+		for group in MAGNET_GROUPS:
+			if tree != null and tree.get_node_count_in_group(group) == 0:
+				continue
+			var magnet := WeaponTargeting._find_group_magnet(group, pills, origin, facing, range_m, false, 0.0)
+			if magnet != null:
+				return magnet
+		var taken: Array[Node3D] = []
+		if not aimed:
+			taken = _other_locks(family)
+		var best: Node3D
+		var best_rank := 4
+		var best_cost := INF
+		var forward := Vector3(facing.x, 0, facing.z).normalized()
+		for i in pills.size():
+			var unit := pills[i] as Node3D
+			if not WeaponTargeting.can_target(unit):
+				continue
+			var distance := _distance(i, false)
+			if distance > range_m:
+				continue
+			var rank := 2 if used.has(unit.get_instance_id()) else 0
+			if unit == reserved and rank == 0 and _visible(i):
+				return unit
+			if unit in taken:
+				rank += 1
+			var lateral := absf(forward.cross(_points[i] - origin).y)
+			var cost := distance + 2.0 * maxf(0.0, lateral - 4.0)
+			if rank > best_rank or (rank == best_rank and cost >= best_cost):
+				continue
+			if _visible(i):
+				best = unit
+				best_rank = rank
+				best_cost = cost
+		return best
+
 	func _rifle(range_m: float, taken: Array[Node3D], rng: RandomNumberGenerator) -> Node3D:
 		var choices: Array[Node3D] = []
 		var fallback: Array[Node3D] = []
@@ -355,9 +405,9 @@ class NearbyTargets:
 class RecentShots:
 	var _remaining: Dictionary[int, float] = {}
 
-	func record(target: Node3D) -> void:
+	func record(target: Node3D, source: Node = null) -> void:
 		_remaining[target.get_instance_id()] = INSTANT_MARKER_SEC
-		WeaponTargeting.watch_shot(target)
+		WeaponTargeting.watch_shot(target, source)
 
 	func advance(delta: float) -> void:
 		if _remaining.is_empty():
@@ -376,9 +426,9 @@ class RecentShots:
 
 ## A primary shot can hit and free its target before the HUD's next frame.
 ## Subscribe in time for that hit without tracking every enemy or chain bounce.
-static func watch_shot(target: Node3D) -> void:
+static func watch_shot(target: Node3D, source: Node = null) -> void:
 	if is_instance_valid(target) and target.is_inside_tree():
-		target.get_tree().call_group(RETICLE_OBSERVERS, &"watch_primary_shot", target)
+		target.get_tree().call_group(RETICLE_OBSERVERS, &"watch_primary_shot", target, source)
 
 
 static func lock_point(target: Node3D, from: Vector3) -> Vector3:
