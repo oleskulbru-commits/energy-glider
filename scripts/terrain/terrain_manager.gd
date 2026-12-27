@@ -269,16 +269,19 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 	chunk_root.set_meta("collision_pending", true)
 	preparing_chunk_visuals.emit(key, payload["mesh_arrays"], chunk_root)
 
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, payload["mesh_arrays"])
+	# Rifts can replace every triangle in a chunk. Keep its collision body.
+	var indices: PackedInt32Array = payload["mesh_arrays"][Mesh.ARRAY_INDEX]
+	if not indices.is_empty():
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, payload["mesh_arrays"])
 
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.layers |= GROUND_LIGHT_MASK
-	mesh_instance.mesh = mesh
-	if sand_material != null:
-		mesh_instance.material_override = sand_material
-	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	chunk_root.add_child(mesh_instance)
+		var mesh_instance := MeshInstance3D.new()
+		mesh_instance.layers |= GROUND_LIGHT_MASK
+		mesh_instance.mesh = mesh
+		if sand_material != null:
+			mesh_instance.material_override = sand_material
+		mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		chunk_root.add_child(mesh_instance)
 
 	var static_body := StaticBody3D.new()
 	static_body.name = "TerrainCollision"

@@ -37,7 +37,9 @@ void vertex() {
 			dunes(p - delta.yx, far_mix) - dunes(p + delta.yx, far_mix)));
 	distance_xz = d;
 	// Rise from beneath the last playable dunes before the 512 m stream edge.
-	VERTEX.y = mix(-6.0, h, smoothstep(320.0, 510.0, d));
+	// Keep the horizon mesh below deep fissures in the playable terrain.
+	float base = mix(-90.0, -6.0, smoothstep(230.0, 320.0, d));
+	VERTEX.y = mix(base, h, smoothstep(320.0, 510.0, d));
 
 	// Stretch the last few rows out behind the beacons and meet the horizon
 	// at any flight altitude, before reaching the camera's 4 km far plane.

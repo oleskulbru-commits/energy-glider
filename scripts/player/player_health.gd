@@ -199,6 +199,12 @@ func _upgrade_state() -> RunUpgradeState:
 	return tree.get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 
 
+func fall_into_rift() -> void:
+	current = 0
+	health_changed.emit(current, get_max())
+	_trigger_death()
+
+
 func _trigger_death() -> void:
 	if _death_triggered:
 		return

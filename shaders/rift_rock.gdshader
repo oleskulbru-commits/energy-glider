@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled;
+render_mode unshaded, cull_disabled, fog_disabled;
 
 float rock_noise(vec2 p) {
 	vec2 f = fract(p);
@@ -20,4 +20,14 @@ void fragment() {
 	sandstone *= (0.42 + stone * 0.62 + grain * 0.36) * (0.52 + 0.48 * crack);
 	sandstone += vec3(0.3, 0.16, 0.065) * (1.0 - smoothstep(0.0, 0.6, UV.y));
 	ALBEDO = mix(vec3(0.002, 0.0008, 0.001), sandstone, exp(-UV.y * 0.29));
+	// Thin streamers accelerate down the cliff, starting in uneven pockets.
+	float fall = sqrt(UV.y + 0.15) * 0.45;
+	float x = UV.x + 0.23 * sin(UV.y * 0.62 + UV.x) + 0.12 * stone;
+	float source = rock_noise(vec2(x * 0.34, (TIME - fall) * 0.34));
+	float sheet = smoothstep(0.49, 0.84, source + 0.18 * (stone - 0.5));
+	float threads = rock_noise(vec2(x * 7.0, (fall - TIME) * 7.0));
+	float sand = sheet * (0.5 + 0.48 * threads) * (1.0 - smoothstep(7.0, 29.0, UV.y));
+	ALBEDO = mix(ALBEDO, vec3(0.91, 0.47, 0.19) * (0.66 + 0.4 * grain) * exp(-UV.y * 0.11), sand);
+	// Lose all detail well before the closing triangles at 43 m.
+	ALBEDO *= 1.0 - smoothstep(5.0, 16.0, UV.y);
 }

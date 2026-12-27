@@ -373,9 +373,16 @@ func _verify_rescue() -> void:
 	root.add_child(tower)
 	tower.global_position = Vector3(-14000, 0, 10)
 	var start := rig.get_spawn_position()
-	director._run_bootstrapped = true
 	director._connect_player()
 	director.death_overlay_delay_sec = 0.0
+	director._spawn_eon_at_ground(start + Vector3.LEFT * 25.0)
+	rig.get_glider().end_run("death")
+	director.request_try_again()
+	director._process(0.1)
+	_fail_unless(director.phase == EonDirectorScript.Phase.AWAITING_EON and not director._horde.deployed,
+		"Retry before first pickup must leave the starting E.O.N unguarded")
+	director._despawn_eon()
+	director._run_bootstrapped = true
 	director.phase = EonDirectorScript.Phase.RUNNING
 	rig.get_glider().global_position = Vector3(-18000, 0, 25)
 	var stats := preload("res://scripts/game/run_damage_stats.gd").new()

@@ -510,12 +510,15 @@ func _soft_retry() -> void:
 		_rig.reset_to_spawn(checkpoint_tower)
 	if _run_score != null:
 		_run_score.reset_after_death()
+	var glider := _get_glider()
 	if _respawn_eon_at_death:
-		_spawn_eon_at_ground(death_position)
+		var drop := death_position
+		if glider != null and glider.rift_field != null:
+			drop = glider.rift_field.safe_drop(drop)
+		_spawn_eon_at_ground(drop)
 	elif _eon == null or not is_instance_valid(_eon):
 		_spawn_eon_near_start()
 	_respawn_eon_at_death = false
-	var glider := _get_glider()
 	if glider != null:
 		glider.reset_for_respawn()
 	if _rig != null:
@@ -524,7 +527,7 @@ func _soft_retry() -> void:
 	if _day_night != null:
 		_day_night.apply_difficulty_bonus(difficulty_bonus())
 		_day_night.skip_to_dawn()
-	phase = Phase.RESCUE
+	phase = Phase.RESCUE if _run_bootstrapped else Phase.AWAITING_EON
 	objective_changed.emit(get_objective_text())
 	attempt_started.emit()
 

@@ -151,6 +151,7 @@ signal jumped
 signal landed(approach_speed: float)
 signal ground_contact(inward_speed: float, sliding_speed: float)
 signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+signal rift_impact(point: Vector3, normal: Vector3, speed: float)
 
 var _tower_impact_cooldown := 0.0
 
@@ -193,6 +194,16 @@ var _boost_unlocked := true
 var _overheat_timer := 0.0
 var _day_night: DayNightCycle
 var _run_ended := false
+var rift_field: Node
+var _last_supported := Vector3.INF
+var _fall_start := Transform3D.IDENTITY
+var _fall_center := Vector3.INF
+var _fall_time := 0.0
+var _rift_contact := Vector3.INF
+var _rift_hit_pose := Transform3D.IDENTITY
+var _rift_hit_time := 0.0
+var _rift_speed := 0.0
+const RIFT_HIT_PAUSE := 0.13
 var _end_reason := ""
 var _piloted := true
 var _pending_knockback := Vector3.ZERO
@@ -312,6 +323,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _state == State.VORTEX or (_captor == null and _try_vortex_entry()):
+		_last_supported = Vector3.INF
 		_tick_vortex_entry(delta)
 		if not _uses_external_camera():
 			_update_camera(delta)
@@ -332,7 +344,15 @@ func _physics_process(delta: float) -> void:
 		_jump_landing_grace_timer = maxf(_jump_landing_grace_timer - delta, 0.0)
 	# Resolve contact before consuming a tap, and give takeoff priority over a passive lip launch.
 	_try_touchdown()
+	if _run_ended:
+		return
 	_try_jump(delta)
+	if _state != State.GROUNDED or _captor != null:
+		_last_supported = Vector3.INF
+	elif _check_rift(_last_supported):
+		return
+	else:
+		_last_supported = global_position
 	if _state == State.GROUNDED and _forward_support_lost():
 		_detach_from_crest_lip()
 	if _state == State.GLIDING:
@@ -368,7 +388,89 @@ func _physics_process(delta: float) -> void:
 	_physics_ctx = _build_physics_context()
 
 
+func is_falling_into_rift() -> bool:
+	return _fall_center != Vector3.INF
+
+
+func _check_rift(previous := Vector3.INF) -> bool:
+	if rift_field == null or _captor != null or freeze:
+		return false
+	var pos := global_position
+	if previous == Vector3.INF or previous.distance_squared_to(pos) > 25.0:
+		previous = pos
+	# Sweep short steps so a fast board cannot skip the unsupported portion.
+	var steps := maxi(1, ceili(previous.distance_to(pos) / 0.35))
+	for i in range(1, steps + 1):
+		var center: Vector3 = rift_field.fall_gap_at(previous.lerp(pos, float(i) / steps))
+		if center == Vector3.INF:
+			continue
+		var health := get_node_or_null("../PlayerHealth") as PlayerHealth
+		if health != null and health.invulnerable:
+			return false
+		_fall_start = global_transform
+		_fall_center = center
+		_fall_time = 0.0
+		_plan_rift_impact(previous.lerp(pos, float(i) / steps))
+		if health != null:
+			health.fall_into_rift()
+		if not _run_ended:
+			end_run("death")
+		return true
+	return false
+
+
+func _plan_rift_impact(entry: Vector3) -> void:
+	_rift_contact = Vector3.INF
+	var forward := _flat_yaw_forward()
+	_rift_speed = maxf(velocity.dot(forward), 0.0)
+	# Probe from the swept entry point so even a fast crossing hits the first bank.
+	# A board travelling along an open chasm can simply fall clear of both walls.
+	var reach := clampf(_rift_speed * 0.55, 3.0, 22.0)
+	for i in range(1, ceili(reach / 0.15) + 1):
+		var point := entry + forward * (i * 0.15)
+		if rift_field.gap_at(point) != Vector3.INF:
+			continue
+		var travel := maxf((point - global_position).dot(forward) - 0.8, 0.0)
+		_rift_hit_time = clampf(travel / maxf(_rift_speed, 8.0), 0.14, 0.55)
+		var ground := _get_ground_y(point.x, point.z)
+		if is_nan(ground):
+			return
+		point.y = minf(ground - 0.65, global_position.y - 1.1 - 6.0 * _rift_hit_time ** 2)
+		_rift_contact = point
+		var nose := Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, deg_to_rad(37.0))
+		# Local +Z points toward the nose, one metre from the board centre.
+		_rift_hit_pose = Transform3D(nose * _visual.basis.inverse(), point - nose.z)
+		return
+
+
+func _rift_pose(t: float) -> Transform3D:
+	var pose := _fall_start
+	if _rift_contact == Vector3.INF:
+		pose.origin = pose.origin.lerp(_fall_center, 1.0 - exp(-6.0 * t))
+	else:
+		if t < _rift_hit_time:
+			var progress := t / _rift_hit_time
+			pose = _fall_start.interpolate_with(_rift_hit_pose, progress)
+			pose.origin.y = lerpf(_fall_start.origin.y, _rift_hit_pose.origin.y, progress * progress)
+			return pose
+		pose = _rift_hit_pose
+		t = maxf(0.0, t - _rift_hit_time - RIFT_HIT_PAUSE)
+		pose.origin -= _flat_yaw_forward() * (0.7 * (1.0 - exp(-5.0 * t)))
+	pose.origin.y -= t * (3.0 + 12.0 * t)
+	pose.basis = pose.basis.rotated(pose.basis.x.normalized(), 1.5 * t)
+	return pose
+
+
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if is_falling_into_rift():
+		var before := _fall_time
+		_fall_time = minf(2.2, _fall_time + state.step)
+		state.transform = _rift_pose(_fall_time)
+		if _rift_contact != Vector3.INF and before < _rift_hit_time and _fall_time >= _rift_hit_time:
+			rift_impact.emit(_rift_contact, -_flat_yaw_forward(), maxf(24.0, _rift_speed))
+		state.linear_velocity = Vector3.ZERO
+		state.angular_velocity = Vector3.ZERO
+		return
 	if _piloted and not _run_ended:
 		_check_tower_impact(state)
 	if _run_ended and _death_physics_active:
@@ -451,7 +553,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if not is_finite(ctx.sand_limit) and _state != State.VORTEX:
 		var storm = Sandstorm.at(self)
 		if storm != null:
-			_storm_drift = storm.push_velocity(state.transform.origin, _state == State.GLIDING, ctx.brake_strength)
+			_storm_drift = storm.push_velocity(
+				state.transform.origin, _state == State.GLIDING, ctx.brake_strength, ctx.momentum_retention
+			)
 			_storm_drift = _unblocked_drift(state, _storm_drift)
 	if _state == State.GLIDING:
 		if _great_jump and is_finite(_jump_eon_x):
@@ -1509,7 +1613,8 @@ func _try_touchdown() -> void:
 	if world_fall < 0.2 and into_ground < 0.2:
 		return
 
-	_land()
+	if not _check_rift():
+		_land()
 
 
 func _clear_jump_input() -> void:
@@ -2401,7 +2506,7 @@ func end_run(reason: String = "") -> void:
 	_clear_landing_feedback()
 	_end_reason = reason
 	_run_ended = true
-	if reason == "death":
+	if reason == "death" and not is_falling_into_rift():
 		if _death_sequence != null and _death_sequence.has_method("begin"):
 			_death_sequence.begin(reason)
 	else:
@@ -2421,6 +2526,8 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_fall_center = Vector3.INF
+	_last_supported = Vector3.INF
 	_storm_drift = Vector3.ZERO
 	_captor = null
 	_whirl_grace = 0.0
@@ -2506,6 +2613,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_fall_center = Vector3.INF
+	_last_supported = Vector3.INF
 	_storm_drift = Vector3.ZERO
 	_captor = null
 	_whirl_grace = 0.0

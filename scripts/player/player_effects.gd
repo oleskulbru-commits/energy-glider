@@ -21,6 +21,7 @@ func _ready() -> void:
 	_build_field()
 	_build_sparks()
 	_board.tower_impact.connect(_impact, CONNECT_DEFERRED)
+	_board.rift_impact.connect(_play_impact, CONNECT_DEFERRED)
 	_board.run_ended.connect(_reset)
 	(get_parent() as PlayerRig).tower_departed.connect(_departure)
 	($"../PlayerHealth" as PlayerHealth).shield_triggered.connect(_shockwave)
@@ -131,6 +132,10 @@ func _build_sparks() -> void:
 func _impact(point: Vector3, normal: Vector3, speed: float) -> void:
 	if _board.is_run_ended():
 		return
+	_play_impact(point, normal, speed)
+
+
+func _play_impact(point: Vector3, normal: Vector3, speed: float) -> void:
 	var force := clampf(speed / (GliderPhysics.FLAT_MAX_SPEED * 1.8), 0.0, 1.0)
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	_sparks.global_position = point + normal * 0.06

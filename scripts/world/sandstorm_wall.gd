@@ -311,12 +311,13 @@ func _wind_strength(point: Vector3) -> float:
 	return exposure(point) * (PASSAGE_WIND if in_passage(point) else 1.0)
 
 
-func push_velocity(point: Vector3, airborne: bool, brake: float) -> Vector3:
+func push_velocity(point: Vector3, airborne: bool, brake: float, momentum_retention: float = 0.0) -> Vector3:
 	var strength := _wind_strength(point)
 	if strength <= 0.0:
 		return Vector3.ZERO
 	var pulse := smoothstep(0.55, 0.94, _gust(to_local(point).z))
-	var speed := lerpf(PUSH_SPEED, GUST_SPEED, pulse)
+	var steady := PUSH_SPEED * (1.0 - clampf(momentum_retention, 0.0, 1.0))
+	var speed := steady + (GUST_SPEED - PUSH_SPEED) * pulse
 	return global_basis.x * speed * strength * (1.25 if airborne else 1.0) * (1.0 - 0.6 * brake)
 
 

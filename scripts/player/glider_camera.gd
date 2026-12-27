@@ -96,6 +96,8 @@ var _handheld_time := 0.0
 var _handheld_rot := Vector3.ZERO
 var _handheld_rot_noise: FastNoiseLite
 var _impact_trauma := 0.0
+var _rift_strength := 0.0
+var _rift_clock := 0.0
 var _impact_time := 0.0
 var _impact_rot := Vector3.ZERO
 var _impact_rot_noise: FastNoiseLite
@@ -139,6 +141,14 @@ func follow(
 	steering: bool = false,
 	speed_bonus: float = 0.0
 ) -> void:
+	if target is GliderPlayer and target.is_falling_into_rift():
+		# Stay above the lip while following the board down.
+		var direction := global_position.direction_to(target.global_position)
+		if direction.length_squared() > 0.0 and absf(direction.y) < 0.9999:
+			var aim := Basis.looking_at(direction).get_rotation_quaternion()
+			global_basis = Basis(global_basis.get_rotation_quaternion().slerp(aim, 1.0 - exp(-7.0 * delta)))
+		_apply_impact_offset(delta, false)
+		return
 	if target is GliderPlayer and target.is_underground():
 		follow_underground(target.global_position, body_yaw)
 		return
@@ -220,6 +230,7 @@ func follow(
 	look_at(_look_focus, Vector3.UP)
 	_apply_handheld_offset(delta, speed, snap, speed_bonus)
 	_apply_impact_offset(delta, snap)
+	_apply_rift_offset(delta, snap)
 	_apply_storm(target, delta, snap)
 
 	var speed_t := clampf(speed / SPEED_FOV_REF, 0.0, 1.0)
@@ -282,6 +293,26 @@ func _apply_storm(target: Node3D, delta: float, snap: bool) -> void:
 	rotate_object_local(Vector3.UP, shake.y)
 	rotate_object_local(Vector3.RIGHT, shake.x)
 	rotate_object_local(Vector3.FORWARD, buffet + shake.z)
+
+
+func rumble_ground(strength: float) -> void:
+	_rift_strength = maxf(_rift_strength, clampf(strength, 0.0, 1.0))
+
+
+func _apply_rift_offset(delta: float, snap: bool) -> void:
+	if _rift_strength <= 0.0:
+		return
+	if snap or not impact_shake_enabled or GameSettings.preferences.get("reduced", false):
+		_rift_strength = 0.0
+		return
+	_rift_clock += delta
+	var tremor := sample_handheld_rotation(_rift_clock * 18.0, _impact_rot_noise, deg_to_rad(1.9), _rift_strength)
+	var heave := sin(_rift_clock * 17.0) * 0.075 + sin(_rift_clock * 49.0) * 0.027
+	translate_object_local(Vector3.UP * heave * _rift_strength)
+	rotate_object_local(Vector3.RIGHT, tremor.x)
+	rotate_object_local(Vector3.UP, tremor.y * 0.6)
+	rotate_object_local(Vector3.FORWARD, tremor.z + sin(_rift_clock * 8.0) * deg_to_rad(1.1) * _rift_strength)
+	_rift_strength = move_toward(_rift_strength, 0.0, delta * 1.8)
 
 
 func add_impact_trauma(amount: float) -> void:

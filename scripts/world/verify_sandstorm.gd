@@ -34,6 +34,15 @@ func _check_push(storm: GliderPlayer.Sandstorm) -> void:
 	var point := storm.global_position
 	point.y = 20.0
 	var direction := storm.global_basis.x
+	var previous_age := storm._age
+	storm._age = 0.0
+	var steady := storm.push_velocity(point, false, 0.0)
+	_check(storm.push_velocity(point, false, 0.0, 0.5).is_equal_approx(steady * 0.5), "Half steady push")
+	_check(storm.push_velocity(point, false, 0.0, 1.0).is_zero_approx(), "No steady push")
+	storm._age = 0.4
+	var gust := storm.push_velocity(point, false, 0.0) - steady
+	_check(gust.length() > 0.0 and storm.push_velocity(point, false, 0.0, 1.0).is_equal_approx(gust), "Full gust")
+	storm._age = previous_age
 	var speed := storm.push_velocity(point, false, 0.0).length()
 	_check(is_equal_approx(speed, clampf(speed, 15.6, 26.0)), "Ground wind range")
 	_check(storm.push_velocity(point, false, 1.0).is_equal_approx(direction * speed * 0.4), "Brake resistance")
