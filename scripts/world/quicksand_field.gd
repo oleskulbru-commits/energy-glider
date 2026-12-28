@@ -46,6 +46,7 @@ class Site:
 
 @onready var _terrain: TerrainManager = $"../TerrainManager"
 var sites: Dictionary[Vector2i, Site] = {}
+var wall_sites := {}
 var _previous := {}
 
 
@@ -54,6 +55,7 @@ func _ready() -> void:
 	process_physics_priority = 100
 	sites = plan(_terrain)
 	_terrain.preparing_chunk_visuals.connect(_prepare)
+	_terrain.sand_mesh_ready.connect(_apply_wall_sites)
 
 
 static func _radius(roll: int) -> float:
@@ -108,7 +110,76 @@ static func plan(terrain: TerrainManager) -> Dictionary[Vector2i, Site]:
 	return result
 
 
+func add_wall_sites(course: Node, walls: Array, half_span: float) -> void:
+	var ends: Array[Site] = []
+	for wall in walls:
+		for side in [-1, 1]:
+			var center := Vector2(wall.position.x, side*(half_span+15.0))
+			ends.append(Site.new(center, MAX_RADIUS, 0.5))
+	wall_sites[course] = ends
+	_refresh_wall_sites()
+
+
+func clear_wall_sites(course: Node) -> void:
+	if wall_sites.erase(course):
+		_refresh_wall_sites()
+
+
+func _refresh_wall_sites() -> void:
+	var surfaces := _terrain.sand_surfaces()
+	for key in surfaces:
+		_apply_wall_sites(key, surfaces[key])
+
+
+# End bowls can cross chunk boundaries and share a chunk. Keep the original
+# collision surface for the glider, just like the ordinary quicksand patches.
+func _apply_wall_sites(key: Vector2i, surface: MeshInstance3D) -> void:
+	if surface.has_meta("before_wall_sites"):
+		surface.mesh = surface.get_meta("before_wall_sites")
+		surface.material_overlay = null
+		surface.remove_meta("before_wall_sites")
+	var bounds := Rect2(Vector2(key)*CHUNK, Vector2.ONE*CHUNK).grow(MAX_RADIUS*1.125)
+	var local: Array[Site] = []
+	for ends in wall_sites.values():
+		for site in ends:
+			if bounds.has_point(site.center):
+				local.append(site)
+	if local.is_empty():
+		return
+	surface.set_meta("before_wall_sites", surface.mesh)
+	var arrays := surface.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var scale_factor := MAX_RADIUS / BASE_RADIUS
+	for i in vertices.size():
+		var point := Vector2(vertices[i].x, vertices[i].z)
+		var nearest := INF
+		for site in local:
+			nearest = minf(nearest, point.distance_squared_to(site.center))
+		if nearest < pow(MAX_RADIUS*1.125, 2):
+			vertices[i].y += _bowl_offset(sqrt(nearest)/scale_factor, scale_factor, local[0].plunge_depth())
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = ChunkBuilder._compute_normals_from_indices(vertices, arrays[Mesh.ARRAY_INDEX])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	surface.mesh = mesh
+	for site in local:
+		var whirl := _vortex_material(site)
+		whirl.next_pass = surface.material_overlay
+		surface.material_overlay = whirl
+
+
 func site_at(point: Vector2) -> Site:
+	if absf(point.y) > LATERAL_LIMIT_M + MAX_RADIUS:
+		var closest: Site
+		var distance := MAX_RADIUS*MAX_RADIUS + 0.001
+		for ends in wall_sites.values():
+			for site in ends:
+				var d := point.distance_squared_to(site.center)
+				if d < distance:
+					closest = site
+					distance = d
+		if closest != null:
+			return closest
 	return sites.get(Vector2i((point / CHUNK).floor()))
 
 
@@ -191,9 +262,7 @@ func _prepare(key: Vector2i, arrays: Array, chunk: Node3D) -> void:
 			if f.x + f.y > 1.0:
 				h = b * (1.0 - f.y) + c * (1.0 - f.x) + source[a + width + 1].y * (f.x + f.y - 1.0)
 			var r := offset.length() / scale_factor
-			h -= 2.2 * scale_factor * (1.0 - smoothstep(3.0, 22.0, r))
-			h -= site.plunge_depth() * (1.0 - smoothstep(1.6, 4.6, r))
-			h += 0.48 * scale_factor * exp(-pow(absf(r - 20.0) / 2.5, 2.0)) * (1.0 - smoothstep(24, 27, r))
+			h += _bowl_offset(r, scale_factor, site.plunge_depth())
 			vertices.append(Vector3(point.x, h, point.y))
 			uv.append(point / ChunkBuilder.TEXTURE_UV_WORLD_SCALE)
 			if x > 0 and z > 0:
@@ -212,15 +281,25 @@ func _prepare(key: Vector2i, arrays: Array, chunk: Node3D) -> void:
 	sand.name = "Quicksand"
 	sand.mesh = mesh
 	sand.material_override = _terrain.sand_material
-	var whirl := ShaderMaterial.new()
-	whirl.shader = VORTEX
-	whirl.set_shader_parameter("center", site.center)
-	whirl.set_shader_parameter("vortex_scale", scale_factor)
-	whirl.set_shader_parameter("sand", (_terrain.sand_material as StandardMaterial3D).albedo_texture)
-	sand.material_overlay = whirl
+	sand.material_overlay = _vortex_material(site)
 	sand.set_meta("travel_m", site.travel_m)
 	chunk.add_child(sand)
 	_add_drifting_sand(sand, vertices, count, site, half_extent)
+
+
+func _bowl_offset(r: float, scale_factor: float, depth: float) -> float:
+	var h := -2.2 * scale_factor * (1.0 - smoothstep(3.0, 22.0, r))
+	h -= depth * (1.0 - smoothstep(1.6, 4.6, r))
+	return h + 0.48 * scale_factor * exp(-pow(absf(r - 20.0) / 2.5, 2.0)) * (1.0 - smoothstep(24, 27, r))
+
+
+func _vortex_material(site: Site) -> ShaderMaterial:
+	var whirl := ShaderMaterial.new()
+	whirl.shader = VORTEX
+	whirl.set_shader_parameter("center", site.center)
+	whirl.set_shader_parameter("vortex_scale", site.radius / BASE_RADIUS)
+	whirl.set_shader_parameter("sand", (_terrain.sand_material as StandardMaterial3D).albedo_texture)
+	return whirl
 
 
 func _add_drifting_sand(sand: MeshInstance3D, vertices: PackedVector3Array, count: int, site: Site, half_extent: float) -> void:

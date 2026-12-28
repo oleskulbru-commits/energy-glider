@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 
 uniform float length_m = 100.0;
+uniform bool reverse_flow = false;
 uniform vec2 fronts;
 uniform float feather;
 
@@ -20,7 +21,7 @@ float wisps(vec2 uv, float lanes, float speed, float spacing, float width) {
 }
 
 void fragment() {
-	float d = UV.x;
+	float d = reverse_flow ? length_m - UV.x : UV.x;
 	float t = d / length_m;
 	float fade = smoothstep(0.0, 2.5, d) * (1.0 - smoothstep(length_m - 18.0, length_m, d));
 	fade *= smoothstep(t, t + feather, fronts.x) - smoothstep(t, t + feather, fronts.y);

@@ -67,10 +67,9 @@ class SectionWind extends Tunnel:
 		add_to_group("bastion_winds")
 
 
-const COUNT := 4
 const LOOKAHEAD := 335.0
 const SAFE_LEAD := 95.0
-const SPACING := Wall.LEVEL_ONE_SPACING
+const SPACING := Wall.SPACING
 const GUST_SECONDS := 2.0
 @export_range(1, 2) var difficulty := 1
 
@@ -83,7 +82,7 @@ const GUST_SECONDS := 2.0
 var walls: Array[Wall] = []
 # Keep the playtest layout independent of the persistent terrain seed.
 var _layout_rng := RandomNumberGenerator.new()
-var _winds := [0, 0, -1, 1] # Approach, then three sections. Zero is west.
+var _winds: Array[int] = []
 var sections: Array[SectionWind] = []
 var clean := true
 var cleared := 0
@@ -99,6 +98,7 @@ func _ready() -> void:
 
 
 func _remove() -> void:
+	sand.clear_wall_sites(self)
 	terrain.bastions.erase(self)
 	for section in sections:
 		section.remove_from_group("wind_tunnels")
@@ -123,14 +123,31 @@ func _reset() -> void:
 	cleared = 0
 
 
+func _wall_speeds(count: int) -> Array[float]:
+	var speeds: Array[float] = []
+	speeds.resize(count)
+	speeds.fill(0.0)
+	if difficulty == 2:
+		var candidates := range(count)
+		var moving_count := _layout_rng.randi_range(0, 2)
+		var speed := 6.0 if _layout_rng.randf() < 0.5 else -6.0
+		for i in moving_count:
+			var index: int = candidates.pop_at(_layout_rng.randi_range(0, candidates.size()-1))
+			speeds[index] = speed
+			speed = -speed
+	return speeds
+
+
 func _build() -> void:
 	var rng := _layout_rng
-	if difficulty == 2:
-		_build_second(RandomNumberGenerator.new())
-		terrain.bastions.append(self)
-		return
 	var counts := [2, 2, 3, 3]
-	for i in range(COUNT-1, 0, -1):
+	_winds = [0, 0, -1, 1] # The approach always blows west.
+	if difficulty == 2:
+		counts.append(3)
+		_winds.append(rng.randi_range(-1, 1))
+	var count := counts.size()
+	var speeds := _wall_speeds(count)
+	for i in range(count-1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var n: int = counts[i]
 		counts[i] = counts[j]
@@ -139,16 +156,17 @@ func _build() -> void:
 		var wind: int = _winds[i]
 		_winds[i] = _winds[j]
 		_winds[j] = wind
-	var first := 275.0
+	var start := -LevelRun.segment_east_west_x(difficulty).x
+	var first := start + 275.0
 	var side := 1.0 if rng.randf() < 0.5 else -1.0
 	var second := 0.0
 	var first_offset := rng.randf_range(22, 44)
 	# Straddle the opening sinkhole and leave a slalom line on its dry side.
 	for hole in sand.sites.values():
 		var west: float = terrain.run_origin.x - hole.center.x
-		if west < 200 or west > 530:
+		if west < start+200 or west > start+530:
 			continue
-		first = clampf(west - SPACING * 0.5, 245.0, 396.0)
+		first = clampf(west - SPACING * 0.5, start+245.0, start+396.0)
 		side = 1.0 if hole.center.y < 0 else -1.0
 		if absf(hole.center.y) < hole.radius + 36.0:
 			var clearance: float = hole.radius - absf(hole.center.y) + 12.0
@@ -156,7 +174,7 @@ func _build() -> void:
 			second = side * (first_offset + rng.randf_range(24, 42))
 		break
 	var gate := side * first_offset
-	for i in COUNT:
+	for i in count:
 		if i == 1 and second != 0.0:
 			gate = second
 		elif i > 0:
@@ -165,14 +183,29 @@ func _build() -> void:
 			gate += signf(turn)*rng.randf_range(30, 58)
 		var ramp := INF
 		var ramp_side := signf(gate)
-		if i == 0 or i == COUNT-1:
+		if i == 0 or i == count-1:
 			if _winds[i] != 0:
 				ramp_side = _winds[i]
 			ramp = gate - ramp_side*rng.randf_range(51, 67)
 		var wall := Wall.new()
 		add_child(wall)
-		wall.build(terrain, first+i*SPACING, gate, ramp, rng, 1, false, counts[i])
+		var speed := speeds[i]
+		var distance := first+i*SPACING
+		if difficulty == 2:
+			for hole in sand.sites.values():
+				var dx: float = terrain.run_origin.x - hole.center.x - distance
+				if dx < -90-hole.radius or dx > hole.radius+12:
+					continue
+				var dry := -1.0 if hole.center.y >= 0 else 1.0
+				gate = dry*absf(gate)
+				if is_finite(ramp):
+					if _winds[i] == 0:
+						ramp_side = -dry
+					gate = dry*maxf(2.0, absf(gate))
+					ramp = gate - ramp_side*56.0
+		wall.build(terrain, distance, gate, ramp, rng, difficulty, speed, counts[i])
 		walls.append(wall)
+	sand.add_wall_sites(self, walls, Wall.HALF_SPAN)
 	terrain.bastions.append(self)
 
 
@@ -198,33 +231,6 @@ func _start_section(i: int) -> void:
 	route.size_multiplier = (Wall.HALF_SPAN if side == 0 else SPACING*0.5)/5.0
 	section.build(terrain, route)
 	sections.append(section)
-
-
-func _build_second(rng: RandomNumberGenerator) -> void:
-	rng.seed = hash([terrain.world_seed, "bastion_preview", 2])
-	var start := -LevelRun.segment_east_west_x(2).x
-	var side := 1.0 if rng.randf() < 0.5 else -1.0
-	var first := start + 250.0
-	# Shift the line away from nearby sinkholes, especially the ramp run-ins.
-	for i in 5:
-		var west := first + i * 130.0
-		var gate := side * rng.randf_range(22.0, 31.0)
-		var ramp := gate - side * 54.0 if i == 0 or i == 4 else INF
-		for hole in sand.sites.values():
-			var dx: float = terrain.run_origin.x - hole.center.x - west
-			if dx < -Wall.RUN - Wall.LIP - hole.radius or dx > hole.radius + 12:
-				continue
-			var dry := -1.0 if hole.center.y >= 0 else 1.0
-			if is_finite(ramp):
-				ramp = dry * 56.0
-				gate = dry * 2.0
-			else:
-				gate = dry * absf(gate)
-		var wall := Wall.new()
-		add_child(wall)
-		wall.build(terrain, west, gate, ramp, rng, 2, i == 1 or i == 3)
-		walls.append(wall)
-		side *= -1.0
 
 
 func height_at(x: float, z: float) -> float:
@@ -263,11 +269,11 @@ func _physics_process(delta: float) -> void:
 				continue
 			wall.show()
 			wall.advance(delta, rig.get_follow_camera())
-			if difficulty == 1 and wall == walls[0] and sections.is_empty():
+			if wall == walls[0] and sections.is_empty():
 				_start_section(0)
 			continue
 		if wall.moving and absf(ahead) < 450.0:
-			wall.slide(delta, pos)
+			wall.slide(delta)
 		var deck := wall.ramp_frame.affine_inverse() * Vector2(ahead, pos.z)
 		if is_finite(wall.ramp_z) and not wall.launched and absf(deck.y) <= 11.0 and not rider.is_braking():
 			var height := wall.height_at(pos.x, pos.z)
@@ -285,8 +291,8 @@ func _physics_process(delta: float) -> void:
 			if cleared == walls.size() and clean:
 				gust_left = GUST_SECONDS
 				add_to_group("wind_tunnels")
-	if difficulty == 1 and not sections.is_empty():
-		while sections.size() < COUNT:
+	if not sections.is_empty():
+		while sections.size() < walls.size():
 			var i := sections.size()
 			if not walls[i-1].raised or not walls[i].raised:
 				break

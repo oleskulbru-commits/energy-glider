@@ -834,7 +834,7 @@ static func _tower_stat_label(id: StringName) -> String:
 		FAMILY_HP_REGEN: effect = "Recover health automatically over time."
 		FAMILY_HEALTH: effect = "Increase your maximum health."
 		FAMILY_LUCK: effect = "Improve your odds of finding rarer upgrades."
-		FAMILY_MOMENTUM_RETENTION: effect = "Lose less speed uphill and resist steady storm winds. Gusts still hit."
+		FAMILY_MOMENTUM_RETENTION: effect = "Lose less speed uphill and in storms."
 		FAMILY_CRIT: effect = "Increase the chance of a critical hit."
 		FAMILY_DURATION: effect = "Keep laser beams active longer."
 		FAMILY_PUSHBACK: effect = "Knock enemies farther back on hit."

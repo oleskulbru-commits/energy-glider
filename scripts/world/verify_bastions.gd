@@ -23,6 +23,13 @@ func _check(ok: bool, message: String) -> void:
 
 func _test() -> void:
 	var game := preload("res://scenes/game_world.tscn").instantiate()
+	# Archived encounter fixtures are only installed in this test scene.
+	game.get_node("ShiftingLabyrinth").free()
+	for tier in [1, 2]:
+		var fixture := Preview.new()
+		fixture.name = "BastionPreview" if tier == 1 else "BastionPreview2"
+		fixture.difficulty = tier
+		game.add_child(fixture)
 	game.get_node("MarsAmbience").free()
 	var terrain := game.get_node("TerrainManager") as TerrainManager
 	var sand := terrain.sand_material
@@ -35,6 +42,25 @@ func _test() -> void:
 	var preview := game.get_node("BastionPreview") as Preview
 	var second := game.get_node("BastionPreview2") as Preview
 	preview._layout_rng.seed = 42
+	second._layout_rng.seed = 42
+	var totals := [0, 0, 0]
+	var eligible := [false, false, false, false, false]
+	var ramp_pair := -1
+	for trial in 256:
+		var before := second._layout_rng.state
+		second._layout_rng.randi_range(-1, 1) # Extra section wind.
+		var speeds := second._wall_speeds(5)
+		var amount := 5-speeds.count(0.0)
+		_check(amount <= 2, "At most two moving walls")
+		totals[amount] += 1
+		for i in 5:
+			if speeds[i] != 0:
+				eligible[i] = true
+		if speeds[0] != 0 and speeds[4] != 0:
+			ramp_pair = before
+	_check(not totals.has(0) and not eligible.has(false), "All counts and positions available")
+	_check(ramp_pair != -1, "Both ramp walls can move")
+	second._layout_rng.state = ramp_pair
 	var board := preview.rider
 	while not preview.director.startup_complete:
 		await process_frame
@@ -46,6 +72,19 @@ func _test() -> void:
 	_check(preview.walls.size() == 4, "Four wall preview")
 	_check(second.walls.is_empty(), "No Level 2 walls at home")
 	var first := preview.walls[0]
+	var key := Vector2i(floori(first.position.x / ChunkBuilder.CHUNK_SIZE), 2)
+	var payload := ChunkBuilder.build(terrain._height_sampler, key.x, key.y)
+	payload.chunk_key = key
+	var chunk := terrain._finalize_mesh(payload)
+	var surface := chunk.get_node("SandSurface") as MeshInstance3D
+	var original := surface.get_meta("before_wall_sites") as ArrayMesh
+	var before_vertices: PackedVector3Array = original.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var after_vertices: PackedVector3Array = surface.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var depth := 0.0
+	for i in before_vertices.size():
+		depth = maxf(depth, before_vertices[i].y-after_vertices[i].y)
+	_check(depth > 20.0 and surface.material_overlay != null, "Wall sinkhole terrain and vortex")
+	chunk.free()
 	var approach := preview.sections[0]
 	var catch := Vector3(first.position.x+Preview.LOOKAHEAD, 4, 95)
 	_check(first.rising and approach.flow_at(catch, Vector3.LEFT) == 1.0, "Wind starts with wall rise")
@@ -108,7 +147,7 @@ func _test() -> void:
 	for section in preview.sections.slice(1):
 		directions.append(section.direction)
 		var bounds: AABB = section.mesh.get_aabb()
-		_check(is_equal_approx(bounds.size.x, 100.0) and is_equal_approx(bounds.size.z, 712.0), "Full section")
+		_check(is_equal_approx(bounds.size.x, 100.0) and is_equal_approx(bounds.size.z, 1424.0), "Full section")
 	for heading in [Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
 		_check(heading in directions, "Every direction appears")
 	var takeoff := -preview.walls[3].ramp_frame.x
@@ -157,42 +196,55 @@ func _test() -> void:
 	await physics_frame
 	await physics_frame
 	_check(second.walls.size() == 5 and second.clean, "Independent Level 2 preview")
+	for course in [preview, second]:
+		for wall in course.walls:
+			for side in [-1, 1]:
+				var point := Vector2(wall.position.x, side*727.0)
+				var site = preview.sand.site_at(point)
+				_check(site != null and site.radius == 60.0 and site.catches(point, false), "Wall end sinkhole")
 	_check(preview.walls.size() == 4 and terrain.bastions.size() == 2, "Both courses coexist")
 	var moving_count := 0
 	for wall in second.walls:
-		_check(wall.gates.size() == 5, "Five openings per Level 2 wall")
+		_check(wall.gates.size() in [2, 3], "Random Level 2 opening count")
 		_check(wall.west > 1000 and wall.west < 2000, "Between first two towers")
 		wall.advance(3.0, null)
 		for opening in wall.gates:
-			_check(opening.y-opening.x >= 16.0 and opening.y-opening.x <= 28.0, "Level 2 gate width")
+			_check(opening.y-opening.x >= 23.99 and opening.y-opening.x <= 36.01, "Level 2 gate width")
 		if wall.moving:
 			moving_count += 1
 	_check(moving_count == 2, "Two moving walls")
-	var moving := second.walls[1]
-	var initial := moving.gates[2]
+	var moving := second.walls[0]
+	var initial := moving.gates.duplicate()
 	for frame in 75:
 		await physics_frame
-	var shifted := moving.gates[2]
-	_check(absf(shifted.x-initial.x)>2.0 and is_equal_approx(shifted.y-shifted.x,initial.y-initial.x),
-		"Gate moves without pinching")
-	# Probe the part of the original opening now occupied by the sliding jamb,
-	# then the part of the wall which has opened up. Use the board's collision mask.
-	var closed_z := (initial.x+shifted.x)*0.5
-	var open_z := (initial.y+shifted.y)*0.5
-	_check(_blocked(board,terrain,moving,closed_z) and not _blocked(board,terrain,moving,open_z),
-		"Physics follows the sliding gate")
-	_place(board,terrain,moving.position.x+9,(shifted.x+shifted.y)*0.5)
+	_check(second.sections.size() == 5 and second.sections[0].direction == Vector3.LEFT, "Level 2 winds")
+	_check(moving.moving and moving.slide_speed == -second.walls[4].slide_speed, "Opposite wall motion")
+	var shift: float = moving.gates[0].x-initial[0].x
+	_check(absf(shift)>2.0, "Moving wall advances")
+	for i in moving.gates.size():
+		var expected: Vector2 = initial[i]+Vector2.ONE*shift
+		_check(moving.gates[i].distance_to(expected)<0.001, "All openings move together")
+	# Put one opening across the wrap boundary and probe both halves.
+	var half := Preview.Wall.HALF_SPAN
+	var mid := (moving.gates[0].x+moving.gates[0].y)*0.5
+	moving.slide((signf(moving.slide_speed)*half-mid)/moving.slide_speed)
+	await physics_frame
+	await physics_frame
+	for side in [-1, 1]:
+		_check(not _blocked(board,terrain,moving,side*(half-3)), "Wrapped gap on both ends")
+		_check(_blocked(board,terrain,moving,side*(half-24)), "Wrapped wall stays solid")
+		_check(not _blocked(board,terrain,moving,side*(half+2)), "No collision beyond wall")
+	moving.slide((Preview.Wall.PERIOD-moving._offset)/moving.slide_speed)
+	var gap := moving.gates[moving.main_gate]
+	_place(board,terrain,moving.position.x+9,(gap.x+gap.y)*0.5)
 	board.velocity = Vector3.ZERO
 	Input.action_release("move_forward")
-	await physics_frame
-	await physics_frame
-	var held := moving.gates[2]
-	for frame in 60:
+	for frame in 45:
 		await physics_frame
-	_check(moving.gates[2] == held and not moving.struck, "Nearby gate holds for a stopped rider")
+	_check(absf(moving.gates[moving.main_gate].x-gap.x)>2.0, "Wall keeps moving near rider")
 	Input.action_press("move_forward")
 	for wall in second.walls:
-		var opening := wall.gates[2]
+		var opening := wall.gates[wall.main_gate]
 		_place(board,terrain,wall.position.x+20,(opening.x+opening.y)*0.5)
 		for frame in 240:
 			await physics_frame
@@ -201,7 +253,7 @@ func _test() -> void:
 		_check(wall.passed and not wall.struck, "Level 2 gate traversal")
 	_check(second.gust_left > 0 and second.cleared == 5, "Independent Level 2 reward")
 	for wall in [second.walls[0], second.walls[4]]:
-		_place(board,terrain,wall.position.x+90,wall.ramp_z)
+		_approach(board,terrain,wall)
 		for frame in 420:
 			await physics_frame
 			if board.global_position.x < wall.position.x-6:
@@ -210,13 +262,14 @@ func _test() -> void:
 	Input.action_release("move_forward")
 	var previous_gates := first.gates.duplicate()
 	preview._reset()
-	_check(preview.sections.is_empty() and get_nodes_in_group("bastion_winds").is_empty(), "Reset clears section winds")
+	_check(preview.sections.is_empty() and get_nodes_in_group("bastion_winds").size() == second.sections.size(), "Reset clears section winds")
 	_check(terrain.bastions.size() == 1 and preview.walls.is_empty(), "Reset preserves other ramps")
 	preview._build()
 	_check(preview.walls[0].gates != previous_gates, "New layout on the same terrain")
 	preview._reset()
 	second._reset()
-	_check(terrain.bastions.is_empty(), "Reset clears ramps")
+	_check(preview.sand.wall_sites.is_empty(), "Wall sinkholes cleared")
+	_check(terrain.bastions.is_empty() and get_nodes_in_group("bastion_winds").is_empty(), "Reset clears ramps and winds")
 	var audio := preload("res://scripts/test/audio_teardown.gd").new()
 	audio.track(game)
 	game.queue_free()

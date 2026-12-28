@@ -4,27 +4,24 @@ const SAND := preload("res://assets/materials/sand.tres")
 const RIDGE := preload("res://shaders/bastion_sand.gdshader")
 const QUAKE := preload("res://assets/audio/rifts/quake.wav")
 const IMPACT := preload("res://assets/audio/rifts/rupture.wav")
-const HALF_SPAN := 356.0
+const HALF_SPAN := 712.0
 const DEPTH := 6.0
 const RISE_TIME := 2.1
 const WARNING := 0.6
-const LEVEL_ONE_SPACING := 100.0
-const LIP := 10.0
+const SPACING := 100.0
 const RUN := 64
 const WIDTH := 20
-const TRAVEL := 12.0
-
-class SlidingGate:
-	var body := AnimatableBody3D.new()
-	var rest: Vector2
-	var phase := 0.0
-	var rate: float
+const PERIOD := 2.0 * HALF_SPAN
 
 var west: float
 var gates: Array[Vector2] = []
 var main_gate := 0
 var moving := false
-var sliders: Array[SlidingGate] = []
+var slide_speed := 0.0
+var _offset := 0.0
+var _rest: Array[Vector2] = []
+var _copies: Array[MeshInstance3D] = []
+var _pieces: Array[CollisionShape3D] = []
 var _tier := 1
 var ramp_z := INF
 var ramp_frame := Transform2D.IDENTITY
@@ -49,17 +46,18 @@ var _terrain: TerrainManager
 
 
 func build(world: TerrainManager, distance: float, gate: float, ramp: float, rng: RandomNumberGenerator,
-		tier := 1, sliding := false, gate_count := 5) -> void:
+		tier := 1, speed := 0.0, gate_count := 3) -> void:
 	_terrain = world
 	_tier = tier
-	moving = sliding
+	slide_speed = speed
+	moving = speed != 0.0
 	west = distance
 	position.x = world.run_origin.x - west
 	ramp_z = ramp
 	if is_finite(ramp):
 		# Local X points downhill. Angle the approach in from the outside lane.
-		var angle := signf(ramp-gate)*PI/4 if tier == 1 else 0.0
-		var lip_x := (LEVEL_ONE_SPACING - RUN*cos(angle))*0.5 if tier == 1 else LIP
+		var angle := signf(ramp-gate)*PI/4
+		var lip_x := (SPACING - RUN*cos(angle))*0.5
 		ramp_frame = Transform2D(angle, Vector2(lip_x, ramp))
 	material.shader = RIDGE
 	material.set_shader_parameter("sand", SAND.albedo_texture)
@@ -77,26 +75,26 @@ func build(world: TerrainManager, distance: float, gate: float, ramp: float, rng
 	_grain.material = finish
 	_art.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cursor := -HALF_SPAN
-	var recess := TRAVEL if moving else 0.0
 	# Keep the slalom lane. On two-gate walls put the spare opening on
 	# the opposite side of the course, away from the ramp.
 	main_gate = gate_count / 2
 	if gate_count == 2 and gate < 0.0:
 		main_gate = 0
-	var spacing := 110.0 if gate_count == 5 else 180.0
+	var spacing := 180.0
 	for i in range(-main_gate, gate_count - main_gate):
 		var center := gate + i * spacing
 		if i != 0:
-			var jitter := 28.0 if tier == 1 else 9.0
+			var jitter := 28.0
 			center += rng.randf_range(-jitter, jitter)
-		var half := rng.randf_range(12.0, 18.0) if tier == 1 else rng.randf_range(8.0, 14.0)
+		var half := rng.randf_range(12.0, 18.0)
 		gates.append(Vector2(center - half, center + half))
-		_span(cursor, center - half - recess, rng)
-		cursor = center + half + recess
-	_span(cursor, HALF_SPAN, rng)
+		if not moving:
+			_span(cursor, center - half, rng)
+			cursor = center + half
 	if moving:
-		for opening in gates:
-			_build_slider(opening, rng)
+		_build_loop()
+	else:
+		_span(cursor, HALF_SPAN, rng)
 	var face := MeshInstance3D.new()
 	if is_finite(ramp_z):
 		_build_ramp()
@@ -106,7 +104,11 @@ func build(world: TerrainManager, distance: float, gate: float, ramp: float, rng
 	add_child(face)
 	_drop = maxf(24.0, face.mesh.get_aabb().end.y - _floor + 3.0)
 	if moving:
-		_drop += 10.0
+		material.set_shader_parameter("wrap_limit", HALF_SPAN)
+		var copy := face.duplicate() as MeshInstance3D
+		add_child(copy)
+		_copies = [face, copy]
+		slide(0.0)
 	_art = null
 	_audio.bus = &"SFX"
 	add_child(_audio)
@@ -161,69 +163,54 @@ func _ridge(low: float, high: float, sections: Array[Vector3]) -> void:
 				_art.add_index(b if i == 0 else a)
 
 
-func _build_slider(opening: Vector2, rng: RandomNumberGenerator) -> void:
-	# Both jambs ride one carriage. They overlap the fixed wall at either
-	# extreme, leaving no seam or second gap as the opening translates.
-	var slider := SlidingGate.new()
-	slider.rest = opening
-	slider.rate = rng.randf_range(0.36, 0.55) * (1 if sliders.size() % 2 == 0 else -1)
-	var body := slider.body
-	body.collision_layer = 0
-	body.collision_mask = 0
-	body.physics_material_override = solid.physics_material_override
-	body.add_to_group("tower_structure")
-	body.add_to_group("bastion_wall")
-	var fixed_art := _art
-	var fixed_count := _vertex_count
-	_vertex_count = 0
-	_art = SurfaceTool.new()
-	_art.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for side: int in [-1, 1]:
-		var edge := opening.x if side < 0 else opening.y
-		var width := TRAVEL * 2.0 + 3.0
-		var center := edge + side * width * 0.5
-		var bottom := INF
-		var top := -INF
-		for k in 10:
-			var z := edge + side * lerpf(-TRAVEL, width + TRAVEL, k / 9.0)
-			var ground := _terrain.sample_height(position.x, z)
-			bottom = minf(bottom, ground - 6.0)
-			top = maxf(top, ground + 19.0)
-		_floor = minf(_floor, bottom)
-		var middle := Vector3(0, (top + bottom) * 0.5, center)
-		var dimensions := Vector3(8.4, top - bottom, width)
-		_ridge(center-width*0.5, center+width*0.5, [Vector3(bottom, top, dimensions.x*0.5)])
-		var shape := BoxShape3D.new()
-		shape.size = dimensions
-		var collision := CollisionShape3D.new()
-		collision.shape = shape
-		collision.position = middle
-		body.add_child(collision)
-	var face := MeshInstance3D.new()
-	_art.generate_normals()
-	face.mesh = _art.commit()
-	face.material_override = material
-	body.add_child(face)
-	_art = fixed_art
-	_vertex_count = fixed_count
-	# Rise with the parent before enabling physics synchronisation.
-	body.sync_to_physics = false
-	add_child(body)
-	sliders.append(slider)
+func _build_loop() -> void:
+	# Start the repeating strip inside a gap so there is no visible join.
+	_rest.assign(gates)
+	var top := -INF
+	for i in range(int(PERIOD / 4.0) + 1):
+		var z := -HALF_SPAN + 4.0*i
+		var ground := _terrain.sample_height(position.x, z)
+		_floor = minf(_floor, ground-8.0)
+		top = maxf(top, ground+18.0)
+	for i in gates.size():
+		var low := gates[i].y
+		var high := gates[i+1].x if i+1 < gates.size() else gates[0].x+PERIOD
+		_ridge(low, high, [Vector3(_floor, top, (DEPTH+0.8)*0.5)])
+		for j in 2:
+			var piece := CollisionShape3D.new()
+			var shape := BoxShape3D.new()
+			shape.size = Vector3(DEPTH+0.8, top-_floor, 1.0)
+			piece.shape = shape
+			piece.position.y = (top+_floor)*0.5
+			solid.add_child(piece)
+			_pieces.append(piece)
+		for j in ceili((high-low)/12.0):
+			var z := wrapf(low+6.0+j*12.0, -HALF_SPAN, HALF_SPAN)
+			if absf(z) < 225.0:
+				_sand(Vector3(DEPTH*0.5+0.7, top, z), 12.0, _terrain.sample_height(position.x, z))
 
 
-func slide(delta: float, rider: Vector3) -> void:
-	for i in sliders.size():
-		var slider := sliders[i]
-		var lateral := absf(rider.z - (slider.rest.x + slider.rest.y) * 0.5)
-		var approach := absf(rider.x - position.x)
-		# Ease to a stop locally before the nose enters the opening. Holding
-		# the phase also prevents a catch-up jump when the rider moves away.
-		var pace := smoothstep(12.0, 25.0, maxf(approach, lateral - 38.0))
-		slider.phase = wrapf(slider.phase + slider.rate * delta * pace, 0.0, TAU)
-		var offset := TRAVEL * sin(slider.phase)
-		gates[i] = slider.rest + Vector2.ONE * offset
-		slider.body.position.z = offset
+func slide(delta: float) -> void:
+	_offset = fposmod(_offset + slide_speed*delta, PERIOD)
+	var shift := wrapf(_rest[0].x+_offset, -HALF_SPAN, HALF_SPAN)-_rest[0].x
+	# Both copies share a single translation. Clip collisions to the same
+	# bounds as the shader, including when a gap straddles the two ends.
+	for j in 2:
+		var dz := shift - j*PERIOD
+		_copies[j].position.z = dz
+		for i in _rest.size():
+			var low := maxf(-HALF_SPAN, _rest[i].y+dz)
+			var next := _rest[i+1].x if i+1 < _rest.size() else _rest[0].x+PERIOD
+			var high := minf(HALF_SPAN, next+dz)
+			var piece := _pieces[2*i+j]
+			piece.disabled = high-low < 0.001
+			if not piece.disabled:
+				piece.position.z = (low+high)*0.5
+				piece.shape.size.z = high-low
+	for i in gates.size():
+		var gap := _rest[i]
+		var center := (gap.x+gap.y)*0.5
+		gates[i] = gap + Vector2.ONE*(wrapf(center+_offset, -HALF_SPAN, HALF_SPAN)-center)
 
 
 func _span(low: float, high: float, rng: RandomNumberGenerator) -> void:
@@ -238,7 +225,7 @@ func _span(low: float, high: float, rng: RandomNumberGenerator) -> void:
 		var right := _terrain.sample_height(position.x, z + step * 0.5)
 		var bottom := minf(base, minf(left, right)) - 8.0
 		_floor = minf(_floor, bottom)
-		var end := not moving and (i == 0 or i == count - 1)
+		var end := i == 0 or i == count - 1
 		var top := maxf(base, maxf(left, right)) + height + (2.5 if end else 0.0)
 		var h := top - bottom
 		var center := Vector3(0, (top + bottom) * 0.5, z)
@@ -251,22 +238,11 @@ func _span(low: float, high: float, rng: RandomNumberGenerator) -> void:
 		collision.position = center
 		solid.add_child(collision)
 		if absf(z) < 225.0:
-			_sand(Vector3(depth*0.5+0.7, top, z), step)
-			var plume := _dust.back().duplicate() as CPUParticles3D
-			plume.amount = 26
-			plume.lifetime = 1.1
-			plume.direction = Vector3.UP
-			plume.initial_velocity_min = 3.0
-			plume.initial_velocity_max = 8.0
-			plume.gravity = Vector3.DOWN*12.0
-			add_child(plume)
-			plume.top_level = true
-			plume.global_position = Vector3(position.x, base+0.2, z)
-			_warning.append(plume)
+			_sand(Vector3(depth*0.5+0.7, top, z), step, base)
 	_ridge(low, high, sections)
 
 
-func _sand(at: Vector3, span: float) -> void:
+func _sand(at: Vector3, span: float, base: float) -> void:
 	var dust := CPUParticles3D.new()
 	dust.emitting = false
 	dust.amount = 54
@@ -286,6 +262,17 @@ func _sand(at: Vector3, span: float) -> void:
 	add_child(dust)
 	dust.position = at
 	_dust.append(dust)
+	var plume := dust.duplicate() as CPUParticles3D
+	plume.amount = 26
+	plume.lifetime = 1.1
+	plume.direction = Vector3.UP
+	plume.initial_velocity_min = 3.0
+	plume.initial_velocity_max = 8.0
+	plume.gravity = Vector3.DOWN*12.0
+	add_child(plume)
+	plume.top_level = true
+	plume.global_position = Vector3(position.x, base+0.2, at.z)
+	_warning.append(plume)
 
 
 func ramp_reach() -> float:
@@ -298,8 +285,10 @@ func _build_ramp() -> void:
 	for z in range(-WIDTH, WIDTH+1, 2):
 		lip = maxf(lip, _terrain.sample_height(position.x, ramp_z+z) + 16.0)
 	for child in solid.get_children():
-		if absf(child.position.z - ramp_z) < 20.0:
+		if moving or absf(child.position.z - ramp_z) < 20.0:
 			lip = maxf(lip, child.position.y + child.shape.size.y*0.5 + 1.2)
+	var backing := SurfaceTool.new()
+	backing.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for row in RUN+1:
@@ -320,19 +309,22 @@ func _build_ramp() -> void:
 			ramp_heights.append(y)
 			# Close the lip in the visual mesh only, following the exact deck edge.
 			if row == RUN:
-				var n := _vertex_count
-				_art.add_vertex(Vector3(x,ground-4.0,z))
-				_vertex_count += 1
-				_art.add_vertex(Vector3(x,y,z))
-				_vertex_count += 1
+				var n := col*2
+				backing.add_vertex(Vector3(x,ground-4.0,z))
+				backing.add_vertex(Vector3(x,y,z))
 				if col > 0:
 					for index in [n-2,n-1,n,n,n-1,n+1]:
-						_art.add_index(index)
+						backing.add_index(index)
 			mesh.add_vertex(Vector3(x,y,z))
 			if row > 0 and col > 0:
 				var i := row*(WIDTH+1)+col
 				for index in [i-WIDTH-2, i-WIDTH-1, i-1, i-WIDTH-1, i, i-1]:
 					mesh.add_index(index)
+	backing.generate_normals()
+	var back := MeshInstance3D.new()
+	back.mesh = backing.commit()
+	back.material_override = material
+	add_child(back)
 	mesh.generate_normals()
 	var deck := MeshInstance3D.new()
 	deck.mesh = mesh.commit()
@@ -391,9 +383,6 @@ func advance(delta: float, camera: GliderCamera) -> void:
 	if t >= 1.0:
 		raised = true
 		add_child(solid)
-		for slider in sliders:
-			slider.body.collision_layer = 16
-			slider.body.sync_to_physics = true
 		_audio.stream = IMPACT
 		_audio.pitch_scale = 0.75
 		_audio.volume_db = -12.0

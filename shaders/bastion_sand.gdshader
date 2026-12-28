@@ -2,15 +2,21 @@ shader_type spatial;
 
 uniform sampler2D sand : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec4 tint : source_color;
+uniform float wrap_limit = 0.0;
 varying vec3 pos;
 varying vec3 weights;
+varying float wall_z;
 
 void vertex() {
 	pos = VERTEX;
+	wall_z = MODEL_MATRIX[3].z + VERTEX.z;
 	weights = pow(abs(NORMAL), vec3(4.0));
 }
 
 void fragment() {
+	if (wrap_limit > 0.0 && abs(wall_z) > wrap_limit) {
+		discard;
+	}
 	vec3 w = weights / dot(weights, vec3(1.0));
 	vec3 uv = pos * 0.1;
 	vec3 grains = texture(sand, uv.zy).rgb * w.x
