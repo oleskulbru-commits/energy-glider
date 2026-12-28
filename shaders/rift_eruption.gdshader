@@ -16,15 +16,18 @@ void vertex() {
 	float id = float(INSTANCE_ID + 1);
 	vec3 seed = fract(sin(id * vec3(35.17, 11.71, 72.53)) * 4381.3);
 	float t = elapsed - INSTANCE_CUSTOM.x - seed.z * 0.08;
-	float power = INSTANCE_CUSTOM.w;
-	grit = step(3.0, mod(id - 1.0, 9.0));
-	float skirt = 1.0 - step(0.5, mod(id - 1.0, 9.0));
+	float layer = floor(INSTANCE_CUSTOM.w * 0.5);
+	float power = INSTANCE_CUSTOM.w - layer * 2.0;
+	grit = step(3.0, layer);
+	float skirt = 1.0 - step(0.5, layer);
 	float life = mix(1.6 + seed.y * 1.5, 1.1 + seed.y * 1.4, grit);
 	phase = seed.x * 17.0 + t;
 	opacity = 0.0;
 	vec3 pos = MODEL_MATRIX[3].xyz;
 	vec2 size = vec2(0.0);
-	if (t > 0.0 && t < life) {
+	float cutoff = grit > 0.5 ? 160.0 : (skirt > 0.5 ? 750.0 : 340.0);
+	float range_to_eye = distance(pos, CAMERA_POSITION_WORLD);
+	if (t > 0.0 && t < life && range_to_eye < cutoff) {
 		float age = t / life;
 		vec2 n = INSTANCE_CUSTOM.yz;
 		vec2 kick = n * (seed.x - 0.5) * 13.0 + vec2(-n.y,n.x) * (seed.y - 0.5) * 5.0;
@@ -35,6 +38,7 @@ void vertex() {
 		size *= mix(vec2(1.0), vec2(1.85, 0.58), skirt);
 		opacity = mix(0.53, 0.94, grit) * smoothstep(0.0, 0.045, age) * (1.0 - smoothstep(0.18,1.0,age));
 		opacity *= smoothstep(0.6, 5.0, distance(pos, CAMERA_POSITION_WORLD));
+		opacity *= 1.0 - smoothstep(cutoff * 0.72, cutoff, range_to_eye);
 	}
 	VERTEX = (VIEW_MATRIX * vec4(pos, 1.0)).xyz + vec3(VERTEX.xy * size, 0.0);
 	MODELVIEW_MATRIX = mat4(1.0);

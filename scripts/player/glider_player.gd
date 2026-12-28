@@ -151,6 +151,7 @@ signal jumped
 signal landed(approach_speed: float)
 signal ground_contact(inward_speed: float, sliding_speed: float)
 signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+signal bastion_contact(body: StaticBody3D, speed: float)
 signal rift_impact(point: Vector3, normal: Vector3, speed: float)
 
 var _tower_impact_cooldown := 0.0
@@ -556,6 +557,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_storm_drift = storm.push_velocity(
 				state.transform.origin, _state == State.GLIDING, ctx.brake_strength, ctx.momentum_retention
 			)
+		# Share collision handling with storms so crosswinds never accumulate as thrust.
+		for wind in get_tree().get_nodes_in_group("bastion_winds"):
+			_storm_drift += wind.drift_at(state.transform.origin, _flat_yaw_forward())
+		if _storm_drift != Vector3.ZERO:
 			_storm_drift = _unblocked_drift(state, _storm_drift)
 	if _state == State.GLIDING:
 		if _great_jump and is_finite(_jump_eon_x):
@@ -662,12 +667,12 @@ func _try_vortex_entry() -> bool:
 		return false
 	var diving := is_diving() and velocity.y < 0.0
 	var aerial_entry := diving or (is_gliding() and _jumped_into_air)
-	var speed := get_horizontal_speed()
-	if not aerial_entry and speed >= 5.0:
+	# Boost bypasses the speed gate without widening the opening like a dive.
+	if not aerial_entry and get_horizontal_speed() >= 5.0 and not _is_boost_active():
 		return false
 	for field in get_tree().get_nodes_in_group("quicksand"):
 		var site: QuicksandField.Site = field.site_at(point)
-		if site == null or not site.catches(point, speed, aerial_entry):
+		if site == null or not site.catches(point, aerial_entry):
 			continue
 		# Catch deliberate dives earlier while letting high flyovers pass.
 		var catch_height := 3.5 if aerial_entry else GliderPhysicsScript.GLIDE_EXIT_HEIGHT
@@ -725,7 +730,7 @@ func _tick_vortex_entry(delta: float) -> void:
 	var dive := Basis(Vector3.RIGHT, deg_to_rad(72.0))
 	if seconds < 0.0:
 		var plunge := smoothstep(0.28, PLUNGE_TIME, _vortex_elapsed)
-		var depth := _vortex_site.opening_radius() * 2.0
+		var depth := _vortex_site.plunge_depth()
 		global_position = _vortex_start.lerp(_vortex_surface, pull) + Vector3.DOWN * depth * plunge
 		_smoothed_visual_basis = _vortex_start_basis.slerp(dive, pull)
 	else:
@@ -736,7 +741,7 @@ func _tick_vortex_entry(delta: float) -> void:
 		_yaw = _route.yaw
 		rotation.y = _yaw
 		var rise := smoothstep(duration - 0.24, duration, seconds)
-		var depth := lerpf(_vortex_site.opening_radius() * 2.0, 28.0, smoothstep(0.0, 0.23, seconds))
+		var depth := lerpf(_vortex_site.plunge_depth(), 28.0, smoothstep(0.0, 0.23, seconds))
 		global_position = _vortex_surface + Vector3.DOWN * depth * (1.0 - rise)
 		_smoothed_visual_basis = dive.slerp(Basis.IDENTITY, smoothstep(0.0, 0.35, seconds))
 		_underground = seconds < duration
@@ -759,6 +764,11 @@ func _launch_from_vortex() -> void:
 	var size := inverse_lerp(QuicksandField.BASE_RADIUS, QuicksandField.MAX_RADIUS, _vortex_site.radius)
 	var angle := deg_to_rad(lerpf(25.0, 40.0, size))
 	_begin_launch(lerpf(50.0, 65.0, size), angle, size)
+
+
+func launch_bastion() -> void:
+	var speed := clampf(get_horizontal_speed() + 12.0, 34.0, 52.0)
+	_begin_launch(speed, deg_to_rad(28.0), 0.55)
 
 
 func assist_jump_climb() -> void:
@@ -865,6 +875,8 @@ func _check_tower_impact(state: PhysicsDirectBodyState3D) -> void:
 		if body == null or not body.is_in_group(&"tower_structure"):
 			continue
 		var inward := -state.get_contact_local_velocity_at_position(i).dot(state.get_contact_local_normal(i))
+		if body.is_in_group(&"bastion_wall"):
+			bastion_contact.emit(body, inward)
 		if inward > speed:
 			speed = inward
 			best = i
@@ -881,10 +893,12 @@ func _quicksand_limit(pos: Vector3, motion: Vector3, delta: float) -> float:
 			if _sand_seconds == 0.0:
 				_sand_entry_speed = maxf(4.0, MathUtil.horizontal_speed(motion))
 			_sand_seconds += delta
+			var multiplier := 2.0 if _is_boost_active() else 1.0
 			if _sand_seconds >= 7.0:
-				return 2.0
+				return 2.0 * multiplier
 			var remaining := maxf(0.0, 1.0 - _sand_seconds / 1.0)
-			return 4.0 + (_sand_entry_speed - 4.0) * remaining * remaining
+			# Boost raises the sustained speed without doubling incoming momentum.
+			return lerpf(4.0 * multiplier, _sand_entry_speed, remaining * remaining)
 	_sand_seconds = 0.0
 	return INF
 

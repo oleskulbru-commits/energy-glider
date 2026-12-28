@@ -96,7 +96,7 @@ func _physics_process(_delta: float) -> void:
 
 
 func _spawn(point: Vector3, direction: Vector3, seconds: float, size_index: int, wrath := false) -> void:
-	if _mirages.trial_active():
+	if _mirages.trial_active() or $"../RiftField".crossing():
 		return
 	_last_storm = LevelRun.level_at_world_x(_board.global_position.x, _terrain.run_origin.x)
 	_funnels.clear_for_sandstorm()

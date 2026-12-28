@@ -139,6 +139,8 @@ func take_damage(amount: int) -> void:
 		if amount <= 0:
 			return
 	var next := maxi(current - amount, 0)
+	if next == 0 and current > 0 and _glider is GliderPlayer and _glider.rift_field != null and _glider.rift_field.has_entry_grace():
+		next = 1
 	if next == 0 and current > 0:
 		if state != null and state.shield_charges > 0:
 			state.shield_charges -= 1

@@ -79,7 +79,7 @@ func _process(_delta: float) -> void:
 		if Vector2(ahead, lateral).length() > ANNOUNCE or not Jump.has_clearance(director, site.center.x):
 			return
 		# Keep advancing past missed sites, but never announce one during a storm.
-		if GliderPlayer.Sandstorm.at(rider) != null:
+		if GliderPlayer.Sandstorm.at(rider) != null or $"../RiftField".crossing():
 			return
 		if not is_instance_valid(live) and not rider.freeze and rider.is_piloted():
 			live = Mirage.new()

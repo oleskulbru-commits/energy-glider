@@ -4,6 +4,9 @@ render_mode unshaded, cull_disabled, depth_draw_never;
 varying float flow;
 varying float seed;
 varying float drop;
+uniform sampler2D lips : filter_nearest, repeat_disable;
+uniform vec2 across;
+uniform int spacing;
 
 float turbulence(vec2 p) {
 	vec2 w = fract(p);
@@ -13,19 +16,24 @@ float turbulence(vec2 p) {
 }
 
 void vertex() {
-	vec3 lip = MODEL_MATRIX[3].xyz;
+	int row = (INSTANCE_ID / 2) * spacing;
+	int bank = INSTANCE_ID % 2;
+	vec3 lip = texelFetch(lips, ivec2(bank, row), 0).xyz;
+	vec4 island = texelFetch(lips, ivec2(bank + 2, row), 0);
+	vec3 other = island.w > 0.0 ? island.xyz : texelFetch(lips, ivec2(1 - bank, row), 0).xyz;
+	vec2 inward = bank == 0 ? across : -across;
 	seed = fract(sin(float(INSTANCE_ID + 1) * 53.91) * 3417.91);
-	float gap = INSTANCE_CUSTOM.z;
+	float gap = dot(other.xz - lip.xz, inward);
 	float dist = distance(lip, CAMERA_POSITION_WORLD);
 	flow = smoothstep(0.6, 3.0, gap) * (1.0 - smoothstep(95.0, 280.0, dist));
 	drop = UV.y;
 	float seconds = drop * (1.35 + seed * 0.78);
 	vec3 pos = lip;
 	pos.y += 0.07 - 5.6 * seconds * seconds;
-	pos.xz += INSTANCE_CUSTOM.xy * min(gap * 0.42, (0.76 + 0.92 * seed) * seconds);
+	pos.xz += inward * min(gap * 0.42, (0.76 + 0.92 * seed) * seconds);
 	float width = (0.56 + 1.45 * seed) * (0.34 + drop * 1.75);
 	pos += INV_VIEW_MATRIX[0].xyz * (VERTEX.x * width + 0.15 * drop * sin(seconds * 4.0 + TIME));
-	VERTEX = (VIEW_MATRIX * vec4(pos, 1.0)).xyz;
+	VERTEX = (VIEW_MATRIX * vec4(flow < 0.01 ? lip : pos, 1.0)).xyz;
 	MODELVIEW_MATRIX = mat4(1.0);
 }
 

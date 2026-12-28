@@ -5,6 +5,8 @@ const Sand := preload("res://scripts/world/quicksand_field.gd")
 const LOOKAHEAD := 1150.0
 const MIN_LEAD := 230.0
 const EON_CLEARANCE := 240.0
+const Reflection := preload("res://scripts/world/false_reflection.gd")
+const Jump := TerrainManager.JumpDune
 
 @onready var terrain: TerrainManager = $"../TerrainManager"
 @onready var director: EonDirector = $"../EonDirector"
@@ -131,6 +133,15 @@ func _spawn(event: Encounter, pos: Vector2) -> void:
 		var diameter: int = Storm.DIAMETERS[rng.randi_range(0, Storm.DIAMETERS.size() - 1)]
 		var storm := Storm.new()
 		storm.configure(terrain, sand, Vector2(x, z), diameter, rng.randi())
+		if recovering:
+			# Keep the future reward lane clear before the ramp starts rising.
+			for site in $"../MirageField".sites:
+				if site.consumed or not Jump.has_clearance(director, site.center.x):
+					continue
+				var lane := Reflection.reward_lane(terrain.world_seed, site.center) - 1
+				var lip := Vector2(site.center.x - Jump.APPROACH - Jump.LENGTH,
+						site.center.y + lane * Reflection.SPACING)
+				storm.reserve_jump(lip)
 		add_child(storm)
 		live.append(storm)
 		side = -side

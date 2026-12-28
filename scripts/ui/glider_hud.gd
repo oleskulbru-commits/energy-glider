@@ -114,6 +114,10 @@ var _safe_pulse_time := 0.0
 var _fail_fade_tween: Tween
 var _fail_fade_active := false
 var _death_board_populated := false
+var _continue_tip := PanelContainer.new()
+var _abandon_prompt: ColorRect
+var _abandon_message: Label
+var _abandon_back: Button
 var _laser_hit_hue_tween: Tween
 var _critical_pulse := 0.0
 var _fail_overlay_style: StyleBoxEmpty
@@ -202,6 +206,8 @@ func _ready() -> void:
 		MenuUI.style(b, b == _try_again_button)
 		b.custom_minimum_size = Vector2(342,72)
 	_death_buttons.add_theme_constant_override("separation",22)
+	_build_continue_tip()
+	_build_abandon_prompt()
 	$StoppedOverlay/Margin.add_theme_constant_override("margin_bottom",64)
 	layer = 10
 	add_to_group("glider_hud")
@@ -534,7 +540,7 @@ func _update_death_overlay() -> void:
 	if _stopped_summary != null:
 		_stopped_summary.visible = false
 	if _death_buttons != null:
-		_death_buttons.visible = true
+		_death_buttons.visible = not _abandon_prompt.visible
 	if _try_again_button != null:
 		_try_again_button.visible = true
 		_try_again_button.disabled = not can_retry
@@ -546,9 +552,8 @@ func _update_death_overlay() -> void:
 				_try_again_button.text = "Continue"
 		else:
 			_try_again_button.text = "Continue"
-		_try_again_button.tooltip_text = (
-			"Your journey is not over. I am alive. Pick me up." if can_retry else ""
-		)
+		if not can_retry:
+			_continue_tip.hide()
 		_try_again_button.modulate = (
 			Color(1, 1, 1, 1) if can_retry else Color(0.55, 0.55, 0.55, 0.85)
 		)
@@ -596,7 +601,77 @@ func _on_try_again_pressed() -> void:
 		_director.request_try_again()
 
 
+func _build_continue_tip() -> void:
+	_continue_tip.name = "ContinueTip"
+	_continue_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_continue_tip.z_index = 20
+	_continue_tip.add_theme_stylebox_override("panel", MenuUI.tooltip_box())
+	_try_again_button.add_child(_continue_tip)
+	var message := MenuUI.label(_continue_tip, "Your journey is not over.\nI am alive. Pick me up.", 30, Color(0.97, 0.92, 0.78))
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_continue_tip.hide()
+	_try_again_button.mouse_entered.connect(_show_continue_tip)
+	_try_again_button.mouse_exited.connect(_continue_tip.hide)
+	_try_again_button.hidden.connect(_continue_tip.hide)
+	_try_again_button.resized.connect(_position_continue_tip)
+
+
+func _show_continue_tip() -> void:
+	if not _try_again_button.disabled:
+		_continue_tip.show()
+		_position_continue_tip()
+
+
+func _position_continue_tip() -> void:
+	var size := _continue_tip.get_combined_minimum_size()
+	_continue_tip.size = size
+	_continue_tip.position = Vector2((_try_again_button.size.x - size.x) * 0.5, -size.y - 12.0)
+
+
+func _build_abandon_prompt() -> void:
+	_abandon_prompt = ColorRect.new()
+	_abandon_prompt.color = Color(0.01, 0.025, 0.06, 0.8)
+	_abandon_prompt.hide()
+	_stopped_overlay.add_child(_abandon_prompt)
+	var center := CenterContainer.new()
+	_abandon_prompt.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var stack := MenuUI.stack(MenuUI.panel(center, Vector2(540, 0)), 24)
+	_abandon_message = MenuUI.label(stack, "", 32, MenuUI.GOLD)
+	_abandon_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var buttons := MenuUI.row(stack)
+	_abandon_back = MenuUI.button(buttons, "Back", _cancel_abandon, true)
+	var abandon := MenuUI.button(buttons, "Abandon", _restart_run)
+	for button in [_abandon_back, abandon]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_menu_audio.watch(button)
+
+
+func _input(event: InputEvent) -> void:
+	if _abandon_prompt != null and _abandon_prompt.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_cancel_abandon()
+
+
+func _cancel_abandon() -> void:
+	_menu_audio.play(&"back")
+	_abandon_prompt.hide()
+	_death_buttons.show()
+	_restart_button.grab_focus()
+
+
 func _on_restart_pressed() -> void:
+	if _director != null and _director.remaining_integrity() > 9.0:
+		_abandon_message.text = "E.O.N. still has %s integrity.\nAbandon your duty?" % _director.integrity_text()
+		_death_buttons.hide()
+		_abandon_prompt.show()
+		_abandon_back.grab_focus()
+		return
+	_restart_run()
+
+
+func _restart_run() -> void:
 	if _director != null:
 		_menu_audio.play(&"confirm")
 		_director.request_restart()

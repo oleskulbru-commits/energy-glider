@@ -55,7 +55,8 @@ void vertex() {
 				retained = 1.0 - smoothstep(0.5, 0.96, rise);
 			}
 		}
-		float y = height_at(xz) + 0.25 + loft + scale * (0.4 + seed * 1.4 + 0.32 * sway + lifted * UV.y * 1.6);
+		// Broad Bastion currents spread sand horizontally without lifting it above the walls.
+		float y = height_at(xz) + 0.25 + loft + min(scale, 3.0) * (0.4 + seed * 1.4 + 0.32 * sway + lifted * UV.y * 1.6);
 		VERTEX = vec3(xz.x, y, xz.y) - anchor;
 		float flow = d - travel * (2.6 + 1.4 * seed);
 		stream_uv = vec2(flow, side * width) + INSTANCE_CUSTOM.xy * 95.0;

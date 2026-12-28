@@ -11,6 +11,8 @@ signal visit_finished(tower_index: int, is_bonus: bool, picked: StringName)
 const SELECTED_MODULATE := Color(1.0, 1.0, 1.0, 1.0)
 const EMPTY_MODULATE := Color(0.72, 0.72, 0.72, 1.0)
 const IDLE_FRAME := Color(1.0, 1.0, 1.0, 1.0)
+const WEAPON_TRIM := Color("ff7159")
+const WEAPON_INK := Color("260f19")
 const EMPTY_FRAME := Color(0.55, 0.52, 0.48, 1.0)
 const GLOW_INSET_L := 0.034
 const GLOW_INSET_T := 0.063
@@ -210,7 +212,8 @@ func _paint_card(inner: Control, slot: int) -> void:
 		_paint_empty_card(inner)
 		return
 	var rarity := inner.get_node("RarityLabel") as Label
-	var tint := rarity.get_theme_color("font_color")
+	var unlock := bool(_card_buttons[slot].get_meta("weapon_unlock", false))
+	var tint := WEAPON_TRIM if unlock else rarity.get_theme_color("font_color")
 	var accent := Color("ffc661") if slot in _selected_slots else tint
 	var w := inner.size.x
 	var h := inner.size.y
@@ -221,8 +224,24 @@ func _paint_card(inner: Control, slot: int) -> void:
 	var top := Color(accent, 0.24)
 	var bottom := Color(tint, 0.075)
 	inner.draw_polygon(points, PackedColorArray([top,top,top,bottom,bottom,bottom,bottom,top]))
-	for x in [0.0, w-24.0]:
-		inner.draw_line(Vector2(x,17), Vector2(x+24,17), accent, 2, true)
+	if unlock:
+		# A stamped nameplate and paired rails distinguish unlocks even in grayscale.
+		var y := rarity.position.y + rarity.size.y * 0.5
+		var plate := PackedVector2Array([Vector2(-3,y), Vector2(9,y-16), Vector2(w-9,y-16),
+			Vector2(w+3,y), Vector2(w-9,y+16), Vector2(9,y+16)])
+		inner.draw_colored_polygon(plate, accent)
+		for side: int in [-1, 1]:
+			var edge := 0.0 if side == -1 else w
+			for inset: int in [6, 12]:
+				var x := edge - side * inset
+				inner.draw_polyline(PackedVector2Array([Vector2(x-side*5,y-7),
+					Vector2(x,y), Vector2(x-side*5,y+7)]), WEAPON_INK, 2.5, true)
+			var rail := edge + side * 10
+			for offset in [40, h-81]:
+				inner.draw_line(Vector2(rail,offset), Vector2(rail,offset+48), accent, 3, true)
+	else:
+		for x in [0.0, w-24.0]:
+			inner.draw_line(Vector2(x,17), Vector2(x+24,17), accent, 2, true)
 
 
 	if _card_buttons[slot].get_meta("legendary", false):
@@ -303,6 +322,8 @@ func _refresh_cards() -> void:
 		button.visible = true
 		var id := StringName(offers[i])
 		var empty := not _state.can_pick_offer(id)
+		var unlock := not empty and UpgradeCatalog.is_weapon_unlock(id)
+		button.set_meta("weapon_unlock", unlock)
 		button.set_meta("legendary", not empty and UpgradeCatalog.rarity_of(id) == UpgradeCatalog.RARITY_LEGENDARY)
 		if empty:
 			_apply_empty_card(button, wrapper)
@@ -318,8 +339,16 @@ func _refresh_cards() -> void:
 		_apply_selection_frame(i, i in _selected_slots, false, _border_for(id))
 		var rarity_label := wrapper.get_node_or_null("RarityLabel") as Label
 		if rarity_label != null:
-			rarity_label.text = UpgradeCatalog.rarity_display_name(id)
-			rarity_label.add_theme_color_override("font_color", UpgradeCatalog.rarity_color(id))
+			if unlock:
+				rarity_label.text = "NEW WEAPON"
+				rarity_label.add_theme_font_override("font", ACTION_FONT)
+				rarity_label.add_theme_font_size_override("font_size", 24)
+				rarity_label.add_theme_color_override("font_color", WEAPON_INK)
+			else:
+				rarity_label.text = UpgradeCatalog.rarity_display_name(id)
+				rarity_label.remove_theme_font_override("font")
+				rarity_label.add_theme_font_size_override("font_size", 25)
+				rarity_label.add_theme_color_override("font_color", UpgradeCatalog.rarity_color(id))
 		var label := wrapper.get_node_or_null("NameLabel") as Label
 		if label != null:
 			label.text = UpgradeCatalog.display_name(id)
@@ -420,6 +449,7 @@ func _apply_icon(button: Button, id: StringName) -> void:
 		return
 	icon.texture = UpgradeCatalog.icon_for(id)
 	frame.texture = _icon_frame_for(id)
+	frame.self_modulate = WEAPON_TRIM if UpgradeCatalog.is_weapon_unlock(id) else Color.WHITE
 	host.visible = true
 
 
@@ -457,6 +487,8 @@ func _apply_selection_frame(slot: int, _selected: bool, empty: bool, border: Tex
 	frame.add_theme_stylebox_override("panel", _style_for(border if border != null else BORDER_BASE))
 	if empty:
 		frame.self_modulate = EMPTY_FRAME
+	elif _card_buttons[slot].get_meta("weapon_unlock", false):
+		frame.self_modulate = WEAPON_TRIM
 	else:
 		frame.self_modulate = IDLE_FRAME
 
@@ -1030,12 +1062,7 @@ func _refresh_reward_slots() -> void:
 
 
 func _build_reward_tip() -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.07, 0.05, 0.03, 0.96)
-	style.border_color = Color(0.86, 0.68, 0.28, 1.0)
-	style.set_border_width_all(3)
-	style.set_content_margin_all(28)
-	style.set_corner_radius_all(4)
+	var style := UI.tooltip_box()
 	_reward_tip = VBoxContainer.new()
 	_reward_tip.add_theme_constant_override("separation", 10)
 	_reward_tip.name = "RewardTip"

@@ -160,10 +160,16 @@ func _verify_death_button_copy() -> void:
 	director.integrity = 66
 	hud.call("_update_death_overlay")
 	_fail_unless(continue_btn.text == "Continue", "Death retry should be labeled Continue")
+	var tip := continue_btn.get_node("ContinueTip") as PanelContainer
+	continue_btn.mouse_entered.emit()
 	_fail_unless(
-		continue_btn.tooltip_text == "Your journey is not over. I am alive. Pick me up.",
+		continue_btn.tooltip_text.is_empty() and tip.visible and
+		tip.get_child(0).text.replace("\n", " ") == "Your journey is not over. I am alive. Pick me up.",
 		"Continue should explain that E.O.N. can still be recovered"
 	)
+	_fail_unless(tip.position.y + tip.size.y <= -12 and tip.size.y > 60, "Tip should sit above Continue")
+	continue_btn.mouse_exited.emit()
+	_fail_unless(not tip.visible, "Continue tip should hide on exit")
 	_fail_unless(
 		new_game_btn.tooltip_text == "Abandon the E.O.N and forsake your duty",
 		"New game should warn that E.O.N. still has integrity"
@@ -171,6 +177,8 @@ func _verify_death_button_copy() -> void:
 	director.integrity = 0
 	hud.call("_update_death_overlay")
 	_fail_unless(continue_btn.disabled, "Continue should stay locked at 0 integrity")
+	continue_btn.mouse_entered.emit()
+	_fail_unless(not tip.visible, "Disabled Continue should have no recovery tip")
 	_fail_unless(
 		new_game_btn.tooltip_text == "You have failed. Try again.",
 		"New game should say the run is lost at 0 integrity"

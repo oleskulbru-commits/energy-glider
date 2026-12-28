@@ -407,7 +407,7 @@ func _verify_rescue() -> void:
 	_fail_unless(director.remaining_integrity() == 66.5, "Failed rescue preserves fractional integrity")
 	director._damage_eon(0.5)
 	clock.time_normalized = clock.get_day_fraction()
-	_fail_unless(is_equal_approx(director.integrity_at_dawn(), 31.0), "Waiting costs 35 points at sunset")
+	_fail_unless(is_equal_approx(director.integrity_at_dawn(), 46.0), "Waiting costs 20 points at sunset")
 	clock.skip_to_dawn()
 	clock._process(60.0)
 	_fail_unless(director.integrity == 62, "Daylight should cost four points per minute")
@@ -419,7 +419,7 @@ func _verify_rescue() -> void:
 	menu._wait_button.disabled = false
 	menu._set_action_tips(0)
 	menu._show_reward_tip(menu._wait_button)
-	_fail_unless(menu._reward_tip_label.text.contains("27.0%"), "Hover should forecast remaining integrity")
+	_fail_unless(menu._reward_tip_label.text.contains("42.0%"), "Hover should forecast remaining integrity")
 	menu._on_wait_pressed()
 	_fail_unless(menu._wait_confirmation.visible and director.integrity == 62, "Wait must require confirmation")
 	_fail_unless(menu._wait_confirm_title.text == "WAIT UNTIL DAWN?", "Wait confirmation should use the menu title style")
@@ -431,12 +431,13 @@ func _verify_rescue() -> void:
 	_fail_unless(menu.visible and not menu._wait_confirmation.visible and director.integrity == 62, "Backing out keeps the tower choice open")
 	menu._on_wait_pressed()
 	menu._wait_ok.pressed.emit()
-	_fail_unless(not menu.visible and director.integrity_text() == "27.0%", "Confirmed wait should charge exactly the forecast")
+	_fail_unless(not menu.visible and director.integrity_text() == "42.0%", "Confirmed wait should charge exactly the forecast")
+	director.integrity = 20
 	_fail_unless(menu._wait_warning(director).contains("end this run"), "Warn when waiting is fatal")
 	clock.time_normalized = 0.75
-	director.integrity = 62
+	director.integrity = 47
 	director.wait_under_attack()
-	_fail_unless(director.integrity == 27, "Waiting mid-night still costs 35 points")
+	_fail_unless(director.integrity == 27, "Waiting mid-night still costs 20 points")
 	clock._process(60.0)
 	_fail_unless(director.integrity_text() == "20.0%" and director.integrity_text(true) == "0.0%", "Natural night costs seven per minute and another wait is fatal")
 	menu.free()
@@ -471,7 +472,7 @@ func _verify_rescue() -> void:
 	for i in range(director._horde.units.size() >> 1):
 		director._horde.units[i].queue_free()
 	_fail_unless(director._horde.strength() == 0.5, "Fewer attackers should reduce damage")
-	director.integrity = 55
+	director.integrity = 40
 	director.wait_under_attack()
 	_fail_unless(director.integrity == 20, "A smaller horde must not discount waiting")
 	rig.get_glider().global_position = dropped

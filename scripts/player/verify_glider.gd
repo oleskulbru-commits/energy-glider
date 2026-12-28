@@ -3032,6 +3032,9 @@ func _verify_quicksand() -> void:
 		_fail_unless(absf(site.center.y) <= sand.LATERAL_LIMIT_M,
 			"Sinkholes stay within 150 m north or south of the trail")
 	var giant := sand.Site.new(Vector2(-128, 128), 60.0, 0.5)
+	_fail_unless(giant.catches(giant.center + Vector2.RIGHT * 13.3, false)
+		and not giant.catches(giant.center + Vector2.RIGHT * 13.5, false),
+		"Large sinkholes catch riders up to the scaled dark lip")
 	sand.sites[Vector2i(-1, 0)] = giant
 	_fail_unless(giant.travel_m > sand.Site.new(giant.center, 24.0, 0.5).travel_m, "Size favors longer shortcuts")
 	_fail_unless(sand.contains_point(Vector3(-69, 0, 128)) and not sand.contains_point(Vector3(-67, 0, 128)),
@@ -3054,19 +3057,34 @@ func _verify_quicksand() -> void:
 	for i in 24:
 		await physics_frame
 	_fail_unless(absf(board.get_horizontal_speed() - 4.0) < 0.15, "Quicksand limits cruising to 4 m/s after one second")
-	for i in 350:
+	var initial_charge := board._charge
+	Input.action_press("boost")
+	for i in 40:
+		await physics_frame
+	_fail_unless(absf(board.get_horizontal_speed() - 8.0) < 0.15 and board._charge < initial_charge,
+		"Boost doubles shallow sand speed using charge")
+	Input.action_release("boost")
+	for i in 310:
 		await physics_frame
 	_fail_unless(absf(board.get_horizontal_speed() - 4.0) < 0.15, "Shallow sand lasts seven seconds")
 	for i in 50:
 		await physics_frame
 	_fail_unless(absf(board.get_horizontal_speed() - 2.0) < 0.15, "Deep sand still permits 2 m/s")
+	Input.action_press("boost")
+	for i in 24:
+		await physics_frame
+	_fail_unless(absf(board.get_horizontal_speed() - 4.0) < 0.15, "Boost doubles deep sand speed")
+	Input.action_release("boost")
+	await physics_frame
+	await physics_frame
+	_fail_unless(board.get_horizontal_speed() <= 2.15, "Releasing boost restores deep sand drag")
 	_fail_unless(is_inf(board._quicksand_limit(center + Vector3.LEFT * 25, board.velocity, PHYSICS_DT)), "Exit releases the limit")
 	_fail_unless(board._quicksand_limit(center, board.velocity, PHYSICS_DT) == 4.0, "Reentry resets the timer")
 	board._state = GliderPlayerScript.State.GLIDING
 	_fail_unless(is_inf(board._quicksand_limit(center, board.velocity, PHYSICS_DT)), "Airborne gliders clear the sand")
 	_release_all_input()
 	board._state = GliderPlayerScript.State.GROUNDED
-	board.teleport_to(center + Vector3.RIGHT * 3.0, -PI / 2.0)
+	board.teleport_to(center + Vector3.RIGHT * 5.3, -PI / 2.0)
 	board.velocity = Vector3.LEFT * 5.0
 	_fail_unless(not board._try_vortex_entry(), "Five m/s is too fast for a ride-in")
 	board.velocity = Vector3.LEFT * 4.99
@@ -3130,19 +3148,28 @@ func _verify_quicksand() -> void:
 	route.plan(self, terrain, Vector2(-800, 64), 600)
 	_fail_unless(route.destination.x >= -945, "Recovery never skips the next tower")
 	recovery.free()
+	board.teleport_to(center + Vector3.RIGHT * 5.5, -PI / 2.0)
+	board._state = GliderPlayerScript.State.GROUNDED
+	board.velocity = Vector3.LEFT * 8.0
+	_hold_boost()
+	_fail_unless(not board._try_vortex_entry(), "Boost alone cannot catch the outer sand")
+	board.global_position = center + Vector3.RIGHT * 5.3
+	_fail_unless(board._try_vortex_entry(), "Boosting into the opening at 8 m/s triggers entry")
 	board.teleport_to(center + Vector3.UP * 9.0, 0)
 	board._state = GliderPlayerScript.State.GLIDING
 	board.velocity = Vector3(0, -20, 55)
+	_fail_unless(not board._try_vortex_entry(), "Boosted high flyovers clear the opening")
+	_release_boost()
 	Input.action_press("dive")
 	_fail_unless(not board._try_vortex_entry(), "Diving high above the opening still clears it")
 	board.global_position = center + Vector3.UP * 5.0
 	_fail_unless(board._try_vortex_entry(), "Holding F catches a fast dive without a jump")
 	Input.action_release("dive")
-	board.teleport_to(center + Vector3.RIGHT * 4.5 + Vector3.UP * 6, 0)
+	board.teleport_to(center + Vector3.RIGHT * 6.0 + Vector3.UP * 6, 0)
 	board._execute_jump()
 	board.velocity = Vector3(0, -4, 20)
 	_fail_unless(not board._try_vortex_entry(), "A high flyover clears the opening")
-	board.global_position = center + Vector3.RIGHT * 4.5 + Vector3.UP
+	board.global_position = center + Vector3.RIGHT * 6.0 + Vector3.UP
 	_fail_unless(board._try_vortex_entry(), "A descending jump can catch the lip at speed")
 	board.end_run("test")
 	_fail_unless(not board.freeze, "Interrupted entry releases the body")

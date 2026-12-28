@@ -3,6 +3,9 @@ extends MultiMeshInstance3D
 const DUST := preload("res://shaders/whirlwind.gdshader")
 const Sand := preload("res://scripts/world/quicksand_field.gd")
 const RIM_BUFFER := 6.0
+const JUMP_BUFFER := 50.0
+const Jump := TerrainManager.JumpDune
+var _ramp := Rect2()
 var _sand: Sand
 const DIAMETERS := [20, 40, 60, 80, 100]
 const SPEEDS := [Vector2(12, 20), Vector2(10, 17), Vector2(8, 14), Vector2(6, 11), Vector2(4, 8)]
@@ -71,6 +74,7 @@ func _ready() -> void:
 		batch.set_instance_transform(i, Transform3D.IDENTITY)
 	multimesh = batch
 	_avoid_sinkholes(_heading, 0.0)
+	_avoid_jump(_heading, 0.0)
 	_follow_dunes()
 	_advance_funnel(0.0)
 
@@ -131,10 +135,57 @@ func _physics_process(delta: float) -> void:
 	var correction := atan((_offset.length() - 90.0) / 32.0)
 	var desired := _offset.orthogonal().rotated(_drift - correction)
 	desired = _avoid_sinkholes(desired.normalized(), speed)
+	desired = _avoid_jump(desired, speed)
 	var turn := _turn_rate * delta
 	_heading = _heading.rotated(clampf(_heading.angle_to(desired), -turn, turn)).normalized()
 	_offset += _heading * speed * delta
+	_keep_outside_jump()
 	_follow_dunes()
+
+
+func reserve_jump(lip: Vector2) -> void:
+	var deck := Rect2(lip - Vector2(Jump.BACK, Jump.HALF_WIDTH),
+			Vector2(Jump.LENGTH + Jump.BACK, Jump.HALF_WIDTH * 2.0))
+	if deck.grow(650.0).has_point(anchor):
+		_ramp = deck
+
+
+func _keep_outside_jump() -> Vector2:
+	if not _ramp.has_area():
+		return Vector2.INF
+	var point := anchor + _offset
+	var radial := point - point.clamp(_ramp.position, _ramp.end)
+	if radial.is_zero_approx():
+		# A new funnel may be seeded on the deck. Start off its nearer shoulder.
+		var side := 1.0 if point.y >= _ramp.get_center().y else -1.0
+		_offset.y = _ramp.get_center().y + side * (Jump.HALF_WIDTH + JUMP_BUFFER + core_diameter * 0.5) - anchor.y
+		return Vector2(0.0, side * (JUMP_BUFFER + core_diameter * 0.5))
+	var clearance := JUMP_BUFFER + core_diameter * 0.5
+	if radial.length() < clearance:
+		_offset += radial.normalized() * clearance - radial
+		radial = radial.normalized() * clearance
+	return radial
+
+
+func _avoid_jump(desired: Vector2, speed: float) -> Vector2:
+	if is_instance_valid(terrain.jump_dune):
+		var lip := terrain.jump_dune.global_position
+		reserve_jump(Vector2(lip.x, lip.z))
+	var radial := _keep_outside_jump()
+	if radial == Vector2.INF:
+		return desired
+	var gap := radial.length() - JUMP_BUFFER - core_diameter * 0.5
+	var lead := 20.0 + 1.6 * speed / _turn_rate
+	if gap >= lead:
+		return desired
+	var outward := radial.normalized()
+	if desired.dot(outward) >= 0.0 and _heading.dot(outward) >= 0.0:
+		return desired
+	var tangent := outward.orthogonal()
+	if tangent.dot(_heading) < 0.0:
+		tangent = -tangent
+	var around := (tangent + outward * 0.25).normalized()
+	return desired.slerp(around, 1.0 - smoothstep(0.0, lead, gap))
 
 
 func _avoid_sinkholes(desired: Vector2, speed: float) -> Vector2:

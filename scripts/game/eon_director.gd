@@ -12,7 +12,7 @@ signal attempt_started
 enum Phase { AWAITING_EON, RUNNING, RESCUE }
 
 const RescueHorde := preload("res://scripts/game/rescue_horde.gd")
-const WAIT_DAMAGE := 35
+const WAIT_DAMAGE := 20
 const DAY_DAMAGE_PER_SEC := 4.0 / 60.0
 const NIGHT_DAMAGE_PER_SEC := 7.0 / 60.0
 const INTEGRITY_START := 100

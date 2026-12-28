@@ -15,15 +15,22 @@ var _cascade := 0.0
 var _rumble := AudioStreamPlayer.new()
 var _stones := AudioStreamPlayer.new()
 var _rng := RandomNumberGenerator.new()
-@onready var _rig: PlayerRig = $"../../PlayerRig"
+@onready var _rig: PlayerRig = $"../../../PlayerRig"
 
 
-func start(points: PackedVector3Array, launches: PackedColorArray, bounds: AABB) -> void:
-	_bounds = bounds.grow(360.0)
+func add_wave(points: PackedVector3Array, launches: PackedColorArray, bounds: AABB) -> void:
+	var area := bounds.grow(360.0)
+	_bounds = area if _sites.is_empty() else _bounds.merge(area)
+	set_process(true)
 	# Reuse the visual emission timeline, sampling roughly every six metres.
 	for i in range(0, points.size(), 3):
+		if launches[i].r < 0.0:
+			continue
 		_sites.append(points[i])
-		_times.append(launches[i].r)
+		_times.append(_clock + launches[i].r)
+
+
+func _ready() -> void:
 	_rumble.stream = QUAKE
 	_stones.stream = RUBBLE
 	for voice in [_rumble, _stones]:

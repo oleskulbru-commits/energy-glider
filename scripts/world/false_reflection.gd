@@ -76,6 +76,10 @@ static func _pyramid_art(seed_value: int) -> Array[Vector2i]:
 	return [common, odd]
 
 
+static func reward_lane(world_seed: int, site: Vector2) -> int:
+	return posmod(hash([world_seed, site, "reflection"]), 3)
+
+
 func _ready() -> void:
 	var highest := -INF
 	# Lift the whole formation over ridges on the three approach lines.
@@ -90,7 +94,7 @@ func _ready() -> void:
 	elif trial in [Trial.HOLLOW_SUN, Trial.GOLDEN_TRACE]:
 		lift = 30.0
 	global_position = Vector3(center.x, highest + lift, center.y)
-	odd_index = posmod(hash([terrain.world_seed, center, "reflection"]), 3)
+	odd_index = reward_lane(terrain.world_seed, center)
 	if trial == Trial.SLEEPLESS_EYE:
 		blink_offset = _roll_blink_offset(hash([terrain.world_seed, global_position, "eye_timing"]))
 	var sun_speed := 1.0

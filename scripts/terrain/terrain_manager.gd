@@ -2,6 +2,7 @@ class_name TerrainManager
 extends Node3D
 
 ## Render-only additions run after the collision faces have been baked.
+signal sand_mesh_ready(key: Vector2i, surface: MeshInstance3D)
 signal preparing_chunk_visuals(key: Vector2i, arrays: Array, chunk: Node3D)
 
 const CHUNK_SIZE := ChunkBuilder.CHUNK_SIZE
@@ -24,6 +25,7 @@ const RUN_SESSION_PATH := "user://run_session.cfg"
 var run_origin: Vector2 = Vector2.ZERO
 const JumpDune := preload("res://scripts/world/great_jump.gd")
 var jump_dune: JumpDune
+var bastions: Array[Node3D] = []
 var dune_crests: Dictionary[Vector2i, PackedVector3Array] = {}
 var crest_revision := 0
 var _height_sampler: DuneHeight
@@ -119,11 +121,14 @@ func surface_ready_at(point: Vector2) -> bool:
 
 func sample_height(world_x: float, world_z: float) -> float:
 	var base := _height_sampler.sample_height(world_x, world_z)
+	if not bastions.is_empty() and world_x > run_origin.x - 2000.0:
+		for preview in bastions:
+			base = maxf(base, preview.height_at(world_x, world_z))
 	return base if jump_dune == null else maxf(base, jump_dune.height_at(world_x, world_z))
 
 
 func sample_normal(world_x: float, world_z: float, epsilon: float = 1.0) -> Vector3:
-	if jump_dune != null:
+	if jump_dune != null or (not bastions.is_empty() and world_x > run_origin.x - 2000.0):
 		var dx := sample_height(world_x - epsilon, world_z) - sample_height(world_x + epsilon, world_z)
 		var dz := sample_height(world_x, world_z - epsilon) - sample_height(world_x, world_z + epsilon)
 		return Vector3(dx, 2.0 * epsilon, dz).normalized()
@@ -262,6 +267,15 @@ func _finalize_meshes() -> void:
 		finalized += 1
 
 
+func sand_surfaces() -> Dictionary:
+	var result := {}
+	for key in _active_chunks:
+		var surface = _active_chunks[key].get_node_or_null("SandSurface")
+		if surface != null:
+			result[key] = surface
+	return result
+
+
 func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk_root := Node3D.new()
 	var key: Vector2i = payload["chunk_key"]
@@ -281,7 +295,9 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 		if sand_material != null:
 			mesh_instance.material_override = sand_material
 		mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mesh_instance.name = "SandSurface"
 		chunk_root.add_child(mesh_instance)
+		sand_mesh_ready.emit(key, mesh_instance)
 
 	var static_body := StaticBody3D.new()
 	static_body.name = "TerrainCollision"

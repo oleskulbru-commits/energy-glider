@@ -17,6 +17,13 @@ static func box(fill: Color, edge: Color, margin := 0) -> StyleBoxFlat:
 	return b
 
 
+static func tooltip_box() -> StyleBoxFlat:
+	var panel := box(Color(0.07, 0.05, 0.03, 0.96), Color(0.86, 0.68, 0.28), 28)
+	panel.set_border_width_all(3)
+	panel.set_corner_radius_all(4)
+	return panel
+
+
 static func style(button: Button, primary := false) -> void:
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.add_theme_font_override("font", BOLD)

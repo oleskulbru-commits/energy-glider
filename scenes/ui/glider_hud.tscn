@@ -228,7 +228,6 @@ alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 36)
 text = "Continue"
-tooltip_text = "Your journey is not over. I am alive. Pick me up."
 
 [node name="RestartButton" type="Button" parent="StoppedOverlay/Margin/VBox/DeathButtons"]
 unique_name_in_owner = true

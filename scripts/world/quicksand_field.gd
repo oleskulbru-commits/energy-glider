@@ -21,11 +21,13 @@ class Site:
 		travel_m = roundf(lerpf(300.0, 600.0, pow(roll, lerpf(1.5, 0.5, weight))))
 
 	func opening_radius() -> float:
-		return 4.0 * radius / BASE_RADIUS
+		# Outer edge of the dark lip in quicksand.gdshader, before animated ripples.
+		return 5.35 * radius / BASE_RADIUS
 
-	func catches(point: Vector2, speed: float, aerial_entry: bool) -> bool:
-		if not aerial_entry and speed >= 5.0:
-			return false
+	func plunge_depth() -> float:
+		return 8.0 * radius / BASE_RADIUS
+
+	func catches(point: Vector2, aerial_entry: bool) -> bool:
 		var reach := opening_radius() + (0.75 if aerial_entry else 0.0)
 		return point.distance_squared_to(center) <= reach * reach
 
@@ -190,7 +192,7 @@ func _prepare(key: Vector2i, arrays: Array, chunk: Node3D) -> void:
 				h = b * (1.0 - f.y) + c * (1.0 - f.x) + source[a + width + 1].y * (f.x + f.y - 1.0)
 			var r := offset.length() / scale_factor
 			h -= 2.2 * scale_factor * (1.0 - smoothstep(3.0, 22.0, r))
-			h -= 8.0 * scale_factor * (1.0 - smoothstep(1.6, 4.6, r))
+			h -= site.plunge_depth() * (1.0 - smoothstep(1.6, 4.6, r))
 			h += 0.48 * scale_factor * exp(-pow(absf(r - 20.0) / 2.5, 2.0)) * (1.0 - smoothstep(24, 27, r))
 			vertices.append(Vector3(point.x, h, point.y))
 			uv.append(point / ChunkBuilder.TEXTURE_UV_WORLD_SCALE)
