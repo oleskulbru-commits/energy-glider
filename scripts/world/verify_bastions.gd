@@ -34,6 +34,7 @@ func _test() -> void:
 	paused = true
 	var preview := game.get_node("BastionPreview") as Preview
 	var second := game.get_node("BastionPreview2") as Preview
+	preview._layout_rng.seed = 42
 	var board := preview.rider
 	while not preview.director.startup_complete:
 		await process_frame
@@ -51,12 +52,14 @@ func _test() -> void:
 	_check(approach.drift_at(catch, Vector3.FORWARD).x < 0, "Pull sideways rider west")
 	_check(approach.flow_at(catch+Vector3.RIGHT*2, Vector3.LEFT) == 0.0, "Outside spawn range")
 	for side in [-1, 1]:
-		var edge := Vector3(first.position.x-50, 4, side*Preview.Wall.HALF_SPAN)
+		var edge := Vector3(first.position.x+50, 4, side*Preview.Wall.HALF_SPAN)
 		_check(approach.flow_at(edge, Vector3.LEFT) == 1.0, "West wind reaches wall end")
 		edge.z += side
 		_check(approach.flow_at(edge, Vector3.LEFT) == 0.0, "West wind stops outside wall")
 	_check(is_equal_approx(approach.mesh.get_aabb().size.z, 2*Preview.Wall.HALF_SPAN), "West tunnel width")
-	_check(preview.walls.map(func(w): return w.gates.size()) == [3, 2, 3, 2], "Ten Level 1 openings")
+	var counts := preview.walls.map(func(w): return w.gates.size())
+	counts.sort()
+	_check(counts == [2, 2, 3, 3], "Ten Level 1 openings")
 	for i in preview.walls.size():
 		var wall := preview.walls[i]
 		_check(is_equal_approx(wall.west-first.west, 100.0*i), "Level 1 wall spacing")
@@ -93,7 +96,7 @@ func _test() -> void:
 			if wall.passed:
 				break
 		_check(wall.passed and not wall.struck, "Opening at wall %d" % (i+1))
-	_check(preview.sections.size() == 3, "Three continuous section winds")
+	_check(preview.sections.size() == 4, "Three continuous section winds")
 	for section in preview.sections:
 		var point := Vector3((section.east+section.west)*0.5, 5, 70)
 		_check(section.flow_at(point, section.direction) == 1.0, "Tailwind across section")
@@ -101,12 +104,16 @@ func _test() -> void:
 		point.x = section.west-1
 		_check(section.flow_at(point, section.direction) == 0.0, "Wind stops at wall")
 	_check(preview.sections[0].direction == Vector3.LEFT, "Westward first section")
-	_check(preview.sections[1].direction == -preview.sections[2].direction, "Reversing crosswind")
-	for i in [1, 2]:
-		var bounds := preview.sections[i].mesh.get_aabb()
-		_check(is_equal_approx(bounds.size.x, 100.0) and is_equal_approx(bounds.size.z, 712.0), "Full crosswind section")
+	var directions := []
+	for section in preview.sections.slice(1):
+		directions.append(section.direction)
+		var bounds: AABB = section.mesh.get_aabb()
+		_check(is_equal_approx(bounds.size.x, 100.0) and is_equal_approx(bounds.size.z, 712.0), "Full section")
+	for heading in [Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		_check(heading in directions, "Every direction appears")
 	var takeoff := -preview.walls[3].ramp_frame.x
-	_check(preview.sections[2].direction.z*takeoff.y > 0.5, "Final jump catches tailwind")
+	var last := preview.sections[3].direction
+	_check(Vector2(last.x, last.z).dot(takeoff) > 0.5, "Final jump catches tailwind")
 	_check(preview.gust_left > 0 and preview.cleared == 4, "Clean run triggers gust")
 	for i in 45:
 		await physics_frame
@@ -114,12 +121,14 @@ func _test() -> void:
 	for i in 90:
 		await physics_frame
 	_check(not preview.is_in_group("wind_tunnels"), "Gust expires")
-	for i in [1, 2]:
+	for i in [1, 2, 3]:
 		var section := preview.sections[i]
-		_place(board, terrain, section.east-20, 120)
+		if section.direction.z == 0:
+			continue
+		_place(board, terrain, section.east-20, -120)
 		for frame in 45:
 			await physics_frame
-		_check((board.global_position.z-120)*section.direction.z > 2.5, "Westbound sideways push %d" % i)
+		_check((board.global_position.z+120)*section.direction.z > 2.5, "Westbound sideways push %d" % i)
 	var final_wall := preview.walls[3]
 	_approach(board, terrain, final_wall)
 	for i in 420:
@@ -199,9 +208,13 @@ func _test() -> void:
 				break
 		_check(wall.launched and board.global_position.x < wall.position.x-5, "Level 2 ramp clears wall")
 	Input.action_release("move_forward")
+	var previous_gates := first.gates.duplicate()
 	preview._reset()
 	_check(preview.sections.is_empty() and get_nodes_in_group("bastion_winds").is_empty(), "Reset clears section winds")
 	_check(terrain.bastions.size() == 1 and preview.walls.is_empty(), "Reset preserves other ramps")
+	preview._build()
+	_check(preview.walls[0].gates != previous_gates, "New layout on the same terrain")
+	preview._reset()
 	second._reset()
 	_check(terrain.bastions.is_empty(), "Reset clears ramps")
 	var audio := preload("res://scripts/test/audio_teardown.gd").new()

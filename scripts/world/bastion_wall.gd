@@ -58,7 +58,7 @@ func build(world: TerrainManager, distance: float, gate: float, ramp: float, rng
 	ramp_z = ramp
 	if is_finite(ramp):
 		# Local X points downhill. Angle the approach in from the outside lane.
-		var angle := -signf(gate)*PI/4 if tier == 1 else 0.0
+		var angle := signf(ramp-gate)*PI/4 if tier == 1 else 0.0
 		var lip_x := (LEVEL_ONE_SPACING - RUN*cos(angle))*0.5 if tier == 1 else LIP
 		ramp_frame = Transform2D(angle, Vector2(lip_x, ramp))
 	material.shader = RIDGE
@@ -87,7 +87,8 @@ func build(world: TerrainManager, distance: float, gate: float, ramp: float, rng
 	for i in range(-main_gate, gate_count - main_gate):
 		var center := gate + i * spacing
 		if i != 0:
-			center += rng.randf_range(-9.0, 9.0)
+			var jitter := 28.0 if tier == 1 else 9.0
+			center += rng.randf_range(-jitter, jitter)
 		var half := rng.randf_range(12.0, 18.0) if tier == 1 else rng.randf_range(8.0, 14.0)
 		gates.append(Vector2(center - half, center + half))
 		_span(cursor, center - half - recess, rng)
