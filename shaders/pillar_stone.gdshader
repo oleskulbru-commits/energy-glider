@@ -24,7 +24,7 @@ void fragment() {
 	float pattern = strata_noise(face*0.21) + 0.5*strata_noise(face*0.65) + 0.23*strata_noise(face*2.2);
 	float vein = rock.y*0.51 + 0.13*rock.x + pattern*0.55 + noise*0.3;
 	float fracture = smoothstep(0.0,0.085,abs(fract(vein)-0.5));
-	vec3 stone = mix(vec3(0.055,0.039,0.034),vec3(0.43,0.32,0.25),clamp(noise*0.8+pattern*0.39,0.0,1.0));
-	ALBEDO = stone * (0.72+0.28*fracture) * COLOR.rgb;
+	vec3 stone = mix(vec3(0.20,0.155,0.125),vec3(0.57,0.45,0.34),clamp(noise*0.8+pattern*0.39,0.0,1.0));
+	ALBEDO = stone * (0.82+0.18*fracture) * COLOR.rgb;
 	ROUGHNESS = 0.94;
 }

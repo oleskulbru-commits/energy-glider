@@ -2,6 +2,7 @@ extends Node3D
 
 ## Switch off to restore the three archived labyrinth playtests.
 @export var enabled := true
+@export var rideable_enabled := false
 const STONE := preload("res://shaders/pillar_stone.gdshader")
 const QUAKE := preload("res://assets/audio/rifts/quake.wav")
 const CRASH := preload("res://assets/audio/rifts/rupture.wav")
@@ -10,10 +11,14 @@ const SINK_DELAY := 5.0
 const SINK_DURATION := 15.0
 const RAMP := 72.0
 const LANE := 10.0
-const RISE := 3.2
+const RISE := 60.0
+const RAMP_RISE := 3.2
 const FALL := 5.0
-const CROSSING_WEST := 470.0
-const CLEARANCE_TIME := 0.55
+const REVEAL_DISTANCE := 2700.0
+const CROSSING_WEST := REVEAL_DISTANCE + 8.0
+const TIP_DISTANCE := 200.0
+const CROSSING_FALL := 7.0
+const RAMP_WEST := 740.0
 
 class Pillar extends Node3D:
 	var forward := false
@@ -30,7 +35,10 @@ class Pillar extends Node3D:
 	var boarding_angle := 0.0
 	var boarding_time := 0.0
 	var top: float
+	var rise_start: float
 	var shaft := MeshInstance3D.new()
+	var footing: MeshInstance3D
+	var footing_bottom := 0.0
 	var approach: MeshInstance3D
 	var sound := AudioStreamPlayer.new()
 	var base := StaticBody3D.new()
@@ -64,7 +72,8 @@ func _ready() -> void:
 	grains.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	for key in sand.sites.keys():
 		var site = sand.sites[key]
-		if absf(terrain.run_origin.x-site.center.x) < 930+site.radius:
+		var west: float = terrain.run_origin.x-site.center.x
+		if absf(west-CROSSING_WEST) < 100+site.radius or (rideable_enabled and absf(west-RAMP_WEST) < 300+site.radius):
 			sand.sites.erase(key)
 	armed = true
 
@@ -95,9 +104,9 @@ func _physics_process(delta: float) -> void:
 		return
 	var west := terrain.run_origin.x-rider.global_position.x
 	if rider.velocity.x < -2:
-		if not across and west >= 8 and west < 190:
+		if not across and west >= CROSSING_WEST-REVEAL_DISTANCE and west < CROSSING_WEST-TIP_DISTANCE:
 			across = _spawn(false)
-		if not along and west >= CROSSING_WEST+32 and west < 550:
+		if rideable_enabled and not along and west >= RAMP_WEST-100 and west < RAMP_WEST-RAMP:
 			along = _spawn(true)
 			terrain.bastions.append(self)
 	if across:
@@ -111,13 +120,11 @@ func _spawn(forward: bool) -> Pillar:
 	p.forward = forward
 	p.length_m = 224.0 if forward else 528.0
 	p.radius = 13.0 if forward else 22.0
-	p.position = Vector3(terrain.run_origin.x-(630.0 if forward else CROSSING_WEST),0,terrain.run_origin.y-(0.0 if forward else p.length_m*0.5))
+	p.position = Vector3(terrain.run_origin.x-(RAMP_WEST if forward else CROSSING_WEST),0,terrain.run_origin.y-(0.0 if forward else p.length_m*0.5))
 	if forward:
 		p.deadline = 9.0
 	else:
-		# Lock the race to a flat, unboosted run. Later changes in speed cost or gain time.
-		var distance := rider.global_position.x-p.position.x+p.radius+1.0
-		p.deadline = distance/GliderPhysics.cruise_speed_for()+CLEARANCE_TIME
+		p.deadline = INF
 	add_child(p)
 	p.add_child(p.shaft)
 	p.add_child(p.base)
@@ -141,7 +148,22 @@ func _spawn(forward: bool) -> Pillar:
 	p.sink_depth = p.top-low+6.0
 	p.shaft.mesh = _monolith(p.length_m,p.radius)
 	p.shaft.material_override = stone
-	p.shaft.position.y = low-p.length_m-5.0
+	if not forward:
+		# Keep a dark shape against the horizon even through the long-range haze.
+		var silhouette := ShaderMaterial.new()
+		silhouette.shader = preload("res://shaders/pillar_silhouette.gdshader")
+		p.shaft.material_overlay = silhouette
+		# The hinge clears the highest dune along the whole fall path. Bridge
+		# the gap beneath it down through both streamed and horizon terrain.
+		p.footing_bottom = minf(low-12.0,-100.0)
+		p.footing = MeshInstance3D.new()
+		p.footing.mesh = _monolith(p.top-p.radius-p.footing_bottom+1.0,p.radius)
+		p.footing.material_override = stone
+		p.footing.material_overlay = silhouette
+		# Follow the rubble's descent, never the shaft's rotation.
+		p.rubble.add_child(p.footing)
+	p.rise_start = p.top-p.radius-p.length_m-45.0 if forward else terrain.sample_height(p.position.x,p.position.z)-p.length_m
+	p.shaft.position.y = p.rise_start
 	p.base.collision_mask = 0
 	p.rubble.collision_mask = 0
 	p.base.collision_layer = 16
@@ -196,6 +218,7 @@ func _advance(p: Pillar, delta: float) -> void:
 					spray.emitting = false
 				p.rubble.collision_layer = 0
 				p.shaft.hide()
+				p.footing.hide()
 			return
 		if p.rubble.collision_layer == 0 and absf(ahead) > p.radius+1:
 			p.rubble.collision_layer = 16
@@ -211,8 +234,10 @@ func _advance(p: Pillar, delta: float) -> void:
 		add_to_group("wind_tunnels")
 	# A fast approach can bring the stone down earlier, without snapping its angle.
 	if not p.forward:
-		# Start tipping as soon as the rise finishes and gather speed all the way down.
-		var fall := clampf((p.elapsed-RISE)/(p.deadline-RISE),0.0,1.0)
+		# Latch once at the approach line. Backing away cannot stop the collapse.
+		if is_inf(p.deadline) and ahead <= TIP_DISTANCE:
+			p.deadline = maxf(RISE,p.elapsed-delta)+CROSSING_FALL
+		var fall := clampf(1.0-(p.deadline-p.elapsed)/CROSSING_FALL,0.0,1.0)
 		p.angle = PI*0.5*fall*fall*(1.5-0.5*fall)
 	elif p.caught:
 		# The foot settles first. The rider can board while the far end is still falling.
@@ -224,11 +249,15 @@ func _advance(p: Pillar, delta: float) -> void:
 	else:
 		p.angle = t*t*PI*0.5
 	p.shaft.rotation = Vector3(0,0,p.angle) if p.forward else Vector3(p.angle,0,0)
-	p.shaft.position.y = p.top-p.radius-(p.length_m+45)*(1.0-smoothstep(0,RISE,p.elapsed))
+	var rise_time := RAMP_RISE if p.forward else RISE
+	var rise := smoothstep(0.0,rise_time,p.elapsed)
+	p.shaft.position.y = lerpf(p.rise_start,p.top-p.radius,rise)
+	if not p.forward:
+		p.footing.position.y = p.footing_bottom + (p.shaft.position.y - (p.top-p.radius))
 	if p.forward:
-		var ramp_rise := maxf(smoothstep(0,RISE,p.elapsed),1.0-smoothstep(RAMP,RAMP+50,ahead))
+		var ramp_rise := maxf(rise,1.0-smoothstep(RAMP,RAMP+50,ahead))
 		p.approach.position.y = -80*(1.0-ramp_rise)
-	if p.elapsed < RISE:
+	if p.elapsed < rise_time and absf(ahead) < 650.0:
 		_rumble(0.14)
 	if (not p.forward and p.elapsed < p.deadline) or (p.forward and p.angle < PI*0.5-0.0001):
 		return
