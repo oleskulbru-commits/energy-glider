@@ -10,7 +10,7 @@ const Hud := preload("res://scripts/ui/flight_hud_style.gd")
 const SCENES := {
 	Spec.Biome.DUNES: "res://scenes/test/dunes_combat_test.tscn",
 	Spec.Biome.BADLANDS: "res://scenes/test/badlands_combat_test.tscn",
-	Spec.Biome.CANYONS: "res://scenes/test/procedural_canyons_test.tscn",
+	Spec.Biome.CANYONS: "res://scenes/test/canyons_combat_test.tscn",
 	Spec.Biome.SALT_FLATS: "res://scenes/test/salt_flats_combat_test.tscn",
 	Spec.Biome.FRACTURED_WASTELAND: "res://scenes/test/fractured_combat_test.tscn",
 }

@@ -4,6 +4,7 @@ extends SceneTree
 const SCENE := preload("res://scenes/test/salt_flats_combat_test.tscn")
 const Trial := preload("res://scripts/test/salt_flats_combat_run.gd")
 const Terrain := Trial.Terrain
+const Dunes := preload("res://scripts/test/dunes_combat_terrain.gd")
 const Plan := Terrain.Plan
 const Spec := Plan.Route.Spec
 var trial: Trial
@@ -184,6 +185,19 @@ func _check_plans() -> void:
 		var plan := Plan.new(value, offsets)
 		var replay := Plan.new(value, offsets)
 		var field := Terrain.CourseField.new(value, plan)
+		# On dry ground beyond the shoreline, the basin datum is the only
+		# difference from the original Dunes profile on either side.
+		var dunes := Dunes.Banks.new(value, value)
+		for z: float in [-512.0, 512.0]:
+			var samples := 0
+			for west in range(1024, int(plan.edges.w), 128):
+				if field._basin(-west, z) < 1.3:
+					continue
+				var expected := Terrain.Field.FLOOR_M + dunes.sample_height(-west, z)
+				_check(is_equal_approx(field.sample_height(-west, z), expected),
+						"Dry shore differs from Dunes at %s on seed %s" % [Vector2(-west, z), value])
+				samples += 1
+			_check(samples > 0, "No dry dune samples on bank %s" % z)
 		layouts[plan.ramps[0].site] = true
 		_check(plan.rocks == replay.rocks and plan.rocks.size() > 75, "Unstable or empty island placement")
 		_check(plan.ramps.size() == 6 and plan.works.size() >= 18, "Missing waterworks")

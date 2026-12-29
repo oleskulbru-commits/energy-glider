@@ -1,5 +1,6 @@
 [gd_scene format=3 uid="uid://dshlk53s6gucm"]
 
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/drone_laser.res" id="barrel"]
 [ext_resource type="PackedScene" uid="uid://dpfc3r14weqc3" path="res://scenes/enemies/rebel_drones/drone_body_skin.tscn" id="1_body_skin"]
 [ext_resource type="Material" path="res://assets/materials/enemies/drone_mount.tres" id="mount"]
 [ext_resource type="Material" path="res://assets/materials/enemies/drone_laser.res" id="module"]
@@ -102,6 +103,7 @@ transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 0, -0.015617151, 0.0
 transform = Transform3D(1.27, 0, 0, 0, 1.27, 0, 0, 0, 1.27, 0, -0.629, 0.07)
 
 [node name="Drone_Laser_Cannon" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="0" unique_id=1634473719]
+mesh = ExtResource("barrel")
 surface_material_override/0 = ExtResource("module")
 transform = Transform3D(0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0.1235421, -0.08951825)
 

@@ -90,7 +90,10 @@ func flash(
 			continue
 		# A volley often lands on the same dune in consecutive frames.
 		# Share the peak, then let a later hit relight the same patch.
-		var overlap := minf(radius, light.omni_range) * 0.4
+		# Share more of the spill from large rocket hits. The billboard and
+		# its timing still belong to the individual hit, even in a volley.
+		var smaller := minf(radius, light.omni_range)
+		var overlap := smaller * lerpf(0.4, 0.68, smoothstep(10.0, 17.0, smaller))
 		if point.distance_squared_to(light.global_position) < overlap * overlap:
 			if light.light_energy >= strength:
 				return light

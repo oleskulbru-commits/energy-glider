@@ -17,6 +17,8 @@ void vertex() {
 	lag = INSTANCE_CUSTOM.w;
 	float delay = lag * 0.44;
 	float t = max(0.0, seconds - delay);
+	float scale = length(MODEL_MATRIX[0].xyz);
+	float cutoff = 0.001;
 	vec3 velocity = INSTANCE_CUSTOM.xyz;
 	vec3 pos = velocity * t;
 	pos.y -= 11.0 * t * t;
@@ -35,10 +37,29 @@ void vertex() {
 		eye += mat3(VIEW_MATRIX) * drift;
 		sprite_size = vec2((0.52 + 1.3 * lag) * (0.82 + 0.36 * seed));
 		q *= sprite_size;
-		fade *= (1.0 - lag) * (0.52 * VFX_RESIDUAL);
+		// Keep every hot tip. As the smoke occupies more of the screen,
+		// transfer adjacent samples to one quad before rasterization.
+		float projected = scale * sprite_size.x * abs(PROJECTION_MATRIX[1].y) / max(1.0, -eye.z);
+		int sample_id = INSTANCE_ID % 15 - 1; // TRAIL_STEPS, excluding the tip.
+		float first = smoothstep(0.075, 0.16, projected);
+		float second = smoothstep(0.19, 0.34, projected);
+		float weight = 1.0 + ((sample_id & 1) == 0 ? first : -first);
+		weight *= 1.0 + ((sample_id & 2) == 0 ? second : -second);
+		// Only enlarged drone bursts can fill the lens with overlapping
+		// trails. Use one depth per arc so paired samples agree on the merge.
+		if (scale > 1.5) {
+			float depth = max(1.0, -MODELVIEW_MATRIX[3].z);
+			float close = smoothstep(0.4, 0.75, scale * abs(PROJECTION_MATRIX[1].y) / depth);
+			float third = close * smoothstep(0.14, 0.30, seconds);
+			weight *= 1.0 + ((sample_id & 4) == 0 ? third : -third);
+			cutoff = mix(cutoff, 0.01, close);
+		}
+		fade *= (1.0 - lag) * (0.52 * VFX_RESIDUAL) * weight;
+		fade /= 1.0 + 0.32 * max(weight - 1.0, 0.0) * (1.0 - lag);
+		fade *= smoothstep(0.7, 2.8, -eye.z);
 	}
-	sprite_size *= length(MODEL_MATRIX[0].xyz);
-	VERTEX = eye + vec3(q * length(MODEL_MATRIX[0].xyz) * step(0.001, fade), 0.0);
+	sprite_size *= scale;
+	VERTEX = eye + vec3(q * scale * step(cutoff, fade), 0.0);
 	scroll = vec2(seed, seed - delay * 0.29);
 }
 
@@ -47,6 +68,10 @@ void fragment() {
 	float density = lag == 0.0 ? VFX_FINE_TEXELS_PER_M : VFX_SOFT_TEXELS_PER_M;
 	vec2 p = vfx_uv(UV, sprite_size, density) * 2.0 - 1.0;
 	float r2 = dot(p, p);
+	// The noise can move the smoke edge out by at most 0.28.
+	if (r2 >= 1.16) {
+		discard;
+	}
 	NORMAL = sand_ambient_normal(VIEW_MATRIX);
 	if (lag == 0.0) {
 		ALBEDO = vec3(0.035, 0.024, 0.018);

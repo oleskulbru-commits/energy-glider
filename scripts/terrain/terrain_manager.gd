@@ -6,10 +6,13 @@ const LOAD_RADIUS := 2
 const UNLOAD_RADIUS := 3
 const INITIAL_LOAD_RADIUS := LOAD_RADIUS
 const MAX_MESH_FINALIZE_PER_FRAME := 1
-const MAX_COLLISION_FINALIZE_PER_FRAME := 1
+# One dense cliff can contain 50,000 triangles. Bound the work of attaching
+# a Jolt shape, not just the number of chunks taken off the queue.
+const COLLISION_FACE_BATCH := 3072 * 3
 # Keep the normal camera layer and opt the sand into ground-only projectors.
 const GROUND_LIGHT_MASK := 1 << 19
 const DistantDunes = preload("res://scripts/terrain/distant_dunes.gd")
+const FormationClearance := preload("res://scripts/terrain/formation_clearance.gd")
 const LevelRunScript = preload("res://scripts/game/level_run.gd")
 const RUN_SESSION_PATH := "user://run_session.cfg"
 
@@ -120,6 +123,11 @@ func ensure_loaded_at(world_pos: Vector3) -> void:
 
 func sample_height(world_x: float, world_z: float) -> float:
 	return _height_sampler.sample_height(world_x, world_z)
+
+
+## Only regions with solid formations above the rideable terrain opt in.
+func formation_clearance_at(_world_x: float) -> FormationClearance:
+	return null
 
 
 func sample_normal(world_x: float, world_z: float, epsilon: float = 1.0) -> Vector3:
@@ -297,7 +305,8 @@ func _finalize_meshes() -> void:
 
 
 func _queue_chunk_collision(chunk: Node3D, payload: Dictionary) -> void:
-	_collision_pending.append({"chunk": chunk, "collision_faces": payload["collision_faces"]})
+	_collision_pending.append({"chunk": chunk, "key": payload.chunk_key,
+			"collision_faces": payload.collision_faces, "first": 0})
 
 
 func _finalize_mesh(payload: Dictionary) -> Node3D:
@@ -329,29 +338,47 @@ func _finalize_collisions() -> void:
 	if _collision_pending.is_empty():
 		return
 
-	var finalized := 0
+	# A new checkpoint or turn can move the rider past an unfinished outer
+	# strip. Keep partial progress on each tile and service the closest first.
 	var index := 0
-	while index < _collision_pending.size() and finalized < MAX_COLLISION_FINALIZE_PER_FRAME:
-		var entry: Dictionary = _collision_pending[index]
-		var chunk: Node3D = entry.get("chunk")
-		if chunk == null or not is_instance_valid(chunk):
-			_collision_pending.remove_at(index)
-			continue
+	if _collision_pending.size() > 1:
+		var center := _world_to_chunk(_get_track_position())
+		var closest := center.distance_squared_to(_collision_pending[0].key)
+		for i in range(1, _collision_pending.size()):
+			# Badlands also queues prebuilt shapes with its own activation path.
+			if not _collision_pending[i].has("key"):
+				continue
+			var distance := center.distance_squared_to(_collision_pending[i].key)
+			if distance < closest:
+				closest = distance
+				index = i
+	var entry := _collision_pending[index]
+	var chunk: Node3D = entry.chunk
+	if not is_instance_valid(chunk):
+		_collision_pending.remove_at(index)
+		return
+	var static_body := chunk.get_node_or_null("TerrainCollision") as StaticBody3D
+	if not static_body:
+		_collision_pending.remove_at(index)
+		return
 
-		var static_body := chunk.get_node_or_null("TerrainCollision") as StaticBody3D
-		if static_body == null:
-			_collision_pending.remove_at(index)
-			continue
-
+	var faces: PackedVector3Array = entry.collision_faces
+	var first: int = entry.first
+	while first < faces.size():
+		var stop := mini(first + COLLISION_FACE_BATCH, faces.size())
 		var shape := ConcavePolygonShape3D.new()
-		shape.set_faces(entry["collision_faces"])
+		shape.set_faces(faces if stop == faces.size() and first == 0 else faces.slice(first, stop))
 		var collision_shape := CollisionShape3D.new()
 		collision_shape.shape = shape
 		static_body.add_child(collision_shape)
-		chunk.set_meta("collision_pending", false)
-
-		_collision_pending.remove_at(index)
-		finalized += 1
+		first = stop
+		# Loading screens can finish a whole tile. During play the remaining
+		# triangles stay queued and spawn checks still see an unfinished tile.
+		if first < faces.size() and not get_tree().paused:
+			entry.first = first
+			return
+	chunk.set_meta("collision_pending", false)
+	_collision_pending.remove_at(index)
 
 
 func _world_to_chunk(world_pos: Vector3) -> Vector2i:

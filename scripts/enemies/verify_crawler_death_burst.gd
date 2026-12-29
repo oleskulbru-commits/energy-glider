@@ -139,17 +139,32 @@ func _verify_flying_shards() -> void:
 	_fail_unless(sprays.size() == 3 and budget.shard_blood.active == 3, "Wrong bleeding pieces")
 	await create_timer(0.24, false, true).timeout
 	for spray in sprays:
-		_fail_unless(not spray._mark.visible and spray._count >= 3 and spray._count < ShardBlood.SHED_TIMES.size(),
-				"Contact at takeoff should not interrupt the spray")
+		_fail_unless(not spray._mark.visible and spray._count >= 10 and spray._count < ShardBlood.CAPACITY,
+				"Expected a continuous trail after lift-off")
 		if DisplayServer.get_name() != "headless":
 			var batch := spray.multimesh
 			var first := batch.get_instance_transform(0).origin
 			var last := batch.get_instance_transform(spray._count - 1).origin
-			_fail_unless(first.distance_to(last) > 0.4, "Drops should detach along the flight path")
+			_fail_unless(first.distance_to(last) > 0.4, "Trail should stay behind the moving limb")
 			_fail_unless(batch.get_instance_color(0).r > batch.get_instance_color(spray._count - 1).r,
-					"Spray should taper as the limb tumbles")
+					"Trail should taper as the limb tumbles")
+			var end := Vector3.ZERO
+			for i in spray._count:
+				var data := batch.get_instance_custom_data(i)
+				var half_step := Vector3(data.r, data.g, data.b) * 0.5
+				var center := batch.get_instance_transform(i).origin
+				_fail_unless(batch.get_instance_color(i).g > 0.0, "Airborne link marked as impact spray")
+				_fail_unless(i == 0 or end.distance_to(center - half_step) < 0.002, "Gap between trail links")
+				end = center + half_step
+			_fail_unless((end + spray.global_position).distance_to(spray._previous) < 0.002,
+					"Newest link missed the torn end")
 
-	await create_timer(1.12, false, true).timeout
+	var counts := {}
+	for tick in ceili(1.12 * Engine.physics_ticks_per_second):
+		await physics_frame
+		for spray in sprays:
+			if not spray._mark.visible:
+				counts[spray] = spray._count
 	var landings: Array[Vector3] = []
 	for spray in sprays:
 		var mark := spray._mark
@@ -159,8 +174,10 @@ func _verify_flying_shards() -> void:
 				"Missing small splatter at the end of the flight")
 		_fail_unless(absf(slope.to_local(point).y) < 0.04 and mark.global_basis.y.dot(slope.global_basis.y) > 0.99,
 				"Splatter should follow the actual ground contact")
-		_fail_unless(spray._count == ShardBlood.SHED_TIMES.size() + ShardBlood.SPLASH_DROPS,
-				"Expected one impact spray after shedding")
+		_fail_unless(counts[spray] > ShardBlood.CAPACITY and spray.multimesh.instance_count == ShardBlood.CAPACITY,
+				"Long trails should reuse a bounded batch")
+		_fail_unless(spray._count == counts[spray] + ShardBlood.SPLASH_DROPS,
+				"Expected exactly one impact spray after the trail stopped")
 	await create_timer(0.38, false, true).timeout
 	for i in sprays.size():
 		_fail_unless(sprays[i]._mark.global_position == landings[i] and sprays[i].multimesh.visible_instance_count == 0,

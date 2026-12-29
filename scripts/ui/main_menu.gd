@@ -15,7 +15,18 @@ var _sunset_loader := Thread.new()
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const SUNSET_SCENE := "res://scenes/ui/menu_sunset.tscn"
+const BeginPrompt := preload("res://scripts/ui/menu_begin_prompt.gd")
+const INTRO_SEEN := &"main_menu_intro_seen"
+const ORBIT_SECONDS := 3.4
+const INTRO_LOAD_TIMEOUT := 6.0
 # Match the live title before its first frame and while menu motion is reduced.
+# The portraits have extra room on both sides for ultrawide windows.
+const PORTRAIT_STILLS := {
+	GameSettings.SkyStyle.FAILED_TERRAFORMING: "res://assets/ui/main_menu/portrait.webp",
+	GameSettings.SkyStyle.MARS_V2: "res://assets/ui/main_menu/portrait_mars_v2.webp",
+	GameSettings.SkyStyle.MARS: "res://assets/ui/main_menu/portrait_mars.webp",
+	GameSettings.SkyStyle.CLASSIC: "res://assets/ui/main_menu/portrait_classic.webp",
+}
 const SUNSET_STILLS := {
 	GameSettings.SkyStyle.FAILED_TERRAFORMING: "res://assets/ui/main_menu/sunset.webp",
 	GameSettings.SkyStyle.MARS_V2: "res://assets/ui/main_menu/sunset_mars_v2.webp",
@@ -52,7 +63,11 @@ var _archive_open := false
 var _sunset: SubViewport
 var _sunset_quality: ViewportQuality
 var _sunset_requested := false
+var _sunset_failed := false
 var _sunset_mix := 0.0
+var _intro: BeginPrompt
+var _intro_wait := 0.0
+var _orbit_time := 0.0
 
 var _buttons: Array[TextureButton] = []
 var _theme_fade_tween: Tween
@@ -85,16 +100,19 @@ func _ready() -> void:
 	$Background.material = ShaderMaterial.new()
 	$Background.material.shader = preload("res://shaders/menu_haze.gdshader")
 	add_to_group(&"preferences_listener")
-	apply_preferences()
-	if not GameSettings.preferences.get("reduced",false):
+	if DisplayServer.get_name() != "headless" and not get_tree().has_meta(INTRO_SEEN):
+		_show_intro()
+	elif not GameSettings.preferences.get("reduced",false):
 		_buttons_box.modulate.a = 0.0
 		create_tween().tween_property(_buttons_box,"modulate:a",1.0,0.6)
+	apply_preferences()
 	vestiges = VestigeBankScript.get_total()
 	_vestiges_label.text = str(vestiges)
 	_play_button.pressed.connect(_on_play_pressed)
 	_unlocks_button.pressed.connect(_on_unlocks_pressed)
 	_options_button.pressed.connect(_on_options_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
+	preload("res://scripts/ui/controller_hints.gd").new().mount(self, _buttons_box, _play_button, false)
 	_caption.base_font = UI.BODY
 	_caption.spacing_glyph = 8
 	for i in _buttons.size():
@@ -105,7 +123,8 @@ func _ready() -> void:
 		b.focus_entered.connect(_ignite.bind(i))
 		b.draw.connect(_draw_action.bind(b,i))
 	_play_menu_theme()
-	call_deferred("_focus_play")
+	if not _intro:
+		call_deferred("_focus_play")
 	_picker = PICKER.instantiate()
 	_picker.staging = true
 	_picker.launch_requested.connect(_queue_start)
@@ -145,10 +164,62 @@ func _resize_sunset() -> void:
 	_sunset.size = Vector2i(extent)
 
 
-func apply_preferences() -> void:
-	var still: String = SUNSET_STILLS[GameSettings.sky_style()]
+func _show_intro() -> void:
+	_cover_game()
+	_intro = BeginPrompt.new()
+	_intro.pressed.connect(_begin_orbit)
+	add_child(_intro)
+
+
+func _begin_orbit() -> void:
+	_menu_audio.play(&"confirm")
+	_intro.dismiss()
+
+
+func _update_intro(delta: float, reduced: bool) -> void:
+	if not _intro.disabled:
+		return
+	if reduced or _sunset_failed:
+		_finish_intro(false)
+		return
+	# An early press counts, but wait for the moving portrait to replace
+	# the loading still. A stalled 3D load must never lock out Play.
+	if _sunset_mix < 1.0:
+		_intro_wait += delta
+		if _intro_wait >= INTRO_LOAD_TIMEOUT:
+			_finish_intro(false)
+		return
+	_orbit_time += delta
+	_sunset.set_intro_progress(_orbit_time / ORBIT_SECONDS)
+	if _orbit_time >= ORBIT_SECONDS:
+		_finish_intro(true)
+
+
+func _finish_intro(animate: bool) -> void:
+	# The tree survives returning from a run. Never persist this across launches.
+	get_tree().set_meta(INTRO_SEEN, true)
+	_intro.queue_free()
+	_intro = null
+	if _sunset and not animate:
+		_sunset.set_intro_progress(1.0)
+	_set_still()
+	var fade := create_tween().set_parallel() if animate else null
+	for control: Control in [_brand, _buttons_box, _vestiges]:
+		control.show()
+		if fade:
+			control.modulate.a = 0.0
+			fade.tween_property(control, "modulate:a", 1.0, 0.45)
+	_focus_play()
+
+
+func _set_still() -> void:
+	var still: String = (PORTRAIT_STILLS if _intro else SUNSET_STILLS)[GameSettings.sky_style()]
 	if $Background.texture.resource_path != still:
 		$Background.texture = load(still)
+
+
+func apply_preferences() -> void:
+	_set_still()
 	if _sunset == null:
 		return
 	_sunset_quality.apply()
@@ -163,6 +234,7 @@ func _load_sunset() -> void:
 	await RenderingServer.frame_post_draw
 	var packed := await _load_scene(_sunset_loader, SUNSET_SCENE)
 	if packed == null:
+		_sunset_failed = true
 		return
 	# Play may already have been pressed. Wait for Back rather than building
 	# a hidden 3D scene alongside the loading game.
@@ -173,6 +245,8 @@ func _load_sunset() -> void:
 
 func _attach_sunset(scene: SubViewport) -> void:
 	_sunset = scene
+	if _intro:
+		_sunset.set_intro_progress(0.0)
 	_sunset_quality = ViewportQuality.new(_sunset)
 	apply_preferences()
 	add_child(_sunset)
@@ -191,13 +265,14 @@ func _update_sunset(delta: float, reduced: bool) -> void:
 	if reduced:
 		_sunset_mix = 0.0
 	elif running and _sunset.has_frame:
-		_sunset_mix = move_toward(_sunset_mix, 1.0, delta * 2.0)
+		# A long dissolve gives the moving mast a double edge in close-up.
+		_sunset_mix = move_toward(_sunset_mix, 1.0, delta * (6.0 if _intro else 2.0))
 	if previous != _sunset_mix:
 		$Background.material.set_shader_parameter("live_mix", _sunset_mix)
 
 
 func _on_play_pressed() -> void:
-	if _starting_game or _options.visible:
+	if _intro or _starting_game or _options.visible:
 		return
 	_menu_audio.play(&"confirm")
 	_starting_game = true
@@ -495,6 +570,9 @@ func _draw_action(b: TextureButton, i: int) -> void:
 func _process(delta: float) -> void:
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	_update_sunset(delta, reduced)
+	if _intro:
+		_update_intro(delta, reduced)
+		return
 	if _starting_game:
 		if _queued and not _loaded:
 			_loading_time += delta

@@ -1,6 +1,9 @@
 class_name UpgradeTowerMenu
 extends CanvasLayer
 
+const Pad := preload("res://scripts/input/controller_input.gd")
+var _controller_hints := preload("res://scripts/ui/controller_hints.gd").new()
+
 signal closed
 signal visit_opened(tower: UpgradeTower, arrival_reward: StringName)
 signal selection_changed
@@ -130,6 +133,39 @@ func _ready() -> void:
 		_glows.append(glow)
 	_root.resized.connect(_place_selection_glow)
 	_build_reward_slots()
+	_controller_hints.mount(_root, _root, _card_buttons[0], false)
+	add_to_group(&"input_prompts")
+	for control in [_reroll, _wait_button, _keep_button]:
+		control.focus_entered.connect(_focus_tip.bind(control))
+		control.focus_exited.connect(_hide_reward_tip)
+	for slot in _reward_slots:
+		slot.focus_entered.connect(_focus_tip.bind(slot))
+		slot.focus_exited.connect(_hide_reward_tip)
+
+
+func _focus_tip(control: Control) -> void:
+	if Pad.device >= 0:
+		_show_reward_tip(control)
+
+
+func update_input_prompts() -> void:
+	if not visible:
+		return
+	var pad := Pad.device >= 0
+	# The highlighted card lifts above its neighbors. Godot can then treat
+	# the next card in the same row as "down" instead of reaching the actions.
+	for button in _card_buttons:
+		var above := _reroll if _reroll.visible and not _reroll.disabled else button
+		var below := _keep_button if _actions.visible and not _keep_button.disabled else button
+		button.focus_neighbor_top = button.get_path_to(above) if pad else NodePath()
+		button.focus_neighbor_bottom = button.get_path_to(below) if pad else NodePath()
+	for slot in _reward_slots:
+		var interactive := pad and slot.mouse_filter == Control.MOUSE_FILTER_STOP
+		slot.focus_mode = Control.FOCUS_ALL if interactive else Control.FOCUS_NONE
+	if pad:
+		_controller_hints.restore_focus.call_deferred()
+	else:
+		_hide_reward_tip()
 
 
 func is_open() -> bool:
@@ -170,6 +206,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	if _rig != null:
 		_rig.release_look_mouse()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	update_input_prompts()
 	visit_opened.emit(tower, arrival_reward)
 
 
@@ -300,6 +337,7 @@ func _refresh_cards() -> void:
 			_apply_empty_card(button, wrapper)
 			continue
 		button.disabled = false
+		button.focus_mode = Control.FOCUS_ALL
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		_highlight_card(i)
 		button.icon = null
@@ -337,11 +375,14 @@ func _refresh_cards() -> void:
 	if _reroll.visible:
 		_update_reroll_button(offers)
 	_refresh_reward_slots()
+	if Pad.device >= 0:
+		update_input_prompts()
 	call_deferred("_place_selection_glow")
 
 
 func _apply_empty_card(button: Button, wrapper: Node) -> void:
 	button.disabled = true
+	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	button.icon = null
 	button.text = ""
@@ -1021,6 +1062,10 @@ func _on_reward_slot_input(event: InputEvent, index: int) -> void:
 		return
 	if index != _preview_slot or _keep_button == null or _keep_button.disabled:
 		return
+	if event is InputEventJoypadButton and event.is_action_pressed(&"ui_accept"):
+		get_viewport().set_input_as_handled()
+		_on_keep_pressed()
+		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
@@ -1112,7 +1157,8 @@ func _process(delta: float) -> void:
 		var button := _card_buttons[i]
 		var intro := smoothstep(0.0, 0.22, _elapsed - 0.32 - i * 0.06)
 		card.modulate.a = intro
-		var lift := -8.0 if not still and button.is_hovered() and not button.disabled else 0.0
+		var active := button.has_focus() if Pad.device >= 0 else button.is_hovered()
+		var lift := -8.0 if not still and active and not button.disabled else 0.0
 		if intro < 1.0:
 			card.position.y = 22.0 * (1.0 - intro)
 		else:

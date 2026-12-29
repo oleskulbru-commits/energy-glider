@@ -1,8 +1,12 @@
 extends SceneTree
 
 ## Offline only. Run with --headless --script res://scripts/tools/bake_alien_shells.gd
-## after re-exporting either rig. Keep each map on the same UV grid, including
+## after re-exporting either rig. Add -- --uv-only to skip the leaper.
+## Keep each map on the same UV grid, including
 ## the normal and packed roughness/metallic maps that break up the highlights.
+const Atlas := preload("res://scripts/tools/enemy_atlas.gd")
+const FRACTURED := preload("res://assets/3dmodels/enemies/crawler/crawler_fractured_v001.glb")
+const CRAWLER_EDGE := 640
 const Mask := preload("res://scripts/tools/glider_mask.gd")
 const Density := preload("res://scripts/materials/texel_density.gd")
 const CRAWLER := preload("res://assets/3dmodels/enemies/crawler/crawler_animated_v001.glb")
@@ -23,27 +27,58 @@ func _initialize() -> void:
 	_grain.seed = 215
 	_grain.frequency = 0.28
 	_grain.fractal_octaves = 2
-	# Area-weighted medians on the posed models. The Charger shares the
-	# Crawler's UVs, so its map grows in direct proportion to the mesh.
-	var crawler := Density.character_atlas(512, 88.0)
-	for spec: Array in [
-		["crawler", CRAWLER, crawler],
-		["charger", CRAWLER, roundi(crawler * ChargerPill.CRAWLER_VISUAL_SCALE_MULT)],
-		["leaper", LEAPER, Density.character_atlas(384, 103.1)],
-	]:
-		var model: Node = spec[1].instantiate()
+	var err := _bake_pair()
+	if err == OK and not "--uv-only" in OS.get_cmdline_user_args():
+		var model := LEAPER.instantiate()
 		var bodies := model.find_children("*", "MeshInstance3D", true, false)
-		var error := _bake(spec[0], bodies[0], spec[2]) if bodies.size() == 1 else ERR_INVALID_DATA
+		err = _bake("leaper", bodies[0], Density.character_atlas(384, 103.1)) if bodies.size() == 1 else ERR_INVALID_DATA
 		model.free()
-		if error != OK:
-			push_error("Could not bake %s shell: %s" % [spec[0], error_string(error)])
-			quit(1)
-			return
-		print("Baked ", spec[0], " at ", spec[2])
-	quit()
+	if err != OK:
+		push_error("Could not bake shell: " + error_string(err))
+	quit(int(err != OK))
 
 
-func _bake(kind: String, body: MeshInstance3D, size: int) -> Error:
+func _bake_pair() -> Error:
+	var model := CRAWLER.instantiate()
+	var body := model.find_child("Crawler_Model", true, false) as MeshInstance3D
+	var atlas := Atlas.new()
+	var scale := CrawlerScaleUtil.animated_model_scale(SwarmPill.CRAWLER_LIVING_SCALE)
+	if not body or not atlas.build(body.mesh, Vector3.ONE * scale, CRAWLER_EDGE, false, true):
+		model.free()
+		return ERR_INVALID_DATA
+	# Cache the same transformed UVs on the 16 cut pieces. The death effect
+	# can still use the living material directly with no per-kill changes.
+	var broken := FRACTURED.instantiate()
+	for piece: MeshInstance3D in broken.find_children("*", "MeshInstance3D", true, false):
+		var mesh := atlas.remap_piece(piece.mesh, CrawlerScaleUtil.death_burst_scale())
+		if not mesh:
+			model.free()
+			broken.free()
+			return ERR_INVALID_DATA
+		piece.mesh = mesh
+	var err := atlas.save_mesh(body.mesh, "crawler")
+	if err == OK:
+		err = _bake("crawler", body, CRAWLER_EDGE, atlas)
+	if err == OK:
+		var edge := roundi(CRAWLER_EDGE * ChargerPill.CRAWLER_VISUAL_SCALE_MULT)
+		err = _bake("charger", body, edge, atlas)
+	model.free()
+	if err != OK:
+		broken.free()
+		return err
+
+	var finish := load(OUTPUT + "crawler_shell.res")
+	for piece: MeshInstance3D in broken.find_children("*", "MeshInstance3D", true, false):
+		piece.mesh.surface_set_material(0, finish)
+	var shards := PackedScene.new()
+	err = shards.pack(broken)
+	broken.free()
+	if err == OK:
+		err = ResourceSaver.save(shards, Atlas.OUTPUT + "crawler_fractured.scn", ResourceSaver.FLAG_COMPRESS)
+	return err
+
+
+func _bake(kind: String, body: MeshInstance3D, size: int, atlas: Atlas = null) -> Error:
 	var original := body.get_active_material(0) as StandardMaterial3D
 	if not original or not original.albedo_texture or not original.normal_texture \
 			or not original.roughness_texture or original.roughness_texture != original.metallic_texture:
@@ -63,16 +98,24 @@ func _bake(kind: String, body: MeshInstance3D, size: int) -> Error:
 	normal.resize(size, size, Image.INTERPOLATE_CUBIC)
 	packed.resize(size, size, Image.INTERPOLATE_CUBIC)
 
+	var mesh := body.mesh as ArrayMesh
+	if atlas:
+		var maps := atlas.transfer([color, normal, packed, soft], size)
+		color = maps[0]
+		normal = maps[1]
+		packed = maps[2]
+		soft = maps[3]
+		mesh = atlas.remap_mesh(mesh)
+
 	# Sample in bind space so the new relief wraps around the shell even
 	# where the UVs split. The left and right sides share mirrored islands.
 	var relief := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var scale := size * (0.53 if kind == "leaper" else 0.60)
+	# Preserve the original pattern frequency as the packed grid grows.
+	var scale := size * (0.53 if kind == "leaper" else 0.60 * 592.0 / CRAWLER_EDGE)
 	var sample := func(p: Vector3, _frame: Basis, _uv: Vector2) -> Color:
 		p.x = absf(p.x)
 		return _chitin(p * scale)
-	# Some tiny leg triangles span unrelated parts of the spider atlas.
-	# Ignore those outliers during painting only. The rig keeps its original UVs.
-	Mask.paint(relief, body.mesh, sample, INF if kind == "leaper" else 0.16)
+	Mask.paint(relief, mesh, sample)
 	relief.fix_alpha_edges()
 	_finish(color, normal, packed, soft, relief)
 

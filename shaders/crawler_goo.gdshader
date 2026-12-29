@@ -24,8 +24,9 @@ void vertex() {
 	vec3 v = INSTANCE_CUSTOM.xyz;
 	float thickness = INSTANCE_CUSTOM.w;
 	float t = seconds + 0.036;
+	bool strand = shedding && COLOR.g > 0.0;
 	if (shedding) {
-		// Flying shards release each bead at a different time and position.
+		// Links and landing drops share the limb's batch and clock.
 		t = max(0.0, seconds - INSTANCE_CUSTOM.w);
 		thickness = COLOR.r;
 	} else {
@@ -40,6 +41,13 @@ void vertex() {
 	float flight = free_fall ? t : min(t, landing);
 	vec3 center = v * flight;
 	center.y += height - 0.5 * g * flight * flight;
+	if (strand) {
+		// The instance sits at the midpoint of a measured flight segment.
+		// Its older end falls further, bending the tail away from the limb.
+		float fall = max(0.0, t - 0.045);
+		center = vec3(0.0, -0.5 * g * fall * fall, 0.0);
+		v.y += g * fall * COLOR.g;
+	}
 	vec3 eye = (MODELVIEW_MATRIX * vec4(center, 1.0)).xyz;
 	float splat = free_fall ? 0.0 : smoothstep(landing - 0.028, landing + 0.04, t);
 	float volume = free_fall ? 1.0 - smoothstep(0.43, 0.80, t)
@@ -53,7 +61,7 @@ void vertex() {
 	// Project the 3D trajectory onto a camera-facing pixel grid. A jet aimed
 	// straight at the camera reads as a round drop rather than a long streak.
 	float scale = length(MODELVIEW_MATRIX[1].xyz);
-	vec3 axis = normalize(v - vec3(0.0, g * flight, 0.0));
+	vec3 axis = strand ? v / max(length(v), 0.001) : normalize(v - vec3(0.0, g * flight, 0.0));
 	vec3 dir = mat3(MODELVIEW_MATRIX) * axis / scale;
 	vec2 projected = dir.xy - eye.xy * (dir.z / min(-0.01, eye.z));
 	float extent = length(projected);
@@ -72,6 +80,17 @@ void vertex() {
 	vec2 jet = vec2(1.0, 1.0 + stretch * min(extent, 1.0));
 	vec2 pool = vec2(1.85, max(0.22, 1.85 * abs(up.z)));
 	radii = thickness * scale * volume * mix(jet, pool, splat);
+	if (strand) {
+		// Overlap adjacent links at the wound. Uneven thinning makes the
+		// strand pull apart into falling beads instead of a solid ribbon.
+		float grain = fract(float(INSTANCE_ID) * 0.618 + twist);
+		float joined = 1.0 - smoothstep(0.06 + grain * 0.06, 0.18 + grain * 0.04, t);
+		float width = thickness * scale * (0.82 + 0.30 * grain);
+		volume *= 1.0 - smoothstep(0.05, 0.22 + 0.12 * grain, t);
+		float reach = 0.5 * length(v) * extent * scale;
+		radii = vec2(width, width + joined * reach) * volume;
+		taper = 0.15 + 0.35 * (1.0 - joined);
+	}
 	float half_width = max(radii.x * (1.0 + taper), radii.y) + 0.5 / VFX_SOFT_TEXELS_PER_M;
 	offset = (UV - 0.5) * vec2(2.0, -2.0) * half_width * step(0.025, volume);
 	VERTEX = eye + vec3(offset, 0.0);

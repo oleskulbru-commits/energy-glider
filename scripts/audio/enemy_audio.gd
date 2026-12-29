@@ -7,6 +7,7 @@ const SwarmApproach := preload("res://scripts/audio/swarm_approach.gd")
 
 ## Positional audio for one player rig. One-shots outlive their emitters.
 ## Each cue has a close gain (dB), audible radius (m) and optional retrigger gap (s).
+## INF marks a warning to the rider. Keep the direction but never fade it with range.
 const CUES := {
 	&"swarm_rush": [-6.0, SwarmApproach.RUSH_RANGE],
 	&"swarm_detail": [-9.0, SwarmApproach.DETAIL_RANGE],
@@ -38,8 +39,9 @@ const CUES := {
 	&"drone_death": [-5.0, 225.0, 0.12],
 	&"drone_fall": [-10.0, 90.0, 0.16],
 	&"drone_debris_hit": [-12.0, 75.0, 0.11],
+	&"laser_lock": [-4.5, INF, 0.4],
 	&"laser_charge": [-11.0, 405.0],
-	&"laser_warning": [-5.0, 420.0],
+	&"laser_warning": [-2.5, INF],
 	&"laser_fire": [-4.5, 410.0, 0.055],
 	&"laser_travel": [-4.0, 154.0],
 	&"laser_impact": [-2.0, 150.0, 0.075],
@@ -151,12 +153,14 @@ const LOOP_CAPS := {
 	&"laser_travel": 2,
 }
 const PRIORITY := [
-	&"rocket_incoming", &"rocket_impact", &"drone_lock",
+	&"rocket_incoming", &"rocket_impact", &"drone_lock", &"laser_lock",
 	&"leaper_charge", &"leaper_fly", &"charger_windup", &"charger_charge", &"laser_warning",
 	&"laser_fire", &"laser_impact", &"claw_warning", &"finger_slam", &"boss_death", &"boss_emerge",
 ]
 const MAX_VOICES := 28
 const RANGE_REFRESH := 0.07
+# The second chirp doubles as a shorter, quieter tracking reminder.
+const LASER_REMINDER_OFFSET := 0.14
 
 class Voice extends AudioStreamPlayer3D:
 	var default_filter_db := attenuation_filter_db
@@ -274,6 +278,8 @@ func _level(voice: Voice) -> float:
 	if voice.emitter == _swarm:
 		return voice.gain * _swarm.gain_for(voice.cue)
 	var radius: float = CUES[voice.cue][1]
+	if is_inf(radius):
+		return voice.gain
 	var distance := _glider.global_position.distance_to(voice.global_position)
 	return voice.gain * (1.0 - smoothstep(radius * 0.08, radius, distance))
 
@@ -295,10 +301,19 @@ func _start(cue: StringName, at: Vector3, source: Node, attach := false, offset 
 	var settings: Array = CUES[cue]
 	if _glider.global_position.distance_to(at) >= settings[1]:
 		return
+	# Only a full acquisition can start the cooldown. A new lock takes
+	# precedence over another drone's quieter reminder, in either order.
+	var reminder := cue == &"laser_lock" and offset > 0.0
+	if cue == &"laser_lock":
+		for active in _voices:
+			if active.cue == cue and not active.fading:
+				if reminder:
+					return
+				active.fading = true
 	var voice := _acquire(cue)
 	if voice == null:
 		return
-	if settings.size() > 2:
+	if settings.size() > 2 and not reminder:
 		_next_play[cue] = _clock + settings[2]
 	var swarm := source.is_in_group(&"swarm_crawler") and SWARM_CLIPS.has(cue)
 	voice.cue = cue
@@ -308,12 +323,16 @@ func _start(cue: StringName, at: Vector3, source: Node, attach := false, offset 
 	var detailed := not takes.is_empty() or cue in [
 		&"gun_burst", &"gun_spin", &"drone_lock", &"laser_fire", &"laser_travel", &"laser_impact"
 	]
-	voice.attenuation_filter_db = -3.0 if detailed else voice.default_filter_db
+	var rider_warning := is_inf(settings[1])
+	voice.panning_strength = 0.5 if rider_warning else 1.0
+	voice.attenuation_filter_db = 0.0 if rider_warning else (-3.0 if detailed else voice.default_filter_db)
 	voice.emitter = source as Node3D if attach else null
 	voice.attached = attach
 	voice.fading = false
 	voice.global_position = at
 	voice.gain = db_to_linear(settings[0])
+	if reminder:
+		voice.gain *= db_to_linear(-4.0)
 	# The victory menu pauses the game as soon as the boss goes down.
 	voice.process_mode = PROCESS_MODE_ALWAYS if cue == &"boss_death" else PROCESS_MODE_INHERIT
 	var looped := LOOP_CAPS.has(cue)
@@ -330,7 +349,7 @@ func _start(cue: StringName, at: Vector3, source: Node, attach := false, offset 
 	elif cue == &"gun_burst":
 		voice.pitch_scale = 1.0
 		offset = 0.0
-	if cue in [&"charger_windup", &"charger_charge", &"leaper_charge", &"laser_warning", &"rocket_incoming"]:
+	if rider_warning or cue in [&"charger_windup", &"charger_charge", &"leaper_charge", &"rocket_incoming"]:
 		_swarm.warn()
 	voice.play(offset)
 	cue_started.emit(cue, at)

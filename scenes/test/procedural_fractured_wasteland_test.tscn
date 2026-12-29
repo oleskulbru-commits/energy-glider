@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://dkjm73ahkqngf"]
+[gd_scene format=3 uid="uid://bvfnuju6q58y7"]
 
-[ext_resource type="PackedScene" uid="uid://dq5mc0mdkrev0" path="res://scenes/test/fractured_wasteland_test.tscn" id="1_course"]
+[ext_resource type="PackedScene" path="res://scenes/test/fractured_wasteland_test.tscn" id="1_course"]
 [ext_resource type="Script" uid="uid://ckv3ayxn80t0a" path="res://scripts/test/procedural_fractured_test.gd" id="2_test"]
 [ext_resource type="Script" uid="uid://dwtca7645tunh" path="res://scripts/test/procedural_fractured_terrain.gd" id="3_terrain"]
 [ext_resource type="Script" uid="uid://b7tchjl2etth6" path="res://scripts/test/fractured_combat.gd" id="4_combat"]

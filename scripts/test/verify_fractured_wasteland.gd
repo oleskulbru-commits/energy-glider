@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_fractured_wasteland.gd
-const COURSE := preload("res://scenes/test/fractured_wasteland_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const CourseScript := preload("res://scripts/test/fractured_wasteland_test.gd")
 const Wasteland := preload("res://scripts/test/fractured_wasteland_terrain.gd")
 const WastelandGlider := preload("res://scripts/test/fractured_wasteland_glider.gd")
@@ -29,7 +29,7 @@ func _run() -> void:
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.fractured()
 	root.add_child(scene)
 	current_scene = scene
 	_course = scene.get_node("SubViewport/Course")

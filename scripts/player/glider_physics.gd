@@ -151,6 +151,7 @@ class Context:
 	var slope_grade: float = 0.0
 	var climbing: bool = false
 	var forward_held: bool = false
+	var throttle := 1.0
 	var sail_deployed: bool = false
 	var boost_active: bool = false
 	var braking: bool = false
@@ -237,6 +238,8 @@ static func target_horizontal_speed(ctx: Context) -> float:
 			CLIMB_MIN_SPEED
 		)
 
+	if not ctx.boost_active:
+		max_speed *= ctx.throttle
 	if brake > 0.0:
 		max_speed *= 1.0 - brake
 	return maxf(max_speed, 0.0)

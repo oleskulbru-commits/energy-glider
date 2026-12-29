@@ -49,7 +49,7 @@ static func spawn(
 	wrapper._spark_color = spark_color
 	wrapper._budget = DebrisBudgetScript.find_in_tree(tree)
 	wrapper._spawn_pieces(visual, hit_pos)
-	CameraImpactShakeScript.request(tree, drone_xf.origin, 0.25, 15.0)
+	CameraImpactShakeScript.request(tree, drone_xf.origin, 0.25, 15.0, true)
 	wrapper._schedule_cleanup()
 	return wrapper
 

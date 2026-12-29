@@ -157,19 +157,14 @@ func _start_spin() -> void:
 
 func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
 	if _phase == FlyPhase.CHARGE or _phase == FlyPhase.EXIT:
-		global_position.y = follow_terrain_y(
-			_sample_ground_y(global_position),
-			_charge_clearance_m
-		)
+		var ground := flight_ground_y(global_position, _terrain)
+		var altitude := follow_terrain_y(ground, _charge_clearance_m)
+		if not instant and _terrain and _terrain.formation_clearance_at(global_position.x):
+			altitude = _follow_cliffs(ground, altitude, delta)
+		global_position.y = altitude
 		velocity.y = 0.0
 		return
 	super._snap_to_cruise_height(instant, delta)
-
-
-func _sample_ground_y(world: Vector3) -> float:
-	if _terrain == null:
-		return 0.0
-	return _terrain.sample_height(world.x, world.z)
 
 
 func _tick_charge_steering(delta: float) -> void:
@@ -320,9 +315,7 @@ static func follow_terrain_y(ground_y: float, clearance_m: float) -> float:
 
 
 static func terrain_clearance_m(world: Vector3, terrain: TerrainManager) -> float:
-	var ground_y := 0.0
-	if terrain != null:
-		ground_y = terrain.sample_height(world.x, world.z)
+	var ground_y := flight_ground_y(world, terrain)
 	return maxf(CRUISE_HEIGHT_M, world.y - ground_y)
 
 

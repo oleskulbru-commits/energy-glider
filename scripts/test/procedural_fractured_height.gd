@@ -50,11 +50,17 @@ func excavation(point: Vector3, weight: float) -> float:
 	return CHASM_DEPTH * cut
 
 
+func _approach_dune(x: float, z: float) -> float:
+	return _dunes.sample_height(x, _wash_z(z))
+
+
 func _terrain_height(x: float, z: float) -> float:
 	var weight := badlands_weight(x, z)
 	if weight <= 0.0:
-		return _dunes.sample_height(x, _wash_z(z))
+		return _approach_dune(x, z)
 	var bed := sheet(x, z)
-	if weight > 0.48:
+	# The campaign spine sits exactly at the fully blended endpoint.
+	# Skip the dune noise when its contribution is zero.
+	if weight >= 0.48:
 		return bed
-	return lerpf(_dunes.sample_height(x, _wash_z(z)), bed, smoothstep(0.0, 0.48, weight))
+	return lerpf(_approach_dune(x, z), bed, smoothstep(0.0, 0.48, weight))

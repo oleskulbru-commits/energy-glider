@@ -1,6 +1,6 @@
 extends Node3D
 
-## F6 only. No campaign director, shops, unlocks or enemies.
+## Three-tower fixture used by the terrain regression suites.
 const HUD := preload("res://scripts/ui/flight_hud_style.gd")
 const CourseTerrain := preload("res://scripts/test/badlands_terrain.gd")
 const CliffGlider := preload("res://scripts/test/badlands_glider.gd")
@@ -11,6 +11,8 @@ const CLIMBS := [
 	Heights.RIGHT_LIP + Vector3.RIGHT * (Heights.RIGHT_CLIMB + 52.0),
 ]
 
+## Recreate the course with fresh terrain when a test switches seeds.
+var rebuild: Callable
 var _last_blend := -1.0
 
 @onready var terrain: CourseTerrain = $TerrainManager

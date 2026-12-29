@@ -26,6 +26,11 @@ var _yield_ahead := false
 var _last_position := Vector3.ZERO
 var _ahead_key := Vector2i.MAX
 var _ahead_ready: Dictionary = {}
+var _clearance := FormationClearance.new(self)
+
+
+func formation_clearance_at(_world_x: float) -> FormationClearance:
+	return _clearance
 
 
 func prepare_rocks() -> void:

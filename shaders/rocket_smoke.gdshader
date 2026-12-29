@@ -34,6 +34,7 @@ void vertex() {
 	float diameter;
 	float density;
 	float weight = 1.0;
+	float cutoff = 0.001;
 	if (impact) {
 		// Lower lobes push out around the blast. The hotter central ones
 		// climb faster, roll over and catch more wind as they cool.
@@ -43,16 +44,31 @@ void vertex() {
 		vec2 radial = vec2(cos(angle), sin(angle)) * (2.8 - lift * 2.1);
 		// Scale the blast itself. Wind still moves every plume in world metres.
 		float size = length(MODEL_MATRIX[0].xyz);
-		// The large drone plumes cover each other during a hail. Keep all
-		// lobes for ignition, then merge as they fill the same space.
-		if (size > 1.5) {
-			weight = merge_pair(INSTANCE_ID, 1, smoothstep(0.10, 0.33, age));
-			weight *= merge_pair(INSTANCE_ID, 2, smoothstep(0.47, 0.90, age));
-		}
 		vec2 path = radial * size * spread + wind_path * (0.11 + lift * 0.13) * spread;
 		float rise = spread * (0.22 + 1.85 * lift) + age * (0.55 + 1.48 * lift);
 		shift = vec3(path.x, rise * size, path.y);
 		diameter = size * (1.1 + 2.7 * spread + 1.5 * age) * (0.81 + 0.39 * seed);
+		// Use the whole plume's projected size so both members of each
+		// pair agree. Close volleys merge earlier, after the initial flash.
+		float projected = size * (1.1 + 2.7 * spread + 1.5 * age)
+				* abs(PROJECTION_MATRIX[1].y) / max(1.0, -MODELVIEW_MATRIX[3].z);
+		float near = smoothstep(0.24, 0.58, projected);
+		float large = step(1.5, size);
+		float first = max(large * smoothstep(0.10, 0.33, age), near * smoothstep(0.08, 0.21, age));
+		float second = max(large * smoothstep(0.47, 0.90, age), near * smoothstep(0.22, 0.42, age));
+		// A close drone volley can stack several screen-filling lobes.
+		// Hand off the first two pairs under the flash, then combine
+		// the remaining overlapping pairs as the plume fills the lens.
+		float crowded = large * smoothstep(0.64, 1.0, projected);
+		first = max(first, crowded * smoothstep(0.025, 0.078, age));
+		second = max(second, crowded * smoothstep(0.065, 0.14, age));
+		weight = merge_pair(INSTANCE_ID, 1, first) * merge_pair(INSTANCE_ID, 2, second);
+		// Keep lobes 0 and 12 on opposite sides of the burst. Keeping
+		// 0 and 8 would leave both low and only 20 degrees apart.
+		float third = crowded * smoothstep(0.15, 0.26, age);
+		weight *= merge_pair(INSTANCE_ID, 4, INSTANCE_ID < 8 ? third : -third);
+		// Skip almost transparent lobes before they cover the whole screen.
+		cutoff = mix(cutoff, 0.01, crowded);
 		density = smoothstep(0.025, 0.19, age) * (0.84 - 0.33 * t);
 		density *= 1.0 - smoothstep(0.29 + 0.18 * seed, 1.0, t);
 		heat = (1.0 - smoothstep(0.06, 0.67, age)) * (0.63 - 0.42 * lift);
@@ -86,6 +102,9 @@ void vertex() {
 			diameter *= 0.44;
 			density *= 0.66;
 			heat = 0.42 * (1.0 - smoothstep(0.015, 0.22, age));
+			// A cooled drone trail has grown wider than two sample spacings.
+			// Preserve the tight nozzle detail and pair only the older exhaust.
+			weight = merge_pair(INSTANCE_ID, 1, smoothstep(0.25, 0.46, age));
 		} else {
 			// Preserve the full 40 cm spacing at the nozzle. As each puff
 			// grows, spacing increases to 80 cm, 1.6 m and finally 3.2 m.
@@ -111,7 +130,7 @@ void vertex() {
 		offset += tangent * dot(q, tangent) * (1.0 - diameter);
 		sprite_size += tangent * tangent * (1.0 - diameter);
 	}
-	VERTEX = eye + vec3(offset * step(0.001, opacity), 0.0);
+	VERTEX = eye + vec3(offset * step(cutoff, opacity), 0.0);
 	scroll = vec2(phase * 0.043 + seed * 0.27, seed * 0.69 - age * 0.052);
 }
 
@@ -119,6 +138,10 @@ void fragment() {
 	// The number of cells grows with the plume, including stretched trails.
 	vec2 uv = vfx_uv(UV, sprite_size, VFX_SOFT_TEXELS_PER_M);
 	vec2 p = uv * 2.0 - 1.0;
+	float r2 = dot(p, p);
+	if (r2 >= 1.0) {
+		discard;
+	}
 	vec2 flow = scroll + p * 0.115;
 	float curl = texture(noise_map, flow).r - 0.5;
 	vec2 warped = flow * 2.2 + vec2(curl, -curl) * 0.11 + vec2(0.0, age * 0.064);
@@ -128,7 +151,6 @@ void fragment() {
 	if (!impact && !drone) {
 		density = mix(density, 0.5, 0.18 * smoothstep(0.3, 2.0, age));
 	}
-	float r2 = dot(p, p);
 	float mask = 1.0 - smoothstep(0.08, 0.96, r2 + (0.5 - density) * 0.63);
 	mask *= 1.0 - smoothstep(0.78, 1.0, r2);
 	float depth = textureLod(depth_map, SCREEN_UV, 0.0).r;
@@ -145,7 +167,7 @@ void fragment() {
 	EMISSION = glow * heat * mask * (1.2 - density);
 	ALPHA = opacity * mask * smoothstep(0.06, 0.72, density) * smoothstep(0.0, 0.86, gap);
 	// Empty parts of a puff do not need the Forward+ light loop.
-	if (ALPHA <= 0.0) {
+	if (ALPHA <= (impact ? 0.003 : 0.0)) {
 		discard;
 	}
 }

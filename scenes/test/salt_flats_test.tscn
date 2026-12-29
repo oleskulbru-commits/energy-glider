@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://b7t7gjcf0v7dv"]
+[gd_scene format=3 uid="uid://b1bef5oai6nqm"]
 
-[ext_resource type="PackedScene" uid="uid://8boxahfnsehn" path="res://scenes/test/badlands_test.tscn" id="1_course"]
+[ext_resource type="PackedScene" path="res://scenes/test/badlands_test.tscn" id="1_course"]
 [ext_resource type="Script" uid="uid://c3pjnt5dmtbny" path="res://scripts/test/salt_flats_test.gd" id="2_test"]
 [ext_resource type="Script" uid="uid://bv73hkg8iaf7m" path="res://scripts/test/salt_flats_terrain.gd" id="3_terrain"]
 [ext_resource type="Script" uid="uid://p2cuy6v7c2pb" path="res://scripts/world/wind_field.gd" id="4_wind"]
@@ -26,7 +26,7 @@ width_scale = 1.0
 
 [node name="Glider" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(1433227719) index="0" unique_id=1483107723]
 script = ExtResource("9_glider")
-terrain_manager_path = NodePath("../../TerrainManager")
+tilted_plates = false
 
 [node name="Label" parent="SubViewport/Course/HUD/Loading" parent_id_path=PackedInt32Array(1228824457) index="0" unique_id=421980872]
 text = "Surveying the salt flats…"

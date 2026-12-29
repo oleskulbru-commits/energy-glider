@@ -11,7 +11,9 @@ A dry river has cut through the high desert. From the board, the next bend fills
 
 ## Procedural playtest
 
-Open [procedural_canyons_test.tscn](../../scenes/test/procedural_canyons_test.tscn) and press **F6**. Pick a weapon or set up **God Mode**. The default seed is **7241**, starting at the descent with Towers 1–8 ahead. The lower panel shows the region, current terrain feature, seed, local tower number and route length. The mission at the top uses campaign tower numbers.
+Open [canyons_combat_test.tscn](../../scenes/test/canyons_combat_test.tscn). Select **SubViewport → Course → TerrainManager** and enable **Generate Route** under **Procedural Route** before pressing **F6**. The [route browser](../../scenes/test/procedural_world_test.tscn) selects the generated layout automatically.
+
+Pick a weapon or set up **God Mode**. The default seed is **7241**, starting at the descent with Towers 1–8 ahead. The lower panel shows the region, current terrain feature, seed, local tower number and route length. The mission at the top uses campaign tower numbers.
 
 | Key | Action |
 | --- | --- |
@@ -33,6 +35,12 @@ The exit follows the last tower in the selected stretch. A long spur on the left
 
 The [headland profile](../../scripts/test/canyons_headlands.gd) shapes both the playable terrain and a 16 m grid for each distant skyline. The two grids meet along a shared row on short stretches. The distant meshes have no collision. The streamed terrain supplies the collision surface and carries the detailed outcrops.
 
+### Streaming through bends
+
+The campaign keeps up to 5 × 5 detailed canyon tiles around the rider. Between the two headlands, workers build 1,024 m strips of the same seeded terrain on the 16 m grid. These strips carry the cliff silhouette and mineral bands without rock instances, shadows or collision. The detailed surface blends into the matching coarse triangles between 290 and 430 m from the camera. The distant surface fades into the horizon between 1,850 and 2,450 m.
+
+To check the transition, look along a bend and ride across a 256 m tile boundary in both directions. The far rim and bridges should hold their shape as the nearby outcrops come into view.
+
 ### Designing a stretch
 
 Select **SubViewport → Course → TerrainManager**. Set **World Seed**, then under **Procedural Route** choose **First Tower**, **Tower Count** and **Difficulty Bias**. Towers 1–8 cover 14 km. Towers 33–40 cover 49 km. A longer leg gets more turns, with space reserved for tower arrivals, departures and boss arenas.
@@ -48,7 +56,7 @@ The [shared planner](../../scripts/game/biome_route.gd) assigns each stretch its
 
 ## Original eight-tower combat playtest
 
-Open [canyons_combat_test.tscn](../../scenes/test/canyons_combat_test.tscn) in Godot and press **F6**. Pick a starter weapon or open **God Mode** to choose up to four weapons and set upgrade values. Tower jumps and retries keep the build. Use **Esc → Restart Run** to choose again.
+Open [canyons_combat_test.tscn](../../scenes/test/canyons_combat_test.tscn) with **Generate Route** off (the default) and press **F6**. Pick a starter weapon or open **God Mode** to choose up to four weapons and set upgrade values. Tower jumps and retries keep the build. Use **Esc → Restart Run** to choose again.
 
 The playtest starts 320 m before Tower 1 with E.O.N. Press **Page Up** for the full approach from the dunes or **Home** for the descent into the first fork. The scene uses the first eight campaign tower positions, with Tower 8 at 14 km west of home. Playtest progress stays separate from the campaign.
 
@@ -65,7 +73,7 @@ There are 12 forks. The approaches to Towers 1–4 each have one sweep and one f
 | 5–6 | The Fracture | Ride the long banks beneath tilted slabs and look for a second covered shortcut before Tower 6. |
 | 7–8 | The Abyss | Follow the high walls around the final bend and through the 162 m rock passage. It opens into the Tower 8 amphitheatre, with 240 m of clear space around the boss spawn. |
 
-All seven overhead formations stream with the terrain, cast shadows and have collision. The glider follows the wash underneath.
+Each of the seven overhead formations uses one shadow-casting mesh visible up to 2.5 km away. Its collision loads with the nearby terrain. The glider follows the wash underneath.
 
 Like the Badlands combat playtest, the course holds daylight steady and uses the regular enemy progression, upgrade choices and death screen. To change the layout, edit **World Seed** on the scene's **TerrainManager** before running. Set **Start Tower** on **EonDirector** to open directly at a later checkpoint.
 
@@ -82,7 +90,9 @@ On Forward+, sunlight catches drifting dust at forks and tower approaches when t
 | **H** | Toggle the shortcut strip. |
 | **Esc** | Pause. Restart from the pause menu to reset upgrades. |
 
-## Three-tower preview
+## Three-tower regression course
+
+[verify_canyons.gd](../../scripts/test/verify_canyons.gd) builds this shorter course in memory for automated checks.
 
 The three towers use the Badlands test positions. The outer towers stay in the dunes. Each kilometre between towers has one sweeping turn and one fork. The wide channel changes sides between legs. Both routes rejoin before the next tower and can be flown without jumping or boosting.
 
@@ -96,20 +106,6 @@ Three tiers of sandstone rise behind the outer banks. Along the central stretch,
 A split sandstone crown marks the first fork. Look for the collapsed wall around the broad sweep, the two tall fins framing Tower 2, and the overhang beside the narrow passage at the second fork. Their positions follow the channel as the seed changes.
 
 The shelves and broken rims share the terrain's mineral streaks and pale bands. Fallen plates and scree sit in sand at the foot of the walls. These meshes are decorative and stay outside the riding lines. The underlying terrain still handles wall collisions.
-
-Open [canyons_test.tscn](../../scenes/test/canyons_test.tscn) in Godot and press **F6**. The preview starts facing both entrances to the first fork with combat on. Crawlers emerge in pairs, backed by a charger or a leaper. New packs appear as you travel west. The glider carries an automatic two-round burst rifle.
-
-| Key | Action |
-| --- | --- |
-| **F** | Switch enemies on or off during flight. This clears the encounter and restores health. |
-| **V** | Toggle the cliff meshes, landmarks, debris, eroded bands and gravel together. The setting carries over when switching seeds. |
-| **T** | Retry the current checkpoint with full health, including after a death. |
-| **R** | Start the full crossing from the dunes. |
-| **1–3** | Approach a tower. |
-| **4 / 5** | Ride the outside bank / inside cut at the first fork. |
-| **6 / 7** | Ride the outside bank / inside cut at the second fork. |
-| **M** | Pause the fight and view the routes. Press again to resume. |
-| **P/N** | Cycle seeds and keep the current combat setting. |
 
 ## Materials
 
@@ -128,4 +124,4 @@ Run these checks from the project root.
 
 * `godot --headless --fixed-fps 60 --script res://scripts/test/verify_canyons_combat.gd` checks the plateau, gully, detached block, debris fans, fork visibility and arena on five seeds. It compares the distant skyline with the loaded triangles across the entrance. Other checks cover the approach outcrops, first fork, all seven roof clearances, open bypasses, all eight tower checkpoints, terrain seams, combat, retries, tower departures, the boss reward and cleanup. Run without `--headless` on Forward+ to check shaft direction and darkness too.
 * `godot --headless --fixed-fps 60 --script res://scripts/test/verify_canyons_combat.gd -- --drive` steers from the Page Up checkpoint through all 12 forks twice, taking the inside line and then the outside line. It disables combat and visits for uninterrupted travel, checking ground clearance, collision availability and the number of loaded chunks.
-* `godot --headless --fixed-fps 60 --script res://scripts/test/verify_canyons.gd` checks the three-tower preview, cliff heights and collisions, the shared scans, gravel placement, landmarks, bank clearances and sightlines. It also compares route lengths and steering, rides both lines at cruise speed and boosts through each outside bank.
+* `godot --headless --fixed-fps 60 --script res://scripts/test/verify_canyons.gd` checks the three-tower course, cliff heights and collisions, the shared scans, gravel placement, landmarks, bank clearances and sightlines. It also compares route lengths and steering, rides both lines at cruise speed and boosts through each outside bank.

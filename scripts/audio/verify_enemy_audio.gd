@@ -81,26 +81,59 @@ func _check_drone_attack(board: GliderPlayer) -> void:
 	_check(_active(&"drone_pursuit").is_empty(), "Pursuit layer continued in hover")
 	drone.free()
 
-	for scene in [LaserDrone, MissileDrone]:
-		_mixer._silence()
-		var attacker: CombatDrone = scene.new()
-		world.add_child(attacker)
-		attacker.global_position = board.global_position + Vector3.LEFT * 31.0
-		attacker.configure(null, board)
-		attacker._update_weapons(1.55)
-		_check(_active(&"drone_lock").size() == 1, "Expected acquisition when arming a drone attack")
-		if attacker is LaserDrone:
-			_check(_active(&"laser_charge").size() == 1, "Missing capacitor charge")
-			attacker.apply_stun(0.2)
-			attacker._update_weapons(0.1)
-			_check(_active(&"laser_charge").is_empty(), "Stun should silence charging")
-			attacker._stun_left = 0.0
-			attacker._update_weapons(6.5)
-			_check(_active(&"laser_warning").size() == 1, "Missing final laser warning")
-			attacker.take_damage(999)
-			_check(_active(&"laser_warning").is_empty() and _active(&"laser_abort").size() == 1,
-				"Destroyed emitter should end its warning with a charge collapse")
-		attacker.free()
+	_mixer._silence()
+	var missile := MissileDrone.new()
+	world.add_child(missile)
+	missile.global_position = board.global_position + Vector3.LEFT * 31.0
+	missile.configure(null, board)
+	missile._update_weapons(1.55)
+	_check(_active(&"drone_lock").size() == 1, "Missing missile acquisition")
+
+	# Arm a laser inside the missile's acquisition cooldown.
+	var attacker := LaserDrone.new()
+	world.add_child(attacker)
+	attacker.global_position = board.global_position + Vector3.LEFT * (LaserDrone.LOCK_ON_RANGE_M + 1.0)
+	attacker.configure(null, board)
+	attacker._update_weapons(0.05)
+	_check(_active(&"laser_lock").is_empty(), "Laser alert before tracking started")
+	attacker.global_position += Vector3.RIGHT
+	attacker._update_weapons(0.05)
+	var lock := _active(&"laser_lock")
+	_check(lock.size() == 1 and lock[0].emitter == attacker and lock[0].volume_db >= -5.0
+		and lock[0].panning_strength < 1.0, "Missing clear laser alert at maximum range")
+	_check(_active(&"laser_charge").size() == 1, "Missing capacitor charge")
+	EnemyAudio.follow(attacker, &"laser_lock")
+	_check(_active(&"laser_lock").size() == 1, "Simultaneous locks stacked")
+	missile.free()
+	attacker.apply_stun(0.2)
+	attacker._update_weapons(0.1)
+	_check(_active(&"laser_charge").is_empty() and _active(&"laser_lock").is_empty(),
+		"Stun should silence charging and tracking")
+	_mixer._process(0.5)
+	attacker._stun_left = 0.0
+	attacker._update_weapons(3.9)
+	_check(_active(&"laser_lock").is_empty(), "Stun replayed or advanced the lock alert")
+	attacker._update_weapons(0.1)
+	var reminder := _active(&"laser_lock")
+	_check(reminder.size() == 1 and reminder[0].volume_db < -5.0, "Missing quieter tracking ping")
+	var second := LaserDrone.new()
+	world.add_child(second)
+	second.global_position = board.global_position + Vector3.RIGHT * 90.0
+	second.configure(null, board)
+	second._update_weapons(0.05)
+	lock = _active(&"laser_lock")
+	_check(lock.size() == 1 and lock[0].emitter == second and lock[0].volume_db >= -5.0,
+		"A reminder masked the next laser acquisition")
+	second.reset_garrison_weapons()
+	second.free()
+	_mixer._process(0.5)
+	attacker._update_weapons(4.0)
+	_check(_active(&"laser_warning").size() == 1 and _active(&"laser_lock").is_empty(),
+		"Final laser alarm should take over from the tracking pings")
+	attacker.take_damage(999)
+	_check(_active(&"laser_warning").is_empty() and _active(&"laser_abort").size() == 1,
+		"Destroyed emitter should end its warning with a charge collapse")
+	attacker.free()
 
 	_mixer._silence()
 	var laser := LaserDrone.new()

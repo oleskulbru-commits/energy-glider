@@ -2,7 +2,7 @@ extends SceneTree
 
 ## Rebuild with --headless --script res://scripts/tools/bake_goggle_lenses.gd
 ## Clockwise around the gasket in the goggles' local XY plane, relative to
-## y = 9.70. The openings on the imported frame have slightly different widths.
+## y = 9.70. Both openings match the same rim mirrored across the bridge.
 const RIM := [
 	Vector2(0.041, 0.111), Vector2(0.070, 0.135), Vector2(0.110, 0.154),
 	Vector2(0.180, 0.156), Vector2(0.242, 0.154), Vector2(0.283, 0.144),
@@ -63,8 +63,8 @@ func _lens(side: int) -> void:
 
 
 func _point(xy: Vector2, side: int, radius: float) -> void:
-	var x := xy.x * (1.0 if side < 0 else 0.947)
-	var y := xy.y if side < 0 else CENTER.y + (xy.y - CENTER.y) * 0.97
+	var x := xy.x
+	var y := xy.y
 	# Use the slope of the curved glass for smooth mirror reflections.
 	var z := 0.836 - x * 0.16 - 1.22 * x * x - 1.92 * (y - CENTER.y) * (y - CENTER.y)
 	_points.append(Vector3(side * x, 9.70 + y, z))

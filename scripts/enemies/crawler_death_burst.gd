@@ -5,7 +5,7 @@ extends Node3D
 
 const RunRandom := preload("res://scripts/game/run_random.gd")
 const FRACTURED_SCENE := preload(
-	"res://assets/3dmodels/enemies/crawler/crawler_fractured_v001.glb"
+	"res://resources/meshes/enemies/crawler_fractured.scn"
 )
 const DebrisBudgetScript := preload("res://scripts/game/debris_budget.gd")
 const SceneUtilScript := preload("res://scripts/util/scene_util.gd")
@@ -108,7 +108,7 @@ static func spawn(
 				_spray_from_shard(parent, body, piece.mesh.get_aabb(), size, budget)
 		wrapper._schedule_cleanup()
 	Goo.spawn(parent, budget, xf.origin, hit_pos, terrain, size)
-	CameraImpactShakeScript.request(tree, xf.origin, 0.25, 15.0)
+	CameraImpactShakeScript.request(tree, xf.origin, 0.25, 15.0, true)
 
 
 static func _spray_from_shard(

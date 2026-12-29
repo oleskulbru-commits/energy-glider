@@ -1,10 +1,12 @@
 extends MultiMeshInstance3D
 
-## One world-space batch per tumbling limb. Released drops keep their launch
-## velocity even when the limb bounces, gets deflected or is removed.
-const SHED_TIMES := [0.03, 0.064, 0.10, 0.14, 0.19, 0.25, 0.32, 0.40, 0.50, 0.62, 0.76]
+## Each link records a short piece of the torn end's path in world space.
+## The shader pulls the older links down and separates them into beads.
+const TRACE_HZ := 60.0
+const BLEED_SEC := 1.25
 const SPLASH_DROPS := 7
 const DROP_SEC := 0.35
+const CAPACITY := 32 # 21 live links at 60 Hz, plus the impact spray.
 const STAIN_SEC := 1.6
 const STAIN_M := 1.12
 
@@ -16,6 +18,7 @@ var _size := 1.0
 var _pace := 1.0
 var _time := 0.0
 var _last_drop := 0.0
+var _previous := Vector3.ZERO
 var _count := 0
 var _cleared_ground := false
 
@@ -31,7 +34,7 @@ func _ready() -> void:
 	multimesh.use_custom_data = true
 	multimesh.use_colors = true
 	multimesh.mesh = CrawlerGoo.drop_mesh()
-	multimesh.instance_count = SHED_TIMES.size() + SPLASH_DROPS
+	multimesh.instance_count = CAPACITY
 	multimesh.visible_instance_count = 0
 	set_instance_shader_parameter(&"shedding", true)
 	set_instance_shader_parameter(&"hit_only", true)
@@ -46,13 +49,14 @@ func start(body: RigidBody3D, bounds: AABB, size: float, pool: DebrisBudget.Effe
 	_body.max_contacts_reported = maxi(1, body.max_contacts_reported)
 	# The original model pivot is at the creature's feet. Spin an outlet
 	# near the torn end around the actual physics centre of this piece.
-	_offset = Vector3.UP * bounds.size.y * 0.22
+	_offset = Vector3.UP * bounds.size.y * 0.14
 	_size = clampf(sqrt(size), 0.8, 1.5)
 	# Stagger adjacent limbs without drawing from the combat or debris RNG.
 	var phase := float(hash(bounds.get_center()) % 251) / 251.0
 	_pace = lerpf(0.86, 1.12, phase)
 	set_instance_shader_parameter(&"twist", phase)
 	global_position = body.to_global(bounds.get_center())
+	_previous = global_position + body.global_basis * _offset
 	_time = 0.0
 	_last_drop = 0.0
 	_count = 0
@@ -95,14 +99,18 @@ func _follow(state: PhysicsDirectBodyState3D) -> void:
 		_land(state.get_contact_collider_position(0), state.get_contact_local_normal(0))
 		_body = null
 		return
-	if _count >= SHED_TIMES.size() or _time < SHED_TIMES[_count] * _pace:
+	var span := _time - _last_drop
+	if _time > BLEED_SEC * _pace or span + 0.00001 < 1.0 / TRACE_HZ:
 		return
-	var arm := _body.global_basis * _offset
-	var point := _body.global_position + state.center_of_mass + arm
-	var spin := state.angular_velocity.cross(arm).limit_length(4.0)
-	var velocity := state.linear_velocity * 0.68 + spin + arm.normalized() * 1.8
-	var radius := lerpf(0.096, 0.046, float(_count) / (SHED_TIMES.size() - 1))
-	_emit(point, velocity, radius)
+	var point := _body.global_position + state.center_of_mass + _body.global_basis * _offset
+	var step := point - _previous
+	# Leave no puddle on a stationary piece or long streak across a teleport.
+	if step.length_squared() < 0.0009:
+		return
+	if step.length_squared() < 1.0:
+		var radius := lerpf(0.081, 0.038, smoothstep(0.0, BLEED_SEC * _pace, _time))
+		_emit(_previous + step * 0.5, step, radius, minf(span, 0.05))
+	_previous = point
 
 
 func _land(point: Vector3, normal: Vector3) -> void:
@@ -117,14 +125,16 @@ func _land(point: Vector3, normal: Vector3) -> void:
 		_emit(point + normal * 0.035, plane * out * _size, 0.048 + 0.011 * (i % 3))
 
 
-func _emit(point: Vector3, velocity: Vector3, radius: float) -> void:
+func _emit(point: Vector3, motion: Vector3, radius: float, span := 0.0) -> void:
 	var local := point - global_position
-	# The shader integrates gravity. Include its displacement in culling.
-	var bounds := AABB(local, Vector3.ZERO).expand(local + velocity * DROP_SEC).grow(1.6)
+	# Flight links store displacement and duration. Impact drops use velocity
+	# with a zero duration. Include the shader's gravity in the culling bounds.
+	var bounds := AABB(local, Vector3.ZERO).expand(local + motion * DROP_SEC).grow(1.6)
 	multimesh.custom_aabb = bounds if _count == 0 else multimesh.custom_aabb.merge(bounds)
-	multimesh.set_instance_transform(_count, Transform3D(Basis.IDENTITY, local))
-	multimesh.set_instance_custom_data(_count, Color(velocity.x, velocity.y, velocity.z, _time))
-	multimesh.set_instance_color(_count, Color(radius * _size, 0.0, 0.0))
+	var slot := _count % CAPACITY
+	multimesh.set_instance_transform(slot, Transform3D(Basis.IDENTITY, local))
+	multimesh.set_instance_custom_data(slot, Color(motion.x, motion.y, motion.z, _time))
+	multimesh.set_instance_color(slot, Color(radius * _size, span, 0.0))
 	_count += 1
-	multimesh.visible_instance_count = _count
+	multimesh.visible_instance_count = mini(_count, CAPACITY)
 	_last_drop = _time

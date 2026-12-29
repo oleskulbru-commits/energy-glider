@@ -31,6 +31,8 @@ func _ready() -> void:
 		return
 	SandParticleVfxScript.configure_gpu_hover_dust(_particles)
 	SandParticleVfxScript.configure_glider_wake(_wake)
+	# Brine mist uses the same particle preset but keeps its small puff mask.
+	_wake.set_instance_shader_parameter(&"expanding_wake", true)
 	_cache_bases()
 	_particles.emitting = false
 

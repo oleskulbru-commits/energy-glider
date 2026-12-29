@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_badlands.gd
-const COURSE := preload("res://scenes/test/badlands_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const Badlands := preload("res://scripts/test/badlands_test.gd")
 const Heights := preload("res://scripts/test/badlands_height.gd")
 const Scatter := preload("res://scripts/test/badlands_scatter.gd")
@@ -30,7 +30,7 @@ func _run() -> void:
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.badlands()
 	root.add_child(scene)
 	current_scene = scene
 	var course: Badlands = scene.get_node("SubViewport/Course")

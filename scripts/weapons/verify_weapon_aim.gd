@@ -23,6 +23,7 @@ func _run() -> void:
 	_verify_zero_look_falls_back()
 	_verify_aim_chip_border()
 	_verify_preview_primary_locks()
+	_verify_cluster_range_edge()
 	_verify_aimed_fire_matches_reticle()
 	_verify_aim_lock_reticles_hud()
 	_verify_bracket_feedback()
@@ -126,6 +127,26 @@ func _verify_preview_primary_locks() -> void:
 	near_front.free()
 	far_front.free()
 	behind.free()
+
+
+func _verify_cluster_range_edge() -> void:
+	var isolated := _make_pill(Vector3.LEFT * 4.0)
+	var edge := _make_pill(Vector3.LEFT * 19.0)
+	var outside := _make_pill(Vector3.LEFT * 21.0)
+	var pills := [isolated, edge, outside]
+	var scan := WeaponTargeting.Scan.new(pills, Vector3.ZERO, Vector3.LEFT)
+	for family in [&"tesla", &"rocket"]:
+		_fail_unless(scan.pick(family, 20.0, false) == edge,
+				"A neighbor outside weapon range must still boost the edge target")
+	for group: WeaponTargeting.Clusters in scan.clusters.values():
+		_fail_unless(group.cached_score(outside.global_position) < 0,
+				"An unreachable target should not trigger its own neighborhood search")
+	var moved := WeaponTargeting.Scan.new(pills, Vector3.LEFT * 25.0, Vector3.RIGHT)
+	moved.clusters = scan.clusters
+	_fail_unless(moved.pick(&"tesla", 20.0, false) == outside,
+			"A second origin must score newly reachable targets and break ties by distance")
+	for pill in pills:
+		pill.free()
 
 
 func _verify_aimed_fire_matches_reticle() -> void:

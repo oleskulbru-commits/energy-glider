@@ -1,6 +1,6 @@
 extends EnemyStreamSpawner
 
-## F6 only. A short combat run with no campaign director, saves or shop.
+## Short combat fixture with no campaign director, saves or shop.
 const PLAYER := preload("res://scenes/player/player_rig.tscn")
 const Terrain := preload("res://scripts/test/procedural_fractured_terrain.gd")
 const Board := preload("res://scripts/test/fractured_wasteland_glider.gd")
@@ -176,9 +176,9 @@ func _physics_process(delta: float) -> void:
 			_spawn_ground(board, LeaperPillScene, 120.0, 175.0)
 		else:
 			var charger := _wave % 3 == 2 and counts.y < 2
-			_spawn_ground(board, ChargerPillScene if charger else SwarmPillScene, 48.0, 78.0)
+			_spawn_ground(board, ChargerPillScene if charger else _crawler_scene, 48.0, 78.0)
 			if _wave % 2 == 0 and _active.size() < MAX_GROUND:
-				_spawn_ground(board, SwarmPillScene, 60.0, 94.0)
+				_spawn_ground(board, _crawler_scene, 60.0, 94.0)
 		_wave += 1
 	# The strafing drone lines up on a westbound lane before committing.
 	if _drone_left <= 0.0 and _active_drones.is_empty() and _facing_xz().x < -0.5:

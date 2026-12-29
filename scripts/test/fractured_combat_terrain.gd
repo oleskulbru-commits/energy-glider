@@ -2,6 +2,15 @@ extends "res://scripts/test/procedural_fractured_terrain.gd"
 
 const Course := preload("res://scripts/test/fractured_combat_plan.gd")
 const CourseRocks := preload("res://scripts/test/fractured_combat_outcrops.gd")
+# Cover the 3x3 spawn check even at the corner of a tile. Ground enemies
+# spawn within 200 m, leaving another 200+ m to finish the collision batches.
+const CONTACT_REACH := 424.0
+const CONTACT_STEP := 8.0
+# Our seven rows leave 728 m of cover even at the end of this buffer.
+# The narrower Canyon window has to switch earlier.
+const ROW_OVERLAP_M := 40.0
+var _distant_contacts: Dictionary[Vector2i, PackedVector3Array] = {}
+var _contact_origin := Vector2.INF
 var course: Course
 var _ranges: Array[Horizon] = []
 
@@ -17,7 +26,8 @@ class CourseField extends Field:
 	func badlands_weight(x: float, z: float) -> float:
 		var west := -x
 		var end := -layout.towers[-1].x
-		var edge := minf(smoothstep(65.0, 385.0, west), 1.0 - smoothstep(end - 520.0, end + 70.0, west))
+		var edge := minf(smoothstep(65.0, layout.entry_blend, west),
+				1.0 - smoothstep(end - layout.exit_blend, end + 70.0, west))
 		if edge <= 0.0:
 			return 0.0
 		for arena in layout.arenas:
@@ -28,18 +38,23 @@ class CourseField extends Field:
 		var shore := arm.extent
 		if d <= shore - 93.0:
 			return edge
-		var wind := _shelf.get_noise_2d(x, z * 1.4)
-		# Between crossings a continuous spine widens into a combat area.
-		# Broken ground still runs along both sides, even between towers.
+		# Outside the forks, leave one irregular combat shelf per interval.
+		# Only the reference F6 course retains its continuous wide spine.
 		var bend := 88.0 * _shelf.get_noise_2d(x * 0.56, 813.0)
-		var width := maxf(86.0, 115.0 + 82.0 * wind + 36.0 * sin(x * 0.009))
 		var flank := absf(z - bend)
-		var side := smoothstep(width - 42.0, width + 58.0, flank)
+		var wind := _shelf.get_noise_2d(x, z * 1.4)
+		var side: float
+		if layout.platforms.is_empty():
+			var width := maxf(86.0, 115.0 + 82.0 * wind + 36.0 * sin(x * 0.009))
+			side = smoothstep(width - 42.0, width + 58.0, flank)
+		else:
+			var platform := layout.platforms[band.index + int(west >= band.center)]
+			side = platform.flank(west, z, wind, bend)
 		var crossing := 0.0
-		if d < 740.0:
+		if d < band.radius:
 			# Let two separate tongues of sand meet the last landings.
 			# Vary the coast away from them, keeping the jump edges intact.
-			var fade := 1.0 - smoothstep(634.0, 740.0, d)
+			var fade := 1.0 - smoothstep(band.radius * (634.0 / Course.SHORE_M), band.radius, d)
 			var near := minf(absf(z - layout.route_z(west)), absf(z - layout.route_z(west, true)))
 			var margin := smoothstep(34.0, 110.0, near)
 			side *= lerpf(1.0, margin, fade)
@@ -54,6 +69,101 @@ class CourseField extends Field:
 		if Vector2(point.x, point.z).distance_squared_to(layout.towers[0]) < 33.0 * 33.0:
 			return 0.0
 		return CHASM_DEPTH
+
+
+## The rider, its normal probes and nearby enemies often ask for the same
+## uncut ground several times per physics tick. Cache only the procedural
+## terms. Grid interpolation and the actual support ray always run live.
+class LiveField extends CourseField:
+	const CAPACITY := 256
+	class Probe:
+		var tick := -1
+		var x := NAN
+		var z: float
+		var weight: float
+		var height: float
+		var lip: float
+
+	var _probes: Array[Probe] = []
+	var _last := Probe.new()
+	var _wash_tick := -1
+	var _wash_dunes: Dictionary[float, float] = {}
+
+	func _init(value: int, run: Course) -> void:
+		super(value, run)
+		_probes.resize(CAPACITY)
+		for i in CAPACITY:
+			_probes[i] = Probe.new()
+
+	func _probe(x: float, z: float) -> Probe:
+		# Grade, crust and grid blending all ask for the same immutable
+		# course weight in succession.
+		if _last.x == x and _last.z == z:
+			return _last
+		# Vector2 can round a double. Use it only for picking a slot,
+		# then compare the original coordinates before reusing anything.
+		var p := _probes[hash(Vector2(x, z)) & (CAPACITY - 1)]
+		if p.x != x or p.z != z:
+			p.tick = -1
+			p.x = x
+			p.z = z
+			p.weight = super.badlands_weight(x, z)
+		_last = p
+		return p
+
+	func badlands_weight(x: float, z: float) -> float:
+		return _probe(x, z).weight
+
+	func _approach_dune(x: float, z: float) -> float:
+		# The centre of the wash maps several different lateral probes
+		# to exactly the same dune coordinate, including both normal taps.
+		# Keep the actual z for the plate, geology and crossing profiles.
+		var lateral := _wash_z(z)
+		if lateral != 0.0:
+			return _dunes.sample_height(x, lateral)
+		var tick := Engine.get_physics_frames()
+		if _wash_tick != tick:
+			_wash_dunes.clear()
+			_wash_tick = tick
+		if not _wash_dunes.has(x):
+			_wash_dunes[x] = _dunes.sample_height(x, 0.0)
+		return _wash_dunes[x]
+
+	func _ground_probe(x: float, z: float) -> Probe:
+		var p := _probe(x, z)
+		var tick := Engine.get_physics_frames()
+		if p.tick != tick:
+			p.height = super.graded_height(x, z)
+			p.lip = crust_height(z, p.height, p.weight)
+			p.tick = tick
+		return p
+
+	func graded_height(x: float, z: float) -> float:
+		return _ground_probe(x, z).height
+
+	func lip_height(x: float, z: float) -> float:
+		# The procedural lip is exact only where streamed triangles
+		# cannot influence the answer.
+		if _grid_weight(z) <= 0.0:
+			return _ground_probe(x, z).lip
+		return super(x, z)
+
+	func uncut_normal(x: float, z: float, epsilon: float) -> Vector3:
+		# All four taps have already been checked against the strip and
+		# grid boundaries. Use the same central difference as the full path.
+		var dx := _ground_probe(x - epsilon, z).lip - _ground_probe(x + epsilon, z).lip
+		var dz := _ground_probe(x, z - epsilon).lip - _ground_probe(x, z + epsilon).lip
+		return Vector3(dx, 2.0 * epsilon, dz).normalized()
+
+	func culling_lip(x: float, z: float) -> float:
+		# Ground enemies snap to this exact position before the next cull.
+		# Only the procedural lip is stable. Always read a live grid if it
+		# could contribute, even if one was installed since the last snap.
+		var p := _probe(x, z)
+		if p.tick >= 0 and p.tick == Engine.get_physics_frames() - 1:
+			if p.weight <= 0.0 or _grid_weight(z) <= 0.0:
+				return p.lip
+		return lip_height(x, z)
 
 
 class CourseSlabs extends Slabs:
@@ -161,7 +271,7 @@ class CourseSlabs extends Slabs:
 func _prewarm_height_cache() -> void:
 	course = Course.new(layout_seed(), preview_offsets(), world_stretch)
 	plan = course
-	_height_sampler = _new_field()
+	_height_sampler = LiveField.new(layout_seed(), course)
 	_down.collision_mask = 1
 	_cliff_contact.friction = 0.49
 	_resident = Rect2i()
@@ -193,6 +303,23 @@ func _plate_details(builder: PlateBuilder) -> Dictionary:
 
 func _has_cliffs(key: Vector2i) -> bool:
 	return key.x < 0 and key.x >= floori((course.towers[-1].x - 70.0) / CHUNK_SIZE)
+
+
+func sample_normal(x: float, z: float, epsilon: float = 1.0) -> Vector3:
+	var field := _height_sampler as LiveField
+	var radius := absf(epsilon)
+	# This course has one contiguous run of cliff columns, independent of Z.
+	if field and field._grid_weight(absf(z) + radius) <= 0.0 and x + radius < 0.0 \
+			and _has_cliffs(Vector2i(floori((x - radius) / CHUNK_SIZE), 0)):
+		return field.uncut_normal(x, z, epsilon)
+	return super.sample_normal(x, z, epsilon)
+
+
+func culling_lip(x: float, z: float) -> float:
+	var field := _height_sampler as LiveField
+	if field and _has_cliffs(Vector2i(floori(x / CHUNK_SIZE), 0)):
+		return field.culling_lip(x, z)
+	return lip_height(x, z)
 
 
 func _cliff_window() -> Rect2i:
@@ -256,3 +383,44 @@ func update_ranges(track: Vector3, dunes: DistantDunes) -> bool:
 			if dunes:
 				ridge.sync_sky(dunes)
 	return any_visible
+
+
+# Only the campaign streams a full 7x7 visual window. Far tiles use the
+# procedural floor for height queries. Keep the worker's exact contact data
+# out of the physics world until it is near enough to matter. Once activated,
+# a tile stays solid until retirement, even if the rider doubles back.
+func _queue_chunk_collision(chunk: Node3D, payload: Dictionary) -> void:
+	var key: Vector2i = payload.chunk_key
+	if campaign_band and not _within_reach(key, _contact_origin):
+		_distant_contacts[key] = payload.collision_faces
+		return
+	super(chunk, payload)
+
+
+static func _within_reach(key: Vector2i, origin: Vector2) -> bool:
+	var corner := Vector2(key) * CHUNK_SIZE
+	var nearest := origin.clamp(corner, corner + Vector2.ONE * CHUNK_SIZE)
+	return origin.distance_squared_to(nearest) <= CONTACT_REACH * CONTACT_REACH
+
+
+func stream_window(window: Rect2i) -> void:
+	var track := _get_track_position()
+	if _resident.has_area() and window.has_area() and _resident.position.y != window.position.y:
+		var middle := (_resident.get_center().y + 0.5) * CHUNK_SIZE
+		if absf(track.z - middle) <= 0.5 * CHUNK_SIZE + ROW_OVERLAP_M:
+			window.position.y = _resident.position.y
+	var origin := Vector2(track.x, track.z)
+	if origin.distance_squared_to(_contact_origin) >= CONTACT_STEP * CONTACT_STEP:
+		_contact_origin = origin
+		for key: Vector2i in _distant_contacts.keys():
+			if window.has_point(key) and _within_reach(key, origin):
+				_queue_chunk_collision(_active_chunks[key], {
+					"chunk_key": key, "collision_faces": _distant_contacts[key],
+				})
+				_distant_contacts.erase(key)
+	super(window)
+
+
+func _retire_chunk(key: Vector2i, chunk: Node3D) -> void:
+	_distant_contacts.erase(key)
+	super(key, chunk)

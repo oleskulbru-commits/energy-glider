@@ -129,8 +129,18 @@ static func load_preferences() -> void:
 
 static func bind(action: String, binding: Array) -> void:
 	InputMap.action_erase_events(action)
+	# Older saves contain only keyboard/mouse overrides. Preserve the other
+	# device's defaults when either input family is remapped independently.
+	var has_pad := false
+	var has_desktop := false
+	for pair in binding:
+		if pair[0] == "pad":
+			has_pad = true
+		else:
+			has_desktop = true
 	for original in defaults[action]:
-		if binding.is_empty() or original is InputEventJoypadMotion:
+		var replaced := has_pad if original is InputEventJoypadButton else has_desktop
+		if original is InputEventJoypadMotion or not replaced:
 			InputMap.action_add_event(action, original)
 	for pair in binding:
 		var event: InputEvent
@@ -140,6 +150,7 @@ static func bind(action: String, binding: Array) -> void:
 				event.physical_keycode = pair[1]
 			"pad":
 				event = InputEventJoypadButton.new()
+				event.device = -1
 				event.button_index = pair[1]
 			"mouse":
 				event = InputEventMouseButton.new()

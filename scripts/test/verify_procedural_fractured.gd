@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_procedural_fractured.gd
-const COURSE := preload("res://scenes/test/procedural_fractured_wasteland_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const Flight := preload("res://scripts/test/procedural_fractured_test.gd")
 const Terrain := Flight.Generated
 var _course: Flight
@@ -48,7 +48,7 @@ func _run() -> void:
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.fractured(true)
 	# Isolate route geometry and jump timing from enemy hits.
 	scene.get_node("SubViewport/Course/Combat").enabled = false
 	root.add_child(scene)

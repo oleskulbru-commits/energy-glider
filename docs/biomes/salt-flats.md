@@ -29,29 +29,13 @@ The [course generator](../../scripts/test/salt_flats_combat_plan.gd) uses the te
 
 Run `godot --headless --fixed-fps 60 --script res://scripts/test/verify_salt_flats_combat.gd` for layout, ramp, enemy, retry, upgrade and completion checks. Append `-- --drive` to ride the full course with encounters and shops disabled and check streaming under the board.
 
-## Three-tower showcase
+## Three-tower regression course
 
-Open [salt_flats_test.tscn](../../scenes/test/salt_flats_test.tscn) and press **F6**. The preview starts over shallow brine facing west. Press **L** once for golden hour, then **0** and hold **W** to ride from dry crust into a pool. The full route starts on the original dune ridge and runs about 2.29 km past three towers. The middle tower stands on a level patch in the salt. This scene runs independently of combat and campaign progression.
-
-| Key | Action |
-| --- | --- |
-| **W** / **Shift** | Ride west / boost |
-| **R** | Restart the full crossing from the dunes |
-| **1–3** | Approach each tower |
-| **4** | Enter from the cracked mud shore |
-| **5** | Return to the shallow pool on the open pan |
-| **6** | Follow the dry channel toward the bank |
-| **7** | Pass the pumping station and the buried water main |
-| **8** | Ride around an undercut salt island |
-| **9** | Pass the broken pier |
-| **0** | Start on dry crust just before a brine patch |
-| **J** / **P** | Line up with the broken pier ramp / pump station ramp |
-| **L** | Cycle through day, golden hour and blue hour |
-| **C** / **H** | Change the camera distance / toggle the test display |
+[verify_salt_flats.gd](../../scripts/test/verify_salt_flats.gd) builds a shorter course in memory for automated checks. The route starts on the original dune ridge and runs about 2.29 km past three towers. The middle tower stands on a level patch in the salt.
 
 ## Waterworks jumps
 
-Press **J** for the tall pier jump or **P** for the lower crossing over the intake pipe. Hold **W** and follow the red edges. At speed, the board carries its climb into a glide where the ramp levels out. Hold **Shift** for a longer flight or tap **Space** at the cream markings near the lip for extra height. A slow approach lets you ride onto the deck.
+In the eight-tower playtest, press **J** to cycle through the pier and pump station ramps. Hold **W** and follow the red edges. At speed, the board carries its climb into a glide where the ramp levels out. Hold **Shift** for a longer flight or tap **Space** at the cream markings near the lip for extra height. A slow approach lets you ride onto the deck.
 
 The BR-07 pier and BR-02 pumping station use the original collision and hover profiles. Salt spray, chips and wake stop over the steel. You can still pass underneath the high part of the pier between the supports. Watch for the exposed pipe alongside it.
 
@@ -79,4 +63,4 @@ The sky clock holds the selected lighting while wind moves the clouds, shadows, 
 
 Salt Covered Mud (`wb2jfbalw`) and Dry Cracked Mud (`wkfjbcu`) use nearest sampling with mipmaps. Each 256 px tile covers 10 metres, matching the red sand's 25.6 texels per metre. The crust, nearest-filtered brine reflections and wake use that same ground grid. Airborne salt uses the existing sand particle spacing. The four packed resources ship with the scene. To regenerate them from the resized scans, run `godot --headless --script res://scripts/tools/bake_salt_flats.gd -- <resized-256-directory>`.
 
-Run `godot --headless --fixed-fps 60 --script res://scripts/test/verify_salt_flats.gd` from the project root to check material scale, moisture across chunk seams, waterlines, landmark placement, wind, wake and sound transitions, lighting, collisions, both jumps and the full westbound ride. Use **F6** and **L** for the live reflection check, which requires a renderer.
+Run `godot --headless --fixed-fps 60 --script res://scripts/test/verify_salt_flats.gd` from the project root to check material scale, moisture across chunk seams, waterlines, landmark placement, wind, wake and sound transitions, lighting, collisions, both jumps and the full westbound ride. Run the eight-tower scene with **F6**, then press **8** and **T** for the live reflection check, which requires a renderer.

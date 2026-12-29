@@ -12,7 +12,9 @@ const SPAWN_YAW_WEST := -PI / 2.0
 
 @export var terrain_manager_path: NodePath
 
+const Pad := preload("res://scripts/input/controller_input.gd")
 var weapon_targeting := WeaponTargeting.new()
+var stick_aim_scale := 1.0
 
 var _glider: GliderPlayer
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
@@ -37,6 +39,11 @@ func _ready() -> void:
 		if _camera == null:
 			_camera = _glider.get_node_or_null("Camera3D") as GliderCamera
 		_glider.set_piloted(true)
+		_glider.boost_engaged.connect(_boost_feedback)
+		_glider.landed.connect(_landing_feedback)
+	var health := get_node_or_null("PlayerHealth") as PlayerHealth
+	if health:
+		health.damaged.connect(_damage_feedback)
 
 	if terrain_manager_path != NodePath():
 		_terrain_manager = get_node_or_null(terrain_manager_path) as TerrainManager
@@ -128,9 +135,33 @@ func snap_camera_now() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _camera == null:
+	if _camera == null or _glider == null:
 		return
+	if Pad.device >= 0 and _look_input_enabled and not _glider.is_run_ended():
+		var stick := Pad.look()
+		if not stick.is_zero_approx() and _should_enable_look_input():
+			if GameSettings.preferences.get("inverted", false):
+				stick.y = -stick.y
+			if Pad.assist and Input.is_action_pressed(&"aim"):
+				stick *= stick_aim_scale
+			_camera.apply_stick_input(stick, delta)
 	_update_glider_camera(delta)
+
+
+func _boost_feedback() -> void:
+	if _look_input_enabled:
+		Pad.pulse(0.24, 0.32, 0.11)
+
+
+func _landing_feedback(speed: float) -> void:
+	if _look_input_enabled and speed > 2.0:
+		var weight := smoothstep(2.0, 14.0, speed)
+		Pad.pulse(0.1 * weight, 0.15 + 0.58 * weight, 0.08 + weight * 0.09)
+
+
+func _damage_feedback(amount: int) -> void:
+	if _look_input_enabled:
+		Pad.pulse(0.42, 0.26 + 0.46 * clampf(amount / 20.0, 0.0, 1.0), 0.14)
 
 
 func _process(_delta: float) -> void:
@@ -203,9 +234,7 @@ func should_show_player_reticle() -> bool:
 func _can_aim() -> bool:
 	if not _look_input_enabled or not _should_enable_look_input():
 		return false
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		return false
-	return true
+	return Pad.device >= 0 or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
 func weapon_facing_xz() -> Vector3:
@@ -256,6 +285,8 @@ func capture_look_mouse() -> void:
 
 func release_look_mouse() -> void:
 	_look_input_enabled = false
+	stick_aim_scale = 1.0
+	Pad.stop_vibration()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 

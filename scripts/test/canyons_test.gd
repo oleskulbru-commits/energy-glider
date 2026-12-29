@@ -1,6 +1,6 @@
 extends "res://scripts/test/badlands_test.gd"
 
-## Standalone F6 course. Start at the first fork for a quick look.
+## Short route fixture for fork, combat and map checks.
 ## R runs the entire dune-to-dune crossing from the usual starting ridge.
 const CanyonTerrain := preload("res://scripts/test/canyons_terrain.gd")
 const Encounters := preload("res://scripts/test/canyons_combat.gd")
@@ -204,8 +204,7 @@ func _change_seed(step: int) -> void:
 	if index < 0 and step < 0:
 		index = 0
 	var tree := get_tree()
-	var packed := load(tree.current_scene.scene_file_path) as PackedScene
-	var next := packed.instantiate()
+	var next: Node = rebuild.call()
 	next.get_node("SubViewport/Course").enemies_enabled = enemies_enabled
 	var manager: CanyonTerrain = next.get_node("SubViewport/Course/TerrainManager")
 	manager.world_seed = SEEDS[posmod(index + step, SEEDS.size())]

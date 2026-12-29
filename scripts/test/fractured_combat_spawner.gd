@@ -59,11 +59,7 @@ func _drone_spawn_position(track: Node3D) -> Vector3:
 	return p
 
 
-func _spawn_machine_gun_drone(track: Node3D, level: int) -> void:
+func _make_machine_gun_drone() -> MachineGunDroneScript:
 	var drone := MachineGunDroneScene.instantiate() as MachineGunDrone
 	drone.set_script(Preview.PlateDrone)
-	add_child(drone)
-	drone.global_position = _machine_gun_drone_spawn_position(track, CombatDrone.spawn_ahead_m())
-	drone.configure(ground, track, CombatDrone.move_speed_for_drone_level(level))
-	_apply_enemy_scaling(drone, level)
-	_active_drones.append(drone)
+	return drone

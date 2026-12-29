@@ -1,14 +1,14 @@
 extends "res://scripts/test/verify_canyons_combat.gd"
 
 ## Run with -- --drive for a continuous physics crossing of both route choices.
-const PROCEDURAL := preload("res://scenes/test/procedural_canyons_test.tscn")
 const Generator := preload("res://scripts/test/procedural_canyons_terrain.gd")
 const Spec := Generator.Spec
 
 
 func _run() -> void:
 	var driving := "--drive" in OS.get_cmdline_user_args()
-	var scene := PROCEDURAL.instantiate()
+	var scene := SCENE.instantiate()
+	scene.get_node("SubViewport/Course/TerrainManager").generate_route = true
 	root.add_child(scene)
 	current_scene = scene
 	trial = scene.get_node("SubViewport/Course/EonDirector")
@@ -53,6 +53,7 @@ func _exercise_course() -> void:
 		if not await _loaded():
 			return
 		_check(layout.reach_at(-board.global_position.x).region == zone, "Incorrect region checkpoint")
+		_check_interior_skyline(trial.terrain as Generator)
 	await _check_passages(board)
 	_press(KEY_3)
 	if not await _loaded():
@@ -111,6 +112,32 @@ func _exercise_course() -> void:
 	_check(trial.progress.current_level == 40 and trial._checkpoint() == 8, "Missing campaign finale")
 	_check_window(trial._rig.get_glider())
 	await _check_exit()
+
+
+func _check_interior_skyline(terrain: Generator) -> void:
+	var span := terrain._strip_range
+	_check(span.y > span.x and terrain._strips.size() == span.y - span.x
+			and terrain._strips.size() <= 7, "Unbounded or incomplete canyon skyline")
+	var field := terrain._height_sampler as Generator.CourseField
+	var shared := 0
+	for id in range(span.x, span.y):
+		var strip := terrain._strips.get(id) as MeshInstance3D
+		if not strip:
+			_check(false, "Missing canyon skyline strip %d" % id)
+			continue
+		_check(strip.get_child_count() == 0 and strip.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+				"Distant cliffs should have no collision or shadow pass")
+		var vertices: PackedVector3Array = strip.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for p in vertices:
+			var key := terrain._world_to_chunk(p)
+			if not field.cliff_grids.has(key):
+				continue
+			if absf(field._triangle_height(p.x, p.z, key) - p.y) > 0.02:
+				_check(false, "Interior skyline left the playable grid at %s" % p)
+				return
+			shared += 1
+	if terrain._get_track_position().x < -terrain.MOUTH_LENGTH and terrain._get_track_position().x > terrain.plan.towers[-1].x + terrain.MOUTH_LENGTH:
+		_check(shared > 0, "The ridge does not overlap the live canyon")
 
 
 func _check_exit() -> void:

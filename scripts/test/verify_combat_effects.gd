@@ -144,9 +144,15 @@ func _run() -> void:
 	for i in 32:
 		DamageFloat.spawn_world(world, 500 + i, 1.0)
 	AerialExplosionVfx.spawn_chain_flash(self, Vector3.RIGHT)
+	var dunes := TestDunes.new()
+	world.add_child(dunes)
+	var unfinished := GroundBurnDecalVfx.spawn_from_preset(
+		self, Vector3.ZERO, AerialExplosionVfx.DefaultPresetResource, 1.0, dunes
+	)
 	current_scene = null
 	world.free()
 	await create_timer(1.2).timeout
+	_check(not is_instance_valid(unfinished), "Pending scorch survived world teardown")
 	_check(not is_instance_valid(spark) and not is_instance_valid(flash), "Effect survived world removal")
 	if not _failed:
 		print("Combat effect pool verification passed")
@@ -245,20 +251,34 @@ func _verify_tesla(world: Node3D) -> void:
 			"Tesla hop changed the sky bolt")
 
 
+func _wait_for_scorch(mark: GroundBurnDecalVfx) -> bool:
+	# Even a physics tick on every frame must advance at least one batch.
+	for frame in 12:
+		await process_frame
+		if is_instance_valid(mark) and mark._mesh.mesh is ArrayMesh:
+			return true
+	_check(false, "Scorch did not finish within the frame budget")
+	return false
+
+
 func _verify_ground_marks(budget: DebrisBudget) -> void:
 	var preset := AerialExplosionVfx.DefaultPresetResource
 	var terrain := TestDunes.new()
 	var burn := GroundBurnDecalVfx.spawn_from_preset(self, Vector3.ZERO, preset, 1.0, terrain)
-	await process_frame
+	_check(terrain.samples == 1 and burn._mesh.mesh == null, "Impact built the entire scorch at once")
+	if not await _wait_for_scorch(burn):
+		return
 	var arrays := burn._mesh.mesh.surface_get_arrays(0)
 	_check(terrain.samples == 257, "Expected one center sample and a 16 x 16 height grid")
 	_check(arrays[Mesh.ARRAY_INDEX].size() == 1350, "Scorch mesh lost triangles")
+	_check_slope(burn, terrain)
 	var contact := Vector3(3.0, 2.0, 5.0)
 	var before := terrain.samples
 	var small := GroundBurnDecalVfx.spawn_from_preset(
 		self, contact, preset, AerialExplosionVfx.CHAIN_SCALE, terrain
 	)
-	await process_frame
+	if not await _wait_for_scorch(small):
+		return
 	var grid := small._mesh.mesh.surface_get_arrays(0)
 	_check(terrain.samples - before == 50, "Chain scorch should use a center and 7 x 7 height grid")
 	_check(grid[Mesh.ARRAY_INDEX].size() == 216, "Chain scorch lost triangles")
@@ -267,15 +287,36 @@ func _verify_ground_marks(budget: DebrisBudget) -> void:
 	current_scene.add_child(terrain)
 	var count := budget._scorches.size()
 	var blast := AerialExplosionVfx.spawn(self, contact, RocketBlast.explosion_preset())
-	await process_frame
 	_check(blast.global_position.is_equal_approx(contact), "Fireball moved away from the missile hit")
 	_check(budget._scorches.size() == count + 1, "Near-ground rocket failed to leave a scorch")
 	var mark := budget._scorches.back() as GroundBurnDecalVfx
-	_check(mark._mesh.mesh is ArrayMesh, "Rocket mark did not conform to the dunes")
+	if not await _wait_for_scorch(mark):
+		return
 	_check_slope(mark, terrain)
 	AerialExplosionVfx.spawn(self, contact + Vector3.UP * 8.0, RocketBlast.explosion_preset())
 	_check(budget._scorches.size() == count + 1, "An airborne hit burned the ground")
+	# Two simultaneous marks share one budget. Force a busy render frame
+	# followed by one without a tick, independently of the test frame rate.
+	var first := GroundBurnDecalVfx.spawn_from_preset(self, contact, preset, 1.0, terrain)
+	var second := GroundBurnDecalVfx.spawn_from_preset(self, Vector3.ZERO, preset, 1.0, terrain)
+	before = terrain.samples
+	budget._process(0.0)
+	_check(terrain.samples == before, "Scorch sampled during the initial flash")
+	budget._last_scorch_tick = Engine.get_physics_frames() - 1
+	budget._process(0.0)
+	var sampled := terrain.samples - before
+	_check(sampled > 0 and sampled <= DebrisBudget.SCORCH_BATCH * DebrisBudget.SCORCH_TICK_BATCHES,
+		"Overlapping impacts exceeded the shared physics-frame allowance or stalled")
+	_check(first._mesh.mesh == null and second._mesh.mesh == null, "Partial scorch mesh became visible")
+	before = terrain.samples
+	budget._process(0.0)
+	sampled = terrain.samples - before
+	_check(sampled > 0 and sampled <= DebrisBudget.SCORCH_BATCH * DebrisBudget.SCORCH_IDLE_BATCHES,
+		"Render-only frame failed to respect the shared scorch budget")
 	terrain.free()
+	await process_frame
+	await process_frame
+	_check(not is_instance_valid(second) and not budget.is_processing(), "A pending scorch survived lost terrain")
 	for i in DebrisBudget.MAX_SCORCHES + 2:
 		GroundBurnDecalVfx.spawn_from_preset(self, Vector3.RIGHT * i, preset)
 	await process_frame

@@ -13,6 +13,10 @@ const LASER_MAX_HEALTH := 15
 const TELEGRAPH_TOTAL_SEC := (
 	LaserDroneTelegraphScript.SHRINK_SEC + LaserDroneTelegraphScript.BLINK_SEC
 )
+const TRACKING_REMINDERS := [
+	LaserDroneTelegraphScript.SHRINK_SEC * 0.5,
+	LaserDroneTelegraphScript.SHRINK_SEC * 0.8,
+]
 const BLAST_DAMAGE := 35
 const RELOAD_SEC := 5.0
 ## Inside this radius the drone flees; between here and chase range is engage (hold).
@@ -231,6 +235,8 @@ func _tick_reload(delta: float) -> void:
 func _set_telegraph_cue(cue: StringName, offset_sec := 0.0) -> void:
 	if _telegraph_cue == cue:
 		return
+	if _telegraph_cue == &"laser_charge":
+		EnemyAudio.stop(self, &"laser_lock")
 	if _telegraph_cue != &"":
 		EnemyAudio.stop(self, _telegraph_cue)
 	_telegraph_cue = cue
@@ -253,8 +259,9 @@ func _tick_charge(delta: float) -> void:
 			return
 		_telegraph_armed = true
 		_telegraph_elapsed = 0.0
-		EnemyAudio.follow(self, &"drone_lock")
+		EnemyAudio.follow(self, &"laser_lock")
 	_ensure_reticle()
+	var previous := _telegraph_elapsed
 	_telegraph_elapsed += delta
 	_update_reticle(delta)
 	_update_flare()
@@ -263,6 +270,11 @@ func _tick_charge(delta: float) -> void:
 	# A stun freezes the countdown. Resume at the current point of the reticle animation.
 	if _telegraph_elapsed < LaserDroneTelegraphScript.SHRINK_SEC:
 		_set_telegraph_cue(&"laser_charge", _telegraph_elapsed)
+		# Use the reticle clock so stuns and pauses cannot advance the pings.
+		for at: float in TRACKING_REMINDERS:
+			if previous < at and _telegraph_elapsed >= at:
+				EnemyAudio.follow(self, &"laser_lock", EnemyAudio.LASER_REMINDER_OFFSET)
+				break
 		return
 	if _telegraph_elapsed < TELEGRAPH_TOTAL_SEC:
 		_set_telegraph_cue(&"laser_warning", _telegraph_elapsed - LaserDroneTelegraphScript.SHRINK_SEC)

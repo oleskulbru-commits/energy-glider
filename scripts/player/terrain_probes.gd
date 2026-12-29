@@ -42,6 +42,7 @@ class SurfaceResult:
 	var nose_ground_y: float = NAN
 	var tail_ground_y: float = NAN
 	var center_ground_y: float = NAN
+	var center_normal := Vector3.UP
 
 
 static func is_board_tag(tag: String) -> bool:
@@ -195,23 +196,33 @@ static func build_surface(
 			origin.y + probe_bottom_y,
 			origin.z + world_offset.z
 		)
-		var raw_y: float = sample_height.call(probe_world.x, probe_world.z)
 		var sample := ProbeSample.new()
 		sample.tag = spec.tag
 		sample.local_offset = local
 		sample.probe_world = probe_world
 
-		if is_nan(raw_y):
-			result.samples.append(sample)
-			continue
-
-		var ground_y: float = raw_y
-		if clamp_ground_y.is_valid():
-			ground_y = clamp_ground_y.call(raw_y)
+		# Keep both tags and their weights when the nose shares the front corners.
+		var corner: ProbeSample = null
+		if spec.tag == "nose_corner":
+			for prior in result.samples:
+				if prior.tag == "corner" and prior.local_offset == local and prior.valid:
+					corner = prior
+					break
+		var ground_y: float
+		var normal: Vector3
+		if corner:
+			ground_y = corner.ground_y
+			normal = corner.normal
+		else:
+			var raw_y: float = sample_height.call(probe_world.x, probe_world.z)
+			if is_nan(raw_y):
+				result.samples.append(sample)
+				continue
+			ground_y = clamp_ground_y.call(raw_y) if clamp_ground_y.is_valid() else raw_y
+			normal = sample_normal.call(probe_world.x, probe_world.z)
 
 		var ground_world := Vector3(probe_world.x, ground_y, probe_world.z)
 		var clearance := probe_world.y - ground_y
-		var normal: Vector3 = sample_normal.call(probe_world.x, probe_world.z)
 
 		sample.ground_y = ground_y
 		sample.ground_world = ground_world
@@ -237,6 +248,7 @@ static func build_surface(
 				result.tail_ground_y = ground_y
 			"center":
 				result.center_ground_y = ground_y
+				result.center_normal = normal
 
 	result.avg_normal = average_normals(normals, reference_normal)
 	result.plane_normal = fit_plane_normal(ground_points) if ground_points.size() >= 3 else result.avg_normal

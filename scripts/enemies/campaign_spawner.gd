@@ -44,6 +44,6 @@ func _cull_active(night_hunt: bool) -> void:
 	for i in range(_active.size() - 1, -1, -1):
 		var p: Vector3 = _active[i].global_position
 		var field := _region(p.x) as Crust
-		if field and p.y < field.lip_height(p.x - field.position.x, p.z) - Crust.OPEN_DROP:
+		if field and p.y < field.culling_lip(p.x - field.position.x, p.z) - Crust.OPEN_DROP:
 			_active[i].queue_free()
 			_active.remove_at(i)

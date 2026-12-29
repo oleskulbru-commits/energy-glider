@@ -44,6 +44,77 @@ func _loaded() -> bool:
 	return false
 
 
+class CountedField extends Terrain.LiveField:
+	var evaluations := 0
+
+	func _terrain_height(x: float, z: float) -> float:
+		evaluations += 1
+		return super(x, z)
+
+
+func _check_probes() -> void:
+	var plan := Terrain.Course.new(7241, LevelRun.tower_x_offsets_from_origin().slice(0, 8))
+	var sampler := CountedField.new(7241, plan)
+	var reference := Terrain.CourseField.new(7241, plan)
+	var x := -roundf(plan.crossings[0].center)
+	var z := 48.0
+	var y := sampler.sample_height(x, z)
+	_check(y == reference.sample_height(x, z), "Cached ground differs from generator")
+	_check(sampler.sample_height(x, z) == y and sampler.evaluations == 1, "Duplicate terrain evaluation")
+	await physics_frame
+	_check(sampler.sample_height(x, z) == y and sampler.evaluations == 2, "Stale height across physics ticks")
+	# These two doubles share a float32 key. Neither can stand in for the other.
+	var near := x + 0.000001
+	_check(sampler.sample_height(near, z) == reference.sample_height(near, z) and sampler.evaluations == 3,
+		"Rounded a terrain probe")
+	var key := Vector2i(floori(x / ChunkBuilder.CHUNK_SIZE), 0)
+	var grid := PackedVector3Array()
+	grid.resize(4)
+	grid.fill(Vector3.UP * 53.0)
+	sampler.cliff_grids[key] = grid
+	_check(sampler.sample_height(x, z) == 53.0, "Cached height hid a new cliff grid")
+	_check(sampler.lip_height(x, z) == sampler.crust_height(z, 53.0, sampler.badlands_weight(x, z)),
+		"Lip ignored the streamed grid")
+	sampler.cliff_grids.erase(key)
+	_check(sampler.sample_height(x, z) == y, "Height retained a retired grid")
+	_check(sampler.lip_height(x, z) == reference.lip_height(x, z), "Lip retained a retired grid")
+	# Only dune noise is shared across the centre of the wash. The lip
+	# and the crossing grade must still use each probe's own coordinates.
+	for lateral: float in [-12.1, -6.1, -6.0, -1.2, 0.0, 1.2, 6.0, 6.1, 12.1]:
+		_check(sampler.lip_height(-175.0, lateral) == reference.lip_height(-175.0, lateral),
+			"Changed approach height at z=%f" % lateral)
+	_check(sampler._wash_dunes.size() == 1, "Centre probes did not reuse their dune")
+	await physics_frame
+	sampler.lip_height(-178.0, 1.2)
+	_check(not sampler._wash_dunes.has(-175.0), "Retained dune samples between physics ticks")
+	var terrain := Terrain.new()
+	terrain.course = plan
+	terrain._height_sampler = sampler
+	var snapped := terrain.lip_height(x, 0.0)
+	var before := sampler.evaluations
+	await physics_frame
+	_check(terrain.culling_lip(x, 0.0) == snapped and sampler.evaluations == before,
+		"Culling repeated the previous ground snap")
+	_check(terrain.culling_lip(near, 0.0) == reference.lip_height(near, 0.0) and sampler.evaluations > before,
+		"Culling reused a nearby coordinate")
+	var old_lip := terrain.lip_height(x, z)
+	await physics_frame
+	sampler.cliff_grids[key] = grid
+	_check(terrain.culling_lip(x, z) != old_lip and terrain.culling_lip(x, z) == terrain.lip_height(x, z),
+		"Culling ignored a newly streamed grid")
+	var last := floorf((plan.towers[-1].x - 70.0) / ChunkBuilder.CHUNK_SIZE) * ChunkBuilder.CHUNK_SIZE
+	for at: float in [x, near, -0.2, 0.5, last, last + 1.8, -175.0]:
+		for lateral: float in [0.0, -12.0, -10.0, 11.9, 12.1, 18.0, z]:
+			for e: float in [0.25, 1.0, 2.0]:
+				var dx := terrain.lip_height(at - e, lateral) - terrain.lip_height(at + e, lateral)
+				var dz := terrain.lip_height(at, lateral - e) - terrain.lip_height(at, lateral + e)
+				_check(terrain.sample_normal(at, lateral, e) == Vector3(dx, 2.0 * e, dz).normalized(),
+					"Changed surface normal at (%f, %f) with step %f" % [at, lateral, e])
+	sampler.cliff_grids.erase(key)
+	_check(terrain.culling_lip(x, z) == old_lip, "Culling retained a retired grid")
+	terrain.free()
+
+
 func _check_seeds() -> void:
 	var offsets := LevelRun.tower_x_offsets_from_origin().slice(0, 8)
 	var layouts := {}
@@ -275,6 +346,7 @@ func _drive(fast: bool) -> void:
 
 
 func _run() -> void:
+	await _check_probes()
 	var scene := SCENE.instantiate()
 	root.add_child(scene)
 	current_scene = scene

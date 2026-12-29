@@ -24,7 +24,9 @@ Each visit rolls a regional order, relative lengths and one of three terrain var
 | Salt Flats | Mirror Flats, Waterworks and Salt Gardens between Shoreline and Dead Sea, with different basin widths and channel bends | Broken ring of salt fins |
 | Fractures | Spacing between crossings, the order of Uplift, Continental and Shattered, and the height of broken rock away from the routes | Curved ridge of rock fins |
 
-Each visit has a 20% chance to place its landmark if that biome has not already had one. The normal terrain clearances still apply. Fractures keeps its open chasms and lethal falls.
+Each visit has a 20% chance to place its landmark if that biome has not already had one. The normal terrain clearances still apply.
+
+Every campaign approach to a tower in Fractures has at least one crossing. Short approaches use fewer landings on each fork. Longer ones can fit several crossings with irregular combat platforms between them. Both the shelf and jump routes have ramps and open chasms. Falls remain lethal. The standalone eight-tower F6 course keeps its original layout.
 
 ## Compare crossings in F6
 

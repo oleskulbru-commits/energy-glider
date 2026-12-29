@@ -91,6 +91,13 @@ func _run() -> void:
 			"Distant streams should use a sparse batch")
 	var plumes := far_sand.get_node("CrestPlumes") as MultiMeshInstance3D
 	var batch := plumes.multimesh
+	for layer: ShaderMaterial in [material, dust_material, far_material, plumes.material_override]:
+		_check(layer.get_shader_parameter(&"sand_noise") == WindStreaks.SAND_NOISE
+				and layer.get_shader_parameter(&"full_resolution_noise") == true,
+				"Near streams, wisps and distant wind should share the full noise pattern")
+		_check(not layer.get_shader_parameter(&"close_up_texels_per_m"),
+				"Gameplay wind must keep the standard sand grid")
+	_check((batch.mesh as PlaneMesh).subdivide_depth > 0, "Crest plumes must bend across their height")
 	var haze := terrain._distant_dunes.material_override as ShaderMaterial
 	_check(batch.visible_instance_count == 1 and plumes.top_level
 			and plumes.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
@@ -104,8 +111,6 @@ func _run() -> void:
 	rider.position = Vector3(0.25, 26, 0.5)
 	effect._process(0.0)
 	for layer in [material, dust_material, far_material]:
-		_check(not layer.get_shader_parameter(&"close_up_texels_per_m"),
-				"Gameplay wind must keep the standard sand grid")
 		_check(is_equal_approx(layer.get_shader_parameter("sand_opacity"), 0.55)
 				and is_equal_approx(layer.get_shader_parameter("strength"), 1.0),
 				"Opacity should affect all wind layers without reducing lift")

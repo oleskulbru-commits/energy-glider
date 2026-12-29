@@ -6,6 +6,9 @@ const Spec := preload("res://scripts/game/biome_stretch.gd")
 const Regions := preload("res://scripts/game/biome_regions.gd")
 const Schedule := preload("res://scripts/game/level_run_generator.gd")
 const Segment := preload("res://scripts/game/level_run_segment.gd")
+## Measured west from the tower centre. Give the rider two seconds to steer
+## after control returns, even with a fully upgraded boost.
+const TOWER_DEPARTURE_M := PlayerRig.SPAWN_WEST_OFFSET_M + 2.0 * GliderPhysics.BOOST_ABSOLUTE_MAX
 enum Pace { FLOW, PRESSURE, RECOVERY, REVEAL }
 
 

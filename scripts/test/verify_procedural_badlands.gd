@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_procedural_badlands.gd
-const COURSE := preload("res://scenes/test/procedural_badlands_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const Sandbox := preload("res://scripts/test/procedural_badlands_test.gd")
 const Plan := preload("res://scripts/test/procedural_badlands_plan.gd")
 var _failed := false
@@ -27,7 +27,7 @@ func _run() -> void:
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.badlands(true)
 	root.add_child(scene)
 	current_scene = scene
 	var forks := {}

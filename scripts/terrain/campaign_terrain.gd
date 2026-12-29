@@ -11,6 +11,9 @@ const Biome := World.Spec.Biome
 # Include the first streaming window for either steering direction.
 const HOME_WIDTH := 2 * LOAD_RADIUS + 1
 const HOME_WINDOW := Rect2i(-LOAD_RADIUS - 1, -LOAD_RADIUS - 1, HOME_WIDTH, HOME_WIDTH + 1)
+# At a Canyon row change the nearest retiring edge is still 500 m away,
+# beyond the 486 m terrain fade even with the follow camera pulled back.
+const ROW_MARGIN_M := 12.0
 const Ground := preload("res://scripts/test/badlands_terrain.gd")
 const Badlands := preload("res://scripts/test/badlands_combat_terrain.gd")
 const Canyons := preload("res://scripts/test/procedural_canyons_terrain.gd")
@@ -36,6 +39,7 @@ var _fault_edges := PackedFloat64Array()
 var _fog_environment: Environment
 var _sky_tint: float
 var _staged := false
+var _stream_row := 0
 
 
 ## Called by the loadout screen while the world is still off the scene tree.
@@ -183,6 +187,11 @@ func region_at_x(x: float) -> Ground:
 	return _columns.get(floori(x / CHUNK_SIZE))
 
 
+func formation_clearance_at(world_x: float) -> FormationClearance:
+	var region := region_at_x(world_x)
+	return region.formation_clearance_at(world_x) if region else null
+
+
 func sample_height(x: float, z: float) -> float:
 	var ground := region_at_x(x)
 	if ground:
@@ -284,15 +293,27 @@ func _exit_tree() -> void:
 	super._exit_tree()
 
 
+func _stream_center(track: Vector3) -> Vector2i:
+	# The rider often follows z = 0. Keep a small overlap on both sides of
+	# each seam so a steering correction won't rebuild an entire outer row.
+	# Always use the true cell for collision, spawn checks and forward travel.
+	var cell := _world_to_chunk(track)
+	var middle := (_stream_row + 0.5) * CHUNK_SIZE
+	if absf(track.z - middle) > CHUNK_SIZE * 0.5 + ROW_MARGIN_M:
+		_stream_row = cell.y
+	return Vector2i(cell.x, _stream_row)
+
+
 func _update_streaming() -> void:
 	var track := _get_track_position()
 	# Sync before DistantDunes samples the environment for the fault materials.
 	_sync_crossing_fog(track.x)
 	super._update_streaming()
-	var center := _world_to_chunk(track)
+	var center := _stream_center(track)
 	var corner := center - Vector2i(4, 3)
 	var near_region := 0.0
 	var near_fractures := 0.0
+	var canyon_reach := 0.0
 	for region in regions:
 		var band := region.campaign_band
 		var outside := maxf(track.x + band.east_m, -track.x - band.west_m)
@@ -305,6 +326,10 @@ func _update_streaming() -> void:
 			region.stream_window(Rect2i(first, corner.y, end - first, 7))
 		elif region._resident.has_area() or not region._pending_chunks.is_empty():
 			region.stream_window(Rect2i())
+		if region is Canyons:
+			# The coarse canyon includes the wash. Keep the distant dune
+			# plane underneath it without lowering a neighbouring biome.
+			canyon_reach = maxf(canyon_reach, minf(-outside - DistantDunes.CELL_M, 1700.0))
 		if region is Fractures and _distant_dunes:
 			near_fractures = maxf(near_fractures, proximity)
 			if region.update_ranges(track - region.position, _distant_dunes):
@@ -317,7 +342,7 @@ func _update_streaming() -> void:
 		# chasms or peek through the lake bed. Stay within the loaded grid.
 		var horizon := _distant_dunes.material_override as ShaderMaterial
 		var radius := (CHUNK_SIZE * LOAD_RADIUS - DistantDunes.CELL_M) * near_region
-		horizon.set_shader_parameter("resident_basin", Vector4(track.x, track.z, radius, radius))
+		horizon.set_shader_parameter("resident_basin", Vector4(track.x, track.z, maxf(radius, canyon_reach), radius))
 		horizon.set_shader_parameter("resident_floor", lerpf(-6.0, -Fractures.Slabs.WALL_DEPTH, near_fractures))
 
 

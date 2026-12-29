@@ -17,7 +17,7 @@ var alternate: PackedFloat32Array
 
 
 func _init(rng: RandomNumberGenerator, ground: Callable, barriers: PackedFloat32Array,
-		towers: Array[Vector2] = []) -> void:
+		towers: Array[Vector2] = [], departure_m := 0.0) -> void:
 	var long_course := not towers.is_empty()
 	if long_course:
 		_start = 0.0
@@ -30,9 +30,12 @@ func _init(rng: RandomNumberGenerator, ground: Callable, barriers: PackedFloat32
 	var cost := PackedFloat32Array()
 	cost.resize(_columns * _rows)
 	var bias := 0.075 if long_course else rng.randf_range(0.02, 0.16)
+	var exit_column := -1
 	for i in _columns:
 		var west := _start + i * STEP
 		var at_tower := i in _tower_columns
+		if at_tower:
+			exit_column = i + ceili(departure_m / STEP)
 		for j in _rows:
 			var z := (j - _center) * LATERAL
 			var index := i * _rows + j
@@ -43,6 +46,10 @@ func _init(rng: RandomNumberGenerator, ground: Callable, barriers: PackedFloat32
 				cost[index] = INF
 			elif at_tower and not long_course and j != _center and j != _center + 3:
 				cost[index] = INF
+			elif not at_tower and i <= exit_column:
+				# Both washes rejoin the launch line before turning toward
+				# the next pass. A pad alone can stop against a cliff.
+				cost[index] = 0.0 if j == _center else INF
 			else:
 				var rise: float = ground.call(Vector2(-west, z))
 				cost[index] = rise * 0.21 + bias * absf(z) / LATERAL

@@ -13,6 +13,13 @@ const MERGE_RADIUS := 2.5
 const FULL_FLASHES := 4
 const MAX_FLASHES := 16
 const MAX_SCORCHES := 64
+# Heights are much more expensive at the Fractures seams than on flat sand.
+# Check the clock between batches and bound the total work even on cheap ground.
+const SCORCH_BATCH := 32
+const SCORCH_TICK_BATCHES := 4
+const SCORCH_IDLE_BATCHES := 8
+const SCORCH_TICK_USEC := 550
+const SCORCH_IDLE_USEC := 1650
 
 const MAX_ACTIVE := 24
 const MAX_SPAWN_PER_FRAME := 4
@@ -96,6 +103,8 @@ var _new_numbers := 0
 var _flash_frame := -1
 var _flashes: Array[Vector3] = []
 var _scorches: Array[Node3D] = []
+var _pending_scorches: Array[GroundBurnDecalVfx] = []
+var _last_scorch_tick := -1
 
 
 func dust_pool(preset: int) -> EffectPool:
@@ -106,6 +115,11 @@ func dust_pool(preset: int) -> EffectPool:
 
 func _ready() -> void:
 	add_to_group(_BUDGET_GROUP)
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	_cancel_pending_scorches()
 
 
 func _physics_process(delta: float) -> void:
@@ -130,6 +144,7 @@ func active_count() -> int:
 
 func reset() -> void:
 	_flashes.clear()
+	_cancel_pending_scorches()
 	explosion_lights.reset()
 	_entries.clear()
 	_spawned_this_frame = 0
@@ -169,7 +184,8 @@ func number_delay() -> float:
 
 func register_scorch(effect: Node3D) -> void:
 	if _scorches.size() >= MAX_SCORCHES:
-		var oldest: Node3D = _scorches.pop_front()
+		var oldest: Node3D = _scorches.front()
+		_forget_scorch(oldest)
 		oldest.queue_free()
 	_scorches.append(effect)
 	effect.tree_exiting.connect(_forget_scorch.bind(effect), CONNECT_ONE_SHOT)
@@ -177,6 +193,44 @@ func register_scorch(effect: Node3D) -> void:
 
 func _forget_scorch(effect: Node3D) -> void:
 	_scorches.erase(effect)
+	_pending_scorches.erase(effect)
+	if _pending_scorches.is_empty():
+		set_process(false)
+
+
+func queue_scorch_mesh(effect: GroundBurnDecalVfx) -> void:
+	if _pending_scorches.is_empty():
+		_last_scorch_tick = -1
+		set_process(true)
+	_pending_scorches.append(effect)
+
+
+func _cancel_pending_scorches() -> void:
+	for mark in _pending_scorches:
+		mark.queue_free()
+	_pending_scorches.clear()
+	set_process(false)
+
+
+func _process(_delta: float) -> void:
+	var tick := Engine.get_physics_frames()
+	var previous := _last_scorch_tick
+	_last_scorch_tick = tick
+	# Leave the initial flash and dust frame clear. Render-only frames have
+	# more headroom, but a locked 60 Hz game must still finish every mark.
+	if previous < 0:
+		return
+	var busy := tick != previous
+	var batches := SCORCH_TICK_BATCHES if busy else SCORCH_IDLE_BATCHES
+	var deadline := Time.get_ticks_usec() + (SCORCH_TICK_USEC if busy else SCORCH_IDLE_USEC)
+	for i in batches:
+		if _pending_scorches[0].build_surface_batch(SCORCH_BATCH):
+			_pending_scorches.pop_front()
+			if _pending_scorches.is_empty():
+				set_process(false)
+				return
+		if Time.get_ticks_usec() >= deadline:
+			break
 
 
 func request_spawn(count: int, priority: Priority) -> int:

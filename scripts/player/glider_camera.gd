@@ -265,11 +265,19 @@ func get_forward_flat() -> Vector3:
 
 
 func apply_look_input(rel_x: float, rel_y: float) -> void:
+	_rotate_view(rel_x * MOUSE_YAW_SENSITIVITY, rel_y * MOUSE_PITCH_SENSITIVITY)
+
+
+func apply_stick_input(stick: Vector2, delta: float) -> void:
+	_rotate_view(stick.x * deg_to_rad(195.0) * delta, stick.y * deg_to_rad(120.0) * delta)
+
+
+func _rotate_view(yaw_delta: float, pitch_delta: float) -> void:
 	if not _mouse_look_enabled:
 		return
 	_look_idle_time = 0.0
-	_orbit_yaw -= rel_x * MOUSE_YAW_SENSITIVITY
-	_look_pitch_offset += rel_y * MOUSE_PITCH_SENSITIVITY
+	_orbit_yaw -= yaw_delta
+	_look_pitch_offset += pitch_delta
 	var rest_pitch := _rest_pitch()
 	var max_pitch := deg_to_rad(MAX_LOOK_PITCH_DEG)
 	_look_pitch_offset = clampf(

@@ -4,6 +4,7 @@ extends RefCounted
 ## Proximity-scaled trauma requests for GliderCamera impact shake.
 
 const MIN_TRAUMA := 0.015
+const Pad := preload("res://scripts/input/controller_input.gd")
 const FOOTSTEP_SHAKE_COOLDOWN_SEC := 0.045
 const FOOTSTEP_STRENGTH_THRESHOLD := 0.12
 
@@ -14,7 +15,8 @@ static func request(
 	tree: SceneTree,
 	world_pos: Vector3,
 	strength: float,
-	radius_m: float
+	radius_m: float,
+	explosion := false
 ) -> void:
 	if tree == null or strength < MIN_TRAUMA or radius_m <= 0.0:
 		return
@@ -33,6 +35,9 @@ static func request(
 	if trauma < MIN_TRAUMA:
 		return
 	camera.add_impact_trauma(trauma)
+	if explosion and Pad.device >= 0 and rig and rig.is_look_input_enabled() and not tree.paused:
+		# Reuse the distance falloff, independently of the camera shake setting.
+		Pad.pulse(minf(0.18, trauma * 0.4), minf(0.48, trauma), 0.12)
 	if strength <= FOOTSTEP_STRENGTH_THRESHOLD:
 		_last_footstep_shake_sec = _tree_time_sec(tree)
 

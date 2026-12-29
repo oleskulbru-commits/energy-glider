@@ -1,6 +1,6 @@
 extends "res://scripts/test/fractured_wasteland_test.gd"
 
-## F6 only. Use a preset or enter any world_seed on TerrainManager.
+## Seeded crossing checks on the short course.
 const Generated := preload("res://scripts/test/procedural_fractured_terrain.gd")
 const Combat := preload("res://scripts/test/fractured_combat.gd")
 const Descent := preload("res://scripts/test/fractured_fall.gd")
@@ -258,8 +258,7 @@ func _change_seed(step: int) -> void:
 	if index < 0 and step < 0:
 		index = 0
 	var tree := get_tree()
-	var packed := load(tree.current_scene.scene_file_path) as PackedScene
-	var next := packed.instantiate()
+	var next: Node = rebuild.call()
 	var manager: Generated = next.get_node("SubViewport/Course/TerrainManager")
 	manager.world_seed = SEEDS[posmod(index + step, SEEDS.size())]
 	manager.surveying = _manager.surveying

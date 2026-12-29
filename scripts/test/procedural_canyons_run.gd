@@ -10,18 +10,23 @@ var _complete := false
 
 
 func _boot() -> void:
-	first_tower_index = generator.course.stretch.legs[0].tower
+	if generator.course:
+		first_tower_index = generator.course.stretch.legs[0].tower
+		loading.get_node("Label").text = "Generating Canyons"
 	await super._boot()
 
 
 func _start_at(number: int) -> void:
-	if number == 1 and not startup_complete:
+	if generator.course and number == 1 and not startup_complete:
 		await _start_at_distance(DUNE_START_M)
 	else:
 		await super._start_at(number)
 
 
 func _start_at_distance(west: float) -> void:
+	if not generator.course:
+		await super._start_at_distance(west)
+		return
 	# Keep the rig's initial spawn and terrain grid local. Once the rig is
 	# ready, map its westward progress onto the selected campaign stretch.
 	terrain.run_origin.x = generator.course.stretch.origin_m
@@ -36,7 +41,7 @@ func _start_at_distance(west: float) -> void:
 
 func _process(delta: float) -> void:
 	super._process(delta)
-	if _loading:
+	if _loading or not generator.course:
 		return
 	if not _complete and course_complete():
 		_complete = true
@@ -76,6 +81,9 @@ func _next_count() -> int:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if not generator.course:
+		super._unhandled_key_input(event)
+		return
 	if _loading or not event.pressed or event.is_echo() or get_tree().paused:
 		return
 	if generator.world_stretch and event.keycode in [KEY_N, KEY_T]:
@@ -129,6 +137,7 @@ func _regenerate(seed_delta: int, count: int) -> void:
 	await tree.process_frame
 	var next := (load(tree.current_scene.scene_file_path) as PackedScene).instantiate()
 	var manager: Generator = next.get_node("SubViewport/Course/TerrainManager")
+	manager.generate_route = true
 	manager.world_seed = generator.world_seed + seed_delta
 	manager.first_tower = generator.first_tower
 	manager.tower_count = count

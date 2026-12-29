@@ -38,12 +38,17 @@ func _run() -> void:
 		SandParticleVfxScript.configure_gpu_burst(burst)
 		_fail_unless((burst.draw_pass_1 as QuadMesh).material == material,
 			"%s should share the sand material" % burst_root.name)
+		_fail_unless(not burst.get_instance_shader_parameter(&"expanding_wake"),
+			"%s should keep its authored puff mask" % burst_root.name)
 		_fail_unless(burst.process_material == simulation and burst.amount == count and burst.lifetime == lifetime,
 			"%s should preserve the authored particles" % burst_root.name)
 		burst_root.queue_free()
 
 	var glider := GliderScene.instantiate() as GliderPlayer
 	glider.freeze = true
+	# Drawing the rider in this short test can stall renderer shutdown.
+	# All three dust emitters are outside the Visual subtree.
+	glider.get_node("Visual").hide()
 	var controls := GliderInput.new()
 	controls.name = "GliderInput"
 	glider.add_child(controls)
@@ -70,6 +75,9 @@ func _run() -> void:
 		var quad := emitter.draw_pass_1 as QuadMesh
 		_fail_unless(quad != null, "%s should use a QuadMesh draw pass" % label)
 		_fail_unless(quad.material == material, "%s should use the shared sand material" % label)
+		var expands: bool = emitter.get_instance_shader_parameter(&"expanding_wake") == true
+		_fail_unless(expands == (emitter == wake),
+			"Only the lingering glider wake should change its outline as it grows")
 	_fail_unless(
 		impact.process_material is ParticleProcessMaterial,
 		"ImpactDust should use ParticleProcessMaterial"
@@ -290,6 +298,24 @@ func _verify_particle_alpha() -> void:
 	_fail_unless(walking.get_pixel(320, 64).r < charging.get_pixel(320, 64).r
 			and absf(walking.get_pixel(192, 64).r - charging.get_pixel(192, 64).r) < 0.005,
 			"Changing a charger to walking density should dim only its own spray")
+	# An empty 64px mask isolates the procedural part of the wake. Small
+	# puffs should still depend entirely on the mask, even with the flag on.
+	var probe := puffs[2]
+	var quad := probe.draw_pass_1 as QuadMesh
+	var material := quad.material.duplicate() as ShaderMaterial
+	var blank := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	material.set_shader_parameter(&"puff", ImageTexture.create_from_image(blank))
+	quad.material = material
+	probe.set_instance_shader_parameter(&"expanding_wake", true)
+	var previous := 0.0
+	for width in [1.0, 2.0, 4.0]:
+		quad.size = Vector2.ONE * width
+		for frame in 3:
+			await RenderingServer.frame_post_draw
+		var value := viewport.get_texture().get_image().get_pixel(320, 64).r
+		_fail_unless(value < 0.01 if width == 1.0 else value > previous,
+				"Wake mask should blend in as the puff outgrows its texture at %s m" % width)
+		previous = value
 	viewport.queue_free()
 
 

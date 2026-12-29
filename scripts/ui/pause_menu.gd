@@ -42,6 +42,7 @@ func _ready() -> void:
 	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
 		_music_fade = AudioServer.get_bus_effect(bus, 0) as AudioEffectAmplify
 	_build_layout()
+	preload("res://scripts/ui/controller_hints.gd").new().mount(_root, _layout, _resume_button, true, _report_scroll)
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_main_menu_button.pressed.connect(_on_main_menu_pressed)
 
@@ -209,6 +210,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _is_pause_key(event: InputEvent) -> bool:
+	if event is InputEventJoypadButton:
+		return event.is_action_pressed("pause_game") or (is_open() and event.is_action_pressed("ui_cancel"))
 	return event.is_action_pressed("pause_game") or event.is_action_pressed("ui_cancel")
 
 

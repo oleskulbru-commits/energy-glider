@@ -12,6 +12,10 @@ func _init(seed_value: int = 0) -> void:
 	_dunes = DuneHeight.new(seed_value)
 
 
+func lip_height(x: float, z: float) -> float:
+	return crust_height(z, sample_height(x, z), badlands_weight(x, z))
+
+
 func crust_height(z: float, bed: float, weight: float) -> float:
 	# Elevation of the lips. This is not evidence of solid ground.
 	var depth := 1.55 + smoothstep(18.0, 65.0, absf(z)) * 2.25

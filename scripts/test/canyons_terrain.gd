@@ -22,6 +22,7 @@ var surveying := false
 var plan: Plan
 var cliff_detail := true
 var _cliff_surface: ShaderMaterial
+var _wall_eye := Vector2.INF
 
 
 func _prewarm_height_cache() -> void:
@@ -48,6 +49,7 @@ func _new_scatter() -> Scatter:
 
 func _setup_ground_material() -> void:
 	_setup_surface(preload("res://shaders/test/canyons.gdshader"))
+	_surface.set_shader_parameter("sediment_mask", weathering_mask)
 	var offset := campaign_band.anchor_m if campaign_band else 0.0
 	_surface.set_shader_parameter("region_edges", plan.region_edges + Vector3.ONE * offset)
 	_surface.set_shader_parameter("reverse_middle", plan.reverse_middle)
@@ -59,6 +61,17 @@ func _setup_ground_material() -> void:
 	_surface.set_shader_parameter("weathered", cliff_detail)
 	_cliff_surface = _surface.duplicate()
 	_cliff_surface.set_shader_parameter("cliff_overlay", true)
+	# Bridges cut across empty sky and cannot be represented by a height
+	# field. Keep one shared-mesh instance per span, with collision streamed
+	# only by its owning tile. No duplicate as the player approaches.
+	for span in plan.spans:
+		var roof := MeshInstance3D.new()
+		roof.name = "CanyonSpan_%d" % roundi(span.west)
+		roof.mesh = _rocks.mesh_for(CliffRocks.ROOF + span.kind, _cliff_surface)
+		roof.transform = span.placement()
+		roof.visibility_range_end = 2500.0
+		roof.set_instance_shader_parameter("overhead_span", true)
+		add_child(roof)
 
 
 func _make_rock_material() -> ShaderMaterial:
@@ -98,23 +111,19 @@ func _add_formations(chunk: Node3D, batches: Dictionary, collision_faces: Packed
 	for id: int in batches.keys():
 		if id < CliffRocks.FIRST:
 			continue
-		if not walls:
-			walls = Node3D.new()
-			walls.name = "CliffDetail"
-			walls.visible = cliff_detail
-			chunk.add_child(walls)
 		var placements: Array[Transform3D] = []
 		placements.assign(batches[id])
-		var faces := Talus.instances(_rocks.mesh_for(id, _cliff_surface), placements)
-		faces.name = "Wall_%02d" % id
 		if id >= CliffRocks.ROOF:
-			# Unlike inset rock trim, a bridge is solid above the board.
-			# Use its actual underside for weapons, sunlight and collisions.
-			faces.visibility_range_end = 1250.0
 			for placement in placements:
 				(_rocks as CliffRocks).append_roof_collision(id, placement, collision_faces)
-			chunk.add_child(faces)
 		else:
+			if not walls:
+				walls = Node3D.new()
+				walls.name = "CliffDetail"
+				walls.visible = cliff_detail
+				chunk.add_child(walls)
+			var faces := Talus.instances(_rocks.mesh_for(id, _cliff_surface), placements)
+			faces.name = "Wall_%02d" % id
 			faces.visibility_range_end = 480.0 if id >= CliffRocks.SLIDE else 1250.0
 			walls.add_child(faces)
 		batches.erase(id)
@@ -127,10 +136,26 @@ func toggle_cliff_detail() -> void:
 	for material: ShaderMaterial in [_surface, _cliff_surface, _rock_material]:
 		if material:
 			material.set_shader_parameter("weathered", cliff_detail)
-	for chunk: Node3D in _active_chunks.values():
-		var walls := chunk.get_node_or_null("CliffDetail") as Node3D
+	_refresh_walls()
+
+
+# The shader retracts each decorative ledge at 465 m in XZ. A full tile of
+# collapsed meshes still costs vertex work in the camera and shadow passes.
+# Keep 47 m spare for camera snapping (23 m) and the fitted ledge offsets.
+# A 3D range would incorrectly remove high cliffs directly above the wash.
+func _walls_visible(key: Vector2i) -> bool:
+	if not cliff_detail or _wall_eye == Vector2.INF:
+		return cliff_detail
+	var corner := Vector2(key) * CHUNK_SIZE
+	var nearest := _wall_eye.clamp(corner, corner + Vector2.ONE * CHUNK_SIZE)
+	return _wall_eye.distance_squared_to(nearest) <= 512.0 * 512.0
+
+
+func _refresh_walls() -> void:
+	for key: Vector2i in _active_chunks:
+		var walls := _active_chunks[key].get_node_or_null("CliffDetail") as Node3D
 		if walls:
-			walls.visible = cliff_detail
+			walls.visible = _walls_visible(key)
 
 
 func _has_cliffs(key: Vector2i) -> bool:
@@ -174,6 +199,9 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk := super._finalize_mesh(payload)
 	if _has_cliffs(payload.chunk_key):
 		chunk.tree_exiting.connect(_forget_chunk.bind(payload.chunk_key))
+		var walls := chunk.get_node_or_null("CliffDetail") as Node3D
+		if walls:
+			walls.visible = _walls_visible(payload.chunk_key)
 	return chunk
 
 

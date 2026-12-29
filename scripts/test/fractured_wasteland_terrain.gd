@@ -179,11 +179,9 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 
 
 func lip_height(x: float, z: float) -> float:
-	var floor_y := super.sample_height(x, z)
 	if not _has_cliffs(Vector2i(floori(x / CHUNK_SIZE), floori(z / CHUNK_SIZE))):
-		return floor_y
-	var field := _height_sampler as FloorField
-	return field.crust_height(z, floor_y, field.badlands_weight(x, z))
+		return super.sample_height(x, z)
+	return (_height_sampler as FloorField).lip_height(x, z)
 
 
 func sample_height(x: float, z: float) -> float:
@@ -197,8 +195,13 @@ func sample_surface(x: float, z: float) -> Vector4:
 	var field := _height_sampler as FloorField
 	var weight := field.badlands_weight(x, z)
 	if weight > 0.55:
-		_down.from = Vector3(x, 240.0, z) + global_position
-		_down.to = Vector3(x, -FloorField.CHASM_DEPTH - 60.0, z) + global_position
+		# On dry campaign landings the tower axis is the seam between two
+		# rows. A ray on that seam can miss the sand and hit buried rock.
+		var probe_z := z
+		if campaign_band and is_zero_approx(z) and field.excavation(Vector3(x, 0, z), weight) == 0.0:
+			probe_z = 0.01
+		_down.from = Vector3(x, 240.0, probe_z) + global_position
+		_down.to = Vector3(x, -FloorField.CHASM_DEPTH - 60.0, probe_z) + global_position
 		var hit := get_world_3d().direct_space_state.intersect_ray(_down)
 		if not hit.is_empty():
 			var n: Vector3 = hit.normal

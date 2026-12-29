@@ -87,6 +87,57 @@ class TestTerrain extends TerrainManager:
 		pass
 
 
+class SlopeTerrain extends TestTerrain:
+	var slope := 0.25
+	var taps := 0
+
+	func sample_height(x: float, z: float) -> float:
+		if absf(x) == 1.0 and z == 0.0:
+			taps += 1
+		return slope * x
+
+	func sample_normal(_x: float, _z: float, _epsilon := 1.0) -> Vector3:
+		return Vector3(-slope, 1.0, 0.0).normalized()
+
+
+func _verify_downhill_sampling() -> void:
+	var terrain := SlopeTerrain.new()
+	root.add_child(terrain)
+	var board := _spawn_glider(terrain)
+	_get_input(board)
+	for slope: float in [0.25, -0.25]:
+		terrain.slope = slope
+		terrain.taps = 0
+		board._physics_process(PHYSICS_DT)
+		_fail_unless(terrain.taps == 2, "Expected two X slope taps, got %d" % terrain.taps)
+		_fail_unless(board._physics_ctx != null and board._physics_ctx.downhill.x == -signf(slope),
+			"Stale slope across physics steps")
+		terrain.slope = 0.0
+		_fail_unless(board._downhill_dir() == Vector3.ZERO, "Downhill sample leaked outside physics")
+	board.free()
+	terrain.free()
+
+
+func _verify_deck_probe_pose() -> void:
+	var terrain := SlopeTerrain.new()
+	root.add_child(terrain)
+	var board := _spawn_glider(terrain)
+	# The solver can see a different pose from the controller in one tick.
+	for yaw: float in [-0.8, 1.2]:
+		board._yaw = yaw
+		board._ground_normal = Vector3(0.2, 1.0, yaw * 0.3).normalized()
+		var origin := Vector3(12.0, 4.0, -3.0)
+		var expected := board._raw_clearance_at(origin)
+		for local in board._board_floor_probe_locals():
+			var basis := board._build_deck_world_basis(board._ground_normal, 0.0)
+			var point := origin + basis * Vector3(local.x, board._probe_bottom_y_offset(), local.z)
+			expected = minf(expected, point.y - terrain.sample_height(point.x, point.z))
+		_fail_unless(board._live_board_min_clearance_at(origin, true) == expected,
+			"Deck probes changed clearance or used a stale pose")
+	board.free()
+	terrain.free()
+
+
 func _spawn_terrain(name_suffix: String) -> TerrainManager:
 	var terrain := TestTerrain.new()
 	terrain.world_seed = 42
@@ -153,6 +204,8 @@ func _run_tests() -> void:
 	_verify_glider_speed_caps()
 	_verify_momentum_retention()
 	_verify_glide_upgrade_gravity()
+	_verify_downhill_sampling()
+	_verify_deck_probe_pose()
 	await _verify_hover_rest()
 	await _verify_hover_settle_from_high()
 	await _verify_terrain_probes_math()
@@ -1056,6 +1109,30 @@ func _verify_terrain_probes_math() -> void:
 	]
 	var board_plane := TerrainProbesScript.fit_plane_normal(board_points)
 	_fail_unless(board_plane.y > 0.4, "Board plane should tilt with ramp (got %s)" % board_plane)
+
+	# A longer nose needs two additional queries. Shared corners keep both tags.
+	for nose_length: float in [1.0, 1.25]:
+		var specs := TerrainProbesScript.build_default_specs(
+			Vector3(0.4, 0.075, 1.0), nose_length, PackedFloat32Array(), 0.0, 0.0, false, 0.0, 0.0
+		)
+		var calls := [0, 0]
+		var height_at := func(x: float, z: float) -> float:
+			calls[0] += 1
+			return x + z
+		var normal_at := func(_x: float, _z: float) -> Vector3:
+			calls[1] += 1
+			return left
+		var surface := TerrainProbesScript.build_surface(
+			Vector3(3, 6, -2), 0.7, 0.005, specs, height_at, normal_at,
+			func(y: float) -> float: return y + 2.0
+		)
+		var expected := 7 if nose_length == 1.0 else 9
+		_fail_unless(calls == [expected, expected], "Each distinct board position needs one height and normal")
+		_fail_unless(surface.samples.size() == 9 and surface.center_normal == left, "Missing board probe or center normal")
+		for sample in surface.samples:
+			var p := sample.probe_world
+			_fail_unless(sample.valid and is_equal_approx(sample.ground_y, p.x + p.z + 2.0),
+				"Probe %s must use its own position and clamp exactly once" % sample.tag)
 
 
 func _verify_predictive_surface_sampling() -> void:

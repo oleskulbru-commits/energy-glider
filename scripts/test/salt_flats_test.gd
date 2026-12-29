@@ -1,7 +1,6 @@
 extends "res://scripts/test/badlands_test.gd"
 
-## Standalone F6 course. Restart at the dune ridge with R or drop straight
-## onto the old shoreline, open pan or one of the silt channels with 4–6.
+## Short course for shoreline, open pan and silt channel checks.
 const Basin := preload("res://scripts/test/salt_flats_terrain.gd")
 const BrineSky := preload("res://scripts/test/brine_sky.gd")
 const SHORE := Vector3(-482.0, 0.0, 0.0)

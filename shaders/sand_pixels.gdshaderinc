@@ -1,19 +1,24 @@
 #include "res://shaders/vfx_pixels.gdshaderinc"
 
-// A close camera can resolve the full 512x512 noise. Keep the 128x128
-// mip for ordinary sand and use nearest sampling at both distances.
+// Pattern resolution is independent of the world-space grid. Large wind
+// sheets need the full 512px pattern even at the normal gameplay spacing.
 uniform sampler2D sand_noise : hint_default_black, repeat_enable, filter_nearest_mipmap;
+uniform bool full_resolution_noise = false;
 uniform float close_up_texels_per_m = 0.0;
 
 float sand_noise_at(vec2 uv) {
-	return textureLod(sand_noise, uv, close_up_texels_per_m > 0.0 ? 0.0 : 2.0).r;
+	return textureLod(sand_noise, uv, full_resolution_noise ? 0.0 : 2.0).r;
 }
 
 // A growing cloud gains cells instead of stretching them.
 const float SAND_TEXELS_PER_M = 48.0;
 
+float sand_texels_per_m() {
+	return max(SAND_TEXELS_PER_M, close_up_texels_per_m);
+}
+
 vec2 sand_flow_uv(vec2 metres) {
-	float grid = max(SAND_TEXELS_PER_M, close_up_texels_per_m);
+	float grid = sand_texels_per_m();
 	return round(metres * grid) / grid;
 }
 

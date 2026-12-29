@@ -35,6 +35,45 @@ environment = ExtResource("2_env")
 shadow_enabled = true
 shadow_opacity = 0.85
 
+[node name="PortraitKey" type="SpotLight3D" parent="."]
+visible = false
+light_color = Color(1, 0.718, 0.494, 1)
+light_size = 0.028
+light_specular = 0.18
+light_cull_mask = 16384
+shadow_enabled = true
+shadow_bias = 0.025
+shadow_normal_bias = 0.18
+shadow_blur = 1.7
+shadow_caster_mask = 16384
+spot_range = 2.2
+spot_angle = 34.0
+spot_angle_attenuation = 0.18
+
+[node name="CheekBounce" type="SpotLight3D" parent="PortraitKey"]
+visible = false
+light_color = Color(1, 0.733, 0.53, 1)
+light_specular = 0.0
+light_cull_mask = 32768
+shadow_enabled = true
+shadow_bias = 0.05
+shadow_caster_mask = 32768
+spot_range = 0.22
+spot_attenuation = 0.0
+spot_angle = 13.5
+spot_angle_attenuation = 0.12
+
+[node name="Reflection" type="SubViewport" parent="."]
+gui_disable_input = true
+size = Vector2i(576, 252)
+render_target_update_mode = 0
+
+[node name="West" type="Camera3D" parent="Reflection"]
+rotation = Vector3(0, 1.5707963, 0)
+fov = 34.0
+near = 1.8
+far = 4000.0
+
 [node name="DayNightCycle" type="Node" parent="."]
 script = ExtResource("5_clock")
 sun_path = NodePath("../Sun")

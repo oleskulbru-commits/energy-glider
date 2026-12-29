@@ -78,10 +78,83 @@ func _check_hilltop(scene: SubViewport) -> void:
 			and approach.material_overlay == field.relay_horizon, "Title relay needs its own horizon haze")
 	var wind := scene.get_node("WindStreaks") as WindStreaks
 	for layer in [wind._material, wind._dust_material, wind._plume_material]:
-		_check(layer.get_shader_parameter(&"close_up_texels_per_m") == Density.CHARACTER,
-				"Title sand should use the rider's detail grid")
+		_check(layer.get_shader_parameter(&"close_up_texels_per_m") == Density.CHARACTER
+				and layer.get_shader_parameter(&"full_resolution_noise") == true,
+				"Title sand should use full noise detail on the rider's grid")
 	_check(not wind._far_material.get_shader_parameter(&"close_up_texels_per_m"),
 			"Wide distant streams should keep the gameplay grid")
+
+
+func _check_orbit(menu: Control, scene: SubViewport) -> void:
+	var camera := scene.get_camera_3d()
+	var opening_fov := camera.fov
+	var lens_mm := 20.25 / (2.0 * tan(deg_to_rad(opening_fov * 0.5)))
+	_check(is_equal_approx(lens_mm, 85.0), "Eve's portrait needs the 85 mm lens")
+	var rig := scene.get_node(scene.SKELETON) as Skeleton3D
+	var head := rig.get_bone_global_pose(rig.find_bone("mixamorig_Head"))
+	var eye_height := rig.to_global(head.origin).y + 0.07
+	_check(is_zero_approx(camera.rotation.x) and absf(camera.global_position.y - eye_height) < 0.015,
+			"Open level with Eve's goggles, with no upward or downward tilt")
+	var portrait := (rig.get_node("Head") as MeshInstance3D).mesh
+	var rider_head := preload("res://resources/meshes/glider_skin/head.res")
+	var skin := portrait.surface_get_material(0) as StandardMaterial3D
+	_check(portrait != rider_head and portrait.surface_get_array_len(0) == rider_head.surface_get_array_len(0),
+			"Use the menu-only head with the original rig topology")
+	var landmarks = portrait.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0]
+	_check(landmarks is PackedFloat32Array and landmarks.size() == portrait.surface_get_array_len(0) * 3,
+			"Bake the portrait's bind-pose coordinates for every vertex")
+	_check(scene._motion.hair.shader == preload("res://shaders/menu_head.gdshader")
+			and scene._motion.hair.get_shader_parameter(&"wind_mask") == RiderWind.HAIR
+			and scene._motion.jacket.shader == RiderWind.SHADER,
+			"Limit the portrait shading to Eve's head and preserve her wind mask")
+	_check(skin.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			and skin.albedo_texture != preload("res://assets/materials/glider_head.res").albedo_texture
+			and scene._motion.hair.get_shader_parameter(&"base_map") == skin.albedo_texture,
+			"Keep the portrait's nearest-filtered face colours when applying rider wind")
+	var wisps := rig.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
+	_check(wisps.mesh == preload("res://resources/meshes/glider_skin/menu_wisps.res")
+			and wisps.mesh != RiderWind.WISPS and wisps.material_override == scene._motion._strands,
+			"Keep the menu's finer strands attached to the rider's wind animation")
+	var frame := rig.get_node("mixamorig_Head/Goggles") as MeshInstance3D
+	var glass := frame.get_node("Lenses") as MeshInstance3D
+	var coating := glass.material_overlay as ShaderMaterial
+	var reflection := scene.get_node("Reflection") as SubViewport
+	_check(coating != null and coating.get_shader_parameter(&"landscape") == reflection.get_texture()
+			and reflection.find_world_3d() == scene.find_world_3d()
+			and reflection.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			"Reflect the menu landscape once, without a second continuous render")
+	_check(scene._key.visible and scene._bounce.visible and scene._bounce.get_parent() == frame
+			and (scene._key.light_cull_mask & glass.layers) == 0,
+			"Portrait light must follow the cheek and leave the glass free of glare")
+	_check(absf(frame.global_basis.x.normalized().y) < sin(deg_to_rad(1.5)),
+			"Eve should hold the goggles level in the close-up")
+	for part: MeshInstance3D in [frame, glass]:
+		var points: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var positions := {}
+		for point in points:
+			positions[point] = true
+		for point in points:
+			if not positions.has(Vector3(-point.x, point.y, point.z)):
+				_check(false, "%s must mirror across the bridge" % part.name)
+				break
+	_check(not menu._buttons_box.visible and not menu._brand.visible and not menu._vestiges.visible,
+			"The wide menu must stay hidden while waiting for input")
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	menu.get_viewport().push_input(accept)
+	menu._update_sunset(0.5, false)
+	menu._update_intro(menu.ORBIT_SECONDS * 0.5, false)
+	_check(camera.fov > opening_fov and camera.fov < 34.0 and not menu._buttons_box.visible,
+			"A must start a continuous pullback before revealing the menu")
+	_check(not scene._key.visible and not scene._bounce.visible and glass.material_overlay == null,
+			"The portrait lights and extra glass reflection must clear before the wide shot")
+	menu._update_intro(menu.ORBIT_SECONDS * 0.5, false)
+	_check(menu._intro == null and menu._play_button.has_focus() and not menu._starting_game,
+			"Ending the orbit should focus Play without launching it")
+	_check(camera.fov == 34.0 and camera.attributes == scene._wide_attributes
+			and camera.position.is_equal_approx(scene._wide_position),
+			"Restore the original wide camera, including its depth of field")
 
 
 func _run() -> void:
@@ -109,13 +182,25 @@ func _run() -> void:
 	var menu := Menu.instantiate()
 	display.add_child(menu)
 	var background := menu.get_node("Background") as TextureRect
+	# Headless runs normally skip the presentation. Exercise both paths here.
+	if not menu._intro:
+		menu._show_intro()
+		menu.apply_preferences()
+	_check(background.texture.resource_path.ends_with("/portrait_mars_v2.webp"),
+			"Use the portrait matching the selected sky on the very first frame")
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	space.pressed = true
+	display.push_input(space)
+	menu._update_intro(0.0, true)
 	_check(background.texture.resource_path.ends_with("/sunset_mars_v2.webp"),
-			"The first frame must use the saved sky before the 3D scene loads")
+			"Space should immediately reveal the saved wide shot with reduced motion")
 	GameSettings.preferences.erase("sky_style")
 	call_group(&"preferences_listener", &"apply_preferences")
 	_check(background.texture.resource_path.ends_with("/sunset.webp"),
 			"Reduced motion must follow the default sky without a live viewport")
 	GameSettings.preferences.erase("reduced")
+	menu._show_intro()
 	var scene := Sunset.instantiate() as SubViewport
 	# Headless builds skip the automatic visual load.
 	menu._sunset_requested = true
@@ -125,6 +210,7 @@ func _run() -> void:
 			break
 		await create_timer(0.01).timeout
 	_check(scene.has_frame, "The desert must finish generating")
+	_check_orbit(menu, scene)
 	_check(not ResourceLoader.has_cached("res://scenes/world/home_tower.tscn"),
 			"Title towers should not preload the campaign hangar")
 	_check_quality(menu, scene, display)
@@ -256,6 +342,7 @@ func _run() -> void:
 	menu._update_sunset(0.1, true)
 	_check(not scene.is_processing() and menu._sunset_mix == 0.0, "Reduced motion needs a still")
 	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(root.get_node("MenuAudio"))
 	for voice: AudioStreamPlayer in menu.get_node("MarsAmbience").get_children():
 		_check(voice.playing and not voice.stream_paused, "Reduced motion must keep the desert audible")
 		audio.track(voice)
@@ -276,7 +363,7 @@ func _run() -> void:
 	GameSettings.preferences = saved
 	_check(not is_instance_valid(scene), "The menu must own and release its viewport")
 	_check(Engine.time_scale == original_speed and not paused, "Menu must not change the gameplay clock")
-	_check(await audio.wait_for_release(self), "Menu ambience survived teardown")
+	_check(await audio.wait_for_release(self), "Menu audio survived teardown")
 	if not _failed:
 		print("Menu sunset verification passed")
 	quit(int(_failed))

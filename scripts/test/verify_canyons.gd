@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_canyons.gd
-const COURSE := preload("res://scenes/test/canyons_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const Sandbox := preload("res://scripts/test/canyons_test.gd")
 const Plan := Sandbox.Plan
 const Detail := Sandbox.CanyonTerrain.CliffRocks
@@ -45,7 +45,7 @@ func _run() -> void:
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.canyons()
 	root.add_child(scene)
 	current_scene = scene
 	var layouts := {}
@@ -147,6 +147,9 @@ func _check_materials() -> void:
 			"Cliffs and fallen rocks lost their mesh shading")
 	_check(terrain._stone.surface_get_material(0) == loose, "Loose stones lost their canyon material")
 	for material: ShaderMaterial in [ground, cliffs, loose]:
+		_check(material.get_shader_parameter("sediment_mask") == terrain.weathering_mask
+				and material.get_shader_parameter("weathering") == terrain.weathering_mask,
+				"Sediment blending must reuse the same weathering map on all surfaces")
 		_check(material.shader == ground.shader and material.get_shader_parameter("sand") == sand.albedo_texture
 				and material.get_shader_parameter("ripples") == sand.normal_texture
 				and is_equal_approx(material.get_shader_parameter("texels_per_metre"), density),

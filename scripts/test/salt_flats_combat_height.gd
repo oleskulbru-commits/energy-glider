@@ -37,14 +37,8 @@ func _channels(x: float, z: float) -> float:
 	return 1.0 - smoothstep(13.0, 67.0, absf(absf(z + bend * plan.bend_scale) - 80.0))
 
 
-func _terrain_height(x: float, z: float) -> float:
+func _lake_height(x: float, z: float, edge: float) -> float:
 	var west := -x
-	var end := -plan.towers[-1].x
-	var blend := smoothstep(0.0, 560.0, west) * (1.0 - smoothstep(end + 570.0, end + 1020.0, west))
-	blend *= 1.0 - smoothstep(530.0, 770.0, absf(z))
-	if blend <= 0.0:
-		return _dunes.sample_height(x, _wash_z(z))
-	var edge := _basin(x, z)
 	var limits := plan.edges
 	var relief := _shelf.get_noise_2d(x, z)
 	var cut := _erosion.get_noise_2d(x, z)
@@ -62,10 +56,25 @@ func _terrain_height(x: float, z: float) -> float:
 	bed += 0.64 * smoothstep(0.55, 0.90, edge) + 1.4 * smoothstep(0.84, 1.15, edge)
 	var shelf := smoothstep(36.0, 120.0, absf(z)) * (1.0 - channel)
 	bed += garden * shelf * (3.4 + 7.2 * smoothstep(-0.24, 0.42, relief + 0.19 * cut))
-	var rim := smoothstep(148.0, 340.0, absf(z)) * smoothstep(0.94, 1.42, edge + relief * 0.24)
-	bed += rim * (28.0 + 19.0 * relief + 6.0 * cut)
 	# A nearly level final sheet of water with a few receding salt rims.
-	bed = lerpf(bed, FLOOR_M - 0.40 + 0.024 * relief + 0.012 * cut, sea)
+	return lerpf(bed, FLOOR_M - 0.40 + 0.024 * relief + 0.012 * cut, sea)
+
+
+func _terrain_height(x: float, z: float) -> float:
+	var west := -x
+	var end := -plan.towers[-1].x
+	var blend := smoothstep(0.0, 560.0, west) * (1.0 - smoothstep(end + 570.0, end + 1020.0, west))
+	blend *= 1.0 - smoothstep(530.0, 770.0, absf(z))
+	if blend <= 0.0:
+		return _dunes.sample_height(x, _wash_z(z))
+	# Only evaluate both height fields in the transition. The dry banks
+	# follow the same crests as the outer desert, raised to the lake floor.
+	var edge := _basin(x, z)
+	var shore := _shore_dunes(edge, z)
+	var dune := _dunes.sample_height(x, _wash_z(z)) if shore > 0.0 or blend < 1.0 else 0.0
+	var bed := FLOOR_M + dune
+	if shore < 1.0:
+		bed = lerpf(_lake_height(x, z, edge), bed, shore)
 	var p := Vector2(x, z)
 	# Procedural boss towers can fall in the raised Salt Gardens as well
 	# as on the flat lake. Keep the battle floor clear of shelf ridges.
@@ -84,7 +93,7 @@ func _terrain_height(x: float, z: float) -> float:
 				break
 	if blend >= 1.0:
 		return bed
-	return lerpf(_dunes.sample_height(x, _wash_z(z)), bed, blend)
+	return lerpf(dune, bed, blend)
 
 
 func deposits(x: float, z: float) -> Color:

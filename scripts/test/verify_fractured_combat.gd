@@ -6,7 +6,7 @@ var _encountered := {}
 
 
 func _verify_course() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.fractured(true)
 	root.add_child(scene)
 	current_scene = scene
 	_course = scene.get_node("SubViewport/Course")

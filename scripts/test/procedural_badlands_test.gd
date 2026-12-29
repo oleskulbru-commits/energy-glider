@@ -1,6 +1,6 @@
 extends "res://scripts/test/badlands_test.gd"
 
-## F6 sandbox. The inspector seed is also usable outside the five presets.
+## Seeded plateau and route checks on the short course.
 const GeneratedTerrain := preload("res://scripts/test/procedural_badlands_terrain.gd")
 const SEEDS := GeneratedTerrain.Plan.TEST_SEEDS
 const ROUTES := [KEY_4, KEY_5, KEY_7, KEY_8, KEY_9, KEY_0, KEY_MINUS, KEY_EQUAL]
@@ -96,8 +96,7 @@ func _change_seed(step: int) -> void:
 	if index < 0 and step < 0:
 		index = 0
 	var tree := get_tree()
-	var packed := load(tree.current_scene.scene_file_path) as PackedScene
-	var next := packed.instantiate()
+	var next: Node = rebuild.call()
 	var manager: GeneratedTerrain = next.get_node("SubViewport/Course/TerrainManager")
 	manager.world_seed = SEEDS[posmod(index + step, SEEDS.size())]
 	manager.surveying = _manager.surveying

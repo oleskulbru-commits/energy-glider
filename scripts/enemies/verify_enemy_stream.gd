@@ -28,6 +28,20 @@ class TestDune extends TerrainManager:
 		return Vector3(-0.5, 1.0, 1.0).normalized()
 
 
+class TestStream extends "res://scripts/enemies/campaign_spawner.gd":
+	var level := 1
+	var footing := false
+
+	func _current_level() -> int:
+		return level
+
+	func _needs_footing(_origin: Vector3) -> bool:
+		return true
+
+	func _has_footing(_p: Vector3) -> bool:
+		return footing
+
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -35,6 +49,7 @@ func _init() -> void:
 func _run() -> void:
 	_verify_cap_curve()
 	_verify_ground_sampling()
+	_verify_ground_reserve()
 	_verify_stream_cleanup()
 	_verify_spawn_offset()
 	_verify_knockback()
@@ -109,6 +124,65 @@ func _verify_ground_sampling() -> void:
 	unit.bind_garrison(Vector3.ZERO)
 	_fail_unless(unit.is_processing(), "Garrison marker never started tracking")
 	unit.free()
+	rider.free()
+	terrain.free()
+
+
+func _verify_ground_reserve() -> void:
+	const Streams := preload("res://scripts/game/run_random.gd")
+	var spawner := TestStream.new()
+	root.add_child(spawner)
+	var crawlers: Array = spawner._ground_reserve[SwarmPillScene]
+	var chargers: Array = spawner._ground_reserve[ChargerPillScene]
+	var leapers: Array = spawner._ground_reserve[LeaperPillScene]
+	var states := [spawner._rng.state, Streams.combat.state, Streams.loot.state, Streams.effects.state]
+	spawner._on_run_started()
+	spawner._process(0.0)
+	_fail_unless(crawlers.is_empty(), "Prepared a unit on the physics frame")
+	spawner._process(0.0)
+	_fail_unless(crawlers.size() == 1, "Expected a single unit per spare frame")
+	spawner._process(0.0)
+	spawner._process(0.0)
+	_fail_unless(crawlers.size() == 2 and chargers.is_empty() and leapers.is_empty()
+			and not spawner.is_processing(), "Prepared an unnecessary unit")
+	var spare: SwarmPill = crawlers.back()
+	spawner._cull_active(true)
+	_fail_unless(not spare.is_inside_tree() and not spare.is_node_ready() and spawner._active.is_empty(),
+			"Reserve joined the wave before a spawn")
+	_fail_unless(spawner._take_ground_actor(SwarmPillScene) == spare, "Skipped the prepared crawler")
+	spare.free()
+	spawner._take_ground_actor(SwarmPillScene).free()
+	var fallback := spawner._take_ground_actor(SwarmPillScene)
+	_fail_unless(is_instance_valid(fallback) and spawner.is_processing(), "Empty reserve delayed a spawn")
+	fallback.free()
+	spawner.level = 4
+	for i in 7:
+		spawner._process(0.0)
+	_fail_unless(crawlers.size() == 2 and chargers.size() == 2 and leapers.size() == 2,
+			"Ground reserve missed an unlocked type or exceeded its cap")
+	_fail_unless(states == [spawner._rng.state, Streams.combat.state, Streams.loot.state, Streams.effects.state],
+			"Preparing ground units consumed random rolls")
+
+	var terrain := TestDune.new()
+	spawner._terrain = terrain
+	var rider := _marker_at(Vector3.ZERO)
+	var jumper: LeaperPill = leapers.back()
+	spawner._spawn_one(rider, Vector2(10, 20), 5.0, 4.0, 4, LeaperPillScene)
+	_fail_unless(leapers.size() == 2 and spawner._active.is_empty(), "Rejected footing consumed a leaper")
+	spawner.footing = true
+	spawner._spawn_one(rider, Vector2(10, 20), 5.0, 4.0, 4, LeaperPillScene)
+	_fail_unless(spawner._active == [jumper] and jumper.is_node_ready() and jumper._target == rider,
+			"Campaign spawn did not activate the prepared leaper")
+	var unused: Node = chargers.back()
+	spawner.clear_stream()
+	_fail_unless(not is_instance_valid(unused) and jumper.is_queued_for_deletion(),
+			"Clearing a stream retained a ground unit")
+	spawner.reset_after_dawn()
+	spawner._process(0.0)
+	spawner._process(0.0)
+	unused = crawlers.back()
+	spawner.free()
+	_fail_unless(not is_instance_valid(unused), "Exiting the tree leaked a detached enemy")
 	rider.free()
 	terrain.free()
 

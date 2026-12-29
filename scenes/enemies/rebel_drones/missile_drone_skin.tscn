@@ -1,5 +1,11 @@
 [gd_scene format=3 uid="uid://dtuwxjc16646b"]
 
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_1.res" id="mesh_1"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_2.res" id="mesh_2"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_3.res" id="mesh_3"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_4.res" id="mesh_4"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_5.res" id="mesh_5"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/round_6.res" id="mesh_6"]
 [ext_resource type="PackedScene" uid="uid://dpfc3r14weqc3" path="res://scenes/enemies/rebel_drones/drone_body_skin.tscn" id="1_body_skin"]
 [ext_resource type="Material" path="res://assets/materials/enemies/drone_mount.tres" id="mount"]
 [ext_resource type="Material" path="res://assets/materials/enemies/drone_launcher.res" id="module"]
@@ -27,22 +33,28 @@ transform = Transform3D(1.2270001, 0, 0, 0, 1.2266037, -0.031179985, 0, 0.031179
 surface_material_override/0 = ExtResource("module")
 
 [node name="Missile_Projectile_1" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="1" unique_id=110242414]
+mesh = ExtResource("mesh_1")
 surface_material_override/0 = ExtResource("round")
 transform = Transform3D(1, 0, 0, 0, 0.9999999, 1.8626451e-09, 0, -1.8626451e-09, 0.9999999, 0, 0.022101715, 0.86946887)
 
 [node name="Missile_Projectile_2" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="2"]
+mesh = ExtResource("mesh_2")
 surface_material_override/0 = ExtResource("round")
 
 [node name="Missile_Projectile_3" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="3"]
+mesh = ExtResource("mesh_3")
 surface_material_override/0 = ExtResource("round")
 
 [node name="Missile_Projectile_4" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="4"]
+mesh = ExtResource("mesh_4")
 surface_material_override/0 = ExtResource("round")
 
 [node name="Missile_Projectile_5" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="5"]
+mesh = ExtResource("mesh_5")
 surface_material_override/0 = ExtResource("round")
 
 [node name="Missile_Projectile_6" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="6"]
+mesh = ExtResource("mesh_6")
 surface_material_override/0 = ExtResource("round")
 
 [node name="Missile_Projectile_1" type="Node3D" parent="Body/CSGCylinder3D/Weapon_Pivot" unique_id=1198503900]

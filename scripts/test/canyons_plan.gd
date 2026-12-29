@@ -29,6 +29,10 @@ class Span:
 		radius = half_span
 		soffit = height
 
+	func placement() -> Transform3D:
+		var scale := Basis.from_scale(Vector3(length * 0.01, 1.0, radius * 0.01))
+		return Transform3D(scale, Vector3(-west, soffit, z))
+
 
 class Reach:
 	var region: Region

@@ -19,6 +19,7 @@ const LaserTargetReticleUIScript = preload("res://scripts/ui/laser_target_reticl
 const DeathStatsPanelScript = preload("res://scripts/ui/death_stats_panel.gd")
 const RunDamageStatsScript = preload("res://scripts/game/run_damage_stats.gd")
 const AimBracket := preload("res://scripts/ui/aim_bracket.gd")
+const Pad := preload("res://scripts/input/controller_input.gd")
 
 const DAMAGE_FLASH_COLOR := Color(0.92, 0.1, 0.06, 1.0)
 const DAMAGE_FLASH_HEAVY_THRESHOLD := 10
@@ -196,6 +197,10 @@ func _ready() -> void:
 	$StoppedOverlay/Margin.add_theme_constant_override("margin_bottom",64)
 	layer = 10
 	add_to_group("glider_hud")
+	add_to_group(&"input_prompts")
+	preload("res://scripts/ui/controller_hints.gd").new().mount(
+		self, _death_buttons, _try_again_button, false, $StoppedOverlay/Margin/VBox/Scroll)
+	update_input_prompts()
 	_rig = get_parent() as PlayerRig
 	if _rig != null:
 		_player = _rig.get_node_or_null("Glider") as GliderPlayer
@@ -919,6 +924,11 @@ func _update_landing_feedback() -> void:
 	_sail_label.remove_theme_color_override("font_color")
 
 
+func update_input_prompts() -> void:
+	var key := Pad.prompt(&"aim")
+	_aim_chip.get_node("AimRow/AimHint").text = "Hold " + ("right-click" if key == "Right-click" else key)
+
+
 func _update_aim_chip(delta: float) -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
 	if _aim_panel != null and aiming != _aim_active:
@@ -945,6 +955,8 @@ func _update_manual_aim(active: bool, playing: bool, delta: float) -> void:
 
 
 func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -> void:
+	if _rig:
+		_rig.stick_aim_scale = 1.0
 	if not show_reticle and not _aim_reticle_layer.visible:
 		return
 	_ensure_camera()
@@ -967,6 +979,8 @@ func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -
 	var reduced: bool = GameSettings.preferences.get("reduced", false)
 	var pixels := _aim_reticle_layer.get_viewport_transform().get_scale()
 	var locked := false
+	var assist := Pad.device >= 0 and Pad.assist and _manual_aim_sec > 0.0 and _rig != null
+	var center := _aim_reticle_layer.get_viewport_rect().size * 0.5 if assist else Vector2.ZERO
 	for marker in _aim_reticle_pool:
 		if marker.target_id == 0:
 			continue
@@ -976,8 +990,13 @@ func _update_aim_lock_reticles(show_reticle: bool, aiming: bool, delta: float) -
 			if not enabled:
 				marker.tracked = false
 			marker.advance(_camera, delta, aiming, reduced, pixels)
-			if _manual_aim_sec >= AimBracket.LOCK_SEC and not locked:
-				locked = marker.has_visible_lock()
+			if _manual_aim_sec >= AimBracket.LOCK_SEC and (assist or not locked) and marker.has_visible_lock():
+				locked = true
+				if assist:
+					# Only slow the stick near an existing visible lock. Never pull or snap the camera.
+					var offset := center.distance_to(marker.position) / maxf(center.y, 1.0)
+					var scale_factor := lerpf(0.68, 1.0, smoothstep(0.04, 0.24, offset))
+					_rig.stick_aim_scale = minf(_rig.stick_aim_scale, scale_factor)
 			active = active or marker.target_id != 0
 	_aim_reticle_layer.visible = active
 	# Treat simultaneous locks and rapid handoffs within a swarm as one cue.

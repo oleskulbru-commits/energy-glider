@@ -112,6 +112,7 @@ process_priority = -1
 script = ExtResource("14_daynight")
 sun_path = NodePath("../Sun")
 world_environment_path = NodePath("../WorldEnvironment")
+use_screen_space_bounce_and_reflections = false
 heat_wind_path = NodePath("../WindField")
 day_phase_sec = 240.0
 night_phase_sec = 240.0

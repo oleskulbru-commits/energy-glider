@@ -1,7 +1,8 @@
 extends "res://scripts/test/badlands_height.gd"
 
 ## The salt pan lies between the two dune towers. Keep a broad, level run
-## through the middle. Only the old banks rise sharply above the lake bed.
+## through the middle, with wind-shaped dunes on the dry shores.
+const Banks := preload("res://scripts/test/dune_banks.gd")
 const FLOOR_M := 8.0
 const HIGH_WATER_M := FLOOR_M + 3.65
 const TOWER := Vector2(MIDDLE_X, 46.0)
@@ -10,7 +11,7 @@ const RADII := Vector2(810.0, 414.0)
 
 func _init(seed_value: int = 0) -> void:
 	super(seed_value)
-	_dunes = DuneHeight.new(seed_value)
+	_dunes = Banks.new(seed_value, seed_value)
 
 
 func _radius(x: float, z: float) -> float:
@@ -32,6 +33,12 @@ func _channels(x: float, z: float) -> float:
 		(1.0 - smoothstep(3.0, 86.0, b)) * (1.0 - smoothstep(-180.0, 98.0, z)))
 
 
+# Let individual crests reach the strandline. Keep the east and west
+# approaches open even where the shoreline curves across the route.
+func _shore_dunes(edge: float, z: float) -> float:
+	return smoothstep(0.96, 1.24, edge) * smoothstep(148.0, 260.0, absf(z))
+
+
 func _terrain_height(x: float, z: float) -> float:
 	var lateral := _wash_z(z)
 	var dx := absf(x - MIDDLE_X)
@@ -47,15 +54,12 @@ func _terrain_height(x: float, z: float) -> float:
 	var bed := FLOOR_M + pad * (0.39 * relief + 0.06 * erosion - 0.31 * fan)
 	var edge := r + 0.017 * erosion - 0.06 * fan
 	bed += 0.48 * smoothstep(0.62, 0.86, edge) + 1.25 * smoothstep(0.84, 1.04, edge)
-	var bank := smoothstep(180.0, 355.0, absf(z))
-	bed += bank * (2.2 * smoothstep(0.91, 1.00, edge) + 3.6 * smoothstep(1.04, 1.14, edge))
-	# Remnants of the basin rim. Leave the east and west shores open.
-	var ridge := bank * smoothstep(1.08, 1.36, edge + 0.25 * relief)
-	bed += ridge * (25.0 + 21.0 * relief + 7.5 * erosion) * (1.0 - 0.72 * fan)
+	var shore := _shore_dunes(edge, z)
 	var blend := (1.0 - smoothstep(810.0, 980.0, dx)) * (1.0 - smoothstep(545.0, 720.0, absf(z)))
-	if blend == 1.0:
+	if shore <= 0.0 and blend >= 1.0:
 		return bed
-	return lerpf(_dunes.sample_height(x, lateral), bed, blend)
+	var dune := _dunes.sample_height(x, lateral)
+	return lerpf(dune, lerpf(bed, FLOOR_M + dune, shore), blend)
 
 
 ## Interpolated over the 4 m mesh grid. Keep sediment and tide lines in

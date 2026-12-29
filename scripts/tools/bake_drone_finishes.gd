@@ -1,8 +1,8 @@
 extends SceneTree
 
 ## Offline only. Run --headless --script res://scripts/tools/bake_drone_finishes.gd.
-## The launcher, racked rounds and both flying rounds share UVs, but have
-## different physical scales. Don't tile or scale the painted UV islands.
+## Add -- --uv-only to leave the hull and launcher finishes untouched.
+const Atlas := preload("res://scripts/tools/enemy_atlas.gd")
 const Density := preload("res://scripts/materials/texel_density.gd")
 const BODY := preload("res://assets/materials/enemies/rebel_drone_body.tres")
 const GUN := preload("res://assets/3dmodels/enemies/drones/drone_machinegun_module_v001.glb")
@@ -17,43 +17,85 @@ func _initialize() -> void:
 	_grain.seed = 419
 	_grain.frequency = 0.39
 	_grain.fractal_octaves = 2
-	# Medians measured on the live meshes with their pivot and parent transforms.
-	var launcher := _source(LAUNCHER, "Missile_Launcher")
+	var err := _bake_modules()
+	if err != OK:
+		push_error("Cannot bake drone finishes: " + error_string(err))
+	quit(int(err != OK))
+
+
+func _bake_modules() -> Error:
+	var launcher := LAUNCHER.instantiate()
+	var rounds: Array[ArrayMesh] = []
+	for i in range(1, 7):
+		rounds.append(launcher.find_child("Missile_Projectile_%d" % i, true, false).mesh)
+	var steel := launcher.find_child("Missile_Launcher", true, false).get_active_material(0) as StandardMaterial3D
+	launcher.free()
+	if not "--uv-only" in OS.get_cmdline_user_args():
+		for job: Array in [["drone_hull", BODY, 36.6], ["drone_launcher", steel, 25.3]]:
+			var size := Density.character_atlas(job[1].albedo_texture.get_width(), job[2])
+			var err := _bake(job[0], job[1], size)
+			if err != OK:
+				return err
+
+	# Each module includes its mount and drone scale. Grid sizes include
+	# space for gutters and never change the requested island density.
 	for job: Array in [
-		["drone_hull", BODY, 36.6],
-		["drone_gun", _source(GUN, "tripo_node_2ed2b918"), 19.9],
-		["drone_laser", _source(LASER, "Drone_Laser_Cannon"), 20.4],
-		["drone_launcher", launcher, 25.3],
-		["racked_missile", launcher, 13.3],
-		["drone_missile", launcher, 33.3 / 1.75],
-		["homing_missile", launcher, 33.3],
+		["drone_gun", GUN, "tripo_node_2ed2b918", 2.2086, 656],
+		["drone_laser", LASER, "Drone_Laser_Cannon", 2.286, 880],
 	]:
-		var err := _bake(job[0], job[1], job[2])
+		var model: Node = job[1].instantiate()
+		var module := model.find_child(job[2], true, false) as MeshInstance3D
+		var mesh := module.mesh as ArrayMesh
+		var finish := module.get_active_material(0) as StandardMaterial3D
+		model.free()
+		var atlas := Atlas.new()
+		if not atlas.build(mesh, Vector3.ONE * float(job[3]), job[4]):
+			return ERR_INVALID_DATA
+		var err := atlas.save_mesh(mesh, job[0])
+		if err == OK:
+			err = _bake(job[0], finish, job[4], atlas)
 		if err != OK:
-			push_error("Cannot bake %s: %s" % [job[0], error_string(err)])
-			quit(1)
-			return
-	quit()
+			return err
+
+	# All six rounds have the same UVs and topology, with different origins.
+	var rack := Atlas.new()
+	if not rack.build(rounds[0], Vector3.ONE * 2.2086, 368, true):
+		return ERR_INVALID_DATA
+	for i in rounds.size():
+		var err := rack.save_mesh(rounds[i], "round_%d" % (i + 1))
+		if err != OK:
+			return err
+	var err := _bake("racked_missile", steel, 368, rack)
+	if err != OK:
+		return err
+
+	# The flying round uses the first mesh with a shorter Z axis. The
+	# incoming version is 1.75 times larger and shares the same layout.
+	var flight := Atlas.new()
+	if not flight.build(rounds[0], Vector3(1.0, 1.0, 0.775), 192, true):
+		return ERR_INVALID_DATA
+	err = flight.save_mesh(rounds[0], "missile")
+	if err == OK:
+		err = _bake("homing_missile", steel, 192, flight)
+	if err == OK:
+		err = _bake("drone_missile", steel, 336, flight)
+	return err
 
 
-func _source(scene: PackedScene, node_name: String) -> StandardMaterial3D:
-	var model := scene.instantiate()
-	var mesh := model.find_child(node_name, true, false) as MeshInstance3D
-	var material := mesh.get_active_material(0) as StandardMaterial3D
-	model.free()
-	return material
-
-
-func _bake(label: String, original: StandardMaterial3D, measured: float) -> Error:
-	var size := Density.character_atlas(original.albedo_texture.get_width(), measured)
+func _bake(label: String, original: StandardMaterial3D, size: int, atlas: Atlas = null) -> Error:
 	var maps: Array[Image] = []
 	for texture: Texture2D in [original.albedo_texture, original.normal_texture, original.roughness_texture]:
 		var image := Image.load_from_file(ProjectSettings.globalize_path(texture.resource_path))
 		if image == null or image.get_size() != Vector2i(original.albedo_texture.get_size()):
 			return ERR_INVALID_DATA
 		image.convert(Image.FORMAT_RGB8)
-		image.resize(size, size, Image.INTERPOLATE_CUBIC)
+		# Use an oversampled source for the transfer, especially for the
+		# small part of the launcher's paint used by the flying missiles.
+		var width := maxi(1024, size * 2) if atlas else size
+		image.resize(width, width, Image.INTERPOLATE_CUBIC)
 		maps.append(image)
+	if atlas:
+		maps = atlas.transfer(maps, size)
 	_finish(maps[0], maps[1], maps[2])
 	for image in maps:
 		var err := image.generate_mipmaps(image == maps[1])

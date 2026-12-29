@@ -1,25 +1,58 @@
 extends "res://scripts/test/procedural_fractured_plan.gd"
 
-## One immutable layout for the entire F6 run. Each crossing is rolled using
+## One immutable layout for a campaign visit or the F6 run. Each crossing uses
 ## the short course's fork and landing tests, in its own local coordinates.
 const Plan := preload("res://scripts/test/procedural_fractured_plan.gd")
 const Route := preload("res://scripts/game/biome_route.gd")
+const SHORE_M := 740.0
 enum Region { ORIGINAL, UPLIFT, CONTINENTAL, SHATTERED }
 
 var towers: Array[Vector2] = []
 var crossings: Array[Crossing] = []
 var boundaries := PackedFloat32Array()
 var arenas: Array[Vector2] = []
+var platforms: Array[Platform] = []
+var entry_blend := 385.0
+var exit_blend := 520.0
+
+
+# A combat shelf between two broken sections. Taper both ends to a narrow
+# landing and let one shoulder project farther into the surrounding plates.
+class Platform:
+	var center: float
+	var reach: float
+	var width: float
+	var skew: float
+
+	func _init(value: int, start: float, finish: float, tower: float) -> void:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = value
+		center = tower if tower >= 0.0 else lerpf(start, finish, rng.randf_range(0.36, 0.64))
+		reach = minf((finish - start) * 0.52, rng.randf_range(175.0, 310.0))
+		width = rng.randf_range(91.0, 149.0)
+		skew = rng.randf_range(-0.58, 0.58)
+
+	func flank(west: float, z: float, wind: float, bend: float) -> float:
+		var along := absf(west - center + skew * z + 42.0 * wind)
+		var shelf := 1.0 - smoothstep(0.21 * reach, reach, along)
+		var radius := maxf(36.0, lerpf(46.0, width, shelf) + 54.0 * wind)
+		var drift := clampf(bend * 0.65, 24.0 - radius, radius - 24.0)
+		return smoothstep(radius - 19.0, radius + 32.0, absf(z - drift))
 
 
 class Crossing extends Plan:
 	var center: float
 	var region: Region
+	var radius: float
+	var index: int
 
-	func _init(value: int, west: float, type: Region) -> void:
+	func _init(value: int, west: float, type: Region, half_span: float, ordinal: int) -> void:
 		center = west
 		region = type
-		super(value)
+		radius = half_span
+		index = ordinal
+		var runout := minf(130.0, radius * 0.27)
+		super(value, radius - runout if radius < SHORE_M else 0.0)
 		# Shared route sites, their joins and ramp endpoints all live in
 		# world space. Protected offsets and the exclusion discs stay local.
 		var shift := Vector2(CENTER - west, 0.0)
@@ -85,12 +118,15 @@ class RegionalGeology extends Geology:
 
 	func fold(x: float, z: float) -> float:
 		var band := bands[limits.bsearch(-x)]
-		var d := absf(x + band.center)
+		var d := absf(x + band.center) * SHORE_M / band.radius
+		# The fold's final blend is zero between crossings.
+		if d >= 690.0:
+			return 0.0
 		var y := band.geology.fold(x, z)
 		# Carry elevation through the actual mesh AND the reference height
 		# used by the hover probes. Return to grade before the next band.
 		if band.region == Region.UPLIFT:
-			y += 15.0 * sin(z * 0.009) * (1.0 - smoothstep(430.0, 694.0, d))
+			y += 15.0 * (band.radius / SHORE_M) * sin(z * 0.009) * (1.0 - smoothstep(430.0, 694.0, d))
 		return y * (1.0 - smoothstep(570.0, 690.0, d))
 
 
@@ -102,37 +138,42 @@ func _init(value: int, offsets: Array[float], visit: Route.Stretch = null) -> vo
 	for x in offsets:
 		towers.append(Vector2(x, 0.0))
 	var centers: Array[float] = []
+	var radii: Array[float] = []
 	var geography := visit.regions if visit else null
 	if visit:
 		arenas = visit.boss_sites()
-		var spacing := 2150.0
+		var spacing := 1640.0
 		if geography:
-			spacing += 280.0 * (1 - geography.variant)
-		# Two 740 m shores must fit between safe tower pads. Leave room
-		# before a boss and keep the last landing clear of the exit blend.
+			spacing += 150.0 * (1 - geography.variant)
+		# Bound the fades on very short visits so they cannot bury a whole
+		# crossing. Only the dry runouts can extend into the blends.
+		entry_blend = minf(entry_blend, visit.legs[0].end_m * 0.30)
+		exit_blend = minf(exit_blend, (visit.length_m - visit.legs[-1].start_m) * 0.32)
 		for leg in visit.legs:
-			var start := leg.start_m + 80.0
-			var end := leg.end_m - (410.0 if leg.boss else 80.0)
+			var start := leg.start_m + Route.TOWER_DEPARTURE_M
+			if leg == visit.legs[0]:
+				start = entry_blend - 85.0
+			var end := leg.end_m - (510.0 if leg.boss else 80.0)
 			if leg == visit.legs[-1]:
-				end = minf(end, visit.length_m - 510.0)
-			var count := mini(floori((end - start) / 1480.0), maxi(1, roundi((end - start) / spacing)))
+				end = minf(end, visit.length_m - exit_blend + 85.0)
+			# Reserve a crossing on every approach, even if a full pair of
+			# forks would not fit between the protected departure and arrival.
+			var count := maxi(1, roundi((end - start) / spacing))
+			var half_slot := 0.5 * (end - start) / count
+			var radius := minf(SHORE_M, half_slot)
 			for j in count:
 				var center := lerpf(start, end, (j + 0.5) / count)
 				if geography:
-					# Move the crossing inside its own slot. Each shore keeps
-					# at least 740 m of room even on the shortest approach.
-					var room := minf(175.0, 0.5 * (end - start) / count - 740.0)
+					var room := minf(175.0, half_slot - radius)
 					var roll := float(hash([leg.seed_value, j, "shore"]) % 65536) / 65535.0
 					center += lerpf(-room, room, roll)
 				centers.append(center)
-		# Short opening legs can share a hub at the first tower as on
-		# the reference course. A single short leg uses trimmed shores.
-		if centers.is_empty():
-			centers.append(-towers[0].x if towers.size() > 1 else visit.length_m * 0.5)
+				radii.append(radius)
 	else:
 		# The first two reference legs share a crossing, with tower one on its hub.
 		for i in range(1, towers.size()):
 			centers.append(-towers[0].x if i == 1 else -(towers[i - 1].x + towers[i].x) * 0.5)
+			radii.append(SHORE_M)
 	var slot := 0
 	for i in centers.size():
 		var west := centers[i]
@@ -146,14 +187,29 @@ func _init(value: int, offsets: Array[float], visit: Route.Stretch = null) -> vo
 				if west >= geography.cuts[slot] * visit.length_m or centers.size() - i < geography.order.size() - slot:
 					slot += 1
 			region = geography.order[slot] as Region
-		var band := Crossing.new(value + 104729 * i, west, region)
+		var band := Crossing.new(value + 104729 * i, west, region, radii[i], i)
 		if not crossings.is_empty():
-			boundaries.append((crossings.back().center + west) * 0.5)
+			var previous := crossings[i - 1]
+			boundaries.append((previous.center + previous.radius + west - band.radius) * 0.5)
 		crossings.append(band)
 		sites.append_array(band.sites)
 		ramps.append_array(band.ramps)
 		for j in 2:
 			_jumps[j] += band._jumps[j]
+	if visit:
+		var start := 0.0
+		for i in range(crossings.size() + 1):
+			var end := visit.length_m
+			if i < crossings.size():
+				end = crossings[i].center - crossings[i].forks[0].extent
+			var tower := -1.0
+			for leg in visit.legs:
+				if leg.end_m >= start and leg.end_m <= end:
+					tower = leg.end_m
+					break
+			platforms.append(Platform.new(hash([value, i, "platform"]), start, end, tower))
+			if i < crossings.size():
+				start = crossings[i].center + crossings[i].forks[1].extent
 	var regional := RegionalGeology.new(value, crossings, boundaries)
 	geology = regional
 	if geography:
@@ -179,7 +235,7 @@ func route_z(west: float, fast: bool = false) -> float:
 	var d := west - band.center
 	var arm := band.forks[0 if d < 0.0 else 1]
 	var end := absf(d)
-	return arm.offset(end, fast) * (1.0 - smoothstep(arm.extent + 10.0, 740.0, end))
+	return arm.offset(end, fast) * (1.0 - smoothstep(arm.extent + 10.0, band.radius, end))
 
 
 func allows_fragment(p: Vector2) -> bool:

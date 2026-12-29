@@ -84,10 +84,13 @@ class Clusters:
 	func _cell(pos: Vector3) -> Vector2i:
 		return Vector2i(floori(pos.x / _radius), floori(pos.z / _radius))
 
-	func score(pos: Vector3) -> int:
-		if not _scores.has(pos):
-			_scores[pos] = _count(pos)
-		return _scores[pos]
+	func cached_score(pos: Vector3) -> int:
+		return _scores.get(pos, -1)
+
+	func measure_score(pos: Vector3) -> int:
+		var count := _count(pos)
+		_scores[pos] = count
+		return count
 
 	func _count(pos: Vector3) -> int:
 		var center := Vector2(pos.x, pos.z)
@@ -231,6 +234,7 @@ class Scan:
 		var radius := ROCKET_CLUSTER_M if rocket else 0.0
 		if family == UpgradeCatalog.FAMILY_TESLA and not aimed:
 			radius = AutoRifle.bounce_range_for(range_m)
+		var nearby: Clusters = clusters.get(radius) if radius > 0.0 else null
 		var best: Node3D
 		var best_score := -1
 		var best_tie := -INF
@@ -254,16 +258,21 @@ class Scan:
 			if strong and unit is SwarmPill:
 				score = (unit as SwarmPill).get_max_health()
 			elif radius > 0.0:
-				if not clusters.has(radius):
-					if _distance(i, false) > range_m:
-						continue
-					clusters[radius] = Clusters.new(pills, radius)
-				score = clusters[radius].score(unit.global_position)
-			if available == free and score < best_score:
+				# A missile can reuse another shooter's counts before testing its own hitboxes.
+				score = nearby.cached_score(unit.global_position) if nearby else -1
+			if score >= 0 and available == free and score < best_score:
 				continue
 			var distance := _distance(i, shotgun)
 			if distance > range_m:
 				continue
+			if score < 0:
+				# Only score reachable locks. All living neighbors still count at the range edge.
+				if nearby == null:
+					nearby = Clusters.new(pills, radius)
+					clusters[radius] = nearby
+				score = nearby.measure_score(unit.global_position)
+				if available == free and score < best_score:
+					continue
 			var tie := AutoRocket.aim_score(origin, facing, _points[i], range_m) if rocket else -distance
 			if available == free and score == best_score and tie <= best_tie:
 				continue

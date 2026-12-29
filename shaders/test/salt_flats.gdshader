@@ -26,11 +26,14 @@ uniform vec4 board; // Ground position and contact-weighted heading.
 varying vec2 ground;
 varying float height_m;
 varying vec4 regions;
+varying float dune_wear;
 
 void vertex() {
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ground = world.xz;
 	height_m = world.y;
+	// Use the Dunes vertex mask on exposed sand. COLOR stores lake deposits.
+	dune_wear = dune_banks(world).b * (1.0 - COLOR.r);
 	regions = vec4(0.0);
 	if (region_fade > 0.0) {
 		vec4 passed = smoothstep(region_edges - vec4(region_fade),
@@ -71,22 +74,40 @@ vec3 joints(vec2 at) {
 	return vec3(dot(first + second, -0.5 * normal), normal);
 }
 
+// Blend random slopes in world space so the wind carries continuous
+// patches of ripples across the lake, independent of the salt scan tile.
+vec2 brine_swell(vec2 p) {
+	vec2 id = floor(p);
+	vec2 t = smoothstep(vec2(0.0), vec2(1.0), fract(p));
+	vec2 a = mix(site(id), site(id + vec2(1.0, 0.0)), t.x);
+	vec2 b = mix(site(id + vec2(0.0, 1.0)), site(id + vec2(1.0)), t.x);
+	return mix(a, b, t.y) - 0.5;
+}
+
 // Only the thin film is smooth enough to resolve the sky. Sample every
 // reflected ray from the very same world texel as the mineral underneath.
-vec3 reflected_sky(vec2 p, float y, vec3 eye, float grain, out float weight) {
+vec3 reflected_sky(vec2 p, float y, vec3 eye, float grain, float footprint, out float weight) {
 	vec2 wave_p = p - brine_wind.xy;
 	vec2 q = vec2(dot(wave_p, vec2(0.88, 0.47)), dot(wave_p, vec2(-0.47, 0.88)));
-	float phase = q.x * 4.2 + 0.94 * sin(q.y * 2.8);
-	vec2 ripple = vec2(sin(phase) + 0.42 * sin(2.3 * phase + q.y * 6.7),
-			0.62 * cos(q.y * 4.8 + phase * 0.54));
-	vec2 wave = ripple * (0.0042 * brine_wind.z) + (grain - 0.5) * 0.008;
+	// Bend the short ripples around the swell. Fade each scale as the
+	// ground covered by a screen pixel grows towards the horizon.
+	vec2 swell = brine_swell(q * vec2(0.46, 0.27));
+	vec2 chop = brine_swell(q * vec2(2.25, 0.97) + 1.9 * swell);
+	swell *= 1.0 - smoothstep(0.75, 2.4, footprint);
+	chop *= 1.0 - smoothstep(0.16, 0.66, footprint);
+	float grit = (grain - 0.5) * (1.0 - smoothstep(0.05, 0.20, footprint));
+	vec2 wave = (1.9 * swell + vec2(3.7, 2.6) * chop) * (0.0042 * brine_wind.z) + 0.008 * grit;
 	vec3 incident = normalize(vec3(p.x, y, p.y) - eye);
 	vec3 ray = reflect(incident, normalize(vec3(wave.x, 1.0, wave.y)));
 	vec3 clip = sky_view * ray;
 	vec2 uv = 0.5 + clip.xy / max(clip.z, 0.001);
-	weight = smoothstep(0.012, 0.087, ray.y) * (0.40 + 0.45 * pow(1.0 - ray.y, 2.0));
-	// Limit the sun disc so the low-angle reflection stays below bloom glare.
-	return min(textureLod(brine_sky, uv, 0.0).rgb, vec3(1.7)) * vec3(0.84, 0.94, 0.98);
+	// Use the flat water angle for the horizon fade. A passing crest
+	// should bend the image without switching the reflection on and off.
+	weight = smoothstep(0.012, 0.087, -incident.y) * (0.40 + 0.45 * pow(1.0 - ray.y, 2.0));
+	// Limit bloom without clipping the low sun's blue halo to white.
+	vec3 sky = textureLod(brine_sky, uv, 0.0).rgb;
+	float peak = max(sky.r, max(sky.g, sky.b));
+	return sky * (1.7 / max(1.7, peak)) * vec3(0.84, 0.94, 0.98);
 }
 
 void fragment() {
@@ -94,7 +115,7 @@ void fragment() {
 	vec3 pos = vec3(ground.x, height_m, ground.y);
 	float loose = 1.0 - COLOR.r * dot(regions, vec4(0.46, 0.62, 0.18, 1.0));
 	loose *= 1.0 - COLOR.r * smoothstep(0.30, 0.65, UV2.x);
-	GroundSand layer = ground_sand(pos, n, length(VERTEX), COLOR.r, loose);
+	GroundSand layer = ground_sand(pos, n, length(VERTEX), COLOR.r, loose, vec4(0.0, 0.0, dune_wear, 0.0));
 	vec3 base = layer.color;
 	vec2 slope = layer.relief.xz * vec2(1.0, -1.0);
 	float roughness = layer.roughness;
@@ -251,10 +272,12 @@ void fragment() {
 		slope = mix(slope, relief * (1.0 - 0.81 * damp - 0.16 * film), exposed);
 		roughness = mix(roughness, mix(dry, 0.47, damp), exposed);
 		ground_ao = mix(ground_ao, 1.0, exposed);
-		specular = mix(specular, 0.16 + 0.085 * damp, exposed);
+		// The mirror already contains the sun. Fade out the mineral highlight
+		// with wetness even beyond the mirror's range to avoid a second sun.
+		specular = mix(specular, 0.16 * (1.0 - damp), exposed);
 		if (sky_ready && film > 0.0 && -VERTEX.z < 210.0) {
 			float weight;
-			vec3 reflected = reflected_sky(p, height_m, CAMERA_POSITION_WORLD, powder, weight);
+			vec3 reflected = reflected_sky(p, height_m, CAMERA_POSITION_WORLD, powder, footprint, weight);
 			weight *= film * exposed * (1.0 - smoothstep(89.0, 210.0, -VERTEX.z));
 			// The deck blocks a sliver of sky directly below it. Release the
 			// contact shadow as soon as the board leaves the hover band.
@@ -265,7 +288,6 @@ void fragment() {
 			base *= 1.0 - 0.43 * shadow;
 			sky_light = reflected * weight;
 			base *= 1.0 - weight;
-			specular *= 1.0 - 0.90 * weight;
 		}
 	}
 	vec3 bump = vec3(slope.x, 0.0, -slope.y);

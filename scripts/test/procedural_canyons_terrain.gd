@@ -5,6 +5,8 @@ const Spec := preload("res://scripts/game/biome_stretch.gd")
 const GeneratedPlan := preload("res://scripts/test/procedural_canyons_plan.gd")
 
 @export_group("Procedural route")
+## Turn off for the original eight-tower playtest. Campaign visits always use their assigned route.
+@export var generate_route := true
 ## First campaign tower in the test or in the custom itinerary.
 @export_range(1, 40) var first_tower := 1
 ## Standalone Canyons length. Ignored when an itinerary is supplied.
@@ -45,6 +47,10 @@ func prepare_rocks() -> void:
 
 
 func _prewarm_height_cache() -> void:
+	if not generate_route and not world_stretch:
+		course = null
+		super._prewarm_height_cache()
+		return
 	prepare_rocks()
 	course = GeneratedPlan.new(_layout(), width_scale)
 	plan = course

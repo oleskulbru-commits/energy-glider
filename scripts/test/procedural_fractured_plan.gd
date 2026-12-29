@@ -73,11 +73,15 @@ class Fork:
 	var bend: float
 	var near_z: float
 	var far_z: float
+	var compact := false
 	var shelves: Array[float] = []
 	var leaps: Array[float] = []
 
-	func _init(rng: RandomNumberGenerator, central_fault: bool, gentle := false) -> void:
+	func _init(rng: RandomNumberGenerator, central_fault: bool, gentle := false, limit := 0.0) -> void:
 		side = -1.0 if rng.randi() % 2 == 0 else 1.0
+		if limit > 0.0:
+			_short_fork(rng, limit, central_fault, gentle)
+			return
 		extent = rng.randf_range(485.0, 584.0)
 		if gentle:
 			# Bound generation time even if a future tuning change rejects
@@ -105,6 +109,26 @@ class Fork:
 			_fork_around_fault(rng)
 		else:
 			_cross_on_plate(rng)
+
+	# Short campaign legs use fewer landings. Keep the same insets, ramp
+	# construction and clearance tests as the long forks. Rejoin on dry land.
+	func _short_fork(rng: RandomNumberGenerator, limit: float, wide: bool, gentle: bool) -> void:
+		compact = true
+		extent = limit if gentle else limit * rng.randf_range(0.90, 1.0)
+		join = extent
+		var spread := minf(142.0, extent * 0.29)
+		reach = spread if gentle else spread * rng.randf_range(0.89, 1.25 if wide else 1.04)
+		shortcut = spread if gentle else spread * rng.randf_range(0.76, 1.03)
+		bend = 0.0 if gentle else spread * rng.randf_range(-0.24, 0.24)
+		far_z = 0.0 if gentle else spread * rng.randf_range(-0.25, 0.25)
+		for fast in [false, true]:
+			var stops := leaps if fast else shelves
+			var pitch := 100.0 if gentle else rng.randf_range(91.0, 108.0) + (9.0 if fast else 0.0)
+			var count := maxi(2, roundi(extent / pitch))
+			for i in range(1, count):
+				var shift := 0.0 if gentle else rng.randf_range(-0.12, 0.12)
+				stops.append(extent * (i + shift) / count)
+			stops.append(extent)
 
 	func _cross_on_plate(rng: RandomNumberGenerator) -> void:
 		crossover = true
@@ -188,6 +212,10 @@ class Fork:
 		return true
 
 	func offset(d: float, fast: bool) -> float:
+		if compact:
+			var t := clampf(d / extent, 0.0, 1.0)
+			var arc := side * (-shortcut if fast else reach) + bend * sin(TAU * t)
+			return lerpf(9.0, far_z, smoothstep(0.0, 1.0, t)) + arc * sin(PI * t)
 		var sway := near_z * smoothstep(0.0, 240.0, d)
 		sway = lerpf(sway, far_z, smoothstep(205.0, extent + 40.0, d))
 		sway *= 1.0 - smoothstep(extent + 40.0, 935.0, d)
@@ -213,7 +241,7 @@ var _clearances := PackedVector3Array() # x, z, squared exclusion radius
 var _jumps := [0, 0]
 
 
-func _init(seed_value: int) -> void:
+func _init(seed_value: int, fork_limit := 0.0) -> void:
 	geology = Geology.new(seed_value, CENTER)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
@@ -223,11 +251,11 @@ func _init(seed_value: int) -> void:
 	sites[0].protected_points.append(Heights.TOWER_BASE - sites[0].p)
 	for direction: float in [-1.0, 1.0]:
 		var central_fault := fault_leg == forks.size()
-		var fork := Fork.new(rng, central_fault)
+		var fork := Fork.new(rng, central_fault, false, fork_limit)
 		for retry in 64:
 			if fork.rideable():
 				break
-			fork = Fork.new(rng, central_fault, retry == 63)
+			fork = Fork.new(rng, central_fault, retry == 63, fork_limit)
 		forks.append(fork)
 		var shared_sites := {}
 		for fast in [false, true]:

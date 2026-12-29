@@ -19,6 +19,8 @@ const SANDSTONE_TILES := {
 # Keep the six rows of cliffs resident. Dunes beyond them still stream normally.
 const BASIN := Rect2i(-9, -3, 8, 6)
 var _resident := BASIN
+var _stream_tick := -1
+var _previous_frame_spare := false
 
 ## Disable before running F6 to ride just the two ridges.
 @export var extra_plateaus := false
@@ -66,8 +68,41 @@ func stream_window(window: Rect2i) -> void:
 				_remove_collision_pending_for_chunk(chunk)
 				_retire_chunk(key, chunk)
 		_request_cliff_window()
+	if _defer_outer_strip(Engine.get_physics_frames(), get_tree().paused):
+		return
+	# A dense mesh upload can consume most of a frame by itself. Defer
+	# distant collision work to the next frame, never the rider's own tile.
+	var start := Time.get_ticks_usec()
 	_finalize_meshes()
+	if not _collision_pending.is_empty() and Time.get_ticks_usec() - start > 3500 \
+			and not get_tree().paused and _collision_pending[0].has("key"):
+		var center := _world_to_chunk(_get_track_position())
+		for entry in _collision_pending:
+			if entry.has("key") and center.distance_squared_to(entry.key) <= 2:
+				_finalize_collisions()
+				return
+		return
 	_finalize_collisions()
+
+
+## At high frame rates the renderer often alternates between physics and
+## render-only frames. Give a distant strip one chance to use a spare frame.
+## Never wait on consecutive frames, during a seek, or for nearby ground.
+func _defer_outer_strip(tick: int, paused: bool) -> bool:
+	var spare := tick == _stream_tick
+	var can_wait := _previous_frame_spare and not spare
+	_previous_frame_spare = spare
+	_stream_tick = tick
+	if not can_wait or paused or (_mesh_ready_queue.is_empty() and _collision_pending.is_empty()):
+		return false
+	var center := _world_to_chunk(_get_track_position())
+	for payload in _mesh_ready_queue:
+		if center.distance_squared_to(payload.chunk_key) <= 2:
+			return false
+	for entry in _collision_pending:
+		if not entry.has("key") or center.distance_squared_to(entry.key) <= 2:
+			return false
+	return true
 
 
 func _prewarm_height_cache() -> void:

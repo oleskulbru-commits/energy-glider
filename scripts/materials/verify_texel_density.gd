@@ -52,6 +52,14 @@ func _run() -> void:
 		var alien := _spawn("enemies/" + path)
 		_check_models(alien, ["leaper_moidel" if path == "leaper_pill" else "Crawler_Model"])
 		alien.free()
+	var shards := CrawlerDeathBurst.FRACTURED_SCENE.instantiate() as Node3D
+	root.add_child(shards)
+	shards.scale = Vector3.ONE * CrawlerScaleUtil.death_burst_scale()
+	var pieces := shards.find_children("*", "MeshInstance3D", true, false)
+	_check(pieces.size() == 16, "Missing pieces of the fractured shell")
+	for piece: MeshInstance3D in pieces:
+		_measure(piece, 0, Density.CHARACTER)
+	shards.free()
 	var modules := {
 		"machine_gun": "tripo_node_2ed2b918",
 		"laser": "Drone_Laser_Cannon",
@@ -113,6 +121,10 @@ func _check_surface_shaders() -> void:
 func _check_samplers(code: String, path: String) -> void:
 	for line in code.split("\n"):
 		if line.strip_edges().begins_with("uniform sampler2D "):
+			# Only the canyon silt blend weights interpolate. The visible
+			# weathering sampler for the same map must still use nearest.
+			if path == "shaders/test/canyons" and line.strip_edges() == "uniform sampler2D sediment_mask : repeat_enable, filter_linear;":
+				continue
 			_check(line.contains("filter_nearest"), "Check nearest sampling on " + path + " " + line)
 			if line.get_slice(" ", 2) in ["sand", "sand_texture", "ripples", "occlusion", "roughness_map", "sand_noise"]:
 				_check(line.contains("filter_nearest_mipmap"), "Missing sand mipmaps on " + path)
@@ -152,6 +164,8 @@ func _measure(model: MeshInstance3D, surface: int, target: float) -> void:
 	var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX]
 	var areas: Array[Vector2] = []
 	var total := 0.0
+	var in_range := 0.0
+	var missile := String(model.name).begins_with("Missile_Projectile_")
 	for i in range(0, indices.size(), 3):
 		var a := indices[i]
 		var b := indices[i + 1]
@@ -160,8 +174,20 @@ func _measure(model: MeshInstance3D, surface: int, target: float) -> void:
 		if world < 1e-9:
 			continue
 		var texels := absf(((uv[b] - uv[a]) * size).cross((uv[c] - uv[a]) * size))
-		areas.append(Vector2(sqrt(texels / world), world))
+		var density := sqrt(texels / world)
+		if missile:
+			_check(texels > 1e-10, "Collapsed missile UV triangle on " + label)
+		if absf(density / target - 1.0) <= Density.UV_TOLERANCE:
+			in_range += world
+		areas.append(Vector2(density, world))
 		total += world
+	# A correct median alone can hide an entire stretched barrel or fin.
+	if missile or String(model.name) in ["tripo_node_2ed2b918", "Drone_Laser_Cannon", "Crawler_Model"]:
+		var required := 0.95 if missile else 0.80
+		_check(mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
+				"Use nearest mipmaps on " + label)
+		_check(in_range >= total * required, "Check local UV density on %s (%.1f%% in range)" % [
+				label, 100.0 * in_range / maxf(total, 1e-9)])
 	# Weight by surface area so dense bevels and tiny UV islands don't dominate.
 	areas.sort()
 	var half := total * 0.5

@@ -1,14 +1,17 @@
-# Biome quality references
+# Biome playtests
 
-Press **F5** to drive the continuous campaign. See [world generation](world-generation.md) for the opening itinerary, transition shortcuts and the separate F6 route browser.
+Open a scene in Godot and press **F6**. Each biome starts with the loadout screen and offers **God Mode**. Use **1–8** to jump to a tower, **R** to retry the current leg, or **Esc → Restart Run** to change the loadout.
 
-Use these approved versions to compare the terrain, visuals and driving experience of new procedural layouts.
+| Biome | Test scene | Reference |
+| --- | --- | --- |
+| Dunes | [dunes_combat_test.tscn](../../scenes/test/dunes_combat_test.tscn) | Original [campaign](../../scenes/main.tscn) sand and dunes |
+| Badlands | [badlands_combat_test.tscn](../../scenes/test/badlands_combat_test.tscn) | Approved eight-tower course |
+| Canyons | [canyons_combat_test.tscn](../../scenes/test/canyons_combat_test.tscn) | Approved eight-tower course and dune approach by default. Enable [Generate Route](canyons.md#procedural-playtest) for custom layouts |
+| Salt Flats | [salt_flats_combat_test.tscn](../../scenes/test/salt_flats_combat_test.tscn) | Approved [eight-tower course](salt-flats.md#eight-tower-combat-test) |
+| Fractured Wasteland | [fractured_combat_test.tscn](../../scenes/test/fractured_combat_test.tscn) | Eight-tower course in development |
 
-| Biome | Approved reference |
-| --- | --- |
-| Dunes | [Campaign](../../scenes/main.tscn), the opening stretch and its return in the second rotation |
-| Badlands | [Eight-tower combat playtest](../../scenes/test/badlands_combat_test.tscn) |
-| Canyons | [Eight-tower combat playtest](../../scenes/test/canyons_combat_test.tscn), including the approach from the dunes |
-| Salt Flats | [Eight-tower combat playtest](../../scenes/test/salt_flats_combat_test.tscn) |
+## Across biomes
 
-Fractures is still in development. The eight-tower layouts establish the quality target. The [Dunes playtest](../../scenes/test/dunes_combat_test.tscn) also runs with **F6** and uses the original sand material. The [procedural Canyons playtest](canyons.md#procedural-playtest) supports different lengths and positions on the campaign route.
+* Press **F5** for the continuous campaign. See [world generation](world-generation.md) for the itinerary and transition shortcuts.
+* Run the [route browser](../../scenes/test/procedural_world_test.tscn) with **F6** to choose a tower in a generated itinerary.
+* Run the [transition tester](../../scenes/test/biome_transitions_test.tscn) with **F6** to compare all 20 directed biome crossings.

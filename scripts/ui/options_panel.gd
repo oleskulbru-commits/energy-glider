@@ -3,6 +3,7 @@ extends CenterContainer
 signal dismissed
 const UI := preload("res://scripts/ui/menu_style.gd")
 const Settings := preload("res://scripts/game/game_settings.gd")
+const Pad := preload("res://scripts/input/controller_input.gd")
 const TABS := ["Gameplay", "Controls", "Audio", "Graphics", "Accessibility"]
 const RESOLUTIONS := [Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080), Vector2i(2560,1440), Vector2i(3840,2160)]
 var _page: VBoxContainer
@@ -14,6 +15,7 @@ var _scroll: ScrollContainer
 var _adjust_timer := Timer.new()
 var _dragging := false
 var _preview_bus: StringName
+var _current_tab := ""
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 
@@ -46,6 +48,7 @@ func _ready() -> void:
 	_page = UI.stack(_scroll, 14)
 	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hint = UI.label(right, "", 23, UI.ICE)
+	add_to_group(&"input_prompts")
 	hide()
 
 
@@ -68,6 +71,7 @@ func dismiss() -> void:
 
 
 func _clear(title: String) -> void:
+	_current_tab = title
 	_adjust_timer.stop()
 	_dragging = false
 	while _tabs.get_child_count() > TABS.size() + 3:
@@ -108,7 +112,6 @@ func show_tab(tab: String) -> void:
 			)
 			UI.label(_page, "Show target markers even when Aim is released.", 23, UI.ICE)
 		"Controls":
-			_hint.text = "Select a binding, then press a key, mouse or controller button. Esc cancels."
 			for action in Settings.ACTIONS:
 				var row := _line(String(action).capitalize())
 				var b := UI.button(row, _binding_text(action), _capture_next.bind(action))
@@ -116,6 +119,14 @@ func show_tab(tab: String) -> void:
 				b.custom_minimum_size = Vector2(502,52)
 				b.clip_text = true
 				b.add_theme_font_size_override("font_size", 23)
+			UI.label(_page, "CONTROLLER", 32, UI.GOLD)
+			UI.label(_page, "Right trigger for throttle. Steer with the left stick and pull back to brake.", 23, UI.ICE)
+			_pad_slider("Steering sensitivity", "pad_steering", 50, 150)
+			_pad_slider("Look sensitivity", "pad_look", 25, 250)
+			_pad_slider("Left stick deadzone", "pad_left_deadzone", 0, 40)
+			_pad_slider("Right stick deadzone", "pad_right_deadzone", 0, 40)
+			_toggle("Aim slowdown near targets", "pad_assist", Pad.DEFAULTS.pad_assist)
+			_pad_slider("Vibration", "pad_vibration", 0, 100)
 			_menu_audio.watch(UI.button(_page, "Restore controls", _reset_controls), &"confirm")
 		"Audio":
 			for bus in ["Master", "Music", "SFX", "UI"]:
@@ -161,6 +172,32 @@ func show_tab(tab: String) -> void:
 			var filter := _pick("Color assistance", ["Off","Red weakness","Green weakness","Blue weakness"], Settings.preferences.get("filter",0))
 			filter.item_selected.connect(_save_option.bind("filter"))
 			_slider("HUD text size", 90, 140, Settings.preferences.get("hud_size",100), "%", _save_option.bind("hud_size"))
+	update_input_prompts()
+	if Pad.device >= 0:
+		var first := _page.get_child(1).get_child(1) as Control
+		first.focus_neighbor_top = first.get_path_to(_tabs.get_child(TABS.find(tab) + 1))
+		first.grab_focus()
+
+
+func update_input_prompts() -> void:
+	if not visible or not _capture.is_empty() or not TABS.has(_current_tab):
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is HSlider and _page.is_ancestor_of(focus):
+		_highlight_slider(focus, true)
+	if _current_tab == "Controls":
+		for i in Settings.ACTIONS.size():
+			_page.get_child(i + 1).get_child(1).text = _binding_text(Settings.ACTIONS[i])
+	if Pad.device >= 0:
+		_hint.text = "%s / %s   Switch tab       %s   Select       %s   Back" % [
+			Pad.button_name(JOY_BUTTON_LEFT_SHOULDER), Pad.button_name(JOY_BUTTON_RIGHT_SHOULDER),
+			Pad.button_name(JOY_BUTTON_A), Pad.button_name(JOY_BUTTON_B)]
+		if not focus:
+			_tabs.get_child(TABS.find(_current_tab) + 1).grab_focus()
+	elif _current_tab == "Controls":
+		_hint.text = "Select a binding, then press a key, mouse or controller button. Esc cancels."
+	else:
+		_hint.text = "Changes are saved automatically."
 
 
 func _line(caption: String) -> HBoxContainer:
@@ -169,6 +206,15 @@ func _line(caption: String) -> HBoxContainer:
 	var label := UI.label(row, caption, 28)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return row
+
+
+func _pad_slider(caption: String, key: String, low: int, high: int) -> void:
+	_slider(caption, low, high, Settings.preferences.get(key, Pad.DEFAULTS[key]), "%", _save_option.bind(key))
+
+
+func _highlight_slider(slider: HSlider, focused: bool) -> void:
+	var caption := slider.get_parent().get_child(0) as Label
+	caption.add_theme_color_override("font_color", UI.GOLD if focused and Pad.device >= 0 else Color.WHITE)
 
 
 func _slider(caption: String, low: int, high: int, current: int, unit: String, changed: Callable, preview_bus: StringName = &"") -> void:
@@ -183,6 +229,8 @@ func _slider(caption: String, low: int, high: int, current: int, unit: String, c
 	for key in ["grabber_area","grabber_area_highlight"]:
 		slider.add_theme_stylebox_override(key, UI.box(UI.GOLD,UI.GOLD,6))
 	row.add_child(slider)
+	slider.focus_entered.connect(_highlight_slider.bind(slider, true))
+	slider.focus_exited.connect(_highlight_slider.bind(slider, false))
 	var value := UI.label(row, str(current) + unit, 28, UI.GOLD)
 	value.custom_minimum_size.x = 86
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -264,7 +312,7 @@ func _reset_audio() -> void:
 func _binding_text(action: String) -> String:
 	var names := PackedStringArray()
 	for event in InputMap.action_get_events(action):
-		names.append(event.as_text().replace(" - Physical","").replace(" (Physical)", "").get_slice(" (",0))
+		names.append(Pad.binding_name(event))
 	return "  /  ".join(names) if not names.is_empty() else "Unbound"
 
 
@@ -272,6 +320,7 @@ func _capture_next(action: String) -> void:
 	_capture = action
 	_capture_button = _page.get_child(1 + Settings.ACTIONS.find(action)).get_child(1)
 	_capture_button.text = "Press a button…"
+	_hint.text = "Press a key or button. %s cancels." % Pad.prompt(&"ui_cancel")
 
 
 func _input(event: InputEvent) -> void:
@@ -284,9 +333,15 @@ func _input(event: InputEvent) -> void:
 			_menu_audio.play(&"back")
 			_capture_button.text = _binding_text(_capture)
 			_capture = ""
+			update_input_prompts()
 		get_viewport().set_input_as_handled()
 		return
 	if _capture.is_empty():
+		if event is InputEventJoypadButton and TABS.has(_current_tab) and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			var step := 1 if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -1
+			show_tab(TABS[posmod(TABS.find(_current_tab) + step, TABS.size())])
+			_menu_audio.play(&"select")
+			get_viewport().set_input_as_handled()
 		return
 	var pair := []
 	if event is InputEventKey:
@@ -303,7 +358,7 @@ func _input(event: InputEvent) -> void:
 	for other in Settings.ACTIONS + ["kill_player"]:
 		if other != _capture and InputMap.event_is_action(event, other):
 			_menu_audio.play(&"invalid")
-			_hint.text = "Already used by " + String(other).capitalize() + ". Choose another input or press Esc."
+			_hint.text = "Already used by %s. Choose another input or press %s." % [String(other).capitalize(), Pad.prompt(&"ui_cancel")]
 			return
 	var binding := [pair]
 	for old in InputMap.action_get_events(_capture):
@@ -319,6 +374,7 @@ func _input(event: InputEvent) -> void:
 	_menu_audio.play(&"confirm")
 	_capture_button.text = _binding_text(_capture)
 	_capture = ""
+	get_tree().call_group(&"input_prompts", &"update_input_prompts")
 	_hint.text = "Binding saved."
 
 
@@ -326,6 +382,10 @@ func _reset_controls() -> void:
 	for action in Settings.ACTIONS:
 		Settings.bind(action, [])
 		Settings.remember("bind_" + action, [])
+	for key in Pad.DEFAULTS:
+		Settings.remember(key, Pad.DEFAULTS[key])
+	get_tree().call_group(&"preferences_listener", &"apply_preferences")
+	get_tree().call_group(&"input_prompts", &"update_input_prompts")
 	show_tab("Controls")
 
 

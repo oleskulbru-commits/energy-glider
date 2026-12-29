@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Godot editor binary, --headless --fixed-fps 60. Uses the real main scene.
+## Godot editor binary, --headless --fixed-fps 60. Append -- --boost for faster crossings.
 const Main := preload("res://scenes/main.tscn")
 const Terrain := preload("res://scripts/terrain/campaign_terrain.gd")
 const Board := preload("res://scripts/player/campaign_glider.gd")
@@ -26,6 +26,40 @@ func _check(ok: bool, message: String) -> void:
 		push_error(message)
 
 
+func _check_stream_rows() -> void:
+	var region := Terrain.Ground.new()
+	region._mesh_ready_queue.append({"chunk_key": Vector2i(3, 0)})
+	_check(not region._defer_outer_strip(1, false), "Initial mesh should not wait")
+	_check(not region._defer_outer_strip(1, false), "A spare frame should upload the strip")
+	_check(region._defer_outer_strip(2, false), "Distant upload shared a busy physics frame")
+	_check(not region._defer_outer_strip(3, false), "Distant mesh waited twice at 60 Hz")
+	region._defer_outer_strip(3, false)
+	region._collision_pending.append({"key": Vector2i(-1, 1)})
+	_check(not region._defer_outer_strip(4, false), "Deferred nearby collision")
+	region._collision_pending.clear()
+	region._defer_outer_strip(4, false)
+	_check(not region._defer_outer_strip(5, true), "Paused checkpoint deferred terrain")
+	region.free()
+	var terrain := Terrain.new()
+	for z: float in [-0.1, 0.2, -0.25, -Terrain.ROW_MARGIN_M]:
+		_check(terrain._stream_center(Vector3(-9, 0, z)) == Vector2i(-1, 0),
+				"Steering near the centerline moved the streamed row")
+	_check(terrain._stream_center(Vector3(-9, 0, -Terrain.ROW_MARGIN_M - 1.0)).y == -1,
+			"Driving beyond the buffer failed to stream the next row")
+	var p := Vector3(-513, 0, 0.1)
+	_check(terrain._stream_center(p) == Vector2i(-3, -1) and terrain._world_to_chunk(p) == Vector2i(-3, 0),
+			"Lateral hysteresis leaked into the forward window or physical tile")
+	for z: float in [1350.0, -1450.0, 0.0]:
+		p.z = z
+		_check(terrain._stream_center(p) == terrain._world_to_chunk(p), "Checkpoint kept a stale row")
+	terrain.free()
+	var canyon := Terrain.Canyons.new()
+	canyon._wall_eye = Vector2(192, 0)
+	_check(canyon._walls_visible(Vector2i(-2, 0)), "Visible ledges culled before the fade")
+	_check(not canyon._walls_visible(Vector2i(-2, 2)), "Fully retracted corner walls still submitted")
+	canyon.free()
+
+
 func _check_recipe() -> void:
 	var edited := Terrain.Recipe.new()
 	edited.itinerary = [Spec.new(Biome.DUNES, 1), Spec.new(Biome.CANYONS, 2),
@@ -44,6 +78,47 @@ func _check_recipe() -> void:
 			_check(is_equal_approx(leg.end_m + band.anchor_m, alternate.tower_distances[leg.tower - 1]),
 				"Rebasing changed tower %d" % leg.tower)
 		start = finish
+
+
+# This campaign used to generate a single crossing for the four approaches
+# to 03–06. Check its rebased layout, including the shorter entry from Dunes.
+func _check_short_fractures() -> void:
+	var plan := preload("res://resources/campaign_biomes.tres").build(1633976183)
+	var visit := plan.for_tower(3)
+	_check(visit.biome == Biome.FRACTURED_WASTELAND and visit.legs.size() == 4, "Changed Fractures test seed")
+	if failed:
+		return
+	var band := Terrain.Band.new(visit, Terrain.Band.boundary_after(plan.for_tower(2)),
+			Terrain.Band.boundary_after(visit))
+	var layout := band.layout
+	var course := Terrain.Fractures.Course.new(layout.seed_value, layout.tower_offsets(), layout)
+	_check_fractures(layout, course)
+
+
+func _check_fractures(visit: Terrain.World.Route.Stretch, course: Terrain.Fractures.Course) -> void:
+	var field := Terrain.Fractures.CourseField.new(visit.seed_value, course)
+	var previous_end := 0.0
+	_check(course.platforms.size() == course.crossings.size() + 1, "Missing combat shelf")
+	for crossing in course.crossings:
+		_check(crossing.center - crossing.radius >= previous_end - 0.01, "Overlapping fracture shores")
+		previous_end = crossing.center + crossing.radius
+		_check(visit.regions.order.has(crossing.region), "Omitted crossing reappeared")
+		for fork in crossing.forks:
+			_check(fork.rideable() and fork.extent < crossing.radius, "Unsafe fracture fork")
+		_check(crossing.ramps.size() >= 4, "Missing jump route")
+		for ramp in crossing.ramps:
+			_check(not ramp.slab.joined.has(ramp.target), "Filled fracture jump")
+			var gap := ramp.lip.lerp(ramp.target, 0.12)
+			var weight := field.badlands_weight(gap.x, gap.y)
+			_check(field.excavation(Vector3(gap.x, 0, gap.y), weight) == field.CHASM_DEPTH, "Buried launch gap")
+	for leg in visit.legs:
+		var crossing := course.crossing((leg.start_m + leg.end_m) * 0.5)
+		_check(crossing.center - crossing.radius >= leg.start_m - 0.01
+				and crossing.center + crossing.radius <= leg.end_m + 0.01,
+				"No complete crossing before Tower %d" % leg.tower)
+		for dx in range(0, int(Terrain.World.Route.TOWER_DEPARTURE_M) + 1, 5):
+			var p := Vector3(-leg.end_m - dx, 0, 0)
+			_check(field.excavation(p, field.badlands_weight(p.x, p.z)) == 0, "Unsafe tower departure")
 
 
 func _check_towers(spawner: Node) -> void:
@@ -104,14 +179,7 @@ func _check_geography(region: Terrain.Ground) -> void:
 		if region.plan.reaches.size() >= geography.order.size():
 			_check(order == geography.order, "Canyon sections ignore regional order")
 	elif region is Terrain.Fractures:
-		var previous := -INF
-		for crossing in region.course.crossings:
-			_check(crossing.center - previous >= 1479.99, "Overlapping fracture shores")
-			previous = crossing.center
-			_check(geography.order.has(crossing.region), "Omitted crossing reappeared")
-			_check(crossing.ramps.size() >= 2, "Missing jump route")
-			for ramp in crossing.ramps:
-				_check(not ramp.slab.joined.has(ramp.target), "Filled fracture jump")
+		_check_fractures(visit, region.course)
 
 
 func _check_dune_palette(key: Vector2i) -> void:
@@ -132,11 +200,18 @@ func _check_dune_palette(key: Vector2i) -> void:
 
 
 func _run() -> void:
+	_check_stream_rows()
 	_check_recipe()
+	_check_short_fractures()
 	var main := Main.instantiate()
 	root.add_child(main)
 	current_scene = main
 	var world := main.get_node("SubViewport/GameWorld")
+	var env: Environment = world.get_node("WorldEnvironment").environment
+	var source := preload("res://assets/environment/game_world_env.tres")
+	_check(env != source and env.ssao_enabled and not env.ssil_enabled and not env.ssr_enabled,
+			"Campaign should keep contact shading without the two screen-space lighting passes")
+	_check(source.ssil_enabled and source.ssr_enabled, "Campaign changed the shared menu lighting")
 	wind = world.get_node("WindStreaks")
 	ground = world.get_node("TerrainManager")
 	board = world.get_node("PlayerRig/Glider")
@@ -196,24 +271,47 @@ func _drive_across(index: int) -> void:
 	if failed:
 		return
 	var before := ground.region_at_x(board.global_position.x)
+	var boosting := OS.get_cmdline_user_args().has("--boost")
+	if boosting:
+		# Preview jumps preserve the previous crossing's battery state.
+		board._charge = Board.CHARGE_MAX
+		board._overheat_timer = 0.0
+		board.set_boost_unlocked(true)
 	Input.action_press("move_forward")
 	var speed := INF
 	var max_vertical := 0.0
 	for frame in 960:
 		await process_frame
+		var here := ground.chunk_at(ground._world_to_chunk(board.global_position))
+		if not here or here.get_meta("collision_pending", true):
+			_check(false, "Incomplete collision under the rider at %s" % board.global_position)
+			break
 		var remaining := west + board.global_position.x
+		if boosting and remaining < 105.0 and not Input.is_action_pressed("boost"):
+			Input.action_press("boost")
 		if absf(remaining) < 15.0:
+			if boosting and not board._was_boost_active:
+				_check(false, "Boost ended before crossing at %d m" % west)
+				break
 			speed = minf(speed, board.get_horizontal_speed())
 			max_vertical = maxf(max_vertical, absf(board.linear_velocity.y))
 		if remaining < -35.0 or board.is_run_ended() or paused:
 			break
 	Input.action_release("move_forward")
+	if boosting:
+		Input.action_release("boost")
 	var after := ground.region_at_x(board.global_position.x)
 	_check(after != before and board._region == after, "Failed to cross at %d m" % west)
 	_check(board.get_collision_mask_value(1) == (after != null), "Incorrect terrain collision mask")
 	_check(not paused and not board.is_run_ended() and is_finite(speed) and speed > 8 and max_vertical < 6,
 		"Lost momentum or launched at %d m" % west)
 	_check(ground.spawn_progress() == 1.0, "Missing nearby colliders at %d m" % west)
+	for region in [before, after]:
+		if region is Terrain.Canyons:
+			_check(region._resident.get_area() <= 25 and region._active_chunks.size() <= 25,
+					"Canyon exceeds the five-by-five playable window")
+			_check(region._resident.get_center().y == ground._stream_row,
+					"Canyon discarded the campaign's buffered row")
 	var east := Vector2i(roundi(-west / Terrain.CHUNK_SIZE), 0)
 	if before is Terrain.Badlands or after is Terrain.Badlands:
 		_check_badlands_corner(east.x + (1 if before is Terrain.Badlands else -1))

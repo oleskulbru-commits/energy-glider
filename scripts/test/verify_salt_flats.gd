@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## godot --headless --fixed-fps 60 --script res://scripts/test/verify_salt_flats.gd
-const COURSE := preload("res://scenes/test/salt_flats_test.tscn")
+const Fixture := preload("res://scripts/test/terrain_fixture.gd")
 const Crossing := preload("res://scripts/test/salt_flats_test.gd")
 const Basin := preload("res://scripts/test/salt_flats_terrain.gd")
 const Whirl := preload("res://scripts/test/salt_whirl.gd")
@@ -40,7 +40,7 @@ func _press(key: Key) -> void:
 
 
 func _run() -> void:
-	var scene := COURSE.instantiate()
+	var scene := Fixture.salt_flats()
 	root.add_child(scene)
 	current_scene = scene
 	course = scene.get_node("SubViewport/Course")

@@ -4,6 +4,7 @@
 [ext_resource type="Script" uid="uid://gkw488qdpgi3" path="res://scripts/enemies/crawler_anim_controller.gd" id="2_anim"]
 [ext_resource type="Script" path="res://scripts/enemies/crawler_sand_footsteps.gd" id="3_footsteps"]
 [ext_resource type="Material" path="res://assets/materials/enemies/crawler_shell.res" id="4_shell"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/crawler.res" id="5_mesh"]
 
 [node name="CrawlerSkin" type="Node3D" unique_id=215302053]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.022922814, 0)
@@ -12,6 +13,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.022922814, 0)
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, -0.006, 0)
 
 [node name="Crawler_Model" parent="Model/Crawler_Skeleton/Skeleton3D" index="0"]
+mesh = ExtResource("5_mesh")
 surface_material_override/0 = ExtResource("4_shell")
 
 [node name="DigDustAnchor" type="Marker3D" parent="."]

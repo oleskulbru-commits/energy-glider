@@ -6,6 +6,7 @@ shader_type spatial;
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
 
 uniform sampler2D weathering : repeat_enable, filter_nearest;
+uniform sampler2D sediment_mask : repeat_enable, filter_linear;
 uniform sampler2D eroded_color : source_color, repeat_enable, filter_nearest_mipmap;
 uniform sampler2D eroded_surface : repeat_enable, filter_nearest_mipmap;
 uniform sampler2D scree_color : source_color, repeat_enable, filter_nearest_mipmap;
@@ -19,6 +20,7 @@ uniform bool weathered = true;
 uniform vec3 region_edges;
 uniform bool reverse_middle = false;
 uniform bool distant_headlands = false;
+instance uniform bool overhead_span = false;
 uniform float exit_skyline_center;
 uniform float entry_skyline_center = -256.0;
 
@@ -30,18 +32,35 @@ void vertex() {
 	p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	surface_normal = MODEL_NORMAL_MATRIX * NORMAL;
 	local_y = VERTEX.y * length(MODEL_MATRIX[1].xyz);
-	// Keep the silhouette in place across the 768-1024 m streaming boundary.
-	// Overlap the two opaque surfaces before lowering the coarse one.
-	float mouth = min(abs(p.x - entry_skyline_center), abs(p.x - exit_skyline_center));
-	if (region_edges.x > 0.0 && mouth <= 1280.0) {
-		float edge = max(mouth, abs(p.z));
-		float coverage = 1.0 - smoothstep(1030.0, 1280.0, edge);
-		float range_m = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xz, p.xz);
-		float amount = distant_headlands
-			? 1.0 - coverage * smoothstep(500.0, 625.0, range_m)
-			: coverage * smoothstep(635.0, 752.0, range_m);
-		float drop = amount * max(p.y + 80.0, 0.0) + (distant_headlands ? 2.0 : 0.0);
-		VERTEX -= inverse(mat3(MODEL_MATRIX)) * vec3(0.0, drop, 0.0);
+	// The camera and shadow passes must agree on the handoff. Two full
+	// 256 m tiles are always resident, including when looking backwards.
+	if (region_edges.x > 0.0 && !overhead_span) {
+		vec2 eye = MAIN_CAM_INV_VIEW_MATRIX[3].xz;
+		if (cliff_overlay) {
+			// Retract the inset ledges into the walls before their tile retires.
+			float distance_m = distance(eye, MODEL_MATRIX[3].xz);
+			VERTEX *= 1.0 - smoothstep(325.0, 465.0, distance_m);
+		} else {
+			float range_m = distance(eye, p.xz);
+			float mouth = min(abs(p.x - entry_skyline_center), abs(p.x - exit_skyline_center));
+			float wings = 1.0 - smoothstep(1030.0, 1280.0, max(mouth, abs(p.z)));
+			float end = max(p.x - entry_skyline_center, exit_skyline_center - p.x);
+			float strip = (1.0 - smoothstep(512.0, 640.0, abs(p.z))) * (1.0 - smoothstep(1030.0, 1280.0, end));
+			float coverage = max(wings, strip);
+			float below = max(p.y + 80.0, 0.0);
+			if (distant_headlands) {
+				float visible = coverage * smoothstep(315.0, 410.0, range_m);
+				visible *= 1.0 - smoothstep(1850.0, 2450.0, range_m);
+				VERTEX.y -= (1.0 - visible) * below + 1.5;
+			} else {
+				// Match the coarse triangle before relinquishing the surface.
+				float join = coverage * smoothstep(290.0, 430.0, range_m);
+				VERTEX.y = mix(VERTEX.y, UV.x, join);
+				VERTEX.y -= coverage * smoothstep(431.0, 486.0, range_m) * below;
+			}
+			// Keep the world-space strata level as the two grids converge.
+			p.y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+		}
 	}
 	// Only the terrain carries the biome blend and gravel mask.
 	if (cliff_overlay) {
@@ -127,14 +146,12 @@ float deposit_mask(vec2 uv, float feather) {
 	if (feather <= 0.001) {
 		return texture(weathering, uv).r;
 	}
-	vec2 size = vec2(textureSize(weathering, 0));
-	vec2 q = uv * size - 0.5;
-	vec2 weight = mix(step(vec2(0.5), fract(q)), fract(q), feather);
-	vec2 a = (floor(q) + 0.5) / size;
-	vec2 b = a + 1.0 / size;
-	float lo = mix(texture(weathering, a).r, texture(weathering, vec2(b.x, a.y)).r, weight.x);
-	float hi = mix(texture(weathering, vec2(a.x, b.y)).r, texture(weathering, b).r, weight.x);
-	return mix(lo, hi, weight.y);
+	// The same noise texture has a second sampler just for these deposits.
+	// Moving from the nearest texel centre to uv gives the original weights
+	// on both axes with one bilinear lookup.
+	vec2 size = vec2(textureSize(sediment_mask, 0));
+	vec2 center = (floor(uv * size) + 0.5) / size;
+	return texture(sediment_mask, mix(center, uv, feather)).r;
 }
 
 // Crossfade the deposits in the wash where the two streams meet.
@@ -166,8 +183,14 @@ void fragment() {
 	if (!cliff_overlay) {
 		n = normalize(mix(n, face, 0.35 * steep * region));
 	}
-	float loose = mix(1.0, 0.44 * (1.0 - steep), region);
-	GroundSand layer = ground_sand(p, n, length(VERTEX), COLOR.r, loose);
+	// Even with the lowest stain, n.y <= 0.62 gives the rock mask at least
+	// 0.30, past its 0.29 cutoff. Above 26 m the drift cannot expose sand.
+	bool solid_rock = cliff_overlay || (region >= 1.0 && (steep >= 1.0 || n.y <= 0.62));
+	GroundSand layer = GroundSand(0.0, vec3(0.0), vec3(0.0), 1.0, 1.0, 0.0);
+	if (!solid_rock || loose_rock || p.y < 26.0 || crossing.x != 0.0) {
+		float loose = mix(1.0, 0.44 * (1.0 - steep), region);
+		layer = ground_sand(p, n, length(VERTEX), COLOR.r, loose);
+	}
 	vec3 base = layer.color;
 	vec3 detail = layer.relief;
 	float roughness = layer.roughness;
@@ -196,7 +219,7 @@ void fragment() {
 
 		float scour = 0.0;
 		float gravel_bar = 0.0;
-		if (riverbed) {
+		if (floor_mix > 0.0) {
 			vec2 across = vec2(p.z) - UV2;
 			float flow = river_silt(across, 0.24 * stain + 0.043 * silt, wash);
 			float pale = smoothstep(0.34, 0.73, flow);

@@ -25,7 +25,8 @@ class Cell:
 
 
 class Course:
-	const DEPARTURE := 55.0
+	const REFERENCE_PAD_M := 55.0
+	var departure_m := 0.0
 	var region_edges: Vector4
 	var geography: Route.Regions
 	var radius := BLEND_RADIUS
@@ -45,6 +46,7 @@ class Course:
 	var cells: Dictionary[Vector2i, Cell] = {}
 
 	func plan_visit(visit: Route.Stretch) -> void:
+		departure_m = Route.TOWER_DEPARTURE_M
 		length_m = visit.length_m
 		region_edges = Vector4(0.175, 0.42, 0.664, 0.85) * length_m
 		geography = visit.regions
@@ -116,7 +118,8 @@ class Course:
 	# The tower menu releases the board west of the base, facing west.
 	# Give it room to turn toward either fork before the banks rise.
 	func pad_distance(p: Vector2, tower: Vector2) -> float:
-		var nearest := Geometry2D.get_closest_point_to_segment(p, tower, tower + Vector2.LEFT * DEPARTURE)
+		var end := tower + Vector2.LEFT * maxf(REFERENCE_PAD_M, departure_m)
+		var nearest := Geometry2D.get_closest_point_to_segment(p, tower, end)
 		return p.distance_to(nearest)
 
 	# Apply the same setback to cap edges, full cliff faces and loose rock.
@@ -155,8 +158,9 @@ class Course:
 				for arch in arches:
 					if box.grow(221).has_point(arch):
 						cell.arches.append(arch)
+				var pads := box.grow(120.0).grow_side(SIDE_RIGHT, maxf(REFERENCE_PAD_M, departure_m))
 				for tower in towers:
-					if box.grow(120 + DEPARTURE).has_point(tower):
+					if pads.has_point(tower):
 						cell.towers.append(tower)
 				cells[key] = cell
 
@@ -221,7 +225,7 @@ func _init(seed_value: int, shared: Course = null, visit: Route.Stretch = null,
 			continue
 		var root := Vector2(-west, rng.randf_range(170, 405) * side)
 		course.spurs.append(Plan.Spur.new(rng, root, side))
-	course.routes = Routes.new(rng, _natural_relief, course.ridges, course.towers)
+	course.routes = Routes.new(rng, _natural_relief, course.ridges, course.towers, course.departure_m)
 	_place_arches(rng, visit)
 	_place_mesas(rng)
 	_place_scarps()
@@ -334,6 +338,13 @@ func _fits(m: Plan.Mesa) -> bool:
 	for tower in course.towers:
 		if m.clearance(tower) < 114:
 			return false
+		# Mesa caps rise independently of the rock carved by pad_distance.
+		# Keep the whole ramp and landing clear of the generated exit.
+		if course.departure_m > 0.0:
+			var nearest := Geometry2D.get_closest_points_between_segments(
+					tower, tower + Vector2.LEFT * course.departure_m, m.start, m.finish)
+			if nearest[0].distance_to(nearest[1]) < m.half_width + 36.0:
+				return false
 	for arch in course.arches:
 		if m.clearance(arch) < 124:
 			return false

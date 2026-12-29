@@ -229,8 +229,7 @@ func _landforms(bounds: Rect2, plan: Plan) -> void:
 	# A span belongs to exactly one chunk even when it crosses several seams.
 	for span in plan.spans:
 		if bounds.has_point(Vector2(-span.west, span.z)):
-			var scale := Basis.from_scale(Vector3(span.length * 0.01, 1.0, span.radius * 0.01))
-			_add(Detail.ROOF + span.kind, Transform3D(scale, Vector3(-span.west, span.soffit, span.z)))
+			_add(Detail.ROOF + span.kind, span.placement())
 	for i in plan.reaches.size():
 		var reach := plan.reaches[i]
 		if reach.finish < -bounds.end.x or reach.start > -bounds.position.x:

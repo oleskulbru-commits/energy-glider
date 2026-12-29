@@ -15,6 +15,8 @@ const TerraformWeather := preload("res://scripts/world/terraform_weather.gd")
 
 @export var sun_path: NodePath
 @export var world_environment_path: NodePath
+## Keep the environment's optional screen-space lighting passes on preview scenes.
+@export var use_screen_space_bounce_and_reflections := true
 @export var heat_wind_path: NodePath
 @export var day_phase_sec := 240.0
 @export var night_phase_sec := 240.0
@@ -226,6 +228,11 @@ func _ensure_visual_bindings() -> void:
 			# different clocks. Keep their fog and sky uniforms independent.
 			env = env.duplicate()
 			env.sky = env.sky.duplicate()
+			# Apply only to this viewport. The campaign keeps ambient occlusion,
+			# sky reflections and the Salt Flats' dedicated reflection viewport.
+			if not use_screen_space_bounce_and_reflections:
+				env.ssil_enabled = false
+				env.ssr_enabled = false
 			_environment.environment = env
 			_classic_sky = _sky_material.duplicate()
 			_mars_sky = _mars_material(MARS_SHADER)

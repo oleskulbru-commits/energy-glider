@@ -113,16 +113,19 @@ struct GroundSand {
 
 // Keep a copy of the sand below the biome-specific surface. At a crossing
 // we can then lay down the next minerals without evaluating the dunes twice.
-GroundSand ground_sand(vec3 pos, vec3 n, float distance_m, float coverage, float loose) {
+GroundSand ground_sand(vec3 pos, vec3 n, float distance_m, float coverage, float loose, vec4 banks) {
 	float weight = crossing_weight(pos, n, coverage);
-	vec4 banks = vec4(0.0);
 	if (weight > 0.0 && distance_m < 142.0) {
-		banks = dune_banks(pos) * weight;
+		banks = mix(banks, dune_banks(pos), weight);
 	}
 	vec3 color, bump;
 	float grain, ao;
 	dune_bed(pos, n, distance_m, banks, mix(loose, 1.0, weight), color, bump, grain, ao);
 	return GroundSand(distance_m, color, bump, grain, ao, weight);
+}
+
+GroundSand ground_sand(vec3 pos, vec3 n, float distance_m, float coverage, float loose) {
+	return ground_sand(pos, n, distance_m, coverage, loose, vec4(0.0));
 }
 
 float apply_crossing(vec3 pos, GroundSand layer,

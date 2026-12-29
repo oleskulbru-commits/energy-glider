@@ -20,6 +20,11 @@ const HEIGHT_FOLLOW_RATE := 4.0
 const KITE_HOLD_M := 40.0
 const CUBE_SIZE_M := 1.4
 const DRONE_SIZE_MULT := 4.0
+# Enclose the hitbox even while banking or pitching toward a target.
+const HULL_RADIUS_M := CUBE_SIZE_M * DRONE_SIZE_MULT * 0.5 * sqrt(3.0)
+const CLIFF_LOOKAHEAD_SEC := 0.65
+const CLIFF_PROBE_STEP_M := 2.0
+const CLIFF_CLIMB_MPS := 80.0
 const BASE_MOVE_SPEED_MPS := 15.0
 const DRONE_MIN_LEVEL := 5
 const AIR_TARGETING_ENTER_SEC := 1.0
@@ -49,6 +54,9 @@ var _cube_color := Color(0.85, 0.15, 0.12)
 var _airborne_time := 0.0
 var _grounded_time := 0.0
 var _flight_heading := Vector3(-1.0, 0.0, 0.0)
+var _lead_xz := Vector2.INF
+var _crest_xz := Vector2.ZERO
+var _crest_height := -INF
 var invulnerable := false
 var never_despawn := false
 var _damage_sparks: GPUParticles3D
@@ -287,18 +295,52 @@ static func rotate_heading_toward(
 	return cur.rotated(Vector3.UP, turn).normalized()
 
 
+static func flight_ground_y(world: Vector3, terrain: TerrainManager) -> float:
+	if terrain == null:
+		return 0.0
+	world.y = terrain.sample_height(world.x, world.z)
+	var cliffs := terrain.formation_clearance_at(world.x)
+	return cliffs.flight_surface(world, HULL_RADIUS_M) if cliffs else world.y
+
+
 func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
-	var ground := 0.0
-	if _terrain != null:
-		ground = _terrain.sample_height(global_position.x, global_position.z)
-	var cruise_y := ground + CRUISE_HEIGHT_M
-	var target_y := cruise_y
+	var p := global_position
+	var ground := flight_ground_y(p, _terrain)
+	var target_y := ground + CRUISE_HEIGHT_M
 	if _target != null and is_instance_valid(_target):
-		target_y = maxf(cruise_y, _target.global_position.y)
+		target_y = maxf(target_y, _target.global_position.y)
 	if instant:
+		_lead_xz = Vector2.INF
+		_crest_height = -INF
 		global_position.y = target_y
 		return
-	global_position.y = move_toward(global_position.y, target_y, HEIGHT_FOLLOW_RATE * delta)
+	if _terrain and _terrain.formation_clearance_at(p.x):
+		global_position.y = _follow_cliffs(ground, target_y, delta)
+	else:
+		global_position.y = move_toward(p.y, target_y, HEIGHT_FOLLOW_RATE * delta)
+
+
+func _follow_cliffs(ground: float, target_y: float, delta: float) -> float:
+	# Refresh the prediction by distance, but check the hull itself every tick
+	# so sharp turns and newly streamed ledges cannot leave us inside rock.
+	if velocity.length_squared() > 1.0:
+		var ahead := global_position + velocity * CLIFF_LOOKAHEAD_SEC
+		var at := Vector2(ahead.x, ahead.z)
+		if at.distance_squared_to(_lead_xz) >= CLIFF_PROBE_STEP_M * CLIFF_PROBE_STEP_M:
+			_lead_xz = at
+			var height := flight_ground_y(ahead, _terrain) + CRUISE_HEIGHT_M
+			# A thin ridge can slip between the lead probe and the hull.
+			# Hold its height until we pass it or turn away.
+			var here := Vector2(global_position.x, global_position.z)
+			var near := Geometry2D.get_closest_point_to_segment(_crest_xz, here, at)
+			if height >= _crest_height or near.distance_squared_to(_crest_xz) > HULL_RADIUS_M * HULL_RADIUS_M:
+				_crest_xz = at
+				_crest_height = height
+		target_y = maxf(target_y, _crest_height)
+	var rise := target_y - global_position.y
+	var rate := clampf(rise * 5.0 if rise > 0.0 else -rise * 1.5, HEIGHT_FOLLOW_RATE, CLIFF_CLIMB_MPS)
+	var next_y := move_toward(global_position.y, target_y, rate * delta)
+	return maxf(ground + HULL_RADIUS_M + 0.25, next_y)
 
 
 func _face_target() -> void:

@@ -74,14 +74,12 @@ func _ready() -> void:
 	_far_material.shader = SAND_SHADER
 	_far_material.set_shader_parameter("field_width", FAR_WIDTH)
 	_far_material.set_shader_parameter("distant", true)
-	_far_material.set_shader_parameter("sand_noise", SAND_NOISE)
 	_far_material.set_shader_parameter("cell_m", FAR_CELL_M)
 	_far_material.set_shader_parameter("ground", _far.texture)
 	_dust_material.shader = DUST_SHADER
 	for material in [_material, _dust_material]:
 		material.set_shader_parameter("cell_m", CELL_M)
 		material.set_shader_parameter("ground", _near.texture)
-		material.set_shader_parameter("sand_noise", SAND_NOISE)
 
 	# Segments let each stream bend with the slope instead of facing the camera.
 	var strip := PlaneMesh.new()
@@ -97,6 +95,11 @@ func _ready() -> void:
 	_setup_batch(_far_sand, wide_strip, _far_material, FAR_STREAMS, 1, FAR_WIDTH)
 	_sand.add_child(_far_sand)
 	_setup_plumes()
+	# Stretching the 128px mip along even a nearby stream leaves 40 cm steps.
+	# Use the full pattern at both distances, independently of the sand grid.
+	for material in [_material, _dust_material, _far_material, _plume_material]:
+		material.set_shader_parameter(&"sand_noise", SAND_NOISE)
+		material.set_shader_parameter(&"full_resolution_noise", true)
 	if close_up:
 		for material in [_material, _dust_material, _plume_material]:
 			material.set_shader_parameter(&"close_up_texels_per_m", Density.CHARACTER)
@@ -112,9 +115,10 @@ func _ready() -> void:
 func _setup_plumes() -> void:
 	# Use world-space anchors even as the parent moves with the rider.
 	var plume_strip := PlaneMesh.new()
-	# A narrow lens reveals the triangle edges as the plume bends.
-	plume_strip.subdivide_width = 19 if close_up else 7
-	plume_strip.subdivide_depth = 3 if close_up else 0
+	# Subdivide across the height too so bending a long plume doesn't
+	# crease its wisps along a single diagonal from base to tip.
+	plume_strip.subdivide_width = 19 if close_up else 15
+	plume_strip.subdivide_depth = 3 if close_up else 1
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
@@ -124,7 +128,6 @@ func _setup_plumes() -> void:
 	batch.instance_count = side * side
 	batch.visible_instance_count = 0
 	_plume_material.shader = PLUME_SHADER
-	_plume_material.set_shader_parameter(&"sand_noise", SAND_NOISE)
 	_plumes.name = "CrestPlumes"
 	_plumes.top_level = true
 	_plumes.multimesh = batch
