@@ -283,7 +283,7 @@ func _verify_objective_text() -> void:
 	root.add_child(camera)
 	camera.make_current()
 	hud._update_eon_tracker()
-	_fail_unless(hud._tower_pointer.visible and not hud._eon_tracker.visible, "Guide first pickup with only the tower triangle")
+	_fail_unless(hud._tower_pointer.visible and not hud._eon_tracker.visible, "Guide first pickup with only the tower diamond")
 	_fail_unless(hud._tower_chime.playing, "Chime on first tower guidance")
 	hud._tower_chime.stop()
 	hud._update_eon_tracker()

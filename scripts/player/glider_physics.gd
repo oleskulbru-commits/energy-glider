@@ -139,6 +139,7 @@ class WindMomentum:
 	const ACCEL := 8.0
 	const HOLD_TIME := 2.0
 	const DECAY := 3.0
+	const HEADWIND_RECOVERY_SEC := 1.0
 	var bonus := 0.0
 	var hold := 0.0
 	var exposure := 0.0
@@ -153,7 +154,9 @@ class WindMomentum:
 		if flow != 0.0:
 			# A weakening gust adds less momentum without removing speed already earned.
 			bonus = move_toward(bonus, signf(flow) * MAX_SPEED, ACCEL * absf(flow) * delta)
-			hold = HOLD_TIME
+			hold = HOLD_TIME if bonus > 0.0 else 0.0
+		elif bonus < 0.0:
+			bonus = move_toward(bonus, 0.0, MAX_SPEED * delta / HEADWIND_RECOVERY_SEC)
 		else:
 			var decay_time := maxf(delta - hold, 0.0)
 			hold = maxf(hold - delta, 0.0)

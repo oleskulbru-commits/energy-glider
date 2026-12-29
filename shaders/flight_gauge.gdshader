@@ -40,7 +40,7 @@ void fragment() {
 	light += ticks * strip(radius - 125.0, 2.8, aa) * step(a, 31.0) * 0.76;
 
 	float progress = (33.0 - angle) / 66.0;
-	float gauge = strip(radius - 115.0, 2.25, aa) * step(a, 33.0);
+	float gauge = strip(radius - 115.0, 3.5, aa) * step(a, 33.0);
 	float segment = strip(fract(progress * 22.0) - 0.5, 0.421, aa * 0.125);
 	// During overheat only the inner track and its pointer measure time.
 	float marker = cooling >= 0.0 ? cooling : fill;

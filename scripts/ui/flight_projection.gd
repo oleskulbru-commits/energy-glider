@@ -7,7 +7,11 @@ const ARC := preload("res://shaders/flight_gauge.gdshader")
 const Style := preload("res://scripts/ui/flight_hud_style.gd")
 const WHITE := Color("fff9e9")
 const MINT := Color("8affd3")
+const FULL_HP := Color("b1edc7")
 const ICE := Color("88ebff")
+const BOOST_ORANGE := Color("ffa34d")
+const CHARGING_GREEN := Color("78ff9e")
+const FULL_BLUE := Color("65caff")
 const AMBER := Color("ffdb91")
 const CORAL := Color("ff8969")
 const CRITICAL_RED := Color("ff5658")
@@ -33,6 +37,7 @@ var _adjusting := false
 var _charge := -1
 var _mode := ""
 var _energy_color := ICE
+var _charge_color := FULL_BLUE
 var _solar_phase := -1.0
 var _cooling_progress := -1.0
 var _anchor_x := NAN
@@ -40,9 +45,8 @@ var _steer := 0.0
 var _hit := 0.0
 var _strength := 0.0
 var _heal := 0.0
-const REGEN_SEC := 1.0
-var _regen_total := 0
-var _regen_age := 0.0
+const REGEN_SEC := 0.78
+var _regen_gains: Array[Vector2] = [] # Actual HP gained and age in seconds.
 var _reduced := false
 var _hud_scale := 1.0
 
@@ -87,7 +91,7 @@ func preferences(factor: float, reduced: bool) -> void:
 
 
 func reset_motion() -> void:
-	_regen_total = 0
+	_regen_gains.clear()
 	queue_redraw()
 	_anchor_x = NAN
 	_hit = 0.0
@@ -123,19 +127,16 @@ func _healed(_amount: int) -> void:
 
 
 func _regenerated(amount: int) -> void:
-	# Count up in one spot without restarting the rise on every point.
-	if _regen_total == 0 or _regen_age >= 0.8:
-		_regen_age = 0.0
-		_regen_total = 0
-	_regen_total += amount
+	_regen_gains.append(Vector2(amount, 0.0))
 	queue_redraw()
 
 
 func _feedback(delta: float) -> void:
-	if _regen_total > 0:
-		_regen_age += delta
-		if _regen_age >= REGEN_SEC:
-			_regen_total = 0
+	if not _regen_gains.is_empty():
+		for i in range(_regen_gains.size() - 1, -1, -1):
+			_regen_gains[i].y += delta
+			if _regen_gains[i].y >= REGEN_SEC:
+				_regen_gains.remove_at(i)
 		queue_redraw()
 	if _heal > 0.0:
 		_heal = maxf(0.0, _heal - delta / HEAL_SEC)
@@ -168,7 +169,7 @@ func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, solar: b
 	position = Vector2(x, screen.y * HEIGHT_RATIO)
 	scale = Vector2.ONE * zoom
 	_feedback(delta)
-	_read_drive(board)
+	_read_drive(board, solar)
 	_update_hints(board, delta)
 	_update_energy_effects(board, solar, delta)
 
@@ -212,7 +213,7 @@ func _update_hints(board: GliderPlayer, delta: float) -> void:
 	queue_redraw()
 
 
-func _read_drive(board: GliderPlayer) -> void:
+func _read_drive(board: GliderPlayer, solar: bool) -> void:
 	var speed := roundi(board.get_travel_speed())
 	var charge := roundi(board.get_charge_ratio() * 100.0)
 	var mode := ""
@@ -228,8 +229,18 @@ func _read_drive(board: GliderPlayer) -> void:
 		mode = "EMPTY"
 	if mode != "COOLING" and charge < 20:
 		color = AMBER if charge > 0 else CORAL
-	if _speed == speed and _charge == charge and _mode == mode and _energy_color == color:
+	var percent_color := WHITE
+	if mode == "COOLING" or charge <= 0:
+		percent_color = CRITICAL_RED
+	elif mode == "BOOST":
+		percent_color = BOOST_ORANGE
+	elif charge >= 100:
+		percent_color = FULL_BLUE
+	elif solar or (board.get_battery_ratio() > 0.0 and not board._is_daytime()):
+		percent_color = CHARGING_GREEN
+	if _speed == speed and _charge == charge and _mode == mode and _energy_color == color and _charge_color == percent_color:
 		return
+	_charge_color = percent_color
 	_speed = speed
 	_charge = charge
 	_mode = mode
@@ -268,16 +279,16 @@ func _draw() -> void:
 	draw_set_transform(Vector2(-172 - GAP, 0), 0.085)
 	var hp_size := 48 if _hp >= 100 else 56
 	var width := Style.FONT.get_string_size(str(_hp), HORIZONTAL_ALIGNMENT_LEFT, -1, hp_size).x
-	_text(str(_hp), -width * 0.5, 4, hp_size, WHITE)
+	_text(str(_hp), -width * 0.5, 4, hp_size, FULL_HP if _hp_ratio == 1.0 else WHITE)
 	draw_rect(Rect2(-25, 25, 17, 3), life)
 	draw_rect(Rect2(-18, 18, 3, 17), life)
 	_text("HP", -3, 34, 22, life)
-	if _regen_total > 0:
-		var t := _regen_age / REGEN_SEC
-		var alpha := 1.0 - smoothstep(0.8, 1.0, t)
-		var y := -56.0 if _reduced else -56.0 - 76.0 * t * (2.0 - t)
+	for gain in _regen_gains:
+		var t := gain.y / REGEN_SEC
+		var alpha := smoothstep(0.0, 0.09, t) * (1.0 - smoothstep(0.48, 1.0, t))
+		var y := -56.0 if _reduced else -56.0 - 96.0 * t
 		var x := -20.0
-		var value := "+%d" % _regen_total
+		var value := "+%d" % int(gain.x)
 		_text(value, x + 2, y + 2, 36, Color(0.02, 0.12, 0.08, alpha))
 		_text(value, x, y, 36, Color("62ff99", alpha))
 	if critical:
@@ -298,7 +309,9 @@ func _draw() -> void:
 		Vector2(-19, 16), Vector2(-14, 16), Vector2(-18, 25), Vector2(-15, 25),
 		Vector2(-24, 39), Vector2(-21, 30), Vector2(-25, 30)
 	]), _energy_color)
-	_text("%d%%" % _charge, -3, 35, 22, _energy_color)
+	var percent := "%d%%" % _charge
+	_text(percent, -1, 40, 30, Color("071121ad"))
+	_text(percent, -3, 38, 30, _charge_color)
 	if not _mode.is_empty():
 		var mode_width := Style.FONT.get_string_size(_mode, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
 		_text(_mode, -mode_width * 0.5, 80, 22, _energy_color)

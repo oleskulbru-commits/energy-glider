@@ -1,6 +1,9 @@
 class_name CompassBar
 extends Control
 
+const TOWER_COLOR := Color("88ebff")
+const EON_COLOR := Color("f5a6ff")
+
 const FONT := preload("res://scripts/ui/flight_hud_style.gd").FONT
 const VISIBLE_DEGREES := 120.0
 const TICK_STEP_DEG := 15
@@ -150,11 +153,11 @@ func _draw() -> void:
 		return
 	for bearing in outpost_bearings:
 		if typeof(bearing) == TYPE_FLOAT or typeof(bearing) == TYPE_INT:
-			_marker(float(bearing), Color("88ebff"), unit)
+			_marker(float(bearing), TOWER_COLOR, unit)
 	if not is_nan(poi_bearing_rad):
 		_marker(poi_bearing_rad, gold, unit)
 	if not is_nan(eon_bearing_rad):
-		_marker(eon_bearing_rad, Color("f5a6ff"), unit)
+		_marker(eon_bearing_rad, EON_COLOR, unit)
 
 
 func _marker(bearing: float, color: Color, unit: float) -> void:
@@ -163,9 +166,19 @@ func _marker(bearing: float, color: Color, unit: float) -> void:
 		return
 	var x := size.x * (0.5 + offset / VISIBLE_DEGREES)
 	var p := Vector2(x, RULE_Y * unit)
+	draw_marker(self, p, color, unit)
+
+
+static func draw_marker(canvas: CanvasItem, p: Vector2, color: Color, unit: float, direction := Vector2.ZERO) -> void:
 	var radius := 5.0 * unit
 	var diamond := PackedVector2Array([p + Vector2.UP * radius, p + Vector2.RIGHT * radius,
 		p + Vector2.DOWN * radius, p + Vector2.LEFT * radius])
-	draw_colored_polygon(diamond, Color("0a1426a6"))
+	canvas.draw_colored_polygon(diamond, Color("0a1426a6"))
 	diamond.append(diamond[0])
-	draw_polyline(diamond, color, maxf(1.1, unit), true)
+	canvas.draw_polyline(diamond, color, maxf(1.1, unit), true)
+	if direction != Vector2.ZERO:
+		var side := direction.orthogonal() * 5.0
+		var base := p + direction * (radius + 4.0)
+		var arrow := PackedVector2Array([base + side, base + direction * 6.0, base - side])
+		canvas.draw_polyline(arrow, Color("10151ed9"), 4.0, true)
+		canvas.draw_polyline(arrow, color, 2.0, true)

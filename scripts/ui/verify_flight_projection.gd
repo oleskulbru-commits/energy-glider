@@ -95,28 +95,24 @@ func _run() -> void:
 		"Reduced motion keeps live values without flicker or sway")
 	_check(is_equal_approx(gauges.scale.x, normal_scale * 1.4), "HUD size preference")
 	_verify_radar(hud)
-	_check(gauges._regen_total == 0, "Ordinary heals do not show regeneration numbers")
+	_check(gauges._regen_gains.is_empty(), "Ordinary heals do not show regeneration numbers")
 	var regen_state := RunUpgradeState.new()
 	root.add_child(regen_state)
 	gauges.preferences(1.0, false)
 	health._regen_lockout = 0.0
 	health.current = health.get_max() - 3
 	regen_state.health_regen_per_sec = 5.0
-	health._process(1.0)
-	health._process(1.0)
+	health._process(0.4)
+	_check(gauges._regen_gains.size() == 1 and gauges._regen_gains[0].x == 2, "Show two HP immediately")
 	hud._update_instruments(0.2)
-	_check(gauges._regen_total == 3, "Show actual regeneration amount")
+	health._process(0.4)
+	health._process(0.4)
+	_check(gauges._regen_gains.size() == 2 and gauges._regen_gains[0].x == 2
+		and gauges._regen_gains[1].x == 1, "Keep +2 and capped +1 independent")
+	hud._update_instruments(0.6)
+	_check(gauges._regen_gains.size() == 1 and gauges._regen_gains[0].x == 1, "Older gain expires first")
 	hud._update_instruments(1.1)
-	_check(gauges._regen_total == 0, "Regeneration numbers expire")
-	health.current -= 10
-	regen_state.health_regen_per_sec = 10.0 / 3.0
-	for i in 3:
-		hud._update_instruments(0.3)
-		health._process(0.3)
-		_check(gauges._regen_total == i + 1, "Rapid healing counts up in one number")
-	hud._update_instruments(0.3)
-	health._process(0.3)
-	_check(gauges._regen_total == 1, "Continuous regeneration starts a fresh total")
+	_check(gauges._regen_gains.is_empty(), "Regeneration numbers expire")
 	regen_state.free()
 	_verify_weapon_tray(hud)
 
@@ -174,6 +170,7 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 	board._overheat_timer = board.THRUSTER_OVERHEAT_DURATION
 	hud._update_instruments(0.1)
 	_check(gauges._charge == 17 and gauges._mode == "COOLING", "Thruster charge and cooldown")
+	_check(gauges._charge_color == gauges.CRITICAL_RED, "Cooling percentage is red")
 	_check(drive.get_shader_parameter("cooling") == 0.0, "Cooldown starts empty")
 	board._update_overheat(board.THRUSTER_OVERHEAT_DURATION * 0.5)
 	hud._update_instruments(0.1)
@@ -183,12 +180,14 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 	board._update_overheat(board.THRUSTER_OVERHEAT_DURATION * 0.5)
 	hud._update_instruments(0.3)
 	var head: float = drive.get_shader_parameter("solar_head")
+	_check(gauges._charge_color == gauges.CHARGING_GREEN, "Solar recharge is green")
 	hud._update_instruments(0.3)
 	_check(drive.get_shader_parameter("cooling") == -1.0 and head > 0 and drive.get_shader_parameter("solar_head") > head,
 		"The solar glint should advance even between charge percentage changes")
 	Input.action_press("boost")
 	hud._update_instruments(0.1)
 	_check(gauges._mode == "BOOST" and drive.get_shader_parameter("solar_head") == -1.0, "No sunlight while boosting")
+	_check(gauges._charge_color == gauges.BOOST_ORANGE, "Active boost is orange")
 	Input.action_release("boost")
 	cycle.time_normalized = 0.9
 	board._battery = 1.0
@@ -196,6 +195,15 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 	hud._update_instruments(0.2)
 	_check(board.get_charge_ratio() > 0.17 and drive.get_shader_parameter("solar_head") == -1.0,
 		"Night battery transfer must not look like solar charging")
+	_check(gauges._charge_color == gauges.CHARGING_GREEN, "Battery transfer is green")
+	board._battery = 0.0
+	hud._update_instruments(0.1)
+	_check(gauges._charge_color == gauges.WHITE, "No recharge source leaves partial charge white")
+	var partial := board._charge
+	board._charge = 0.0
+	hud._update_instruments(0.1)
+	_check(gauges._charge_color == gauges.CRITICAL_RED, "Empty percentage is red")
+	board._charge = partial
 	cycle.time_normalized = 0.2
 	gauges.preferences(1.0, true)
 	hud._update_instruments(0.2)
@@ -209,6 +217,7 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 	hud._update_instruments(0.1)
 	_check(readouts._solar and drive.get_shader_parameter("solar_head") == -1.0,
 		"A full thruster passes solar charging to the battery")
+	_check(gauges._charge_color == gauges.FULL_BLUE, "Full charge is blue")
 	var fill := readouts._battery_fill.material as ShaderMaterial
 	var start: float = fill.get_shader_parameter("pulse_phase")
 	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)

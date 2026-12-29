@@ -3286,11 +3286,17 @@ func _verify_wind_tunnel() -> void:
 		var wind := GliderPhysicsScript.WindMomentum.new()
 		wind.advance(sign_dir, 2.0)
 		_fail_unless(wind.exposure == 1.0, "Both wind directions trigger the rush")
-		wind.advance(0.0, 2.0)
+		if sign_dir < 0.0:
+			wind.advance(0.0, 0.5)
+			_fail_unless(wind.bonus == -7.5, "Headwind fades immediately after exit")
+			wind.advance(0.0, 0.5)
+			_fail_unless(wind.bonus == 0.0, "Headwind clears within one second")
+		else:
+			wind.advance(0.0, 2.0)
+			_fail_unless(wind.bonus == 15.0, "Tailwind holds for two seconds")
+			wind.advance(0.0, 1.0)
+			_fail_unless(wind.bonus == 12.0, "Tailwind fades at three m/s per second")
 		_fail_unless(wind.exposure == 0.0, "Rush clears independently of wind momentum")
-		_fail_unless(wind.bonus == sign_dir * 15.0, "Wind caps and holds for two seconds")
-		wind.advance(0.0, 1.0)
-		_fail_unless(wind.bonus == sign_dir * 12.0, "Wind fades at three m/s per second")
 		var dir := forward * sign_dir
 		var start := center - dir * 46.0
 		start.y = _hover_spawn_y(terrain)

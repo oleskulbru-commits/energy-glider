@@ -83,7 +83,8 @@ var _guide_sample := {}
 var _guide_delay := 0.0
 var _player: GliderPlayer
 var _rescue_marker_active := false
-@onready var _tower_pointer := Polygon2D.new()
+@onready var _tower_pointer := Node2D.new()
+var _tower_arrow := Vector2.ZERO
 @onready var _tower_chime := AudioStreamPlayer.new()
 var _announced_tower := 0
 const TOWER_ARRIVAL_M := 40.0
@@ -334,8 +335,7 @@ func _ready() -> void:
 	add_child(_landing_guide)
 	_landing_guide.draw.connect(_draw_landing_guide)
 	_eon_tracker.draw.connect(_draw_rescue_marker)
-	_tower_pointer.polygon = PackedVector2Array([Vector2(-8, -5), Vector2(8, -5), Vector2(0, 6)])
-	_tower_pointer.color = Color("ffcf75")
+	_tower_pointer.draw.connect(_draw_tower_marker)
 	_tower_pointer.visible = false
 	add_child(_tower_pointer)
 
@@ -676,6 +676,10 @@ func _update_eon_tracker() -> void:
 const RESCUE_LABEL_OFFSET := 40.0
 
 
+func _draw_tower_marker() -> void:
+	CompassBar.draw_marker(_tower_pointer, Vector2.ZERO, CompassBar.TOWER_COLOR, 1.8, _tower_arrow)
+
+
 func _place_tower_pointer(camera: Camera3D, tower: UpgradeTower) -> void:
 	var mesh := tower.get_node_or_null("OutpostVisual/Structure") as MeshInstance3D
 	var roof := tower.global_position
@@ -683,7 +687,7 @@ func _place_tower_pointer(camera: Camera3D, tower: UpgradeTower) -> void:
 		roof = mesh.to_global(Vector3.UP * mesh.get_aabb().end.y)
 	var screen := get_viewport().get_visible_rect().size
 	var margin := Vector2(24, 80)
-	var direction := Vector2.DOWN
+	var direction := Vector2.ZERO
 	if camera.is_position_behind(roof):
 		direction = Vector2.LEFT if camera.to_local(roof).x < 0.0 else Vector2.RIGHT
 		_tower_pointer.position = screen * 0.5 + direction * (screen.x * 0.5 - margin.x)
@@ -691,8 +695,10 @@ func _place_tower_pointer(camera: Camera3D, tower: UpgradeTower) -> void:
 		var point := camera.unproject_position(roof) + Vector2.UP * 14.0
 		_tower_pointer.position = point.clamp(margin, screen - margin)
 		if point != _tower_pointer.position:
-			direction = point - _tower_pointer.position
-	_tower_pointer.rotation = direction.angle() - PI * 0.5
+			direction = (point - _tower_pointer.position).normalized()
+	if direction != _tower_arrow:
+		_tower_arrow = direction
+		_tower_pointer.queue_redraw()
 	_tower_pointer.visible = true
 	if _announced_tower != tower.tower_index:
 		_announced_tower = tower.tower_index
@@ -724,25 +730,7 @@ func _draw_rescue_marker() -> void:
 		return
 	var panel := _eon_tracker
 	var center := Vector2(panel.size.x * 0.5, -RESCUE_LABEL_OFFSET)
-	var shadow := Color("10151ed9")
-	var highlight := Color.WHITE
-	panel.draw_set_transform(center, 0.0, Vector2.ONE * (0.8 * _rescue_scale))
-	# Draw the outline first so the crosshairs meet the ring cleanly.
-	for outline in [true, false]:
-		var ink := shadow if outline else highlight
-		var width := 4.0 if outline else 2.0
-		panel.draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 64, ink, width, true)
-		for axis in [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]:
-			var inset := 1.0 if outline else 0.0
-			panel.draw_line(axis * (13.0 - inset), axis * (27.0 + inset), ink, width, true)
-	panel.draw_set_transform(Vector2.ZERO)
-	if _rescue_arrow != Vector2.ZERO:
-		var side := _rescue_arrow.orthogonal() * 7.0
-		var tip := center + _rescue_arrow * 8.0
-		var base := center - _rescue_arrow * 4.0
-		var arrow := PackedVector2Array([base + side, tip, base - side])
-		panel.draw_polyline(arrow, shadow, 5, true)
-		panel.draw_polyline(arrow, highlight, 2.5, true)
+	CompassBar.draw_marker(panel, center, CompassBar.EON_COLOR, 2.6 * _rescue_scale, _rescue_arrow)
 
 
 func _update_death_overlay() -> void:
