@@ -4,6 +4,7 @@ extends Node
 signal health_changed(current: int, max_health: int)
 signal damaged(amount: int)
 signal healed(amount: int)
+signal regenerated(amount: int)
 signal shield_triggered
 
 const BASE_HEALTH := 50
@@ -85,6 +86,7 @@ func _process(delta: float) -> void:
 	if _is_run_ended() or _death_triggered:
 		return
 	# Wild Regeneration keeps its own cadence during the normal damage lockout.
+	var before_regen := current
 	var state := _upgrade_state()
 	if state != null and state.combat_bonus.immunity > 0.0:
 		state.combat_bonus.immunity = maxf(0.0, state.combat_bonus.immunity - delta)
@@ -96,6 +98,8 @@ func _process(delta: float) -> void:
 	_regen_lockout = float(stepped["lockout"])
 	_regen_accum = float(stepped["accum"])
 	heal(int(stepped["heal"]))
+	if current > before_regen:
+		regenerated.emit(current - before_regen)
 
 
 func _physics_process(delta: float) -> void:

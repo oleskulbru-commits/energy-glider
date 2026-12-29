@@ -40,6 +40,9 @@ var _steer := 0.0
 var _hit := 0.0
 var _strength := 0.0
 var _heal := 0.0
+const REGEN_SEC := 1.0
+var _regen_total := 0
+var _regen_age := 0.0
 var _reduced := false
 var _hud_scale := 1.0
 
@@ -72,6 +75,7 @@ func bind_health(health: PlayerHealth) -> void:
 	health.health_changed.connect(_health_changed)
 	health.damaged.connect(_damaged)
 	health.healed.connect(_healed)
+	health.regenerated.connect(_regenerated)
 	_health_changed(health.get_current(), health.get_max())
 
 
@@ -83,6 +87,8 @@ func preferences(factor: float, reduced: bool) -> void:
 
 
 func reset_motion() -> void:
+	_regen_total = 0
+	queue_redraw()
 	_anchor_x = NAN
 	_hit = 0.0
 	_heal = 0.0
@@ -116,7 +122,21 @@ func _healed(_amount: int) -> void:
 	_heal = 1.0
 
 
+func _regenerated(amount: int) -> void:
+	# Count up in one spot without restarting the rise on every point.
+	if _regen_total == 0 or _regen_age >= 0.8:
+		_regen_age = 0.0
+		_regen_total = 0
+	_regen_total += amount
+	queue_redraw()
+
+
 func _feedback(delta: float) -> void:
+	if _regen_total > 0:
+		_regen_age += delta
+		if _regen_age >= REGEN_SEC:
+			_regen_total = 0
+		queue_redraw()
 	if _heal > 0.0:
 		_heal = maxf(0.0, _heal - delta / HEAL_SEC)
 		_left.set_shader_parameter(&"heal", _heal * (0.35 if _reduced else 1.0))
@@ -252,6 +272,14 @@ func _draw() -> void:
 	draw_rect(Rect2(-25, 25, 17, 3), life)
 	draw_rect(Rect2(-18, 18, 3, 17), life)
 	_text("HP", -3, 34, 22, life)
+	if _regen_total > 0:
+		var t := _regen_age / REGEN_SEC
+		var alpha := 1.0 - smoothstep(0.8, 1.0, t)
+		var y := -56.0 if _reduced else -56.0 - 76.0 * t * (2.0 - t)
+		var x := -20.0
+		var value := "+%d" % _regen_total
+		_text(value, x + 2, y + 2, 36, Color(0.02, 0.12, 0.08, alpha))
+		_text(value, x, y, 36, Color("62ff99", alpha))
 	if critical:
 		_text("CRITICAL", -40, 80, 22, WHITE)
 

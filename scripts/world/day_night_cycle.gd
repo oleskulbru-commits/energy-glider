@@ -57,6 +57,7 @@ var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
 var storm_shadow := 0.0
 var storm_dust := 0.0
+var storm_core := 0.0
 var wrath_cover := 0.0
 var _sky_material: Material
 var _heat: DesertHeat
@@ -291,10 +292,11 @@ func _apply_time_visuals() -> void:
 		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - darkness)
 		_environment.environment.fog_density = lerpf(0.0022, 0.00085, daylight)
 		var env := _environment.environment
-		env.fog_light_color = env.fog_light_color.lerp(Color("aa9988") * lerpf(0.36, 1.0, daylight), smoothstep(0.0, 0.78, storm_dust))
+		env.fog_light_color = env.fog_light_color.lerp(Color("c59565") * lerpf(0.36, 1.0, daylight), smoothstep(0.0, 0.78, storm_dust))
 		env.fog_density += 0.035 * storm_dust * storm_dust
-		env.fog_light_color = env.fog_light_color.lerp(Color("817e80") * lerpf(0.36, 1.0, daylight), wrath_cover)
+		env.fog_light_color = env.fog_light_color.lerp(Color("946c49") * lerpf(0.36, 1.0, daylight), wrath_cover)
 		env.fog_density += 0.016 * storm_dust * wrath_cover
+		env.fog_light_color *= Color.WHITE.lerp(Color(0.92, 0.65, 0.46), storm_core)
 		env.fog_sky_affect = smoothstep(0.0, 0.72, storm_dust)
 		env.ambient_light_energy = 1.0 - 0.63 * storm_shadow
 		env.ambient_light_energy *= 1.0 - 0.38 * wrath_cover

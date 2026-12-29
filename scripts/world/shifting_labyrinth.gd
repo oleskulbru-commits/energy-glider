@@ -1,10 +1,19 @@
 extends Node3D
 
+## Temporary: set true to restore the opening mazes.
+const ENABLED := false
+## Labyrinth verification turns the mazes back on for its own run.
+static var force_enable := false
 var spacing := 58.0
 const START_DISTANCE := 5.0
 const WARNING := 0.35
 const RISE_TIME := 2.2
 const THICKNESS := 8.0
+const HURDLE_HEIGHT := 3.0
+var hurdles: Array[Vector2i] = []
+var popups: Dictionary[Vector2i, Wall] = {}
+const DUST_LEAD := 0.22
+const POPUP_TIME := 0.42
 @export_range(1,3) var difficulty := 1
 var gate_cells: Array[Vector2i] = []
 var currents: Array[ShaderMaterial] = []
@@ -30,7 +39,7 @@ var banks: Node3D
 var entrance: Array[Node3D] = []
 const MOUTH := 64.0
 const REAR := 48.0
-var audio := AudioStreamPlayer.new()
+var audio: AudioStreamPlayer
 var grain_material := StandardMaterial3D.new()
 var armed := true
 var departure_x := INF
@@ -40,6 +49,11 @@ var origin := Vector2.ZERO
 
 
 func _ready() -> void:
+	var pillars := get_node_or_null("../FallingPillars")
+	if (not ENABLED and not force_enable) or (pillars and pillars.enabled):
+		set_physics_process(false)
+		return
+	audio = AudioStreamPlayer.new()
 	grain_material.albedo_color = Color("ca8050")
 	director.attempt_started.connect(_reset)
 	director.player_died.connect(_clear.unbind(1))
@@ -60,6 +74,8 @@ func _ready() -> void:
 
 
 func _clear() -> void:
+	popups.clear()
+	remove_from_group("labyrinth_jumps")
 	entrance.clear()
 	currents.clear()
 	gates.clear()
@@ -138,6 +154,51 @@ func generate() -> void:
 			_line(Vector2i(col+2,next_row), Vector2i(col+3,next_row), true)
 		row = next_row
 	guide.append(exits[0])
+	_place_hurdles()
+
+
+func _place_hurdles() -> void:
+	hurdles.clear()
+	# Pick the first jump on the wind route, then sample all straight runs.
+	var candidates: Array[Vector2i] = []
+	for cell: Vector2i in paths:
+		if cell.x < 2 or paths[cell].size() != 1:
+			continue
+		var step: Vector2i = paths[cell][0]-cell
+		var previous := cell-step
+		if not paths.get(previous,[]).has(cell) or previous in gate_cells:
+			continue
+		var across := Vector2i(-step.y,step.x)
+		if paths.get(cell+across,[]).has(cell) or paths.get(cell-across,[]).has(cell):
+			continue
+		if step == Vector2i.RIGHT and cell in guide:
+			hurdles.append(cell)
+		candidates.append(cell)
+	var first := hurdles[rng.randi_range(0,hurdles.size()-1)]
+	hurdles.assign([first])
+	if difficulty == 1:
+		# Playtest one jump on each branch of each fork, plus two side runs.
+		var laterals: Array[Vector2i] = []
+		for cell in candidates:
+			if cell.x in [3,6,9] and cell != first:
+				hurdles.append(cell)
+			elif cell.x in [2,5,8] and paths[cell][0].x == cell.x:
+				laterals.append(cell)
+		while hurdles.size() < 8 and not laterals.is_empty():
+			var pick: Vector2i = laterals.pop_at(rng.randi_range(0,laterals.size()-1))
+			hurdles.append(pick)
+			for other in laterals.duplicate():
+				if other.x == pick.x:
+					laterals.erase(other)
+		return
+	while hurdles.size() < difficulty+1 and not candidates.is_empty():
+		var cell: Vector2i = candidates.pop_at(rng.randi_range(0,candidates.size()-1))
+		var clear := true
+		for other in hurdles:
+			if cell.distance_to(other) < 2.0:
+				clear = false
+		if clear:
+			hurdles.append(cell)
 
 
 func _point(cell: Vector2i) -> Vector2:
@@ -169,12 +230,84 @@ func _build() -> void:
 		var gate := _bank(_point(junction)+Vector2.LEFT*spacing*0.5, Vector2.DOWN, spacing)
 		gate.position.y = -40
 		gates.append(gate)
+	var choices := hurdles.duplicate()
+	var rising_count := hurdles.size()-2 if difficulty == 1 else hurdles.size()/2
+	if difficulty == 1:
+		# Always get a reaction jump on the guided route.
+		popups[choices.pop_front()] = null
+	for i in rising_count-popups.size():
+		var index := rng.randi_range(0,choices.size()-1)
+		popups[choices.pop_at(index)] = null
+	for cell in hurdles:
+		var axis := Vector2.DOWN if paths[cell][0].x != cell.x else Vector2.RIGHT
+		var hurdle := _bank(_point(cell),axis,spacing,true,popups.has(cell)) as Wall
+		if popups.has(cell):
+			popups[cell] = hurdle
+			hurdle.position.y = -4.5
 	_make_wind()
+	add_to_group("labyrinth_jumps")
 	banks.position.y = -40.0
 	audio.stream = Wall.QUAKE
 	audio.volume_db = -9
 	audio.play()
 	add_to_group("wind_tunnels")
+
+
+func _update_popups(pos: Vector3, velocity: Vector3, delta: float) -> void:
+	for cell in popups:
+		var wall := popups[cell]
+		if wall.raised:
+			continue
+		if not wall.rising:
+			var center := _point(cell)
+			var axis := center.direction_to(_point(paths[cell][0]))
+			var offset := center-Vector2(pos.x,pos.z)
+			var distance := offset.dot(axis)
+			var speed := Vector2(velocity.x,velocity.z).dot(axis)
+			if distance*speed <= 0 or absf(offset.dot(axis.orthogonal())) > spacing*0.5:
+				continue
+			# Leave a reaction window even at boost speed. Skip a late trigger
+			# if the rider has already reached the wall from a nearby turn.
+			var lead := clampf(absf(speed)*1.35, 22.0, spacing)
+			if absf(distance) > lead or absf(distance) < maxf(10.0,absf(speed)*0.85):
+				continue
+			wall.rising = true
+			wall._warning[0].restart()
+		wall.age += delta
+		var progress := (wall.age-DUST_LEAD)/POPUP_TIME
+		wall.position.y = -4.5*(1.0-smoothstep(0.0,1.0,progress))
+		# Start shedding grains when the crest breaks through the dune.
+		if progress >= 0.38 and progress-delta/POPUP_TIME < 0.38:
+			wall._dust[0].restart()
+		if progress >= 1.0:
+			wall.raised = true
+
+
+func hurdle_jump_speed(pos: Vector3, velocity: Vector3) -> float:
+	if escaped or banks.position.y < -0.1:
+		return -INF
+	var planar := Vector2(velocity.x,velocity.z)
+	var point := Vector2(pos.x,pos.z)
+	for cell in hurdles:
+		if popups.has(cell) and not popups[cell].rising:
+			continue
+		var center := _point(cell)
+		var axis := center.direction_to(_point(paths[cell][0]))
+		var speed := planar.dot(axis)
+		if absf(speed) < 3.0:
+			continue
+		var seconds := (center-point).dot(axis)/speed
+		if seconds <= 0.0 or seconds > 0.9 or seconds*absf(speed) > 20.0:
+			continue
+		var crossing := point+planar*seconds
+		if crossing.distance_to(center) > (spacing-THICKNESS)*0.5:
+			continue
+		# Aim above the crest by the time the nose reaches it. Limit late
+		# takeoffs so a last-instant press cannot launch the board vertically.
+		var t := maxf(0.25, seconds-1.4/absf(speed))
+		var rise := terrain.sample_height(crossing.x,crossing.y)+HURDLE_HEIGHT+0.65-pos.y
+		return minf(14.0, rise/t + 0.5*GliderPhysics.AIR_GRAVITY*t)
+	return -INF
 
 
 func _build_entrance() -> void:
@@ -187,14 +320,17 @@ func _build_entrance() -> void:
 	entrance.append(_bank(origin+Vector2.RIGHT*REAR,Vector2.DOWN,2*MOUTH))
 
 
-func _bank(mid: Vector2, axis: Vector2, length_m: float) -> Node3D:
+func _bank(mid: Vector2, axis: Vector2, length_m: float, hurdle := false, popup := false) -> Node3D:
 	var bank := Wall.new()
 	banks.add_child(bank)
 	bank.position = Vector3(mid.x,0,mid.y)
 	bank.rotation.y = atan2(axis.x,axis.y)
 	bank.west = mid.x+mid.y
 	var half := (length_m+THICKNESS)*0.5
-	var count := ceili(2*half/11.0)
+	var count := ceili(2*half/(0.75 if hurdle else 11.0))
+	var thickness := 0.65 if hurdle else THICKNESS
+	var top := HURDLE_HEIGHT if hurdle else 22.0
+	var depth := 1.0 if hurdle else 10.0
 	var step := 2*half/count
 	var samples: Array[Vector3] = []
 	bank.solid.collision_layer = 16
@@ -206,23 +342,23 @@ func _bank(mid: Vector2, axis: Vector2, length_m: float) -> Node3D:
 		var z := -half+(i+0.5)*step
 		var p := mid+axis*z
 		var h := terrain.sample_height(p.x,p.y)
-		samples.append(Vector3(h-10,h+22,THICKNESS*0.5))
+		samples.append(Vector3(h-depth,h+top,thickness*0.5))
 		var piece := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(THICKNESS,32,step)
+		box.size = Vector3(thickness,top+depth,step)
 		piece.shape = box
-		piece.position = Vector3(0,h+6,z)
+		piece.position = Vector3(0,h+(top-depth)*0.5,z)
 		bank.solid.add_child(piece)
 	bank.add_child(bank.solid)
 	bank._art.begin(Mesh.PRIMITIVE_TRIANGLES)
-	bank._ridge(-half,half,samples)
+	bank._ridge(-half,half,samples,0.06 if hurdle else 1.0)
 	bank._art.generate_normals()
 	var face := MeshInstance3D.new()
 	face.mesh = bank._art.commit()
 	bank._art = null
 	bank.material.shader = Wall.RIDGE
 	bank.material.set_shader_parameter("sand", Wall.SAND.albedo_texture)
-	bank.material.set_shader_parameter("tint", Wall.SAND.albedo_color)
+	bank.material.set_shader_parameter("tint", Wall.SAND.albedo_color.darkened(0.2) if hurdle else Wall.SAND.albedo_color)
 	face.material_override = bank.material
 	bank.add_child(face)
 	bank.add_child(bank._audio)
@@ -231,13 +367,51 @@ func _bank(mid: Vector2, axis: Vector2, length_m: float) -> Node3D:
 	bank._sand(Vector3(0,samples[count/2].y,0), length_m, terrain.sample_height(mid.x,mid.y))
 	bank._warning[0].global_position.z = mid.y
 	bank._warning[0].rotation.y = bank.rotation.y
-	bank._warning[0].emitting = true
+	if popup:
+		_prepare_spray(bank,samples,half,step)
+	else:
+		bank._warning[0].emitting = true
 	return bank
+
+
+func _prepare_spray(bank: Wall, samples: Array[Vector3], half: float, step: float) -> void:
+	# Sample the full ridge so neither end of the warning gets buried on slopes.
+	var points := PackedVector3Array()
+	for i in samples.size():
+		var z := -half+(i+0.5)*step
+		if absf(z) < (spacing-THICKNESS)*0.5:
+			points.append(Vector3(0,samples[i].y,z))
+	var warning := bank._warning[0]
+	var spray := bank._dust[0]
+	warning.global_position.y = -HURDLE_HEIGHT+0.18
+	spray.position = Vector3.ZERO
+	var colors := Gradient.new()
+	colors.offsets = PackedFloat32Array([0.0,0.45,1.0])
+	colors.colors = PackedColorArray([Color("ffe4a2"),Color("e9a966"),Color("b9714200")])
+	var finish := StandardMaterial3D.new()
+	finish.vertex_color_use_as_albedo = true
+	finish.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bank._grain.material = finish
+	for particles: CPUParticles3D in [warning,spray]:
+		particles.emitting = false
+		particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
+		particles.emission_points = points
+		particles.amount = 340 if particles == warning else 240
+		particles.lifetime = 0.85
+		particles.explosiveness = 0.55
+		particles.direction = Vector3.UP
+		particles.spread = 28 if particles == warning else 52
+		particles.initial_velocity_min = 6.0 if particles == warning else 3.0
+		particles.initial_velocity_max = 11.0 if particles == warning else 7.0
+		particles.gravity = Vector3.DOWN*17.0
+		particles.color_ramp = colors
+		particles.scale_amount_min = 0.18
+		particles.scale_amount_max = 0.78
 
 
 func _scatter() -> void:
 	for bank in banks.get_children():
-		if bank is Wall:
+		if bank is Wall and bank.position.y >= 0.0:
 			bank._dust[0].emitting = true
 
 
@@ -327,6 +501,8 @@ func flow_at(pos: Vector3, travel: Vector3) -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if not ENABLED and not force_enable:
+		return
 	if not director.startup_complete or rider.freeze or not rider.is_piloted() or rider.is_run_ended():
 		return
 	if armed and not is_finite(departure_x):
@@ -362,6 +538,8 @@ func _physics_process(delta: float) -> void:
 		if camera:
 			camera.rumble_ground(0.35)
 	var pos := rider.global_position
+	if rise >= 1.0:
+		_update_popups(pos,rider.velocity,delta)
 	for i in gates.size():
 		var gate := gates[i]
 		var phase := fposmod(elapsed + i*7.0, 14.0)

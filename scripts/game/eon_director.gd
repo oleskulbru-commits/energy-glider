@@ -4,6 +4,7 @@ extends Node
 signal eon_spawned(position: Vector3)
 signal eon_collected
 signal integrity_changed(integrity: int)
+signal timed_integrity_lost(points: int)
 signal run_started
 signal player_died(position: Vector3)
 signal objective_changed(text: String)
@@ -332,7 +333,10 @@ func kill_player_for_debug() -> void:
 
 func _on_phase_elapsed(seconds: float, night: bool) -> void:
 	if is_rescuing_eon():
+		var before := integrity
 		_damage_eon(seconds * _horde.strength() * (NIGHT_DAMAGE_PER_SEC if night else DAY_DAMAGE_PER_SEC))
+		if integrity < before:
+			timed_integrity_lost.emit(before - integrity)
 
 
 func remaining_integrity() -> float:

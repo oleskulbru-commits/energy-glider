@@ -23,6 +23,7 @@ func _check(ok: bool, message: String) -> void:
 
 func _test() -> void:
 	var game := preload("res://scenes/game_world.tscn").instantiate()
+	game.get_node("FallingPillars").enabled = false
 	# Archived encounter fixtures are only installed in this test scene.
 	game.get_node("ShiftingLabyrinth").free()
 	for tier in [1, 2]:

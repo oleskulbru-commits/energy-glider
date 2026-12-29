@@ -1259,6 +1259,9 @@ func _slerp_normal(from: Vector3, to: Vector3, t: float) -> Vector3:
 	var target := to
 	if from.dot(target) < 0.0:
 		target = -target
+	# A nearly flat deck can give slerp an unstable, near-zero rotation axis.
+	if from.cross(target).length_squared() < 0.00001:
+		return from.lerp(target, clampf(t, 0.0, 1.0)).normalized()
 	return from.slerp(target, clampf(t, 0.0, 1.0)).normalized()
 
 
@@ -1668,6 +1671,8 @@ func _execute_jump() -> void:
 	velocity = GliderPhysicsScript.apply_inertia_jump(
 		velocity, _ground_normal, tangent_speed, _get_clearance()
 	)
+	for maze in get_tree().get_nodes_in_group("labyrinth_jumps"):
+		velocity.y = maxf(velocity.y, maze.hurdle_jump_speed(global_position, velocity))
 	_airborne_time = 0.0
 	_state = State.GLIDING
 	_landing_stabilize_timer = 0.0

@@ -54,6 +54,7 @@ var has_shotgun := false
 var unlock_pity_steps := 0
 var _offers: Dictionary = {}
 var _visited_this_life: Dictionary = {}
+var _upgraded_this_life: Dictionary = {}
 var _weapon_holes: Dictionary = {}
 var _life_index := 0
 var _owned_order: PackedStringArray = PackedStringArray()
@@ -650,6 +651,7 @@ func pick_offer(tower_index: int, slot: int) -> StringName:
 	offers[slot] = String(UpgradeCatalog.EMPTY_OFFER)
 	_offers[tower_index] = offers
 	_apply_upgrade(id)
+	_upgraded_this_life[tower_index] = true
 	upgrades_changed.emit()
 	return id
 
@@ -1029,8 +1031,13 @@ func mark_visited_this_life(tower_index: int) -> void:
 	_visited_this_life[tower_index] = true
 
 
+func has_chosen_upgrade(tower_index: int) -> bool:
+	return _upgraded_this_life.has(tower_index)
+
+
 func clear_visited_this_life() -> void:
 	_visited_this_life.clear()
+	_upgraded_this_life.clear()
 
 
 func _raise_weapon_level(family: StringName) -> void:

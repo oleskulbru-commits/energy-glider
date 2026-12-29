@@ -125,7 +125,7 @@ const PROFILE := [
 ]
 
 
-func _ridge(low: float, high: float, sections: Array[Vector3]) -> void:
+func _ridge(low: float, high: float, sections: Array[Vector3], relief := 1.0) -> void:
 	# Interpolate the collider samples (bottom, crest, half-depth) into one bank.
 	var steps := ceili((high-low)/1.5)
 	var stride := PROFILE.size()
@@ -136,12 +136,12 @@ func _ridge(low: float, high: float, sections: Array[Vector3]) -> void:
 		var k := floori(u)
 		var section := sections[k].lerp(sections[mini(k+1, sections.size()-1)], u-k)
 		var edge := 1.0-smoothstep(0, 3, minf(z-low, high-z))
-		var wave := sin(z*0.32 + west) + 0.4*sin(z*0.83)
+		var wave := relief*(sin(z*0.32 + west) + 0.4*sin(z*0.83))
 		var crest := section.y + 0.6*wave - edge*1.25
 		var start := _vertex_count
 		for p: Vector2 in PROFILE:
 			var y := lerpf(section.x, crest, p.y)
-			var width := section.z*(1.0-edge*0.17) + 0.2*sin(z*0.91+y*0.35)
+			var width := section.z*(1.0-edge*0.17) + relief*0.2*sin(z*0.91+y*0.35)
 			var x := p.x*width + wave*p.y*p.y*0.55
 			_art.add_vertex(Vector3(x,y,z))
 			_vertex_count += 1

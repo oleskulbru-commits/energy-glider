@@ -95,6 +95,29 @@ func _run() -> void:
 		"Reduced motion keeps live values without flicker or sway")
 	_check(is_equal_approx(gauges.scale.x, normal_scale * 1.4), "HUD size preference")
 	_verify_radar(hud)
+	_check(gauges._regen_total == 0, "Ordinary heals do not show regeneration numbers")
+	var regen_state := RunUpgradeState.new()
+	root.add_child(regen_state)
+	gauges.preferences(1.0, false)
+	health._regen_lockout = 0.0
+	health.current = health.get_max() - 3
+	regen_state.health_regen_per_sec = 5.0
+	health._process(1.0)
+	health._process(1.0)
+	hud._update_instruments(0.2)
+	_check(gauges._regen_total == 3, "Show actual regeneration amount")
+	hud._update_instruments(1.1)
+	_check(gauges._regen_total == 0, "Regeneration numbers expire")
+	health.current -= 10
+	regen_state.health_regen_per_sec = 10.0 / 3.0
+	for i in 3:
+		hud._update_instruments(0.3)
+		health._process(0.3)
+		_check(gauges._regen_total == i + 1, "Rapid healing counts up in one number")
+	hud._update_instruments(0.3)
+	health._process(0.3)
+	_check(gauges._regen_total == 1, "Continuous regeneration starts a fresh total")
+	regen_state.free()
 	_verify_weapon_tray(hud)
 
 	rig.queue_free()

@@ -7,6 +7,7 @@ uniform vec3 bounds;
 uniform float wake;
 uniform float age;
 uniform float immersion;
+uniform float core_tint = 0.0;
 uniform float intensity = 1.0;
 uniform bool wrath = false;
 uniform float opening = 0.0;
@@ -135,7 +136,7 @@ void fragment() {
 	vec3 lit = color / max(alpha, 0.001);
 	vec3 outer = mix(lit, vec3(0.52, 0.29, 0.23), 0.42 * smoothstep(50.0, 2200.0, start));
 	// Inside, lose contrast with distance in every direction. Leave nearby grit visible.
-	vec3 haze = vec3(0.385, 0.315, 0.248) * (1.0 + 0.14 * ray.y);
+	vec3 haze = mix(vec3(0.56, 0.32, 0.13), vec3(0.46, 0.12, 0.028), core_tint) * (1.0 + 0.14 * ray.y);
 	float veil = smoothstep(6.0, 38.0, scene_distance);
 	if (wrath) {
 		outer = mix(lit, vec3(0.21, 0.155, 0.15), 0.32 * smoothstep(50.0, 2200.0, start));
@@ -149,7 +150,7 @@ void fragment() {
 					* (1.0 - smoothstep(60.0, 260.0, face.y)) * smoothstep(0.0, 90.0, t_face);
 			}
 		}
-		haze = vec3(0.212, 0.20, 0.196) * (1.0 + 0.16 * ray.y);
+		haze = mix(vec3(0.30, 0.17, 0.075), vec3(0.245, 0.06, 0.016), core_tint) * (1.0 + 0.16 * ray.y);
 		float facing = max(0.0, dot(ray, normalize(discharge - origin)));
 		haze += vec3(0.23, 0.29, 0.5) * flash * (0.12 + facing * facing);
 		veil = smoothstep(5.0, 24.0, scene_distance);

@@ -83,6 +83,22 @@ var _guide_sample := {}
 var _guide_delay := 0.0
 var _player: GliderPlayer
 var _rescue_marker_active := false
+@onready var _tower_pointer := Polygon2D.new()
+@onready var _tower_chime := AudioStreamPlayer.new()
+var _announced_tower := 0
+const TOWER_ARRIVAL_M := 40.0
+var _intro_time := -1.0
+const LETTER_TIME := 0.034
+const LINE_PAUSE := 0.10
+var _marker_time := INF
+var _typed_count := 0
+var _mission_target := ""
+var _mission_elapsed := 0.0
+const TOWER_TEXT_DELAY := 2.5
+var _tower_state: RunUpgradeState
+@onready var _typing_tick := AudioStreamPlayer.new()
+@onready var _range_ping := AudioStreamPlayer.new()
+@onready var _loss_alert := AudioStreamPlayer.new()
 var _rescue_scale := 1.0
 var _rescue_arrow := Vector2.ZERO
 var _camera: GliderCamera
@@ -182,6 +198,23 @@ func apply_preferences() -> void:
 
 
 func _ready() -> void:
+	_typing_tick.bus = &"UI"
+	_typing_tick.volume_db = -21.0
+	_typing_tick.stream = _make_typing_tick()
+	add_child(_typing_tick)
+	_range_ping.bus = &"UI"
+	_range_ping.volume_db = -18.0
+	_range_ping.stream = _make_range_ping()
+	add_child(_range_ping)
+	_loss_alert.bus = &"UI"
+	_loss_alert.volume_db = -16.0
+	_loss_alert.stream = _make_loss_alert()
+	add_child(_loss_alert)
+	_tower_chime.bus = &"UI"
+	_tower_chime.stream = _range_ping.stream
+	_tower_chime.pitch_scale = 0.68
+	_tower_chime.volume_db = -21.0
+	add_child(_tower_chime)
 	add_to_group("preferences_listener")
 	HUD_STYLE.apply(self)
 	get_viewport().size_changed.connect(_layout_flight_hud)
@@ -225,6 +258,8 @@ func _ready() -> void:
 	_night_survival = get_tree().get_first_node_in_group("night_survival") as NightSurvival
 	if _director != null:
 		_director.integrity_changed.connect(_on_integrity_changed)
+		_director.timed_integrity_lost.connect(_readouts.show_integrity_loss)
+		_director.timed_integrity_lost.connect(_play_loss_alert)
 		_director.objective_changed.connect(_on_objective_changed)
 		_director.run_started.connect(_on_run_started)
 		if not _director.attempt_started.is_connected(_on_attempt_started):
@@ -299,10 +334,15 @@ func _ready() -> void:
 	add_child(_landing_guide)
 	_landing_guide.draw.connect(_draw_landing_guide)
 	_eon_tracker.draw.connect(_draw_rescue_marker)
+	_tower_pointer.polygon = PackedVector2Array([Vector2(-8, -5), Vector2(8, -5), Vector2(0, 6)])
+	_tower_pointer.color = Color("ffcf75")
+	_tower_pointer.visible = false
+	add_child(_tower_pointer)
 
 
 func _connect_weapon_tray() -> void:
 	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
+	_tower_state = state
 	if state != null:
 		state.weapons_changed.connect(_readouts.set_loadout.bind(state))
 		_readouts.set_loadout(state)
@@ -368,6 +408,10 @@ func _process(delta: float) -> void:
 	_update_landing_guide(delta)
 	_update_landing_feedback()
 	_update_aim_chip(delta)
+	if _initial_pickup():
+		_update_retrieval(delta, _intro_time < 0.0 and _player_started_moving())
+	elif _director != null and (_director.is_run_active() or _typed_count < _mission_target.length()):
+		_refresh_mission(delta)
 	_update_compass(delta)
 	_update_outpost_board()
 	_update_night_warning(delta)
@@ -428,29 +472,192 @@ func _on_objective_changed(_text: String) -> void:
 	_refresh_mission()
 
 
-func _refresh_mission() -> void:
+func _initial_pickup() -> bool:
+	return _director != null and _director.phase == EonDirectorScript.Phase.AWAITING_EON
+
+
+func _play_loss_alert(_points: int) -> void:
+	_loss_alert.play()
+
+
+func _make_loss_alert() -> AudioStreamWAV:
+	# Two descending pulses distinguish damage from the rising navigation pings.
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = 44100
+	var frames := int(clip.mix_rate * 0.28)
+	var samples := PackedByteArray()
+	samples.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / clip.mix_rate
+		var second := t >= 0.11
+		if second:
+			t -= 0.11
+		var duration := 0.17 if second else 0.09
+		var envelope := smoothstep(0.0, 0.004, t) * (1.0 - smoothstep(0.02, duration, t))
+		var phase := TAU * t * ((510.0 if second else 790.0) - 360.0 * t)
+		var tone := sin(phase) + 0.18 * sin(2.0 * phase)
+		samples.encode_s16(i * 2, int(25000.0 * envelope * tone))
+	clip.data = samples
+	return clip
+
+
+func _make_range_ping() -> AudioStreamWAV:
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = 44100
+	var frames := int(clip.mix_rate * 0.18)
+	var samples := PackedByteArray()
+	samples.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / clip.mix_rate
+		var envelope := smoothstep(0.0, 0.004, t) * exp(-28.0 * t) * (1.0 - smoothstep(0.15, 0.18, t))
+		# Glide quickly up to a steady tone as the range locks in.
+		var phase := TAU * (1180.0 * t - 5.0 * (1.0 - exp(-100.0 * t)))
+		samples.encode_s16(i * 2, int(26000.0 * envelope * (sin(phase) + 0.15 * sin(2.0 * phase))))
+	clip.data = samples
+	return clip
+
+
+func _make_typing_tick() -> AudioStreamWAV:
+	# A short downward chirp with a quieter metallic overtone.
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = 44100
+	var frames := int(clip.mix_rate * 0.024)
+	var samples := PackedByteArray()
+	samples.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / clip.mix_rate
+		var envelope := smoothstep(0.0, 0.001, t) * exp(-220.0 * t)
+		var tone := sin(TAU * t * (1640.0 - 31000.0 * t)) + 0.28 * sin(TAU * 3140.0 * t)
+		samples.encode_s16(i * 2, int(24000.0 * envelope * tone))
+	clip.data = samples
+	return clip
+
+
+func _type_line(value: String, count: int, offset: int) -> String:
+	var shown := mini(count, value.length())
+	if offset + shown > _typed_count:
+		_typed_count = offset + shown
+		if shown > 0 and value[shown - 1] != " " and not _readouts._reduced:
+			_typing_tick.pitch_scale = (1.0 if offset == 0 else 0.84) + (shown % 3) * 0.035
+			_typing_tick.play()
+	return value.left(shown) + ("_" if shown < value.length() else "")
+
+
+func _tracker_ready() -> bool:
+	return not _initial_pickup() or _intro_time >= _marker_time
+
+
+func _player_started_moving() -> bool:
+	# A board settling on sloped terrain can have speed before the first input.
+	return _player.is_piloted() and _player.get_horizontal_speed() > 0.1 and (
+		_player.is_forward_held() or absf(_player.get_strafe_axis()) > 0.01 or _player.is_boost_active())
+
+
+func _update_retrieval(delta: float, moving: bool) -> void:
+	if not _initial_pickup():
+		return
+	if _intro_time < 0.0:
+		if not moving:
+			return
+		_intro_time = 0.0
+	_intro_time += delta
+	_refresh_mission()
+
+
+func _refresh_mission(delta := 0.0) -> void:
 	if _director == null:
+		return
+	if _initial_pickup():
+		if _intro_time < 0.0:
+			_readouts.set_mission("", -1)
+			return
+		var title := _director.get_objective_text().to_upper()
+		var helper_time := _intro_time - title.length() * LETTER_TIME - LINE_PAUSE
+		if helper_time < 0.0 and not _readouts._reduced:
+			_readouts.set_mission(_type_line(title, int(_intro_time / LETTER_TIME), 0), -1)
+		else:
+			var distance := _director.get_eon_distance(_tracking_position())
+			var helper := "E.O.N picked up 0/1"
+			if is_finite(distance):
+				helper += "   ·   " + MathUtil.format_distance_m(distance)
+			if _readouts._reduced:
+				_marker_time = 0.0
+			elif is_inf(_marker_time):
+				var count := int(helper_time / LETTER_TIME)
+				if count >= helper.length():
+					_marker_time = (title.length() + helper.length()) * LETTER_TIME + LINE_PAUSE + 0.24
+				helper = _type_line(helper, count, title.length())
+			_readouts.set_mission(title, -1, helper)
 		return
 	# Integrity persists across retries, but the tower only matters while carrying E.O.N.
 	var integrity := -1
 	if _director.has_collected_eon():
-		integrity = roundi(_director.remaining_integrity()) if _director.is_rescuing_eon() else _director.integrity
-	if _director.is_awaiting_eon():
-		_readouts.set_mission(_director.get_objective_text().to_upper(), integrity)
-	else:
-		_readouts.set_mission("GET TO UPGRADE TOWER %02d" % _director.next_upgrade_tower_label.to_int(), integrity)
+		integrity = _director.integrity
+	var target := _director.get_objective_text().to_upper() if _director.is_awaiting_eon() else (
+		"GET TO UPGRADE TOWER %02d" % _director.next_upgrade_tower_label.to_int())
+	# Integrity and objective signals can arrive together. Only a new instruction restarts typing.
+	if target != _mission_target:
+		_mission_target = target
+		_mission_elapsed = 0.0
+		_typed_count = 0
+	_mission_elapsed += delta
+	if _director.is_run_active():
+		_show_tower_mission(target, integrity)
+		return
+	if _readouts._reduced:
+		_typed_count = target.length()
+	if _typed_count < target.length():
+		target = _type_line(target, int(_mission_elapsed / LETTER_TIME), 0)
+	_readouts.set_mission(target, integrity)
+
+
+func _show_tower_mission(title: String, integrity: int) -> void:
+	var elapsed := _mission_elapsed - TOWER_TEXT_DELAY
+	if elapsed < 0.0:
+		_readouts.set_mission("", -1)
+		return
+	var index := _director.next_upgrade_tower_label.to_int()
+	var reached := _tower_state != null and _tower_state.has_visited_this_life(index)
+	var chosen := _tower_state != null and _tower_state.has_chosen_upgrade(index)
+	var first := "Tower %d reached %d/1" % [index, int(reached)]
+	var second := "Upgrade chosen %d/1" % int(chosen)
+	if _readouts._reduced:
+		_typed_count = title.length() + first.length() + second.length()
+		_readouts.set_mission(title, integrity, first + "\n" + second)
+		return
+	var shown := _type_line(title, int(elapsed / LETTER_TIME), 0)
+	elapsed -= title.length() * LETTER_TIME + LINE_PAUSE
+	var helper := ""
+	if elapsed >= 0.0:
+		helper = _type_line(first, int(elapsed / LETTER_TIME), title.length())
+		elapsed -= first.length() * LETTER_TIME + LINE_PAUSE
+		if elapsed >= 0.0:
+			helper += "\n" + _type_line(second, int(elapsed / LETTER_TIME), title.length() + first.length())
+	_readouts.set_mission(shown, integrity if not helper.is_empty() else -1, helper)
 
 
 func _update_eon_tracker() -> void:
 	if _eon_tracker == null or _eon_tracker_label == null or _director == null:
 		return
 	var track_pos := _tracking_position()
-	var should_show_tracker := _director.should_show_eon_tracker(track_pos)
+	var should_show_tracker := _tracker_ready() and _director.should_show_eon_tracker(track_pos)
 	var camera := get_viewport().get_camera_3d()
-	var rescue := should_show_tracker and _director.is_rescuing_eon() and camera != null
+	_tower_pointer.visible = false
+	if camera != null and _director.is_run_active() and not _player.is_run_ended():
+		var tower := _find_next_objective_tower()
+		if tower != null:
+			var distance := MathUtil.horizontal_distance(track_pos, tower.global_position)
+			if distance >= TOWER_ARRIVAL_M:
+				_place_tower_pointer(camera, tower)
+	var rescue := should_show_tracker and camera != null
 	_eon_tracker.modulate.a = _compass_bar.tracker_signal if rescue and _compass_bar != null else 1.0
 	if rescue != _rescue_marker_active:
 		_rescue_marker_active = rescue
+		if rescue:
+			_range_ping.play()
 		_eon_tracker.queue_redraw()
 	if should_show_tracker and not rescue and not _eon_tracker.visible:
 		_lock_eon_tracker_layout()
@@ -467,6 +674,29 @@ func _update_eon_tracker() -> void:
 
 
 const RESCUE_LABEL_OFFSET := 40.0
+
+
+func _place_tower_pointer(camera: Camera3D, tower: UpgradeTower) -> void:
+	var mesh := tower.get_node_or_null("OutpostVisual/Structure") as MeshInstance3D
+	var roof := tower.global_position
+	if mesh != null:
+		roof = mesh.to_global(Vector3.UP * mesh.get_aabb().end.y)
+	var screen := get_viewport().get_visible_rect().size
+	var margin := Vector2(24, 80)
+	var direction := Vector2.DOWN
+	if camera.is_position_behind(roof):
+		direction = Vector2.LEFT if camera.to_local(roof).x < 0.0 else Vector2.RIGHT
+		_tower_pointer.position = screen * 0.5 + direction * (screen.x * 0.5 - margin.x)
+	else:
+		var point := camera.unproject_position(roof) + Vector2.UP * 14.0
+		_tower_pointer.position = point.clamp(margin, screen - margin)
+		if point != _tower_pointer.position:
+			direction = point - _tower_pointer.position
+	_tower_pointer.rotation = direction.angle() - PI * 0.5
+	_tower_pointer.visible = true
+	if _announced_tower != tower.tower_index:
+		_announced_tower = tower.tower_index
+		_tower_chime.play()
 
 
 func _place_rescue_marker(camera: Camera3D, target: Vector3) -> void:
@@ -972,7 +1202,7 @@ func _update_compass(delta: float) -> void:
 	_compass_bar.set_poi_bearing(NAN)
 	_compass_bar.set_outpost_bearings(_resolve_outpost_bearings(track_pos))
 
-	if _director != null and _director.should_show_eon_tracker(track_pos):
+	if _director != null and _tracker_ready() and _director.should_show_eon_tracker(track_pos):
 		_compass_bar.set_eon_bearing(_director.get_eon_bearing(track_pos))
 	else:
 		_compass_bar.set_eon_bearing(NAN)
@@ -992,12 +1222,12 @@ func _resolve_outpost_bearings(track_pos: Vector3) -> Array:
 	if tower == null:
 		return []
 	var dist := MathUtil.horizontal_distance(track_pos, tower.global_position)
-	if dist < 40.0:
+	if dist < TOWER_ARRIVAL_M:
 		return []
 	return [MathUtil.bearing_to(track_pos, tower.global_position)]
 
 
-func _find_next_objective_tower() -> Node3D:
+func _find_next_objective_tower() -> UpgradeTower:
 	if _director == null:
 		return null
 	var tower_n := int(_director.next_upgrade_tower_label)
@@ -1006,7 +1236,7 @@ func _find_next_objective_tower() -> Node3D:
 		return null
 	var origin_x := _run_origin_x()
 	var target_x := origin_x + offsets[tower_n - 1]
-	var best: Node3D = null
+	var best: UpgradeTower = null
 	var best_dx := INF
 	for node in get_tree().get_nodes_in_group("upgrade_tower"):
 		var tower := node as UpgradeTower

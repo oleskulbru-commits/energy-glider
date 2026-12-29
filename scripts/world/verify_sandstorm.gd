@@ -151,6 +151,10 @@ func _run() -> void:
 	enemy.set_physics_process(false)
 	storm.set_process(false)
 	_check_sizes(storm)
+	for step in range(5):
+		var front := step * 225.0
+		var tint: float = storm.core_tint(front, 900.0 - front)
+		_check(is_equal_approx(tint, [0.0, 0.5, 1.0, 0.5, 0.0][step]), "Storm depth tint")
 	var audio := preload("res://scripts/test/audio_teardown.gd").new()
 	for age in [2.0, 37.0, 94.0]:
 		var inside := is_equal_approx(age, 37.0)

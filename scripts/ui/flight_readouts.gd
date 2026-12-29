@@ -12,7 +12,11 @@ const INSET := Vector2(38, 50)
 
 var _edge := GradientTexture2D.new()
 var _title := ""
+var _helper := ""
 var _integrity := -1
+const LOSS_DURATION := 1.15
+var _loss_points := 0
+var _loss_age := 0.0
 var _battery := -1
 var _solar := false
 var _battery_fill := Node2D.new()
@@ -24,6 +28,7 @@ var _factor := 1.0
 
 
 func _ready() -> void:
+	set_process(false)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_edge.width = 2
@@ -47,8 +52,27 @@ func preferences(factor: float, reduced: bool) -> void:
 	queue_redraw()
 
 
-func set_mission(title: String, integrity: int) -> void:
-	if _title != title or _integrity != integrity:
+func show_integrity_loss(points: int) -> void:
+	_loss_points = points
+	_loss_age = 0.0
+	set_process(true)
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	_loss_age += delta
+	if _loss_age >= LOSS_DURATION:
+		_loss_points = 0
+		set_process(false)
+	queue_redraw()
+
+
+func set_mission(title: String, integrity: int, helper := "") -> void:
+	if integrity < 0 and _loss_points > 0:
+		_loss_points = 0
+		set_process(false)
+	if _title != title or _integrity != integrity or _helper != helper:
+		_helper = helper
 		_title = title
 		_integrity = integrity
 		queue_redraw()
@@ -103,11 +127,24 @@ func _draw() -> void:
 			Style.instrument(self, Vector2(44, -14), "GET TO", 20, WHITE)
 			title = title.trim_prefix("GET TO ")
 		Style.instrument(self, Vector2(44, 9), title, 26, WHITE)
+		if not _helper.is_empty():
+			var lines := _helper.split("\n")
+			for i in lines.size():
+				Style.instrument(self, Vector2(44, 35 + 20 * i), lines[i], 16, Color.WHITE)
 	if _integrity >= 0:
-		Style.instrument(self, Vector2(0, 46), "E.O.N.", 20, ICE)
-		draw_rect(Rect2(62, 37, 100, 3), Color(ICE, 0.28))
-		draw_rect(Rect2(62, 37, _integrity, 3), ICE)
-		Style.instrument(self, Vector2(174, 46), "%d%%" % _integrity, 21, WHITE)
+		var y := 84 if _title.begins_with("GET TO ") or not _helper.is_empty() else 46
+		Style.instrument(self, Vector2(0, y), "E.O.N.", 20, ICE)
+		draw_rect(Rect2(62, y - 9, 100, 3), Color(ICE, 0.28))
+		draw_rect(Rect2(62, y - 9, _integrity, 3), ICE)
+		Style.instrument(self, Vector2(174, y), "%d%%" % _integrity, 21, WHITE)
+		if _loss_points > 0:
+			var t := _loss_age / LOSS_DURATION
+			var fall := 0.0 if _reduced else 60.0 * t * t
+			var at := Vector2(237, y + fall)
+			var alpha := 1.0 - smoothstep(0.50, 1.0, t)
+			var loss := "-%d" % _loss_points
+			Style.instrument(self, at + Vector2(1, 2), loss, 26, Color(0.12, 0.02, 0.02, alpha))
+			Style.instrument(self, at, loss, 26, Color(1.0, 0.22, 0.18, alpha))
 
 	_draw_weapons(inset, scale_xy)
 	draw_set_transform(size - inset, 0.0, scale_xy)

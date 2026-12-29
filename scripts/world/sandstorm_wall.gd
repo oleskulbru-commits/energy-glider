@@ -273,6 +273,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_cycle):
 		_cycle.storm_shadow = 0.0
 		_cycle.storm_dust = 0.0
+		_cycle.storm_core = 0.0
 		_cycle.wrath_cover = 0.0
 	if is_instance_valid(_streams):
 		_streams.storm_alignment = 0.0
@@ -336,6 +337,11 @@ func crosswind(point: Vector3, nose: Vector3) -> float:
 	return strength * Vector3.UP.cross(nose).dot(wind) * (0.24 + 0.28 * absf(eddy))
 
 
+static func core_tint(front: float, wake: float) -> float:
+	# Distances to the two faces are equal at the center of any storm.
+	return smoothstep(0.0, 0.5, minf(front, wake) / maxf(front + wake, 1.0))
+
+
 func _update_weather(eye: Vector3) -> void:
 	var p := to_local(eye)
 	var span := _span(p)
@@ -358,6 +364,8 @@ func _update_weather(eye: Vector3) -> void:
 	if wrath:
 		_cycle.wrath_cover = span * smoothstep(-2200.0, 0.0, front) * smoothstep(-1100.0, 0.0, wake)
 	_cycle.storm_dust = grit
+	_cycle.storm_core = core_tint(front, wake) * inside
+	_dust.set_shader_parameter("core_tint", _cycle.storm_core)
 	# The outflow reaches the surface well ahead of the visible dust front.
 	var influence := span * smoothstep(-720.0, 0.0, wake)
 	var warning := smoothstep(-1500.0, -650.0, front) * influence
