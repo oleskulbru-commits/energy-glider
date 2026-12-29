@@ -28,8 +28,8 @@ static func load_texture_sequence(
 	surface_m: Vector2,
 	frame_offset: int = 0
 ) -> Array[Texture2D]:
-	# The engine materials map 75% of each frame along the jet. The main
-	# cylinder wraps the full U axis while the hover jets use flat quads.
+	# Cruise and boost map 75% of each frame along the jet. The hover
+	# glows sample the source clip directly.
 	var size := VfxPixels.soft_size(surface_m / Vector2(1.0, 0.75))
 	var key := VfxFlipbook.sequence_cache_key(dir, prefix, count, frame_offset) + str(size)
 	if _clips.has(key):

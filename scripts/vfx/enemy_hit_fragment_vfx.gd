@@ -26,9 +26,6 @@ const KILL_TORQUE_MAX := 6.0
 const MIN_MESH_VOLUME := 0.00008
 const SPAWN_JITTER_M := 0.05
 
-const DEBRIS_COLLISION_LAYER := 1
-const DEBRIS_COLLISION_MASK := 1
-
 static var _kit_cache: Dictionary = {}
 
 var _terrain: TerrainManager
@@ -46,6 +43,20 @@ var _budget: DebrisBudgetScript
 
 static func get_kit_mesh_count(kit: PackedScene) -> int:
 	return _ensure_kit_cache(kit).size()
+
+
+static func warmup(kit: PackedScene) -> void:
+	# Generate each hull during loading, before the first lethal volley.
+	for entry in _ensure_kit_cache(kit):
+		_shape_for(entry)
+
+
+static func _shape_for(entry: Dictionary) -> Shape3D:
+	if not entry.has("shape"):
+		var mesh: Mesh = entry.mesh
+		var shape := mesh.create_convex_shape(true, false)
+		entry.shape = shape if shape != null else mesh.create_trimesh_shape()
+	return entry.shape
 
 
 static func spawn(
@@ -166,9 +177,7 @@ func _spawn_piece(
 	if mesh == null:
 		return
 
-	var body := RigidBody3D.new()
-	body.collision_layer = DEBRIS_COLLISION_LAYER
-	body.collision_mask = DEBRIS_COLLISION_MASK
+	var body := DebrisBudgetScript.create_body()
 	body.gravity_scale = 1.0
 	body.continuous_cd = false
 	var needs_contact := (
@@ -180,12 +189,8 @@ func _spawn_piece(
 
 	var mesh_copy := _mesh_instance_from_entry(entry, scale_mult)
 	body.add_child(mesh_copy)
-	# A kit has a finite set of immutable meshes. Share the hull between hits.
-	if not entry.has("shape"):
-		var shape := mesh.create_convex_shape(true, false)
-		entry.shape = shape if shape != null else mesh.create_trimesh_shape()
 	var collision := CollisionShape3D.new()
-	collision.shape = entry.shape
+	collision.shape = _shape_for(entry)
 	collision.scale = Vector3.ONE * scale_mult
 	body.add_child(collision)
 

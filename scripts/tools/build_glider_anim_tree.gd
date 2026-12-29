@@ -84,6 +84,14 @@ func _uses_air_xfade(from_state: String, to_state: String) -> bool:
 
 
 func _body_transition_xfade(from_state: String, to_state: String) -> float:
+	if to_state == "glide":
+		return GliderAnimController.glide_entry_xfade(from_state)
+	if to_state == "landing":
+		return GliderAnimController.TOUCHDOWN_XFADE
+	if from_state == "landing" and to_state == "locomotion":
+		return GliderAnimController.LANDING_LOCO_XFADE
+	if from_state in ["jump", "glide"] and to_state in ["locomotion", "grounded"]:
+		return GliderAnimController.ROOT_GROUND_XFADE
 	if from_state == "landing":
 		return XFADE
 	if to_state == "jump_charge" and from_state in ["grounded", "locomotion", "boost", "brake"]:

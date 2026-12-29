@@ -19,9 +19,12 @@ func _check(ok: bool, message: String) -> void:
 
 func _run() -> void:
 	var sand := preload("res://assets/materials/sand.tres")
-	var density := sand.albedo_texture.get_width() * sand.uv1_scale.x
+	var terrain_density := sand.albedo_texture.get_width() * sand.uv1_scale.x
+	_check(is_equal_approx(terrain_density, preload("res://scripts/materials/texel_density.gd").WORLD),
+		"Terrain density changed under the projected effects")
+	var density := terrain_density * 0.5
 	var grid := FileAccess.get_file_as_string("res://shaders/vfx_pixels.gdshaderinc")
-	_check(grid.contains("VFX_TEXELS_PER_M = %.1f;" % density), "Ground marks should keep terrain spacing")
+	_check(grid.contains("VFX_TEXELS_PER_M = %.1f;" % density), "Ground marks should span two terrain texels")
 	_check(VfxPixels.SOFT_TEXELS_PER_M == 24.0 and grid.contains("VFX_SOFT_TEXELS_PER_M = 24.0;"),
 		"Cached masks and soft effects should use 24 texels per metre")
 	_check(grid.contains("VFX_FINE_TEXELS_PER_M = 48.0;"), "Fine effects should use 48 texels per metre")
@@ -48,7 +51,7 @@ func _run() -> void:
 	_check_glider_frames()
 	GroundReticle.warmup()
 	_check(is_equal_approx(GroundReticle.RING_PX / GroundReticle.MARKER_RADIUS_M, density),
-		"Projected warning density differs from terrain")
+		"Projected warnings should keep the ground mark grid")
 	_check(GroundReticle._frames[0].get_width() == GroundReticle.MASK_SIZE, "Unexpected projector mask resampling")
 	if DisplayServer.get_name() != "headless":
 		await _check_rendered_spacing(density)
@@ -68,6 +71,7 @@ func _check_effect_shaders() -> void:
 		"assets/vfx/shaders/drone_hit_spark", "shaders/rifle_tracer", "shaders/drone_mg_tracer",
 		"assets/vfx/shaders/laser_tracer", "assets/vfx/shaders/laser_beam", "assets/vfx/shaders/laser_contact",
 		"shaders/drone_laser_head", "shaders/drone_laser_plasma", "assets/vfx/shaders/leaper_wake",
+		"shaders/glider_boost_flame",
 	]
 	var mixed := ["shaders/rocket_fragments", "shaders/rifle_flash"]
 	for path in ground + soft + fine + mixed:
@@ -84,19 +88,28 @@ func _check_effect_shaders() -> void:
 
 
 func _check_glider_frames() -> void:
-	# Both engines reuse the same art. A cache keyed only by path would
-	# incorrectly give the small hover jets the long exhaust's resolution.
+	# The bright part of the hover clip is too short for the cruise reduction.
+	var skin := preload("res://scenes/player/the_glider_skin.tscn").instantiate()
+	root.add_child(skin)
+	var hover := skin.find_child("HoverThrusterVfx", true, false) as GliderHoverThrusterVfx
+	hover._apply_frame(0)
 	var dir := GliderThrusterVfx.CLIP_DIR
 	var prefix := GliderThrusterVfx.CLIP_PREFIX
-	var hover := GliderVfxFlipbook.load_texture_sequence(dir, prefix, 1, Vector2(0.35, 0.609))
+	var source := VfxFlipbook.load_texture_sequence(dir, prefix, GliderThrusterVfx.LOOP_COUNT)
+	_check(hover._meshes.size() == 4, "Expected all four underboard jets")
+	for mesh in hover._meshes:
+		var mat := mesh.material_override as StandardMaterial3D
+		_check(mat.albedo_texture == source[0] and mat.emission_texture == source[0],
+			"Hover jets should reuse full-resolution frames")
+		_check(mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST, "Hover jets should sample nearest")
+	skin.free()
 	var jet := GliderVfxFlipbook.load_texture_sequence(dir, prefix, 1, Vector2(PI * 0.1495, 1.997))
 	var boost := GliderVfxFlipbook.load_texture_sequence(
 		GliderBoostVfx.START_CLIP_DIR, GliderBoostVfx.START_PREFIX, 1, GliderBoostVfx.FLAME_SURFACE_M)
-	_check(hover.size() == 1 and hover[0].get_size() == Vector2(8, 19), "Unexpected hover jet density")
 	_check(jet.size() == 1 and jet[0].get_size() == Vector2(11, 64), "Unexpected cruise jet density")
 	_check(boost.size() == 1 and boost[0].get_size() == Vector2(39, 128), "Unexpected boost density")
-	var cached := GliderVfxFlipbook.load_texture_sequence(dir, prefix, 1, Vector2(0.35, 0.609))
-	_check(not cached.is_empty() and cached[0] == hover[0], "Hover frames should be cached")
+	var cached := GliderVfxFlipbook.load_texture_sequence(dir, prefix, 1, Vector2(PI * 0.1495, 1.997))
+	_check(not cached.is_empty() and cached[0] == jet[0], "Cruise frames should be cached")
 
 
 func _check_rendered_spacing(density: float) -> void:

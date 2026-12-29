@@ -1,11 +1,23 @@
 #include "res://shaders/sand_scattering.gdshaderinc"
+#include "res://shaders/mars_dust.gdshaderinc"
 
 uniform float cell_m;
 uniform vec2 wind_dir;
 uniform vec3 drift;
 uniform float travel;
 uniform float strength = 0.0;
+uniform vec4 wind_shape = vec4(1.0); // Length, width, lift, curl.
+uniform vec3 wind_tint = vec3(1.0);
 uniform sampler2D ground : repeat_enable, filter_linear;
+uniform vec3 hangar = vec3(0.0); // xy = centre on the sand, z = enabled
+
+float wind_exposure(vec2 xz) {
+	if (hangar.z == 0.0) {
+		return 1.0;
+	}
+	vec2 edge = abs(xz - hangar.xy) - vec2(9.6, 9.0);
+	return smoothstep(0.0, 4.0, max(edge.x, edge.y));
+}
 
 // Finite segments in world space. Only existing grains and wisps scatter light.
 uniform int beam_count = 0;

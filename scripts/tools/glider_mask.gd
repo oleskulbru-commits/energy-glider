@@ -2,7 +2,9 @@ extends RefCounted
 
 ## Bake from bind-pose positions into the skin's unscaled UVs, including
 ## islands that wrap around the texture. Keep the stronger mark on overlaps.
-static func paint(image: Image, mesh: ArrayMesh, sample: Callable) -> void:
+static func paint(
+	image: Image, mesh: ArrayMesh, sample: Callable, max_uv_edge: float = INF
+) -> void:
 	var size := image.get_width()
 	var data := mesh.surface_get_arrays(0)
 	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
@@ -12,6 +14,10 @@ static func paint(image: Image, mesh: ArrayMesh, sample: Callable) -> void:
 		var a := indices[i]
 		var b := indices[i + 1]
 		var c := indices[i + 2]
+		if max_uv_edge < INF and (
+				uv[a].distance_to(uv[b]) > max_uv_edge or uv[b].distance_to(uv[c]) > max_uv_edge
+				or uv[c].distance_to(uv[a]) > max_uv_edge):
+			continue
 		var u := uv[a] * size
 		var v := uv[b] * size
 		var w := uv[c] * size

@@ -1,10 +1,9 @@
 [gd_scene format=3 uid="uid://dshlk53s6gucm"]
 
 [ext_resource type="PackedScene" uid="uid://dpfc3r14weqc3" path="res://scenes/enemies/rebel_drones/drone_body_skin.tscn" id="1_body_skin"]
-[ext_resource type="Texture2D" uid="uid://crr472fyv05qe" path="res://assets/3dmodels/enemies/drones/drone_laser_module_v001_drone_laser_cannon_basecolor.jpg" id="2_basecolor"]
+[ext_resource type="Material" path="res://assets/materials/enemies/drone_mount.tres" id="mount"]
+[ext_resource type="Material" path="res://assets/materials/enemies/drone_laser.res" id="module"]
 [ext_resource type="PackedScene" uid="uid://moqvolggobts" path="res://assets/3dmodels/enemies/drones/drone_laser_module_v001.glb" id="2_laser_module"]
-[ext_resource type="Texture2D" uid="uid://be8obmqhj6big" path="res://assets/3dmodels/enemies/drones/drone_laser_module_v001_drone_laser_cannon_metallic.JPEG-drone_laser_cannon_roughness.png" id="3_metallic_roughness"]
-[ext_resource type="Texture2D" uid="uid://pe8kguguo3uq" path="res://assets/3dmodels/enemies/drones/drone_laser_module_v001_drone_laser_cannon_normal.jpg" id="4_normal"]
 [ext_resource type="Material" path="res://assets/materials/enemies/rebel_drone_emissives_red.tres" id="5_emissives_red"]
 [ext_resource type="Material" path="res://assets/materials/enemies/rebel_drone_thruster_red.tres" id="6_thruster_red"]
 [ext_resource type="Material" path="res://assets/materials/enemies/rebel_drone_streak_red.tres" id="7_streak_red"]
@@ -41,21 +40,6 @@ scale_curve = SubResource("CurveTexture_laser_scale")
 color = Color(1.6, 0.21, 0.064, 1)
 alpha_curve = SubResource("CurveTexture_laser_alpha")
 emission_curve = SubResource("CurveTexture_laser_emission")
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_laser"]
-resource_name = "Laser_Materials"
-cull_mode = 2
-albedo_texture = ExtResource("2_basecolor")
-metallic = 1.0
-metallic_texture = ExtResource("3_metallic_roughness")
-metallic_texture_channel = 2
-roughness_texture = ExtResource("3_metallic_roughness")
-roughness_texture_channel = 1
-normal_enabled = true
-normal_texture = ExtResource("4_normal")
-uv1_scale = Vector3(-0.23, 0.115, 1)
-texture_filter = 2
-metadata/_gltf_primary_texture_coord = 0
 
 [node name="LaserDroneSkin" type="Node3D" unique_id=918097358]
 
@@ -105,8 +89,9 @@ light_color = Color(1.6, 0.21, 0.064, 1)
 light_color = Color(1.6, 0.21, 0.064, 1)
 
 [node name="CSGCylinder3D" type="CSGCylinder3D" parent="Body" unique_id=1544172360]
+smooth_faces = false
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.004001394, 0.35843623)
-material_override = SubResource("StandardMaterial3D_laser")
+material_override = ExtResource("mount")
 radius = 0.028320313
 height = 0.14003418
 
@@ -117,6 +102,7 @@ transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 0, -0.015617151, 0.0
 transform = Transform3D(1.27, 0, 0, 0, 1.27, 0, 0, 0, 1.27, 0, -0.629, 0.07)
 
 [node name="Drone_Laser_Cannon" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule" index="0" unique_id=1634473719]
+surface_material_override/0 = ExtResource("module")
 transform = Transform3D(0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0.1235421, -0.08951825)
 
 [node name="MuzzleFlash" parent="Body/CSGCylinder3D/Weapon_Pivot/WeaponModule/Drone_Laser_Cannon" instance=ExtResource("8_muzzle")]

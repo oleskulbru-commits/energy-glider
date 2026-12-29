@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://drsdbw2j5pxfi" path="res://scripts/enemies/charger_pill.gd" id="1_charger"]
 [ext_resource type="PackedScene" uid="uid://p2mbw034a5mi" path="res://scenes/enemies/crawler/crawler_skin.tscn" id="2_skin"]
+[ext_resource type="Material" path="res://assets/materials/enemies/charger_shell.res" id="3_shell"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.3
@@ -16,3 +17,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.32, 0)
 shape = SubResource("CapsuleShape3D_body")
 
 [node name="Visual" parent="." unique_id=51260804 instance=ExtResource("2_skin")]
+
+[node name="Crawler_Model" parent="Visual/Model/Crawler_Skeleton/Skeleton3D" index="0"]
+surface_material_override/0 = ExtResource("3_shell")
+
+[editable path="Visual"]
+[editable path="Visual/Model"]

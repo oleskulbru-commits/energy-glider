@@ -8,13 +8,20 @@ const RIM_EXTENSION_M := 1400.0
 const DUNE_SHADER := preload("res://shaders/distant_dunes.gdshader")
 
 var _material := ShaderMaterial.new()
+var _relays: ShaderMaterial
 var _horizon_color := Color.BLACK
+var _horizon_haze := Color.TRANSPARENT
 var _fog_color := Color.BLACK
 var _fog_density := -1.0
+var _dust_sun := Vector4.ZERO
+var _dust_sky: ShaderMaterial
+var _dust_flow := Vector3.ZERO
 
 
-func _init(world_seed: int, sand: BaseMaterial3D) -> void:
+func _init(world_seed: int, sand: BaseMaterial3D, relays: ShaderMaterial = null) -> void:
 	name = "DistantDunes"
+	_relays = relays
+	layers |= TerrainManager.GROUND_LIGHT_MASK
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	var grid := PlaneMesh.new()
@@ -49,24 +56,57 @@ func follow(target: Vector3) -> void:
 	_sync_atmosphere()
 
 
+func set_dust_flow(flow: Vector3) -> void:
+	# WindStreaks integrates the wind once for the whole desert, including
+	# the title's independent World3D. Keep the sky on that same displacement.
+	_dust_flow = flow
+	_material.set_shader_parameter(&"dust_flow", flow)
+	if _dust_sky != null:
+		_dust_sky.set_shader_parameter(&"dust_flow", flow)
+
+
 func _sync_atmosphere() -> void:
 	var env := get_world_3d().environment
 	if env == null or env.sky == null:
 		return
 	var sky := env.sky.sky_material
+	var dust_sky := DayNightCycle.dust_sky(env)
+	if dust_sky != _dust_sky:
+		_dust_sky = dust_sky
+		var terraform := dust_sky != null and dust_sky.shader == DayNightCycle.TERRAFORM_SHADER
+		_material.set_shader_parameter(&"terraform", terraform)
+		# A preset switch can happen while WindStreaks is paused.
+		if dust_sky != null:
+			dust_sky.set_shader_parameter(&"dust_flow", _dust_flow)
 	var horizon: Color
+	var haze := Color.TRANSPARENT
 	if sky is ShaderMaterial:
 		var tint = sky.get_shader_parameter("horizon_color")
 		if not tint is Color:
 			return
 		horizon = tint
+		# The biome veil is applied to the visible sky after solar scattering.
+		# It can change independently of the clock, including during a crossing.
+		var veil = sky.get_shader_parameter(&"horizon_haze")
+		if veil is Color and veil.a > 0.0:
+			haze = veil
+			haze.a *= 1.0 - float(sky.get_shader_parameter(&"local_night"))
 	elif sky is ProceduralSkyMaterial:
 		horizon = sky.sky_horizon_color
 	else:
 		return
+	if haze != _horizon_haze:
+		_horizon_haze = haze
+		_material.set_shader_parameter(&"horizon_haze", haze)
 	var density := env.fog_density if env.fog_enabled else 0.0
+	var sun := DayNightCycle.dust_sun(env)
+	if sun != _dust_sun:
+		_dust_sun = sun
+		_material.set_shader_parameter(&"dust_sun", sun)
+		if _relays != null:
+			_relays.set_shader_parameter(&"dust_sun", sun)
 	var fog := env.fog_light_color.lerp(horizon, env.fog_aerial_perspective)
-	# The sky blends in linear light. The shader's FOG output takes sRGB.
+	# Match the sky's linear blend before passing the result back as a Color.
 	if env.fog_enabled:
 		horizon = horizon.srgb_to_linear().lerp(
 			env.fog_light_color.srgb_to_linear(), env.fog_sky_affect
@@ -79,3 +119,6 @@ func _sync_atmosphere() -> void:
 	_material.set_shader_parameter("fog_color", fog)
 	_material.set_shader_parameter("fog_density", density)
 	_material.set_shader_parameter("horizon_color", horizon)
+	if _relays != null:
+		_relays.set_shader_parameter(&"fog_density", density)
+		_relays.set_shader_parameter(&"horizon_color", horizon)

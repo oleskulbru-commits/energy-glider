@@ -192,6 +192,8 @@ func follow(
 
 	var look_target := pivot + Vector3(0.0, look_height, 0.0)
 	_look_focus = look_target
+	if terrain_manager != null and terrain_manager.home_hangar:
+		_clear_hangar(terrain_manager, look_target)
 	look_at(_look_focus, Vector3.UP)
 	_apply_handheld_offset(delta, speed, snap, speed_bonus)
 	_apply_impact_offset(delta, snap)
@@ -200,6 +202,20 @@ func follow(
 	var fov_t := 1.0 if snap else clampf(FOV_RATE * delta, 0.0, 1.0)
 	_fov_blend = lerpf(_fov_blend, speed_t, fov_t)
 	fov = lerpf(camera_fov, camera_fov + camera_fov_speed_boost, _fov_blend)
+
+
+## The player can orbit and zoom under a solid roof. Shorten the boom along
+## the view ray while obstructed, without changing their selected zoom.
+func _clear_hangar(terrain: TerrainManager, focus: Vector3) -> void:
+	if Vector2(focus.x, focus.z).distance_squared_to(terrain.run_origin) > 30.0 * 30.0:
+		return
+	var query := PhysicsRayQueryParameters3D.create(focus, global_position, 16)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return
+	var point: Vector3 = hit.position
+	var distance := maxf(0.05, focus.distance_to(point) - 0.24)
+	global_position = focus + focus.direction_to(global_position) * distance
 
 
 func add_impact_trauma(amount: float) -> void:

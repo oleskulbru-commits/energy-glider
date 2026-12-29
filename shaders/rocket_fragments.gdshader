@@ -59,4 +59,7 @@ void fragment() {
 		float mask = 1.0 - smoothstep(0.06, 0.88, r2 + 0.56 * (cloud - 0.5));
 		ALPHA = fade * mask * soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, 0.25);
 	}
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

@@ -313,7 +313,7 @@ xfade_time = 0.05
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_2r46f"]
-xfade_time = 0.1
+xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_o5vgb"]
@@ -329,11 +329,11 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_jmkhj"]
-xfade_time = 0.2
+xfade_time = 0.48
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_8hdvj"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_xk23e"]
@@ -345,7 +345,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_h2nwd"]
-xfade_time = 0.1
+xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_c4any"]
@@ -361,11 +361,11 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_1nuxo"]
-xfade_time = 0.2
+xfade_time = 0.48
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_s1014"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_m18n5"]
@@ -373,7 +373,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_mn2vd"]
-xfade_time = 0.2
+xfade_time = 0.48
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_hifu7"]
@@ -385,11 +385,11 @@ xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_72shg"]
-xfade_time = 0.2
+xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_una4g"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_lygp1"]
@@ -421,7 +421,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_krhfx"]
-xfade_time = 0.1
+xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_u4i03"]
@@ -433,15 +433,15 @@ xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_68cvb"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_4m7cf"]
-xfade_time = 0.2
+xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_qjemb"]
-xfade_time = 0.2
+xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_v7wup"]
@@ -449,11 +449,11 @@ xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_mq3a7"]
-xfade_time = 0.1
+xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_5otti"]
-xfade_time = 0.2
+xfade_time = 0.35
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_cowif"]
@@ -469,7 +469,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_tanxc"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_rxygl"]
@@ -477,11 +477,11 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_1ujso"]
-xfade_time = 0.1
+xfade_time = 0.2
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_uqaaa"]
-xfade_time = 0.2
+xfade_time = 0.35
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_ewrg1"]
@@ -497,7 +497,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_lknbs"]
-xfade_time = 0.2
+xfade_time = 0.34
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_ahwse"]
@@ -505,7 +505,7 @@ xfade_time = 0.5
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_qq8yf"]
-xfade_time = 0.5
+xfade_time = 0.65
 xfade_curve = SubResource("Curve_ybsss")
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_kg5x7"]

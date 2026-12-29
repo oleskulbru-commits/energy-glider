@@ -159,6 +159,10 @@ func _verify_warmup(budget: DebrisBudget) -> void:
 	var camera := root.get_camera_3d()
 	await Warmup.run(root)
 	await process_frame
+	var pieces := EnemyHitFragmentVfx._ensure_kit_cache(CombatDrone.DRONE_FRAGMENT_KIT)
+	_check(not pieces.is_empty(), "Drone fragment kit is empty")
+	for piece in pieces:
+		_check(piece.get("shape") is Shape3D, "Drone hit would have to cook a hull during combat")
 	var count := get_node_count()
 	await Warmup.run(root)
 	await process_frame
@@ -171,7 +175,8 @@ func _verify_warmup(budget: DebrisBudget) -> void:
 		_check(not light.visible and not light.is_processing(), "Warm-up left a blast light active")
 	_check(get_node_count_in_group(&"drone_laser_light") == 0, "Warm-up lit the wind field")
 	_check(RunRandom.effects.state == effects_state, "Warm-up advanced the effects RNG")
-	for pool in [budget.goo, budget.numbers, budget.chain_embers, budget.chain_lights, budget.chain_billboards]:
+	for pool in [budget.goo, budget.shard_blood, budget.numbers, budget.chain_embers,
+			budget.chain_lights, budget.chain_billboards]:
 		_check(pool.active == 0 and not pool._idle.is_empty(), "Warm-up used an active slot")
 		for effect in pool._idle:
 			_check(not effect.visible and not effect.is_physics_processing() and not effect.is_processing(),

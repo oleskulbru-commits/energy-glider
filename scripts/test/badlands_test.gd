@@ -3,6 +3,13 @@ extends Node3D
 ## F6 only. No campaign director, shops, unlocks or enemies.
 const HUD := preload("res://scripts/ui/flight_hud_style.gd")
 const CourseTerrain := preload("res://scripts/test/badlands_terrain.gd")
+const CliffGlider := preload("res://scripts/test/badlands_glider.gd")
+const Heights := preload("res://scripts/test/badlands_height.gd")
+const PLATEAU_KEYS := [KEY_7, KEY_8, KEY_9, KEY_0]
+const CLIMBS := [
+	Heights.LEFT_LIP + Vector3.RIGHT * (Heights.LEFT_CLIMB + 52.0),
+	Heights.RIGHT_LIP + Vector3.RIGHT * (Heights.RIGHT_CLIMB + 52.0),
+]
 
 var _last_blend := -1.0
 
@@ -25,6 +32,17 @@ var _last_blend := -1.0
 func _ready() -> void:
 	# Hold the same sun angle on every approach, including after a restart.
 	$DayNightCycle.set_process(false)
+	if glider is CliffGlider:
+		if terrain.extra_plateaus:
+			$HUD/Info/Rows/Hint.text = "1–3  Towers    4/5  Ridges    6  Arch    7/8/9/0  Plateaus\nSpace  Jump    C  View    R  Restart    H  Hide"
+		# Lift the sightline over the near rim so the next shelf is visible.
+		var camera := rig.get_follow_camera()
+		camera.distance_presets = [4.5, 6.0, 9.0, 20.0]
+		camera.max_zoom_distance = 20.0
+		camera.zoom_wheel_step = 1.0
+		camera.default_pitch_deg = 21.0
+		camera.reset_follow_state()
+		camera.cycle_distance_preset()
 	glider.freeze = true
 	glider.set_process_unhandled_input(false) # Disable the campaign's K kill shortcut.
 	info.add_theme_stylebox_override("panel", HUD.plate(HUD.GOLD))
@@ -44,19 +62,34 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_1, KEY_2, KEY_3:
 			var tower := towers[event.keycode - KEY_1]
 			_jump_to(Vector3(tower.position.x + 220.0, 0.0, 0.0))
+		KEY_4, KEY_5:
+			if not glider is CliffGlider:
+				return
+			_jump_to(terrain.route_position(CLIMBS[event.keycode - KEY_4]))
+		KEY_6:
+			if not glider is CliffGlider:
+				return
+			_jump_to(terrain.route_position(CourseTerrain.Scatter.ARCH_RUN))
 		_:
-			return
+			var index := PLATEAU_KEYS.find(event.keycode)
+			if index < 0 or not terrain.extra_plateaus or not glider is CliffGlider:
+				return
+			_jump_to(terrain.route_position(Heights.plateaus[index].approach()))
 	get_viewport().set_input_as_handled()
 
 
 func _jump_to(point: Vector3) -> void:
+	_jump_facing(point, PlayerRig.SPAWN_YAW_WEST)
+
+
+func _jump_facing(point: Vector3, yaw: float) -> void:
 	loading.show()
 	glider.freeze = true
 	terrain.ensure_loaded_at(point)
-	glider.teleport_to(point, PlayerRig.SPAWN_YAW_WEST)
+	glider.teleport_to(point, yaw)
 	glider.reset_for_respawn()
 	rig.get_follow_camera().reset_follow_state()
-	rig.get_follow_camera().snap_follow_yaw(PlayerRig.SPAWN_YAW_WEST)
+	rig.get_follow_camera().snap_follow_yaw(yaw)
 	rig.snap_camera_now()
 
 

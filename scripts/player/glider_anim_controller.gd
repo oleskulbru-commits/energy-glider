@@ -44,15 +44,20 @@ const DEFAULT_ANIM_STEER_TRANSITION_SMOOTH := 0.06
 const ROOT_GROUND_XFADE := 0.5
 const LOCO_IDLE_ENTER_XFADE := 0.05
 const AIR_XFADE := 0.2
+const GLIDE_ENTRY_XFADE := 0.48
+const GLIDE_RESUME_XFADE := 0.35
+const TOUCHDOWN_XFADE := 0.34
+const JUMP_GLIDE_TAIL_SCALE := 0.3
 const BRAKE_EXIT_XFADE := AIR_XFADE
 const LANDING_EXIT_XFADE := ROOT_GROUND_XFADE
-const LANDING_LOCO_XFADE := LANDING_EXIT_XFADE
+const LANDING_LOCO_XFADE := 0.65
 const JUMP_CLIP := &"Eve_Jump"
 const JUMP_FINISH_EPSILON := 0.05
 const JUMP_CHARGE_XFADE := 0.5
 const JUMP_CHARGE_ENTER_XFADE := 0.12
 const JUMP_CHARGE_RELEASE_XFADE := 0.05
-const JUMP_TAKEOFF_XFADE := 0.10
+# Launch on the input tick, then unwind the previous ride or boost pose.
+const JUMP_TAKEOFF_XFADE := 0.20
 ## Max wait for body playback to settle on jump after travel() (boost->jump xfade).
 const JUMP_ENTRY_SETTLE_SEC := AIR_XFADE + 0.15
 ## Force body root onto _root_state if playback stays mismatched after crossfade.
@@ -115,6 +120,7 @@ var _jump_elapsed := 0.0
 var _jump_entry_in_flight := false
 var _jump_entry_realtime := 0.0
 var _jump_from_boost_takeoff := false
+var _touchdown := false
 var _locomotion_crossfade_warm := false
 var _root_desync_elapsed := 0.0
 var _nested_exit_active := false
@@ -137,10 +143,10 @@ func _ready() -> void:
 	_tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	GliderAnimLayerFiltersScript.apply(_tree)
 	_tree.set("parameters/blend/blend_amount", 1.0)
-	_update_foot_ik(&"")
 	_set_blendspace_position(_blendspace_position)
 	_anim_player = _tree.get_node(_tree.anim_player) as AnimationPlayer
 	GliderAnimClipsScript.apply_loop_linear(_anim_player)
+	GliderAnimClipsScript.correct_idle_mast(_anim_player)
 	_root_playback = _tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	_locomotion_playback = _tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
 	_boost_playback = _tree.get("parameters/body/boost/playback") as AnimationNodeStateMachinePlayback
@@ -156,6 +162,7 @@ func force_landing_reaction() -> void:
 		return
 	_locomotion_crossfade_warm = false
 	_jump_root_lock = false
+	_touchdown = false
 	_apply_root_start(&"landing")
 	_root_state = &"landing"
 	_advance_animation_tree(0.0)
@@ -212,6 +219,7 @@ func apply_boost_trigger_immediate() -> void:
 
 
 func reset_animation_state() -> void:
+	_touchdown = false
 	_snap_jump_entry = false
 	_snap_jump_charge_entry = false
 	_snap_boost_entry = false
@@ -260,7 +268,7 @@ func _reset_jump_charge_pose() -> void:
 func _prepare_jump_playback(continue_from_charge: bool = false) -> void:
 	if _tree == null:
 		return
-	_update_jump_time_scale()
+	_tree.set(PARAM_JUMP_SCALE, jump_time_scale)
 	if continue_from_charge and _root_playback != null:
 		_tree.set(PARAM_JUMP_SEEK, _root_playback.get_current_play_position())
 		_reset_jump_charge_pose()
@@ -304,6 +312,9 @@ func _process(_delta: float) -> void:
 	if _tree == null or _glider == null or not is_instance_valid(_glider):
 		return
 
+	# The board stays under both boots through all blends, including takeoff and air boost.
+	if _foot_ik != null:
+		_foot_ik.set_leg_ik_active(_glider.is_piloted() and not _glider.is_run_ended())
 	var speed := _glider.get_horizontal_speed()
 	var steer := _smooth_anim_steer_input(_glider.get_anim_steer(), _delta)
 	var strafe := _smooth_anim_strafe_input(_glider.get_strafe_axis(), _delta)
@@ -323,7 +334,6 @@ func _process(_delta: float) -> void:
 			_finish_boost_exit(steer, strafe)
 		elif _nested_exit_kind == &"locomotion" and _is_loco_exit_finished():
 			_finish_loco_exit()
-		_update_foot_ik(_root_state)
 		return
 
 	var next_root := _pick_root_state(speed)
@@ -388,6 +398,8 @@ func _process(_delta: float) -> void:
 			elif next_root == &"grounded" and prev_root != &"grounded":
 				if prev_root != &"locomotion":
 					_enter_grounded_idle(prev_root)
+			elif next_root == &"landing":
+				_apply_root_travel(&"landing", TOUCHDOWN_XFADE)
 			elif prev_root == &"landing":
 				_apply_landing_exit_transition(next_root)
 			elif next_root == &"locomotion" and prev_root == &"grounded":
@@ -398,12 +410,11 @@ func _process(_delta: float) -> void:
 					_advance_animation_tree(0.0)
 			elif next_root == &"locomotion" and prev_root == &"brake":
 				_apply_root_travel(&"locomotion", BRAKE_EXIT_XFADE)
-			elif next_root == &"glide" and prev_root == &"jump":
-				_apply_root_travel(&"glide", AIR_XFADE)
-				_jump_root_lock = false
-				_jump_entry_in_flight = false
-			elif next_root == &"glide" and prev_root == &"boost":
-				_apply_root_travel(&"glide", AIR_XFADE)
+			elif next_root == &"glide":
+				_apply_root_travel(&"glide", glide_entry_xfade(prev_root))
+				if prev_root == &"jump":
+					_jump_root_lock = false
+					_jump_entry_in_flight = false
 			elif next_root == &"locomotion" and prev_root == &"boost":
 				_locomotion_crossfade_warm = true
 				_warm_locomotion_for_boost_exit(steer, strafe)
@@ -435,7 +446,6 @@ func _process(_delta: float) -> void:
 			_finish_boost_exit(steer, strafe)
 		elif _nested_exit_kind == &"locomotion" and _is_loco_exit_finished():
 			_finish_loco_exit()
-		_update_foot_ik(_root_state)
 		return
 
 	if next_root == &"locomotion":
@@ -454,7 +464,6 @@ func _process(_delta: float) -> void:
 	if _should_update_glide_steer(next_root):
 		_update_glide_steer(steer, _delta)
 
-	_update_foot_ik(next_root)
 
 	_tick_jump_elapsed(_delta, next_root)
 
@@ -523,6 +532,11 @@ func _prep_boost_brake_nested_after_exit() -> void:
 		_brake_playback.start("enter")
 
 
+static func glide_entry_xfade(from_state: StringName) -> float:
+	# Keep quick re-boosts and brake taps responsive when already airborne.
+	return GLIDE_RESUME_XFADE if from_state in [&"boost", &"brake"] else GLIDE_ENTRY_XFADE
+
+
 func _apply_root_travel(state: StringName, xfade: float = ROOT_GROUND_XFADE) -> void:
 	if _root_playback == null:
 		return
@@ -533,6 +547,8 @@ func _apply_root_travel(state: StringName, xfade: float = ROOT_GROUND_XFADE) -> 
 		return
 	if _root_blend_target == state and _root_blend_time > 0.0:
 		return
+	if state == &"landing":
+		_touchdown = true
 	_root_playback.travel(state)
 	_root_blend_target = state
 	_root_blend_time = xfade
@@ -694,7 +710,7 @@ func _apply_landing_exit_transition(next_root: StringName) -> void:
 		if _brake_playback != null:
 			_start_brake_substate()
 	elif next_root == &"locomotion":
-		_apply_root_travel(&"locomotion", LANDING_EXIT_XFADE)
+		_apply_root_travel(&"locomotion", LANDING_LOCO_XFADE)
 	else:
 		_apply_root_travel(next_root, LANDING_EXIT_XFADE)
 
@@ -720,15 +736,13 @@ func _sync_root_playback_after_advance(target: StringName) -> void:
 		_enter_grounded_idle(cur, true)
 	elif target == &"locomotion" and cur == &"landing":
 		if not _is_any_root_blend_active():
-			_apply_root_travel(&"locomotion", LANDING_EXIT_XFADE)
+			_apply_root_travel(&"locomotion", LANDING_LOCO_XFADE)
 	elif target == &"boost":
 		_apply_boost_root(_should_instant_root_transition(&"boost"))
-	elif target == &"glide" and cur == &"boost":
-		_apply_root_travel(&"glide", AIR_XFADE)
+	elif target == &"glide":
+		_apply_root_travel(&"glide", glide_entry_xfade(cur))
 	elif target == &"brake":
 		_apply_brake_root()
-	elif target == &"glide" and cur == &"jump":
-		_apply_root_travel(&"glide", AIR_XFADE)
 	elif target == &"jump":
 		if not _is_jump_playback_settled():
 			_apply_jump_root(cur)
@@ -752,12 +766,10 @@ func _repair_root_playback(next_root: StringName) -> void:
 	elif next_root == &"brake":
 		_apply_brake_root()
 	elif next_root == &"locomotion":
-		var loco_xfade := LOCO_IDLE_ENTER_XFADE if cur == &"grounded" else LANDING_EXIT_XFADE if cur == &"landing" else BRAKE_EXIT_XFADE if cur == &"brake" else JUMP_CHARGE_XFADE if cur == &"jump_charge" else ROOT_GROUND_XFADE
+		var loco_xfade := LOCO_IDLE_ENTER_XFADE if cur == &"grounded" else LANDING_LOCO_XFADE if cur == &"landing" else BRAKE_EXIT_XFADE if cur == &"brake" else JUMP_CHARGE_XFADE if cur == &"jump_charge" else ROOT_GROUND_XFADE
 		_apply_root_travel(&"locomotion", loco_xfade)
-	elif next_root == &"glide" and cur == &"jump":
-		_apply_root_travel(&"glide", AIR_XFADE)
 	elif next_root == &"glide":
-		_apply_root_travel(&"glide", AIR_XFADE)
+		_apply_root_travel(&"glide", glide_entry_xfade(cur))
 	elif next_root == &"jump":
 		if not _is_jump_playback_settled():
 			_apply_jump_root(cur)
@@ -903,7 +915,7 @@ func _pick_root_state(speed: float) -> StringName:
 		if brake_exit != &"":
 			_discard_pending_boost_triggers()
 			return brake_exit
-		if _is_landing_clip_finished():
+		if _can_exit_landing():
 			return _landing_exit_state(speed)
 		return &"landing"
 	if _glider.is_landing() and current == &"locomotion":
@@ -918,7 +930,7 @@ func _pick_root_state(speed: float) -> StringName:
 		if brake_exit != &"":
 			_discard_pending_boost_triggers()
 			return brake_exit
-		if _is_landing_clip_finished():
+		if _can_exit_landing():
 			return _landing_exit_state(speed)
 		return &"landing"
 
@@ -1242,13 +1254,16 @@ func _should_prefer_grounded_idle(speed: float) -> bool:
 	return speed < grounded_speed_exit
 
 
-func _is_landing_clip_finished() -> bool:
+func _can_exit_landing() -> bool:
 	if _root_playback == null or _root_playback.get_current_node() != &"landing":
 		return false
 	var length := _root_playback.get_current_length()
 	if length <= 0.0:
 		return false
-	return _root_playback.get_current_play_position() >= length - 0.05
+	# The knees start extending halfway through Eve_Land. Keep the whole
+	# reaction when the same clip is used for a hit or leads into boost.
+	var exit_time := length * 0.5 if _touchdown and not _glider.is_boost_active() else length - 0.05
+	return _root_playback.get_current_play_position() >= exit_time
 
 
 func _restart_locomotion(steer: float, strafe: float) -> void:
@@ -1469,42 +1484,6 @@ func _advance_animation_tree(delta: float) -> void:
 	_tree.advance(delta)
 
 
-func _update_foot_ik(next_root: StringName) -> void:
-	if _foot_ik == null or not _foot_ik.is_configured() or _root_playback == null:
-		return
-	var body := _root_playback.get_current_node()
-	var active := _should_run_leg_ik(body, next_root)
-	_foot_ik.set_leg_ik_active(active)
-
-
-func _should_run_leg_ik(body: StringName, next_root: StringName) -> bool:
-	if _jump_from_boost_takeoff and (body == &"jump" or next_root == &"jump"):
-		return false
-	if _leg_ik_for_body_state(body):
-		return true
-	if body == &"boost" and _glider != null and not _glider.is_grounded():
-		return false
-	if next_root == &"":
-		return false
-	return _leg_ik_for_body_state(next_root)
-
-
-func _leg_ik_for_body_state(body: StringName) -> bool:
-	if body == &"locomotion" and _get_locomotion_playback_state() == &"move":
-		return true
-	if body == &"boost" and _glider != null and _glider.is_grounded():
-		return true
-	if body == &"brake" and _glider != null and _brake_leg_ik():
-		return true
-	if body in [&"jump", &"jump_charge", &"glide", &"landing"]:
-		return true
-	return false
-
-
-func _brake_leg_ik() -> bool:
-	return _glider.is_grounded() or _glider.is_gliding()
-
-
 func _should_update_glide_steer(next_root: StringName) -> bool:
 	if _glider == null or not _glider.is_gliding():
 		return false
@@ -1605,7 +1584,22 @@ func _update_forward_time_scale(speed: float) -> void:
 
 
 func _update_jump_time_scale() -> void:
-	_tree.set(PARAM_JUMP_SCALE, jump_time_scale)
+	# The last jump keys already rotate the board into the glide pose.
+	# Ease that rotation as the glide takes over, keeping the launch clock intact.
+	var scale := jump_time_scale
+	if _root_state == &"jump" and _glider.is_gliding() and not _glider.is_boost_active():
+		var duration := _jump_clip_duration()
+		if duration > 0.0:
+			var ease := smoothstep(0.66, 0.80, _jump_elapsed / duration)
+			scale *= lerpf(1.0, JUMP_GLIDE_TAIL_SCALE, ease)
+	elif (
+		# A short hop can queue the landing while this crossfade is still playing.
+		_root_playback != null
+		and _root_playback.get_current_node() == &"glide"
+		and _root_playback.get_fading_from_node() == &"jump"
+	):
+		scale *= JUMP_GLIDE_TAIL_SCALE
+	_tree.set(PARAM_JUMP_SCALE, scale)
 
 
 func _update_boost_time_scale() -> void:
@@ -1736,14 +1730,16 @@ func _force_complete_boost_exit(steer: float, strafe: float) -> void:
 		return
 	if _pending_root_after_exit == &"":
 		_pending_root_after_exit = &"locomotion" if _glider.is_grounded() else &"glide"
-		_pending_root_xfade = AIR_XFADE
+		_pending_root_xfade = _xfade_for_boost_exit(&"boost", _pending_root_after_exit)
 	_finish_boost_exit(steer, strafe)
 
 
 func _xfade_for_boost_exit(_prev: StringName, next: StringName) -> float:
 	match next:
 		&"glide":
-			return AIR_XFADE
+			return GLIDE_RESUME_XFADE
+		&"landing":
+			return TOUCHDOWN_XFADE
 		&"locomotion":
 			return AIR_XFADE
 		&"brake":

@@ -19,6 +19,8 @@ const TRAITS := ["Guided rounds", "Continuous beam", "Stuns for 1 s", "Homing mi
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 
 @export var show_god_mode := true
+## Streaming playtests wait for the checkpoint before accepting a loadout.
+@export var open_on_ready := true
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _root: Control = %Root
@@ -118,7 +120,8 @@ func warm_up() -> void:
 
 func _bind_and_open() -> void:
 	bind_world()
-	open()
+	if open_on_ready:
+		open()
 
 
 func bind_world() -> void:

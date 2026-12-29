@@ -1,0 +1,38 @@
+[gd_scene format=3 uid="uid://5bmfg4w26g6a"]
+
+[ext_resource type="PackedScene" uid="uid://drudt8oqrd48v" path="res://scenes/test/badlands_combat_test.tscn" id="1_course"]
+[ext_resource type="Script" uid="uid://c7nv51l5tuds1" path="res://scripts/test/canyons_combat_terrain.gd" id="2_terrain"]
+[ext_resource type="Script" uid="uid://bnbjoj4rjicok" path="res://scripts/test/canyons_combat_run.gd" id="3_run"]
+[ext_resource type="Script" uid="uid://cw3dpvudvq5lc" path="res://scripts/test/canyons_combat_spawner.gd" id="4_spawns"]
+[ext_resource type="Script" uid="uid://dut4fd6lioqxw" path="res://scripts/test/canyons_sun_shafts.gd" id="5_shafts"]
+
+[node name="CanyonsCombatTest" unique_id=292874728 instance=ExtResource("1_course")]
+
+[node name="DayNightCycle" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="2" unique_id=1436278968]
+animate_fog = false
+start_offset_sec = 100.0
+sun_max_elevation_deg = 67.5
+
+[node name="TerrainManager" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="3" unique_id=364899545]
+script = ExtResource("2_terrain")
+width_scale = 1.0
+
+[node name="EonDirector" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="11" unique_id=1111127513]
+script = ExtResource("3_run")
+
+[node name="EnemyStreamSpawner" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="14" unique_id=390307571]
+script = ExtResource("4_spawns")
+
+[node name="GliderHUD" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(2126274928) index="6" unique_id=828124853]
+completion_text = "CANYONS COMPLETE"
+
+[node name="Hint" parent="SubViewport/Course/TestUI/Controls" parent_id_path=PackedInt32Array(1285920421) index="0" unique_id=2059605261]
+text = "PgUp  Approach     Home  Descent     1–8  Towers     B  Next bridge     R  Retry     L  Add weapons     H  Hide"
+
+[node name="Label" parent="SubViewport/Course/TestUI/Loading" parent_id_path=PackedInt32Array(734319785) index="0" unique_id=1382493160]
+text = "Loading Canyons"
+
+[node name="SunShafts" type="FogVolume" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="19" unique_id=801628661]
+script = ExtResource("5_shafts")
+
+[editable path="SubViewport/Course/PlayerRig"]

@@ -45,6 +45,9 @@ func _initialize() -> void:
 	root.add_child(menu)
 	var selection := menu._picker as WeaponSelectMenu
 	var intro := menu.get_node("MenuTheme") as AudioStreamPlayer
+	var menu_track := intro.stream as AudioStreamMP3
+	_check(menu_track != null and menu_track.resource_path == "res://assets/audio/ui/martian_main_theme.mp3"
+			and menu_track.loop and intro.bus == &"Music", "Loop Martian Main Theme on the menu music bus")
 	var ambience := menu.get_node("MarsAmbience")
 	var wind := ambience.get_node("Wind") as AudioStreamPlayer
 	var sand := ambience.get_node("Sand") as AudioStreamPlayer

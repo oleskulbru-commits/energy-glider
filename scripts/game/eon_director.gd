@@ -21,6 +21,8 @@ const EON_RIDGE_SAMPLE_RADIUS_M := 80.0
 const EON_RIDGE_SAMPLE_STEPS := 8
 ## Leave room for the home tower's outer piers and the glider.
 const EON_HOME_CLEARANCE_M := 20.0
+## Keep the first pickup between the door posts, including at the far camera preset.
+const HANGAR_EXIT_ARC := deg_to_rad(11.0)
 const OBJECTIVE_RETRIEVE := "Retrieve the E.O.N"
 ## Heal applied when re-collecting the E.O.N after a death / Try Again.
 const RETRY_PICKUP_HEAL := 50
@@ -40,6 +42,8 @@ const RunDamageStatsScript = preload("res://scripts/game/run_damage_stats.gd")
 
 ## Next westbound upgrade tower (1 = first tower). Updated from LevelProgress.
 var next_upgrade_tower_label := "1"
+## Set only after an editor playtest skips part of the campaign.
+var preview_run := false
 
 var phase: Phase = Phase.AWAITING_EON
 var integrity: int = INTEGRITY_START
@@ -254,7 +258,6 @@ func request_try_again() -> void:
 	_soft_retry()
 
 
-const RUN_SESSION_PATH := "user://run_session.cfg"
 const MAIN_MENU_SCENE := "res://scenes/ui/main_menu.tscn"
 
 
@@ -271,19 +274,20 @@ func request_main_menu() -> void:
 func request_restart() -> void:
 	_save_distance()
 	_deposit_vestige_run()
-	var cfg := ConfigFile.new()
-	cfg.set_value("terrain", "world_seed", LevelRun.roll_world_seed())
-	cfg.save(RUN_SESSION_PATH)
 	get_tree().reload_current_scene()
 
 
 func _save_distance() -> void:
+	if preview_run:
+		return
 	personal_best = furthest_west > float(GameSettings.preferences.get("best_west",0.0))
 	if personal_best:
 		GameSettings.remember("best_west",furthest_west)
 
 
 func _deposit_vestige_run() -> void:
+	if preview_run:
+		return
 	var tree := get_tree()
 	if tree == null:
 		return
@@ -457,6 +461,21 @@ func _soft_retry() -> void:
 
 
 func _spawn_eon_near_start() -> void:
+	if _terrain != null and _terrain.home_hangar:
+		# Search the visible sector directly. A second circular ridge search
+		# could move the pickup behind the wall or back onto the apron.
+		var best := Vector3.ZERO
+		var highest := -INF
+		for i in EON_RIDGE_SAMPLE_STEPS:
+			var yaw := _spawn_yaw + _rng.randf_range(-HANGAR_EXIT_ARC, HANGAR_EXIT_ARC)
+			var range_m := _rng.randf_range(EON_FIRST_SPAWN_MIN_M, EON_FIRST_SPAWN_MAX_M)
+			var candidate := _spawn_position + MathUtil.yaw_forward(yaw) * range_m
+			var height := _terrain.sample_height(candidate.x, candidate.z)
+			if height > highest:
+				best = candidate
+				highest = height
+		_spawn_eon_at(best, false)
+		return
 	var bearing := _rng.randf_range(0.0, TAU)
 	var distance := _rng.randf_range(EON_FIRST_SPAWN_MIN_M, EON_FIRST_SPAWN_MAX_M)
 	var offset := MathUtil.yaw_forward(bearing) * distance

@@ -145,6 +145,16 @@ func show_tab(tab: String) -> void:
 			], Settings.render_quality())
 			quality.item_selected.connect(_save_option.bind("quality"))
 			UI.label(_page, "Native uses the full window resolution. TAA reduces shimmer in motion.", 23, UI.ICE)
+			var sharpen := _switch("Light sharpening", Settings.preferences.get("taa_sharpen", true))
+			sharpen.toggled.connect(_save_option.bind("taa_sharpen"))
+			sharpen.get_parent().visible = quality.selected == Settings.NATIVE_TAA
+			quality.item_selected.connect(func(index: int):
+				sharpen.get_parent().visible = index == Settings.NATIVE_TAA)
+			var styles := [Settings.SkyStyle.FAILED_TERRAFORMING, Settings.SkyStyle.MARS_V2,
+					Settings.SkyStyle.MARS, Settings.SkyStyle.CLASSIC]
+			var sky := _pick("Sky style", ["Failed Terraforming", "Mars V2", "Mars V1", "Classic"],
+					styles.find(Settings.sky_style()))
+			sky.item_selected.connect(func(index: int): _save_option(styles[index], "sky_style"))
 		"Accessibility":
 			_toggle("Camera shake", "shake", true)
 			_toggle("Reduce menu motion", "reduced", false)

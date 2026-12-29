@@ -22,6 +22,10 @@ func _ready() -> void:
 
 
 func apply_preferences() -> void:
+	# Both the title and the staged game use the same directional shadow filter.
+	var native := GameSettingsScript.render_quality() >= GameSettingsScript.NATIVE_UNFILTERED
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+			RenderingServer.SHADOW_QUALITY_SOFT_HIGH if native else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	RenderingServer.global_shader_parameter_set("still_menus", GameSettingsScript.preferences.get("reduced", false))
 	var mode: int = GameSettingsScript.preferences.get("filter",0)
 	_filter.visible = mode > 0

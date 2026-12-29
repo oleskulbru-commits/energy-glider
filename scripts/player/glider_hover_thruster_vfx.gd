@@ -20,7 +20,7 @@ const HOVER_THRUSTER_PREFIX := "HoverThruster"
 @export var fade_out_duration := GliderVfxFadeEnvelopeScript.DEFAULT_FADE_OUT
 
 var _meshes: Array[MeshInstance3D] = []
-var _materials: Array[StandardMaterial3D] = []
+var _material: StandardMaterial3D
 var _scene_material: StandardMaterial3D
 var _base_emission_energy := -1.0
 var _loop_textures: Array[Texture2D] = []
@@ -166,11 +166,9 @@ func _refresh_materials(texture: Texture2D = null) -> void:
 		texture = _loop_textures[_frame_index]
 	if texture == null or _scene_material == null:
 		return
-	var presentation := _presentation()
-	for mat in _materials:
-		mat.albedo_color = _scene_material.albedo_color
-		mat.emission_energy_multiplier = _base_emission_energy
-		GliderVfxFlipbookScript.apply_flipbook_presentation(mat, texture, presentation)
+	_material.albedo_color = _scene_material.albedo_color
+	_material.emission_energy_multiplier = _base_emission_energy
+	GliderVfxFlipbookScript.apply_flipbook_presentation(_material, texture, _presentation())
 
 
 func _find_glider() -> GliderPlayerScript:
@@ -189,20 +187,17 @@ func _ensure_assets_loaded() -> bool:
 	if _scene_material == null:
 		push_warning("GliderHoverThrusterVfx: missing shading material")
 		return false
-	_loop_textures = GliderVfxFlipbookScript.load_texture_sequence(
-		CLIP_DIR,
-		CLIP_PREFIX,
-		LOOP_COUNT,
-		Vector2(0.35, 0.609)
-	)
+	# Only the last few rows of the clip are bright. Reuse the cached source
+	# frames directly so the falling glow retains its gradient near the board.
+	_loop_textures = VfxFlipbook.load_texture_sequence(CLIP_DIR, CLIP_PREFIX, LOOP_COUNT)
 	if _loop_textures.size() != LOOP_COUNT:
 		push_error(
 			"GliderHoverThrusterVfx: expected %d loop textures, got %d"
 			% [LOOP_COUNT, _loop_textures.size()]
 		)
 		return false
+	# All four jets play the same frame with the same fade on this board.
+	_material = _scene_material.duplicate() as StandardMaterial3D
 	for mesh in _meshes:
-		var mat := _scene_material.duplicate() as StandardMaterial3D
-		mesh.material_override = mat
-		_materials.append(mat)
+		mesh.material_override = _material
 	return true

@@ -6,6 +6,7 @@ const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
 const GliderSkinScene = preload("res://scenes/player/the_glider_skin.tscn")
 const GliderScene = preload("res://scenes/player/glider.tscn")
 const NIGHT_ENERGY := 60.0
+const NIGHT_RANGE_M := 120.0
 
 const HEADLIGHTS_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights"
 const SPOTLIGHT_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights/SpotLight3D"
@@ -141,6 +142,10 @@ func _verify_low_beam(spot: SpotLight3D) -> void:
 		_fail_unless(_beam_at(spot, mask, side * 0.17, 0.0).b < 0.01, "Light above the cutoff")
 	_fail_unless(_beam_at(spot, mask, 0.17, 0.04).b > _beam_at(spot, mask, -0.17, 0.04).b + 0.2,
 		"The right edge of the cutoff should reach farther than the left")
+	# The test skin is at the origin. Sample flat ground at normal hover height.
+	var lamp_height := GliderPhysics.BASE_HEIGHT + spot.global_position.y
+	_fail_unless(_beam_at(spot, mask, 0.17, lamp_height / (NIGHT_RANGE_M * 0.9)).b > 0.1,
+		"The projector should let the right beam reach the ground near maximum range")
 	_fail_unless(_beam_at(spot, mask, 0.0, 0.55).b < 0.05, "Near-field wash should fade out")
 
 
@@ -255,6 +260,8 @@ func _run_tests() -> void:
 	cycle.call("_apply_time_visuals")
 	await process_frame
 	_fail_unless(glider_spot.visible, "Headlight should be visible at night on glider scene")
+	_fail_unless(is_equal_approx(glider_spot.spot_range, NIGHT_RANGE_M),
+		"Night headlight range should be %.0f m, got %.1f m" % [NIGHT_RANGE_M, glider_spot.spot_range])
 	await _verify_banked_turns(glider, glider_spot)
 
 	glider.end_run("verify")

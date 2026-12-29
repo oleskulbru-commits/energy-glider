@@ -159,6 +159,7 @@ func _run_tests() -> void:
 	await _verify_predictive_surface_sampling()
 	await _verify_hover_kernel()
 	await _verify_corner_hover_forces()
+	_verify_opposing_slopes()
 	await _verify_ground_cruise()
 	await _verify_climb_no_clip()
 	await _verify_solar_battery_charge()
@@ -176,7 +177,8 @@ func _run_tests() -> void:
 	await _verify_jump_preserves_forward_yaw()
 	await _verify_jump_to_glide_anim()
 	await _verify_jump_to_glide_repair()
-	await _verify_landing_forward_anim()
+	await _verify_landing_forward_anim(0.0)
+	await _verify_landing_forward_anim(4.0)
 	await _verify_landing_turn_anim()
 	await _verify_idle_to_forward_enter()
 	await _verify_respawn_animation()
@@ -1009,6 +1011,26 @@ func _verify_corner_hover_forces() -> void:
 	)
 
 
+func _verify_opposing_slopes() -> void:
+	# Both sides of a sharp crest face up even though their dot product is negative.
+	var near_face := Vector3(2.0, 1.0, 0.0).normalized()
+	var far_face := Vector3(-2.0, 1.0, 0.0).normalized()
+	var board := GliderPlayerScript.new()
+	var middle := board._slerp_normal(near_face, far_face, 0.5)
+	board.free()
+	_fail_unless(middle.is_equal_approx(Vector3.UP), "Ground alignment inverted at a sharp crest")
+
+	var ctx := _hover_ctx(2.0)
+	ctx.ground_normal = near_face
+	var point := GliderPhysicsScript.HoverPointSample.new()
+	point.normal = far_face
+	point.valid = true
+	point.clearance = ctx.clearance
+	var forces := GliderPhysicsScript.compute_corner_hover_forces(ctx, 90.0, PHYSICS_DT, [point])
+	_fail_unless(forces.size() == 1 and forces[0].force.y < 0.0,
+		"A high corner over the far face should pull down toward the ground")
+
+
 func _verify_terrain_probes_math() -> void:
 	var left := Vector3(0.12, 0.99, 0.0).normalized()
 	var right := Vector3(-0.12, 0.99, 0.0).normalized()
@@ -1813,6 +1835,11 @@ func _verify_jump_to_glide_anim() -> void:
 			frames_in_jump += 1
 		elif root_node == &"glide":
 			var min_before_glide := maxi(1, int(min_jump_frames * 0.85))
+			var tail_scale: float = tree.get("parameters/body/jump/time_scale/scale")
+			_fail_unless(
+				root_playback.get_fading_from_node() == &"jump" and tail_scale > 0.0 and tail_scale < jump_time_scale,
+				"Jump should ease into glide with the outgoing pose still moving"
+			)
 			_fail_unless(
 				saw_jump and frames_in_jump >= min_before_glide,
 				"Jump-to-glide should finish jump before glide (frames_in_jump=%d min=%d)"
@@ -1939,7 +1966,7 @@ func _verify_jump_to_glide_repair() -> void:
 	_release_all_input()
 
 
-func _verify_landing_forward_anim() -> void:
+func _verify_landing_forward_anim(extra_clearance: float) -> void:
 	var terrain := _spawn_terrain("land_forward_anim")
 	await physics_frame
 
@@ -1957,14 +1984,18 @@ func _verify_landing_forward_anim() -> void:
 	var root_playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var locomotion_playback := tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
 	var hero_skel: Skeleton3D = skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
-	var spine_idx := maxi(0, hero_skel.find_bone("spine"))
+	var spine_idx := hero_skel.find_bone("mixamorig_Spine")
 
 	_fail_unless(glider.is_grounded(), "Landing forward anim test needs grounded start")
+	_fail_unless(spine_idx >= 0, "Landing forward anim test needs the rider's spine")
 	_hold_forward()
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
 	Input.action_press("jump")
 	await physics_frame
 	Input.action_release("jump")
+	# The uphill fixture can touch down during the jump-to-glide blend.
+	# Extra height also exercises the full landing and recovery clip.
+	glider.global_position.y += extra_clearance
 	await physics_frame
 
 	_fail_unless(glider.is_gliding(), "Landing forward anim test needs jump into glide")
@@ -1973,7 +2004,8 @@ func _verify_landing_forward_anim() -> void:
 	var resumed_forward := false
 	var saw_warmed_locomotion := false
 	var prev_spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
-	var saw_landing_blend := false
+	var landing_progress := 0.0
+	var ride_from := &""
 	for i in 240:
 		await physics_frame
 		var spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
@@ -1981,25 +2013,34 @@ func _verify_landing_forward_anim() -> void:
 			was_airborne = true
 		var root_node := root_playback.get_current_node()
 		var loco_node := locomotion_playback.get_current_node()
+		if root_node == &"landing" and root_playback.get_current_length() > 0.0:
+			landing_progress = root_playback.get_current_play_position() / root_playback.get_current_length()
+		elif root_node == &"locomotion" and ride_from == &"":
+			ride_from = root_playback.get_fading_from_node()
 		if was_airborne and root_node in [&"landing", &"locomotion"]:
 			if loco_node != &"Start" and loco_node != StringName():
 				saw_warmed_locomotion = true
-			if absf(prev_spine_rot.dot(spine_rot)) < 0.995:
-				_fail_unless(
-					saw_landing_blend,
-					"Landing to forward should not snap spine (root=%s loco=%s dot=%.3f)"
-					% [root_node, locomotion_playback.get_current_node(), absf(prev_spine_rot.dot(spine_rot))]
-				)
-			saw_landing_blend = true
+			var dot := absf(prev_spine_rot.dot(spine_rot))
+			_fail_unless(
+				dot >= 0.995,
+				"Landing to forward should not snap spine (root=%s loco=%s dot=%.3f)" % [root_node, loco_node, dot]
+			)
 		prev_spine_rot = spine_rot
 		if was_airborne and glider.is_grounded() and not glider.is_gliding():
 			if root_node == &"locomotion" and locomotion_playback.get_current_node() == &"move":
 				var blend := _blend_position(tree)
-				if blend.y > 0.45:
+				if blend.y > 0.45 and root_playback.get_fading_from_node() == &"":
 					resumed_forward = true
 					break
 
 	_fail_unless(was_airborne, "Landing forward anim test never left the ground")
+	if extra_clearance > 0.0 or landing_progress > 0.0:
+		_fail_unless(
+			ride_from == &"landing" and landing_progress > 0.45 and landing_progress < 0.75,
+			"Ride should blend in as the rider rises from the landing crouch (progress=%.2f)" % landing_progress
+		)
+	else:
+		_fail_unless(ride_from in [&"jump", &"glide"], "Short hops should blend directly back to riding")
 	_fail_unless(
 		resumed_forward,
 		"Locomotion should resume forward blend after landing with W (root=%s, loco=%s, blend=%s)"
@@ -2040,9 +2081,10 @@ func _verify_landing_turn_anim() -> void:
 	var root_playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var locomotion_playback := tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
 	var hero_skel: Skeleton3D = skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
-	var spine_idx := maxi(0, hero_skel.find_bone("spine"))
+	var spine_idx := hero_skel.find_bone("mixamorig_Spine")
 
 	_fail_unless(glider.is_grounded(), "Landing turn anim test needs grounded start")
+	_fail_unless(spine_idx >= 0, "Landing turn anim test needs the rider's spine")
 	_hold_forward()
 	Input.action_press("steer_left")
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
@@ -2057,7 +2099,6 @@ func _verify_landing_turn_anim() -> void:
 	var resumed_turn := false
 	var saw_warmed_locomotion := false
 	var prev_spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
-	var saw_landing_blend := false
 	for i in 240:
 		await physics_frame
 		var spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
@@ -2074,18 +2115,16 @@ func _verify_landing_turn_anim() -> void:
 					"Landing to turn_left should warm locomotion during crossfade (loco=%s root=%s)"
 					% [loco_node, root_node]
 				)
-			if absf(prev_spine_rot.dot(spine_rot)) < 0.995:
-				_fail_unless(
-					saw_landing_blend,
-					"Landing to turn_left should not snap spine (root=%s loco=%s dot=%.3f)"
-					% [root_node, locomotion_playback.get_current_node(), absf(prev_spine_rot.dot(spine_rot))]
-				)
-			saw_landing_blend = true
+			var dot := absf(prev_spine_rot.dot(spine_rot))
+			_fail_unless(
+				dot >= 0.995,
+				"Landing to turn_left should not snap spine (root=%s loco=%s dot=%.3f)" % [root_node, loco_node, dot]
+			)
 		prev_spine_rot = spine_rot
 		if was_airborne and glider.is_grounded() and not glider.is_gliding():
 			if root_node == &"locomotion" and locomotion_playback.get_current_node() == &"move":
 				var blend := _blend_position(tree)
-				if blend.x < -0.25:
+				if blend.x < -0.25 and root_playback.get_fading_from_node() == &"":
 					resumed_turn = true
 					break
 

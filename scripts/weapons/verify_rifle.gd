@@ -124,6 +124,11 @@ func _verify_proximity_hit() -> void:
 	pill.global_position = Vector3(-4.0, 0.0, 0.0)
 	var bullet: RifleBullet = RifleBulletScript.new()
 	root.add_child(bullet)
+	bullet.global_position = Vector3(-174000, 7, 0)
+	bullet._dir = Vector3.LEFT
+	bullet._orient()
+	_fail_unless((-bullet.global_basis.z).is_equal_approx(Vector3.LEFT),
+			"A westbound bullet should still face west near tower 40")
 	var aim := RifleBulletScript.aim_point_for(pill)
 	bullet.launch(aim + Vector3(0.2, 0.0, 0.0), pill, Vector3(-1.0, 0.0, 0.0), 20, 60.0)
 	bullet._physics_process(1.0 / 60.0)

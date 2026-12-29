@@ -969,6 +969,7 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	var visual := get_node_or_null("Visual")
 	if visual != null:
 		visual.visible = false
+	var shell := get_node_or_null("Visual/Model/Crawler_Skeleton/Skeleton3D/Crawler_Model") as MeshInstance3D
 	death_sparks_emitted = true
 	CrawlerDeathBurstScript.spawn(
 		get_tree(),
@@ -978,7 +979,8 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 		_terrain,
 		weapon_family,
 		DEATH_BURST_MAX_SHARDS,
-		DebrisBudgetScript.Priority.DEATH_BURST
+		DebrisBudgetScript.Priority.DEATH_BURST,
+		shell.get_active_material(0) if shell else null
 	)
 	VestigeDropScript.try_from_corpse(get_tree(), global_position, from_pos, _terrain)
 	died.emit()

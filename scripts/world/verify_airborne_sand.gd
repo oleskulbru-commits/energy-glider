@@ -104,6 +104,8 @@ func _run() -> void:
 	rider.position = Vector3(0.25, 26, 0.5)
 	effect._process(0.0)
 	for layer in [material, dust_material, far_material]:
+		_check(not layer.get_shader_parameter(&"close_up_texels_per_m"),
+				"Gameplay wind must keep the standard sand grid")
 		_check(is_equal_approx(layer.get_shader_parameter("sand_opacity"), 0.55)
 				and is_equal_approx(layer.get_shader_parameter("strength"), 1.0),
 				"Opacity should affect all wind layers without reducing lift")

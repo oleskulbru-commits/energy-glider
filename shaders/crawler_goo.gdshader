@@ -13,6 +13,7 @@ instance uniform float seconds;
 instance uniform float twist;
 instance uniform bool hit_only = false;
 instance uniform bool airborne = false;
+instance uniform bool shedding = false;
 varying flat float tint;
 varying flat vec2 along;
 varying flat vec2 radii;
@@ -22,11 +23,17 @@ varying vec2 offset;
 void vertex() {
 	vec3 v = INSTANCE_CUSTOM.xyz;
 	float thickness = INSTANCE_CUSTOM.w;
-	tint = fract(thickness * 68.4 + twist);
-	// Each jet starts as a strand and breaks into beads of different speeds.
-	float stream = floor(float(INSTANCE_ID) / 5.0);
-	v *= 0.96 + 0.10 * sin(stream * 2.4 + twist * TAU);
 	float t = seconds + 0.036;
+	if (shedding) {
+		// Flying shards release each bead at a different time and position.
+		t = max(0.0, seconds - INSTANCE_CUSTOM.w);
+		thickness = COLOR.r;
+	} else {
+		// Each jet starts as a strand and breaks into beads of different speeds.
+		float stream = floor(float(INSTANCE_ID) / 5.0);
+		v *= 0.96 + 0.10 * sin(stream * 2.4 + twist * TAU);
+	}
+	tint = fract(thickness * 68.4 + twist);
 	float g = 21.0;
 	float landing = (v.y + sqrt(v.y * v.y + 2.0 * g * height)) / g;
 	bool free_fall = airborne || hit_only;
@@ -52,7 +59,7 @@ void vertex() {
 	float extent = length(projected);
 	along = extent > 0.001 ? projected / extent : vec2(0.0, 1.0);
 	float draw_out = 1.0 - smoothstep(0.12, 0.39, t);
-	float stretch = draw_out * min(3.4, length(v) * 0.076 / thickness);
+	float stretch = draw_out * min(shedding ? 1.45 : 3.4, length(v) * 0.076 / thickness);
 	stretch += 0.36 * smoothstep(0.0, 5.0, g * flight - v.y);
 	taper = (0.24 + 0.43 * draw_out) * (1.0 - splat);
 	// Flatten to a puddle following the slope on contact.

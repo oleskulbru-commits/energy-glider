@@ -18,6 +18,7 @@ static func run(view: Viewport) -> void:
 		# Pool nodes belong to this run. Shader and texture caches survive a restart.
 		var world := SceneUtil.world_parent(tree)
 		budget.goo.prefill(world, CrawlerGoo.new, SWARM_BURST_SIZE)
+		budget.shard_blood.prefill(world, CrawlerDeathBurst.ShardBlood.new, DebrisBudget.MAX_SPAWN_PER_FRAME)
 		budget.numbers.prefill(tree.current_scene, DamageFloat._make_label, SWARM_BURST_SIZE)
 		AerialExplosionVfx.prepare_chain_pool(world, budget)
 	if _done:
@@ -25,6 +26,7 @@ static func run(view: Viewport) -> void:
 	LaserReticle.warmup()
 	GroundReticle.warmup()
 	CrawlerDeathBurst.warmup()
+	EnemyHitFragmentVfx.warmup(CombatDrone.DRONE_FRAGMENT_KIT)
 	AerialExplosionVfx.warmup()
 	if DisplayServer.get_name() == "headless":
 		return

@@ -5,7 +5,6 @@ extends "res://scripts/test/badlands_height.gd"
 const CHASM_DEPTH := 200.0
 const TOWER_BASE := Vector2(MIDDLE_X, 46.0)
 
-var _dunes: DuneHeight
 
 
 func _init(seed_value: int = 0) -> void:

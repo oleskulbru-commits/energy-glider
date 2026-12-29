@@ -1,0 +1,189 @@
+[gd_scene format=3 uid="uid://drudt8oqrd48v"]
+
+[ext_resource type="Script" uid="uid://c73d4na6e5088" path="res://scripts/rendering/pixel_viewport.gd" id="1_pixel"]
+[ext_resource type="Shader" uid="uid://ckmws4jowb56t" path="res://shaders/pixel_present.gdshader" id="2_pixel"]
+[ext_resource type="PackedScene" uid="uid://cplayerrig001" path="res://scenes/player/player_rig.tscn" id="3_player_rig"]
+[ext_resource type="Environment" uid="uid://c16k12ob5acay" path="res://assets/environment/game_world_env.tres" id="4_env"]
+[ext_resource type="Script" uid="uid://b0trnpq2xw7h7" path="res://scripts/world/day_night_cycle.gd" id="5_light"]
+[ext_resource type="Script" uid="uid://xl6oej8001ae" path="res://scripts/test/badlands_combat_terrain.gd" id="6_cliffs"]
+[ext_resource type="Material" uid="uid://suwp2571pfe0" path="res://assets/materials/sand.tres" id="7_sand"]
+[ext_resource type="Script" uid="uid://b0ce6c16apd1c" path="res://scripts/test/badlands_combat_hud.gd" id="8_combat_hud"]
+[ext_resource type="Script" uid="uid://b6n1k2ecu7vvp" path="res://scripts/test/badlands_glider.gd" id="13_cliff"]
+[ext_resource type="Script" uid="uid://47n81x7dh2cr" path="res://scripts/test/badlands_combat_run.gd" id="15_combat"]
+[ext_resource type="Script" uid="uid://d304h7bfwf23y" path="res://scripts/game/level_progress.gd" id="17_level"]
+[ext_resource type="Script" uid="uid://x13duwechpqd" path="res://scripts/test/badlands_combat_spawner.gd" id="18_ground"]
+[ext_resource type="Script" uid="uid://dmcb4pm1f6xqy" path="res://scripts/game/run_upgrade_state.gd" id="19_upgrades"]
+[ext_resource type="Script" uid="uid://dtkgjkuvsrhd8" path="res://scripts/game/tower_visit_controller.gd" id="20_visit"]
+[ext_resource type="PackedScene" path="res://scenes/ui/upgrade_tower_menu.tscn" id="21_upgrade_menu"]
+[ext_resource type="Script" uid="uid://bmffx4d12tt5r" path="res://scripts/game/run_damage_stats.gd" id="23_damage_stats"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="23_pause_menu"]
+[ext_resource type="Script" uid="uid://sim1sarga2qc" path="res://scripts/game/debris_budget.gd" id="24_debris_budget"]
+[ext_resource type="Script" uid="uid://cav0hvfvb56fs" path="res://scripts/world/bonus_tower_garrison.gd" id="24_garrison"]
+[ext_resource type="Script" uid="uid://dcawlao07tvlw" path="res://scripts/game/boss_director.gd" id="25_boss"]
+[ext_resource type="Script" uid="uid://1xl3l4mmiuuq" path="res://scripts/audio/mars_ambience.gd" id="29_mars"]
+[ext_resource type="Script" uid="uid://di2hmx6ewbbwx" path="res://scripts/audio/tower_audio.gd" id="30_tower_audio"]
+[ext_resource type="PackedScene" path="res://scenes/ui/weapon_select_menu.tscn" id="31_loadout"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_present"]
+shader = ExtResource("2_pixel")
+shader_parameter/present_dither_strength = 0.12
+
+[node name="BadlandsCombatTest" type="SubViewportContainer" unique_id=714575108]
+process_mode = 3
+material = SubResource("ShaderMaterial_present")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_pixel")
+pixel_scale = 0
+
+[node name="SubViewport" type="SubViewport" parent="." unique_id=1244102408]
+process_mode = 3
+handle_input_locally = false
+msaa_3d = 3
+screen_space_aa = 1
+use_taa = true
+use_occlusion_culling = true
+scaling_3d_mode = 5
+anisotropic_filtering_level = 1
+size = Vector2i(1920, 1080)
+render_target_update_mode = 4
+
+[node name="Course" type="Node3D" parent="SubViewport" unique_id=158939574]
+process_mode = 1
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="SubViewport/Course" unique_id=1580964766]
+environment = ExtResource("4_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="SubViewport/Course" unique_id=293847576]
+shadow_enabled = true
+shadow_opacity = 0.85
+directional_shadow_max_distance = 360.0
+
+[node name="DayNightCycle" type="Node" parent="SubViewport/Course" unique_id=1436278968]
+script = ExtResource("5_light")
+sun_path = NodePath("../Sun")
+world_environment_path = NodePath("../WorldEnvironment")
+start_offset_sec = 68.0
+
+[node name="TerrainManager" type="Node3D" parent="SubViewport/Course" unique_id=364899545]
+script = ExtResource("6_cliffs")
+width_scale = 0.75
+world_seed = 7241
+sand_material = ExtResource("7_sand")
+track_node_path = NodePath("../PlayerRig/Glider")
+
+[node name="MarsAmbience" type="Node" parent="SubViewport/Course" unique_id=2021754434]
+script = ExtResource("29_mars")
+
+[node name="TowerAudio" type="Node" parent="SubViewport/Course" unique_id=1427343612]
+script = ExtResource("30_tower_audio")
+
+[node name="BonusTowerGarrison" type="Node3D" parent="SubViewport/Course" unique_id=309856957]
+script = ExtResource("24_garrison")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+eon_director_path = NodePath("../EonDirector")
+
+[node name="RunDamageStats" type="Node" parent="SubViewport/Course" unique_id=640038171]
+script = ExtResource("23_damage_stats")
+
+[node name="DebrisBudget" type="Node" parent="SubViewport/Course" unique_id=876377418]
+script = ExtResource("24_debris_budget")
+
+[node name="RunUpgradeState" type="Node" parent="SubViewport/Course" unique_id=1890508679]
+script = ExtResource("19_upgrades")
+
+[node name="LevelProgress" type="Node" parent="SubViewport/Course" unique_id=1234289674]
+script = ExtResource("17_level")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+
+[node name="EonDirector" type="Node" parent="SubViewport/Course" unique_id=1111127513]
+script = ExtResource("15_combat")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+day_night_path = NodePath("../DayNightCycle")
+death_overlay_delay_sec = 2.5
+
+[node name="BossDirector" type="Node3D" parent="SubViewport/Course" unique_id=381136474]
+script = ExtResource("25_boss")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+eon_director_path = NodePath("../EonDirector")
+tower_visit_path = NodePath("../TowerVisitController")
+
+[node name="TowerVisitController" type="Node" parent="SubViewport/Course" unique_id=1136770318]
+script = ExtResource("20_visit")
+player_rig_path = NodePath("../PlayerRig")
+run_upgrade_state_path = NodePath("../RunUpgradeState")
+menu_path = NodePath("../UpgradeTowerMenu")
+
+[node name="EnemyStreamSpawner" type="Node3D" parent="SubViewport/Course" unique_id=390307571]
+script = ExtResource("18_ground")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+eon_director_path = NodePath("../EonDirector")
+
+[node name="PlayerRig" parent="SubViewport/Course" unique_id=2126274928 instance=ExtResource("3_player_rig")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 40, 20, 0)
+terrain_manager_path = NodePath("../TerrainManager")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" index="0" unique_id=1763567064]
+collision_mask = 17
+script = ExtResource("13_cliff")
+flat_center_width = 32.0
+terrain_manager_path = NodePath("../../TerrainManager")
+
+[node name="GliderHUD" parent="SubViewport/Course/PlayerRig" index="6" unique_id=828124853]
+script = ExtResource("8_combat_hud")
+completion_text = "BADLANDS COMPLETE"
+
+[node name="UpgradeTowerMenu" parent="SubViewport/Course" unique_id=436072263 instance=ExtResource("21_upgrade_menu")]
+
+[node name="PauseMenu" parent="SubViewport/Course" unique_id=26451687 instance=ExtResource("23_pause_menu")]
+
+[node name="TestUI" type="CanvasLayer" parent="SubViewport/Course" unique_id=582658394]
+layer = 11
+
+[node name="Controls" type="PanelContainer" parent="SubViewport/Course/TestUI" unique_id=1285920421]
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_top = -62.0
+offset_bottom = -18.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="Hint" type="Label" parent="SubViewport/Course/TestUI/Controls" unique_id=2059605261]
+layout_mode = 2
+text = "1–8  Towers      R  Retry      L  Add weapons      H  Hide"
+horizontal_alignment = 1
+
+[node name="Loading" type="ColorRect" parent="SubViewport/Course/TestUI" unique_id=734319785]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.035, 0.078, 0.149, 1)
+
+[node name="Label" type="Label" parent="SubViewport/Course/TestUI/Loading" unique_id=1382493160]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "Loading Badlands"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="WeaponSelectMenu" parent="SubViewport/Course" unique_id=1557477378 instance=ExtResource("31_loadout")]
+open_on_ready = false
+
+[editable path="SubViewport/Course/PlayerRig"]

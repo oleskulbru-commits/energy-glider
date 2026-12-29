@@ -299,8 +299,8 @@ func _restart_run() -> void:
 	if director != null:
 		_menu_audio.play(&"confirm")
 		_fade_dir = 0
-		_apply_amount(0.0)
-		_hold_music(false)
+		# In-place restarts keep this canvas above the next loadout screen.
+		_complete_resume()
 		get_tree().paused = false
 		director.request_restart()
 

@@ -3,6 +3,7 @@ extends SceneTree
 const GLIDER := preload("res://scenes/player/glider.tscn")
 const TOWER_MENU := preload("res://scenes/ui/upgrade_tower_menu.tscn")
 const Sand := preload("res://scripts/player/glider_sand.gd")
+const DuneSurface := preload("res://scripts/materials/dune_surface.gd")
 const MODEL := ^"Visual/GliderSkin/Model/GliderRoot"
 var _failed := false
 
@@ -43,6 +44,13 @@ func _run() -> void:
 	var model := player.get_node(MODEL)
 	var hero := model.get_node("Hero_Rig/Skeleton3D")
 	var body := hero.get_node("Body") as MeshInstance3D
+	var goggles := hero.get_node("mixamorig_Head/Goggles") as MeshInstance3D
+	var lenses := goggles.get_node("Lenses") as MeshInstance3D
+	var glass := lenses.get_active_material(0) as ShaderMaterial
+	_check(glass.resource_local_to_scene and glass in coat._gear, "Keep lens exposure local to each rider")
+	_check(lenses.mesh.get_surface_count() == 1 and glass.next_pass == null and
+			lenses.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			"Render both lenses together without extra passes or shadows")
 	var board := model.get_node("GliderBoard") as MeshInstance3D
 	var mast := model.get_node("SailPivot/MastBase") as MeshInstance3D
 	var panel := mast.get_node("SailDeployRig/Skeleton3D/Solar Panel") as MeshInstance3D
@@ -58,13 +66,17 @@ func _run() -> void:
 		var lod := int(mat.get_shader_parameter("sand_mask_lod"))
 		_check(mask.get_width() >> lod == source.albedo_texture.get_width(),
 				"Match deposit resolution to the skin on %s" % mesh.name)
-		_check(mat.get_shader_parameter("sand_texture") == Sand.GROUND.albedo_texture and
-				mat.get_shader_parameter("sand_tint") == Sand.GROUND.albedo_color,
-				"Deposits must use the terrain colour")
+	var terrain := DuneSurface.new(Sand.GROUND, 7241).material
+	for mat in coat._gear + coat._sail:
+		_check(mat.get_shader_parameter("sand_texture") == terrain.get_shader_parameter("sand") and
+				mat.get_shader_parameter("sand_tint") == terrain.get_shader_parameter("sand_tint"),
+				"Deposits must use the rendered dune colour on %s" % mat.shader.resource_path)
 	_check(coat._exposure == 0.0 and coat._sail_exposure == 0.0, "Spawn clean")
+	_verify_wind(coat, hero, player)
+	_verify_sail(coat, mast, panel)
 	player.velocity = cruise
 	coat._physics_process(0.10)
-	_check(coat._exposure == 0.0, "Do not update uniforms every frame")
+	_check(coat._exposure == 0.0 and coat._motion._flow.z > 0.0, "Wind must respond between sand samples")
 	coat._physics_process(0.15)
 	_check(coat._exposure > 0.0 and coat._sail_exposure < coat._exposure, "Shelter the folded sail")
 	player.clear_accumulated_sand()
@@ -78,17 +90,29 @@ func _run() -> void:
 	player.landed.emit(12.0)
 	var after_impact := coat._exposure
 	_check(after_impact > 0.5, "Hard landings should leave more sand")
+	coat._sail_motion.advance(0.1, Vector3.RIGHT, 1.0)
 	player.set_piloted(false)
 	coat._physics_process(20.0)
 	_check(coat._exposure == after_impact, "No exposure while unpiloted")
+	_check(panel.mesh != Sand.SailWind.OPEN, "Unpiloted sail kept the flexible mesh")
 	player.set_piloted(true)
+	coat._sail_motion.advance(0.1, Vector3.RIGHT, 1.0)
 	player.end_run("death")
+	_check(panel.mesh != Sand.SailWind.OPEN, "Death retract must release sail pressure immediately")
+	_check(coat._motion._flow.is_zero_approx() and coat._motion._bun.is_zero_approx(),
+			"Do not leave wind offsets on the detached rider")
 	coat._physics_process(20.0)
 	_check(coat._exposure == after_impact, "Stop accumulating after death")
 	var death := player.get_node("PlayerDeathSequence") as PlayerDeathSequence
 	death._physics_process(0.5)
 	var detached := death._ragdoll.get_simulation_skeleton().get_node("Body") as MeshInstance3D
 	_check(detached.get_active_material(0) == body.get_active_material(0), "Retain coating on detachment")
+	var frame := death._ragdoll.get_simulation_skeleton().get_node("mixamorig_Head/Goggles") as MeshInstance3D
+	var inserts := frame.get_node("Lenses") as MeshInstance3D
+	_check(frame.transform.is_equal_approx(goggles.transform) and inserts.mesh == lenses.mesh,
+			"Keep the fitted lenses clear of the brow on detachment")
+	_check(is_equal_approx(inserts.get_active_material(0).get_shader_parameter("exposure"), after_impact),
+			"Retain sand on the detached rider's lenses")
 	player.reset_for_respawn()
 	clock.skip_to_dawn()
 	for mat in coat._gear + coat._sail:
@@ -114,6 +138,11 @@ func _run() -> void:
 		_check(mat.get_shader_parameter("exposure") == 0.0, "Rest should clean all surfaces")
 	coat._deposit(10000.0)
 	_check(coat._sail_exposure == 1.0 and coat._exposure == 1.0, "Clamp at full exposure")
+	player.velocity = cruise
+	coat._physics_process(0.1)
+	_check(coat._motion._flow.z > 0.0, "Sand saturation stopped wind motion")
+	player.teleport_to(player.global_position, 0.0)
+	_check(coat._motion._flow.is_zero_approx() and coat._exposure == 1.0, "Teleport must only clear motion")
 	menu.queue_free()
 	tower.queue_free()
 	clock.queue_free()
@@ -122,6 +151,75 @@ func _run() -> void:
 	if not _failed:
 		print("Glider sand verification passed.")
 	quit(1 if _failed else 0)
+
+
+func _verify_sail(coat: Sand, mast: MeshInstance3D, panel: MeshInstance3D) -> void:
+	var sail := coat._sail_motion
+	var folded := panel.mesh
+	var skin := panel.skin
+	var pose := mast.transform
+	var film := panel.get_active_material(0) as ShaderMaterial
+	var across := panel.global_basis.z.normalized() * 0.7
+	var dt := 1.0 / 60.0
+	sail.advance(dt, across, 0.70)
+	_check(panel.mesh == folded and film.get_shader_parameter(&"sail_wind") == Vector3.ZERO,
+			"Keep the authored panel while unfolding")
+	for i in 40:
+		sail.advance(dt, across, 1.0)
+	var filled: Vector3 = film.get_shader_parameter(&"sail_wind")
+	_check(panel.mesh == Sand.SailWind.OPEN and panel.mesh.surface_get_array_len(0) > folded.surface_get_array_len(0)
+			and panel.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2, "Open sail needs anchored fabric")
+	_check(filled.x > 0.05 and filled.y > 0.022 and filled.y < 0.035,
+			"Cruising crosswind should bow the sail and ripple the edge by a few centimetres")
+	coat.set_damage_fraction(0.6)
+	coat._deposit(25.0)
+	sail.advance(dt, -across, 1.0)
+	_check(film.get_shader_parameter(&"sail_wind").x > 0.0, "Reversing wind snapped the sail")
+	for i in 40:
+		sail.advance(dt, -across, 1.0)
+	var reversed: Vector3 = film.get_shader_parameter(&"sail_wind")
+	_check(reversed.x < -0.02 and reversed.z > filled.z, "Sail did not refill from the opposite side")
+	_check(panel.get_active_material(0) == film and is_equal_approx(film.get_shader_parameter(&"damage"), 0.6)
+			and film.get_shader_parameter(&"exposure") > 0.0, "Moving fabric lost its tears or sand")
+	sail.advance(dt, -across, 0.5)
+	_check(panel.mesh == folded and panel.skin == skin and panel.get_active_material(0) == film
+			and film.get_shader_parameter(&"sail_wind") == Vector3.ZERO and mast.transform == pose,
+			"Folding must restore the original panel and retain the rig and coating")
+	coat.clear()
+	coat.set_damage_fraction(0.0)
+
+
+func _verify_wind(coat: Sand, hero: Skeleton3D, player: GliderPlayer) -> void:
+	var motion := coat._motion
+	var wisps := hero.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
+	_check(wisps.mesh == Sand.RiderWind.WISPS and wisps.transform != Transform3D.IDENTITY,
+			"Attach loose hair to the head in bind space")
+	_check(motion.jacket == hero.get_node("Body").get_active_material(0)
+			and motion.hair == hero.get_node("Head").get_active_material(0)
+			and motion.jacket != motion.hair, "Wind must use the worn materials")
+	_check(motion.jacket.get_shader_parameter("wind_mask") == Sand.RiderWind.JACKET
+			and motion.hair.get_shader_parameter("wind_mask") == Sand.RiderWind.HAIR, "Mismatched wind masks")
+	var dt := 1.0 / 60.0
+	var breeze := Vector3.RIGHT * 8.0
+	for frame in 60:
+		motion.advance(dt, breeze)
+	var idle: Vector3 = motion.hair.get_shader_parameter("airflow")
+	_check(idle.x > 0.1 and idle == motion.jacket.get_shader_parameter("airflow"), "Missing idle breeze")
+	for frame in 60:
+		motion.advance(dt, breeze, Vector3.RIGHT * 35.0, 1.0, true, true)
+	var flow: Vector3 = motion.jacket.get_shader_parameter("airflow")
+	_check(flow.x < -idle.x and flow.z > 0.1 and motion._lift > 0.01, "Missing relative wind, turn or lift")
+	_check(wisps.material_override.get_shader_parameter("bun_offset") == motion._bun
+			and motion._bun == motion.hair.get_shader_parameter("bun_offset"), "Loose hair detached from bun")
+	motion.reset()
+	player.landed.emit(14.0)
+	motion.advance(dt, Vector3.ZERO)
+	_check(motion._lift < 0.0 and motion._bun.y < 0.0, "Heavy landing should compress both springs")
+	for frame in 60:
+		motion.advance(dt, Vector3.ZERO)
+	_check(absf(motion._lift) < 0.001 and motion._bun.length() < 0.001, "Landing failed to settle")
+	coat.clear()
+	motion.reset()
 
 
 class Dune extends TerrainManager:

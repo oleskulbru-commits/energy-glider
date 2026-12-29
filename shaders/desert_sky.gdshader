@@ -1,6 +1,8 @@
 shader_type sky;
 render_mode use_half_res_pass;
 
+#include "res://shaders/horizon_haze.gdshaderinc"
+
 uniform vec4 zenith_color : source_color = vec4(0.06, 0.35, 0.64, 1.0);
 uniform vec4 horizon_color : source_color = vec4(0.74, 0.89, 1.0, 1.0);
 uniform vec4 cloud_shade : source_color = vec4(0.47, 0.58, 0.72, 1.0);
@@ -126,6 +128,6 @@ void sky() {
 					* smoothstep(-0.24, -0.06, sun_direction.y) * (1.0 - local_night) * low_sun;
 			sky_color = sky_color * (1.0 - HALF_RES_COLOR.a) + HALF_RES_COLOR.rgb;
 		}
-		COLOR = sky_color;
+		COLOR = AT_CUBEMAP_PASS ? sky_color : hazy_sky(sky_color, ray.y, local_night);
 	}
 }

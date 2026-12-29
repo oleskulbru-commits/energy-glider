@@ -77,7 +77,8 @@ func _physics_process(_delta: float) -> void:
 	if player == null:
 		return
 
-	if player.is_run_ended():
+	var terrain := player.get_terrain_manager()
+	if player.is_run_ended() or (terrain != null and terrain.on_home_deck(player.global_position)):
 		_stop_emission()
 		return
 

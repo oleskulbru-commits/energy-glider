@@ -110,7 +110,8 @@ var _fail_overlay_style: StyleBoxEmpty
 
 
 const MenuUI := preload("res://scripts/ui/menu_style.gd")
-var _sunset := ColorRect.new()
+# Inherited combat scenes swap the HUD script before it enters the tree.
+@onready var _sunset := ColorRect.new()
 
 
 func _layout_flight_hud() -> void:

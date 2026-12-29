@@ -17,6 +17,10 @@ const RUN_SESSION_PATH := "user://run_session.cfg"
 @export var sand_material: Material
 @export var track_node_path: NodePath
 @export var stream_chunks := true
+## Campaign only. The open biome courses have no hangar at their origin.
+@export var home_hangar := false
+## Shared by the campaign's distant relays and tinted by this world's atmosphere.
+@export var relay_horizon: ShaderMaterial
 
 var run_origin: Vector2 = Vector2.ZERO
 var dune_crests: Dictionary[Vector2i, PackedVector3Array] = {}
@@ -36,9 +40,11 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_apply_session_seed()
 	LevelRunScript.ensure(world_seed)
-	_height_sampler = DuneHeight.new(world_seed)
+	_height_sampler = _make_height_sampler()
 	run_origin = Vector2(global_position.x, global_position.z)
 	_height_sampler.set_run_origin(run_origin)
+	if home_hangar:
+		_height_sampler.prepare_home_pad()
 
 	if track_node_path != NodePath():
 		_track_node = get_node_or_null(track_node_path) as Node3D
@@ -52,16 +58,22 @@ func _ready() -> void:
 
 
 func _apply_session_seed() -> void:
+	# New Game and Restart both create a new world. Try Again keeps this one.
+	# Remember the previous seed solely to avoid repeats across app launches.
 	var cfg := ConfigFile.new()
 	cfg.load(RUN_SESSION_PATH)
-	if OS.has_feature("editor"):
-		# F5 / editor play should roll a fresh run so tower shops vary while iterating.
-		world_seed = LevelRunScript.roll_world_seed()
-	elif cfg.has_section_key("terrain", "world_seed"):
-		world_seed = int(cfg.get_value("terrain", "world_seed"))
+	var previous := int(cfg.get_value("terrain", "world_seed", -1))
+	world_seed = _new_world_seed(previous)
 	cfg.set_value("terrain", "world_seed", world_seed)
 	cfg.save(RUN_SESSION_PATH)
-	LevelRunScript.ensure(world_seed)
+
+
+func _new_world_seed(previous: int) -> int:
+	return LevelRunScript.roll_world_seed(previous)
+
+
+func _make_height_sampler() -> DuneHeight:
+	return DuneHeight.new(world_seed)
 
 
 func _prewarm_height_cache() -> void:
@@ -81,6 +93,8 @@ func _prewarm_height_cache() -> void:
 
 
 func _request_initial_chunks() -> void:
+	if not stream_chunks:
+		return
 	for dx in range(-INITIAL_LOAD_RADIUS, INITIAL_LOAD_RADIUS + 1):
 		for dz in range(-INITIAL_LOAD_RADIUS, INITIAL_LOAD_RADIUS + 1):
 			_request_chunk(Vector2i(dx, dz))
@@ -92,7 +106,7 @@ func set_track_node(node: Node3D) -> void:
 
 func set_dust_flow(flow: Vector3) -> void:
 	if _distant_dunes != null:
-		_distant_dunes.material_override.set_shader_parameter(&"dust_flow", flow)
+		_distant_dunes.set_dust_flow(flow)
 
 
 func ensure_loaded_at(world_pos: Vector3) -> void:
@@ -110,6 +124,22 @@ func sample_height(world_x: float, world_z: float) -> float:
 
 func sample_normal(world_x: float, world_z: float, epsilon: float = 1.0) -> Vector3:
 	return _height_sampler.sample_normal(world_x, world_z, epsilon)
+
+
+## West door and apron of home_tower.tscn. Include the mast's clearance
+## before opening the sail, and keep the sand wake off the entire steel deck.
+func inside_home_hangar(point: Vector3) -> bool:
+	if not home_hangar:
+		return false
+	var local := Vector2(point.x, point.z) - run_origin
+	return local.x >= -10.2 and local.x <= 9.5 and absf(local.y) <= 8.5 and point.y < _height_sampler.home_pad_height + 6.3
+
+
+func on_home_deck(point: Vector3) -> bool:
+	if not home_hangar:
+		return false
+	var local := Vector2(point.x, point.z) - run_origin
+	return inside_home_hangar(point) or (local.x >= -15.1 and local.x <= -9.0 and absf(local.y) < 5.25)
 
 
 func _process(_delta: float) -> void:
@@ -142,7 +172,7 @@ func _get_track_position() -> Vector3:
 func _update_streaming() -> void:
 	var track_pos := _get_track_position()
 	if _distant_dunes == null and sand_material is BaseMaterial3D:
-		_distant_dunes = DistantDunes.new(world_seed, sand_material)
+		_distant_dunes = DistantDunes.new(world_seed, sand_material, relay_horizon)
 		# Keep get_children() limited to the playable chunks and their colliders.
 		add_child(_distant_dunes, false, Node.INTERNAL_MODE_BACK)
 	if _distant_dunes != null:
@@ -163,10 +193,23 @@ func _update_streaming() -> void:
 	for key in keys_to_remove:
 		var chunk: Node3D = _active_chunks[key]
 		_active_chunks.erase(key)
-		if dune_crests.erase(key):
-			crest_revision += 1
+		remove_crests(key)
 		_remove_collision_pending_for_chunk(chunk)
-		chunk.queue_free()
+		_retire_chunk(key, chunk)
+
+
+func register_crests(key: Vector2i, points: PackedVector3Array) -> void:
+	dune_crests[key] = points
+	crest_revision += 1
+
+
+func remove_crests(key: Vector2i) -> void:
+	if dune_crests.erase(key):
+		crest_revision += 1
+
+
+func _retire_chunk(_key: Vector2i, chunk: Node3D) -> void:
+	chunk.queue_free()
 
 
 func _remove_collision_pending_for_chunk(chunk: Node3D) -> void:
@@ -179,13 +222,20 @@ func _request_chunk(key: Vector2i) -> void:
 	if _active_chunks.has(key) or _pending_chunks.has(key):
 		return
 
-	_pending_chunks[key] = true
-	WorkerThreadPool.add_task(_build_chunk_async.bind(key))
+	_pending_chunks[key] = WorkerThreadPool.add_task(_build_chunk_async.bind(key))
+
+
+func _exit_tree() -> void:
+	for job: int in _pending_chunks.values():
+		if job >= 0:
+			WorkerThreadPool.wait_for_task_completion(job)
+	_pending_chunks.clear()
 
 
 func _build_chunk_async(key: Vector2i) -> void:
-	var sampler := DuneHeight.new(world_seed)
+	var sampler := _make_height_sampler()
 	sampler.set_run_origin(run_origin)
+	sampler.home_pad_height = _height_sampler.home_pad_height
 	var build_result := ChunkBuilder.build(sampler, key.x, key.y)
 	var payload := {
 		"chunk_key": key,
@@ -198,6 +248,12 @@ func _build_chunk_async(key: Vector2i) -> void:
 
 func _on_chunk_built(payload: Dictionary) -> void:
 	var key: Vector2i = payload["chunk_key"]
+	if not is_inside_tree():
+		return
+	var job: int = _pending_chunks.get(key, -1)
+	if job >= 0:
+		WorkerThreadPool.wait_for_task_completion(job)
+		_pending_chunks[key] = -1
 	if _active_chunks.has(key):
 		_pending_chunks.erase(key)
 		return
@@ -234,14 +290,14 @@ func _finalize_meshes() -> void:
 		var chunk := _finalize_mesh(payload)
 		_active_chunks[key] = chunk
 		if payload.has("crests"):
-			dune_crests[key] = payload.crests
-			crest_revision += 1
+			register_crests(key, payload.crests)
 		add_child(chunk)
-		_collision_pending.append({
-			"chunk": chunk,
-			"collision_faces": payload["collision_faces"],
-		})
+		_queue_chunk_collision(chunk, payload)
 		finalized += 1
+
+
+func _queue_chunk_collision(chunk: Node3D, payload: Dictionary) -> void:
+	_collision_pending.append({"chunk": chunk, "collision_faces": payload["collision_faces"]})
 
 
 func _finalize_mesh(payload: Dictionary) -> Node3D:

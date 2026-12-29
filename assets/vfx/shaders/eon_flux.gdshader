@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded;
 
-#include "res://shaders/vfx_pixels.gdshaderinc"
+#include "res://shaders/texel_density.gdshaderinc"
 #include "res://assets/vfx/shaders/eon_pulse.gdshaderinc"
 
 uniform sampler2D grain : filter_nearest, repeat_enable;
@@ -30,7 +30,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 p = round(local * VFX_FINE_TEXELS_PER_M) / VFX_FINE_TEXELS_PER_M;
+	vec3 p = round(local * PROP_TEXELS_PER_M) / PROP_TEXELS_PER_M;
 	vec2 pos = vec2(p.x + p.z * 0.71, p.y - p.z * 0.31);
 	float n = texture(grain, pos * 0.39).r;
 	float edge = pow(1.0 - clamp(dot(VIEW, NORMAL), 0.0, 1.0), 3.0);

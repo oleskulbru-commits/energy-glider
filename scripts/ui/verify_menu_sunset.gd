@@ -3,6 +3,8 @@ extends SceneTree
 ## godot --headless --path . --script res://scripts/ui/verify_menu_sunset.gd
 const Menu := preload("res://scenes/ui/main_menu.tscn")
 const Sunset := preload("res://scenes/ui/menu_sunset.tscn")
+const RiderWind := preload("res://scripts/player/rider_wind.gd")
+const Density := preload("res://scripts/materials/texel_density.gd")
 var _failed := false
 
 
@@ -19,8 +21,14 @@ func _initialize() -> void:
 func _check_quality(menu: Control, scene: SubViewport, display: SubViewport) -> void:
 	var canvas := display.size_2d_override
 	var material := menu.get_node("Background").material as ShaderMaterial
+	var sharpen := scene.get_node("TaaSharpen") as CanvasLayer
 	_check(scene.size == Vector2i(3840, 2160) and scene.use_taa,
 			"Default menu should start at native 4K with temporal AA")
+	_check(sharpen.visible, "The live menu should use the gameplay sharpening default")
+	GameSettings.preferences["taa_sharpen"] = false
+	call_group(&"preferences_listener", &"apply_preferences")
+	_check(scene.use_taa and not sharpen.visible, "The menu should support plain TAA")
+	GameSettings.preferences.erase("taa_sharpen")
 	for level in [GameSettings.NATIVE_UNFILTERED, 0, 1, 2, GameSettings.NATIVE_TAA]:
 		GameSettings.preferences["quality"] = level
 		call_group(&"preferences_listener", &"apply_preferences")
@@ -34,10 +42,46 @@ func _check_quality(menu: Control, scene: SubViewport, display: SubViewport) -> 
 				"Incorrect menu anti-aliasing at quality %s" % level)
 		_check(material.get_shader_parameter("dither_sunset") == (not native),
 				"Only scaled presets should apply presentation dithering")
+		_check(sharpen.visible == (level == GameSettings.NATIVE_TAA),
+				"Only Native TAA should sharpen the live menu")
 		_check(menu.size == Vector2(canvas), "Changing quality must preserve menu layout")
 	for size in [Vector2i(1280, 720), Vector2i(2560, 1440), Vector2i(3840, 2160)]:
 		display.size = size
 		_check(scene.size == size, "Native menu should follow window resize to %s" % size)
+
+
+func _check_hilltop(scene: SubViewport) -> void:
+	var field := scene.get_node("Terrain") as TerrainManager
+	var rest: Vector3 = scene._rest_pose.origin
+	_check(Vector2(rest.x, rest.z).length() < DuneHeight.HOME_BLEND_RADIUS,
+			"Title rider should overlook the dunes from the starter hill")
+	_check(is_equal_approx(rest.y, field.sample_height(rest.x, rest.z) + 0.853),
+			"Title glider must hover over the graded summit")
+	var horizon := field._distant_dunes.material_override as ShaderMaterial
+	var tint: Color = horizon.get_shader_parameter("sand_tint")
+	_check(tint.is_equal_approx(Color(1.04, 0.845, 0.705)), "Title lost the campaign dune palette")
+	var patches := 0
+	for tile in field.get_children():
+		if not tile is MeshInstance3D or tile == field._distant_dunes:
+			continue
+		var sand := tile.material_override as ShaderMaterial
+		_check(sand != null and sand.shader == preload("res://shaders/test/dunes.gdshader")
+				and tint.is_equal_approx(sand.get_shader_parameter("sand_tint")),
+				"Title ground must use the same dunes as the horizon")
+		patches += 1
+	_check(patches > 0, "Missing foreground dunes")
+	var visual := scene.get_node("Towers").get_child(0).get_node("OutpostVisual")
+	var approach := visual.get_node("Approach") as MeshInstance3D
+	_check(approach.visible and approach.visibility_parent.is_empty() and not visual.get_node("Horizon").visible,
+			"The title's narrow lens should show the detailed antenna at the first relay")
+	_check(field.relay_horizon != null and field.relay_horizon.resource_local_to_scene
+			and approach.material_overlay == field.relay_horizon, "Title relay needs its own horizon haze")
+	var wind := scene.get_node("WindStreaks") as WindStreaks
+	for layer in [wind._material, wind._dust_material, wind._plume_material]:
+		_check(layer.get_shader_parameter(&"close_up_texels_per_m") == Density.CHARACTER,
+				"Title sand should use the rider's detail grid")
+	_check(not wind._far_material.get_shader_parameter(&"close_up_texels_per_m"),
+			"Wide distant streams should keep the gameplay grid")
 
 
 func _run() -> void:
@@ -45,13 +89,17 @@ func _run() -> void:
 	# must match these samples even after a different run has been staged.
 	LevelRun.ensure(1337)
 	var dunes := DuneHeight.new(1337)
+	dunes.prepare_home_pad()
 	var heights := {}
-	for x in [-524.4, -896, -1000, -1460, -2000, -3500]:
+	for x in [-20, -44, -80, -524.4, -896, -1000, -1460, -2000, -3500]:
 		heights[x] = dunes.sample_height(x, -30)
 	LevelRun.ensure(736)
 	var original_speed := Engine.time_scale
 	var saved := GameSettings.preferences.duplicate()
 	GameSettings.preferences.erase("quality")
+	GameSettings.preferences.erase("taa_sharpen")
+	GameSettings.preferences["sky_style"] = GameSettings.SkyStyle.MARS_V2
+	GameSettings.preferences["reduced"] = true
 	var display := SubViewport.new()
 	display.size = Vector2i(3840, 2160)
 	display.size_2d_override = Vector2i(1920, 1080)
@@ -60,6 +108,14 @@ func _run() -> void:
 	root.add_child(display)
 	var menu := Menu.instantiate()
 	display.add_child(menu)
+	var background := menu.get_node("Background") as TextureRect
+	_check(background.texture.resource_path.ends_with("/sunset_mars_v2.webp"),
+			"The first frame must use the saved sky before the 3D scene loads")
+	GameSettings.preferences.erase("sky_style")
+	call_group(&"preferences_listener", &"apply_preferences")
+	_check(background.texture.resource_path.ends_with("/sunset.webp"),
+			"Reduced motion must follow the default sky without a live viewport")
+	GameSettings.preferences.erase("reduced")
 	var scene := Sunset.instantiate() as SubViewport
 	# Headless builds skip the automatic visual load.
 	menu._sunset_requested = true
@@ -69,7 +125,10 @@ func _run() -> void:
 			break
 		await create_timer(0.01).timeout
 	_check(scene.has_frame, "The desert must finish generating")
+	_check(not ResourceLoader.has_cached("res://scenes/world/home_tower.tscn"),
+			"Title towers should not preload the campaign hangar")
 	_check_quality(menu, scene, display)
+	_check_hilltop(scene)
 	_check(LevelRun.world_seed() == 736, "The menu must not reseed a staged run")
 	for x in heights:
 		_check(is_equal_approx(scene.get_node("Terrain").sample_height(x, -30), heights[x]),
@@ -112,7 +171,46 @@ func _run() -> void:
 	var sail := tree.get("parameters/sail/playback") as AnimationNodeStateMachinePlayback
 	var sail_start := sail.get_current_play_position()
 	var clock := scene.get_node("DayNightCycle") as DayNightCycle
+	var sky := (scene.get_node("WorldEnvironment") as WorldEnvironment).environment.sky
+	var distant := scene.get_node("Terrain/DistantDunes") as MeshInstance3D
+	var relay := (scene.get_node("Terrain") as TerrainManager).relay_horizon
+	var mars := sky.sky_material as ShaderMaterial
+	var time := clock.time_normalized
+	_check(mars.shader == DayNightCycle.TERRAFORM_SHADER, "Live title should start with Failed Terraforming")
+	var shaders := [DayNightCycle.MARS_SHADER, DayNightCycle.CLASSIC_SHADER, DayNightCycle.MARS_V2_SHADER,
+			DayNightCycle.TERRAFORM_SHADER]
+	for style in GameSettings.SkyStyle.values():
+		GameSettings.preferences["sky_style"] = style
+		call_group(&"preferences_listener", &"apply_preferences")
+		_check(background.texture.resource_path == menu.SUNSET_STILLS[style],
+				"The menu still must follow the selected sky")
+		var active := sky.sky_material as ShaderMaterial
+		_check(active.shader == shaders[style] and clock.time_normalized == time, "Sky switch should keep the sunset time")
+		scene._advance(0.0)
+		_check(distant.material_override.get_shader_parameter("horizon_color").is_equal_approx(
+				active.get_shader_parameter("horizon_color")), "Title dunes must follow the selected sky")
+		var scatter := DayNightCycle.dust_sun(clock._environment.environment)
+		var has_moons: bool = style in [GameSettings.SkyStyle.MARS_V2, GameSettings.SkyStyle.FAILED_TERRAFORMING]
+		_check((scatter.w > 0.0) == has_moons,
+				"Mars V2 and Failed Terraforming scatter blue light through the sand")
+		if has_moons:
+			var flow: Vector3 = distant.material_override.get_shader_parameter(&"dust_flow")
+			_check(flow.z > 0.0 and active.get_shader_parameter(&"dust_flow") == flow,
+					"Both title moons should follow the menu's wind when switching skies")
+		_check(clock._weather.visible == (style == GameSettings.SkyStyle.FAILED_TERRAFORMING),
+				"Cloud shadows should only be active on Failed Terraforming")
+		_check(distant.material_override.get_shader_parameter(&"dust_sun") == scatter,
+				"Distant haze retained the wrong sunset")
+		for key in [&"dust_sun", &"horizon_color", &"fog_density"]:
+			_check(relay != null and relay.get_shader_parameter(key) == distant.material_override.get_shader_parameter(key),
+					"Title relay and dune atmosphere disagree on %s" % key)
+		var wind := scene.get_node("WindStreaks") as WindStreaks
+		for layer in [wind._material, wind._dust_material, wind._far_material, wind._plume_material]:
+			_check(layer.get_shader_parameter(&"dust_sun") == scatter, "Sand lighting diverged from the sunset")
+	_check(sky.sky_material == mars, "Switching back should reuse the original material")
 	var wind_start := clock._wind_seconds
+	var motion: RiderWind = scene._motion
+	var start_phase := motion._phase
 	var camera_pose := camera.transform
 	for i in 30:
 		scene._process(1.0 / 60.0)
@@ -121,9 +219,20 @@ func _run() -> void:
 	_check(is_equal_approx(sail.get_current_play_position() - sail_start, 0.5),
 			"The deployed sail must keep playing in real time")
 	_check(is_equal_approx(clock._wind_seconds - wind_start, 0.5), "Clouds must move in real time")
+	var airflow: Vector3 = motion.jacket.get_shader_parameter("airflow")
+	_check(airflow.dot(scene._wind.get_wind_at(rider.global_position)) > 0.0
+			and motion.hair.get_shader_parameter("airflow") == airflow and motion._phase > start_phase,
+			"Idle hair and jacket must use the title's own wind field")
 	var min_yaw := rider.rotation.y
 	var max_yaw := min_yaw
 	var pivot := rider.get_node("Model/GliderRoot/SailPivot") as Node3D
+	var panel := pivot.get_node("MastBase/SailDeployRig/Skeleton3D/Solar Panel") as MeshInstance3D
+	var film := panel.get_active_material(0) as ShaderMaterial
+	var billow: Vector3 = film.get_shader_parameter(&"sail_wind")
+	_check(panel.mesh == scene._sail_motion.OPEN and billow.x * airflow.dot(panel.global_basis.z) > 0.0,
+			"The menu sail must fill in the same wind as the rider's jacket")
+	_check(absf(billow.x) > 0.02 and billow.y > 0.015,
+			"The idle breeze should visibly fill and ripple the sail from the title camera")
 	var previous := pivot.quaternion
 	var largest_step := 0.0
 	# Sample inside the first 1/30 s of each loop, where the mast used to snap.
@@ -153,6 +262,12 @@ func _run() -> void:
 	menu._starting_game = true
 	menu._update_sunset(0.1, false)
 	_check(not scene.is_processing(), "Loadout must suspend the background")
+	var held := motion._phase
+	var held_sail: Vector3 = film.get_shader_parameter(&"sail_wind")
+	_check(held_sail.z > billow.z, "The deployed sail stopped rippling during the menu idle")
+	await process_frame
+	_check(held == motion._phase and held_sail == film.get_shader_parameter(&"sail_wind"),
+			"Wind advanced while the title was suspended")
 	menu._starting_game = false
 	menu._update_sunset(0.1, false)
 	_check(scene.is_processing(), "Back must resume the sunset")

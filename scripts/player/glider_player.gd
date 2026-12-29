@@ -3,6 +3,7 @@ extends RigidBody3D
 
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
 const GliderHeadLookScript = preload("res://scripts/player/glider_head_look.gd")
+const RiderMotion = preload("res://scripts/player/glider_rider_motion.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
@@ -142,6 +143,7 @@ var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
 var _head_look: GliderHeadLookScript
+var _rider_motion: RiderMotion
 var _impact_dust: GPUParticles3D
 @onready var _landing_wave := get_node_or_null("LandingSandWave") as LandingSandWave
 var _contact_sparks: CPUParticles3D
@@ -216,6 +218,11 @@ func _ready() -> void:
 		_camera = get_node_or_null("Camera3D") as GliderCameraScript
 	# The menu uses the same skin with its own idle glance.
 	var hero := get_node_or_null("Visual/GliderSkin/Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
+	if hero != null:
+		hero.get_node("MastGrip").bind_pilot(self)
+		_rider_motion = RiderMotion.new(self)
+		hero.add_child(_rider_motion)
+		hero.move_child(_rider_motion, hero.get_node("Left_LegIK").get_index())
 	if hero != null and _camera != null:
 		_head_look = GliderHeadLookScript.new(self, _camera)
 		hero.add_child(_head_look)
@@ -308,6 +315,8 @@ func _physics_process(delta: float) -> void:
 
 	_last_physics_delta = delta
 	_physics_ctx = _build_physics_context()
+	if _rider_motion != null:
+		_rider_motion.step(delta, _physics_ctx.hover_clearance)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -498,9 +507,11 @@ func _apply_hover_forces(
 		return
 
 	for hover_force in corner_forces:
+		# apply_force takes an offset from the body, in world axes. Including
+		# the world origin gives the springs a kilometre-long torque arm.
 		state.apply_force(
 			hover_force.force * strength_scale,
-			state.transform * hover_force.local_offset
+			state.transform.basis * hover_force.local_offset
 		)
 
 
@@ -588,7 +599,9 @@ func _update_predictive_probes() -> void:
 
 	var clamp_cb := Callable()
 	if _state == State.GROUNDED and not _is_boost_climb_active():
-		clamp_cb = Callable(self, "_clamp_contact_height")
+		# All probes in this surface share one board centre.
+		var center_y := _get_ground_y(global_position.x, global_position.z)
+		clamp_cb = _clamp_contact_height.bind(center_y)
 
 	_predictive_surface = TerrainProbesScript.build_surface(
 		global_position,
@@ -597,8 +610,7 @@ func _update_predictive_probes() -> void:
 		specs,
 		Callable(self, "_sample_height_at"),
 		Callable(self, "_sample_normal_at"),
-		clamp_cb,
-		_ground_normal
+		clamp_cb
 	)
 	_predictive_normal = _derive_probe_normal()
 
@@ -685,10 +697,9 @@ func _derive_probe_normal() -> Vector3:
 			weight = velocity_weight
 		if weight <= 0.0001:
 			continue
-		var aligned := sample.normal
-		if weighted_sum.length_squared() > 0.0001 and weighted_sum.dot(aligned) < 0.0:
-			aligned = -aligned
-		weighted_sum += aligned * weight
+		# Opposite banks can be more than 90 degrees apart. Their lateral
+		# components should cancel while both still support the board.
+		weighted_sum += sample.normal * weight
 		weight_total += weight
 
 	if weight_total <= 0.0001:
@@ -702,8 +713,6 @@ func _update_smoothed_pitch_normal(delta: float) -> void:
 	var target := _predictive_surface.board_plane_normal
 	if target.length_squared() < 0.0001:
 		target = _ground_normal
-	if target.dot(_ground_normal) < 0.0:
-		target = -target
 	var rise_lead := _ahead_rise_lead()
 	var pitch_rate := lerpf(PITCH_NORMAL_RATE, AHEAD_RISE_PITCH_RATE, rise_lead)
 	var max_step_deg := lerpf(PITCH_NORMAL_MAX_STEP_DEG, AHEAD_RISE_PITCH_MAX_STEP_DEG, rise_lead)
@@ -724,10 +733,15 @@ func _deck_plane_blend() -> float:
 
 
 func _slerp_normal(from: Vector3, to: Vector3, t: float) -> Vector3:
-	var target := to
-	if from.dot(target) < 0.0:
-		target = -target
-	return from.slerp(target, clampf(t, 0.0, 1.0)).normalized()
+	# A terrain normal has a direction. Flipping it to shorten the arc
+	# across a sharp crest reverses the hover spring on the next landing.
+	var target := -to if to.y < 0.0 else to
+	var weight := clampf(t, 0.0, 1.0)
+	# Over flat tower pads the cross product can be too small to produce
+	# a valid rotation axis. Linear interpolation is stable at this angle.
+	if from.distance_squared_to(target) < 0.000001:
+		return from.lerp(target, weight).normalized()
+	return from.slerp(target, weight).normalized()
 
 
 func _slerp_basis_capped(from: Basis, to: Basis, t: float, max_rad: float) -> Basis:
@@ -754,8 +768,7 @@ func _sample_normal_at(world_x: float, world_z: float) -> Vector3:
 	return _sample_terrain_normal(world_x, world_z)
 
 
-func _clamp_contact_height(raw_y: float) -> float:
-	var center_y := _get_ground_y(global_position.x, global_position.z)
+func _clamp_contact_height(raw_y: float, center_y: float) -> float:
 	if is_nan(center_y):
 		return raw_y
 	return maxf(raw_y, center_y - CONTACT_MAX_DROP)
@@ -990,6 +1003,8 @@ func _target_terrain_normal(predict_blend: float) -> Vector3:
 
 
 func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
+	if _terrain_manager != null:
+		return _terrain_manager.sample_normal(world_x, world_z, TERRAIN_NORMAL_EPSILON)
 	return TerrainQuery.sample_normal(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,
@@ -1004,6 +1019,8 @@ func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
 
 
 func _get_ground_y(world_x: float, world_z: float) -> float:
+	if _terrain_manager != null:
+		return _terrain_manager.sample_height(world_x, world_z)
 	return TerrainQuery.sample_height(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,
@@ -1239,13 +1256,14 @@ func _land() -> void:
 func _play_touchdown_juice(approach: float, heavy: bool) -> void:
 	if approach < 3.0 and not heavy:
 		return
-	if _impact_dust != null:
+	var deck := _terrain_manager != null and _terrain_manager.on_home_deck(global_position)
+	if _impact_dust != null and not deck:
 		_impact_dust.visible = true
 		_impact_dust.restart()
 		_impact_dust.emitting = true
 	if not heavy:
 		return
-	if _landing_wave and _terrain_manager:
+	if _landing_wave and _terrain_manager and not deck:
 		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw)
 	if _contact_sparks != null:
 		_contact_sparks.restart()
@@ -1889,6 +1907,8 @@ func clear_accumulated_sand() -> void:
 
 
 func _reset_animation_controllers() -> void:
+	if _rider_motion != null:
+		_rider_motion.reset()
 	var skin := get_node_or_null("Visual/GliderSkin")
 	if skin == null:
 		return
@@ -1902,8 +1922,13 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	if _rider_motion != null:
+		_rider_motion.reset()
 	if _head_look != null:
 		_head_look.reset()
+	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
+	if sand != null:
+		sand.reset_wind()
 	_tower_impact_cooldown = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
@@ -1932,6 +1957,8 @@ func is_piloted() -> bool:
 
 
 func set_piloted(active: bool) -> void:
+	if _rider_motion != null and active != _piloted:
+		_rider_motion.reset()
 	_piloted = active
 	if active:
 		collision_layer = _saved_collision_layer
@@ -2056,7 +2083,9 @@ func is_solar_charging() -> bool:
 
 
 func is_sail_deployed() -> bool:
-	return _input != null and _input.is_sail_deployed()
+	if _input == null or not _input.is_sail_deployed():
+		return false
+	return _terrain_manager == null or not _terrain_manager.inside_home_hangar(global_position)
 
 
 func is_boost_unlocked() -> bool:

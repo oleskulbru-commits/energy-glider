@@ -1,5 +1,8 @@
 [gd_scene format=4 uid="uid://m1yoai3lb2q1"]
 
+[ext_resource type="Script" path="res://scripts/materials/smooth_instance.gd" id="smooth_instance"]
+[ext_resource type="Material" path="res://assets/materials/enemies/drone_missile.res" id="flight"]
+
 [ext_resource type="Texture2D" uid="uid://5n5nvtt2tupy" path="res://assets/3dmodels/enemies/drones/drone_rocket_module_v001_drone_rocket_module_basecolor.jpg" id="1_basecolor"]
 [ext_resource type="Texture2D" uid="uid://to1unl6rjglb" path="res://assets/3dmodels/enemies/drones/drone_rocket_module_v001_drone_rocket_module_metallic.JPEG-drone_rocket_module_roughness.png" id="2_metallic_roughness"]
 [ext_resource type="Shader" uid="uid://cb70wb20qgjb" path="res://shaders/rocket_motor.gdshader" id="2_shader"]
@@ -96,6 +99,8 @@ material = SubResource("ShaderMaterial_tite5")
 [node name="Missile_Projectile_1" type="MeshInstance3D" parent="." unique_id=898723516]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 0.775, 0.12023613, 0, 0)
 mesh = SubResource("ArrayMesh_tite5")
+surface_material_override/0 = ExtResource("flight")
+script = ExtResource("smooth_instance")
 
 [node name="Streak" type="MeshInstance3D" parent="." unique_id=15868403]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0.016, 0.089, -0.315)

@@ -24,6 +24,7 @@ var _was_flying := false
 
 func _ready() -> void:
 	mesh = _ribbons
+	set_process(false)
 	hide()
 	for anchor in ANCHORS:
 		var bone := _skeleton.find_bone(anchor)
@@ -56,6 +57,13 @@ func _physics_process(delta: float) -> void:
 			sample.points.append(_skeleton.to_global(_skeleton.get_bone_global_pose(bone).origin))
 		_history.push_front(sample)
 	_was_flying = flying
+	# Keep every physics sample, but upload the three strips only once
+	# when multiple physics steps run before the next rendered frame.
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	set_process(false)
 	_draw_ribbons()
 
 

@@ -13,6 +13,36 @@ func _check(ok: bool, message: String) -> void:
 		push_error(message)
 
 
+func _verify_beam_mix(board: GliderPlayer, sound: WeaponAudio, bus: int) -> void:
+	# The other guns are silent after respawn. Measure after ignition and hit tails.
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 1.5
+	var slot := AudioServer.get_bus_effect_count(bus)
+	AudioServer.add_bus_effect(bus, capture)
+	var rate := AudioServer.get_mix_rate()
+	await create_timer(0.75, false, true).timeout
+	# Under --fixed-fps the audio thread can lag behind the physics clock.
+	if capture.get_frames_available() < rate * 0.65:
+		OS.delay_msec(700)
+	var frames := capture.get_buffer(capture.get_frames_available()).slice(-int(rate * 0.2))
+	AudioServer.remove_bus_effect(bus, slot)
+	var energy := 0.0
+	for frame in frames:
+		energy += frame.length_squared()
+	var rms := sqrt(energy / maxf(1.0, 2.0 * frames.size()))
+	var level_db := linear_to_db(rms) + AudioServer.get_bus_volume_db(bus)
+	_check(level_db > -27.0 and level_db < -21.0, "Sustained laser outside mix range at %.1f dBFS" % level_db)
+
+	var cruise_db := sound._beam.volume_db
+	board.set_boost_unlocked(true)
+	Input.action_press(&"boost")
+	await create_timer(0.2, false, true).timeout
+	_check(sound._beam.volume_db > cruise_db + 2.0, "Laser lost under boost")
+	Input.action_release(&"boost")
+	await create_timer(0.2, false, true).timeout
+	_check(absf(sound._beam.volume_db - cruise_db) < 0.1, "Laser stayed loud after boost")
+
+
 func _verify_aim(rig: PlayerRig, sound: WeaponAudio) -> void:
 	var hud := rig.get_node("GliderHUD") as GliderHUD
 	hud.set_process(false)
@@ -202,6 +232,7 @@ func _initialize() -> void:
 	await physics_frame
 	await physics_frame
 	_check(sound._beam.playing, "No laser sound after respawn")
+	await _verify_beam_mix(board, sound, bus)
 	current_scene = null
 	world.queue_free()
 	await process_frame

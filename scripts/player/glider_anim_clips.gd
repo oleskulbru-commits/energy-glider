@@ -52,3 +52,19 @@ static func apply_loop_linear(player: AnimationPlayer) -> void:
 			continue
 		var anim: Animation = player.get_animation(StringName(clip_name))
 		anim.loop_mode = Animation.LOOP_LINEAR
+
+
+static func correct_idle_mast(player: AnimationPlayer) -> void:
+	# Both imported clips start with one frame of the mast's bind rotation.
+	# Hold the first riding key through that frame, including on idle loop wraps.
+	for clip in [&"Eve_Idle", &"Eve_Idle_To_Forward"]:
+		if not player.has_animation(clip):
+			continue
+		var anim := player.get_animation(clip)
+		var track := anim.find_track(^"GliderRoot/SailPivot", Animation.TYPE_ROTATION_3D)
+		if track < 0 or anim.track_get_key_count(track) < 2:
+			continue
+		var first: Quaternion = anim.track_get_key_value(track, 0)
+		var riding: Quaternion = anim.track_get_key_value(track, 1)
+		if first.angle_to(riding) > deg_to_rad(45.0) and anim.track_get_key_time(track, 1) < 0.04:
+			anim.track_set_key_value(track, 0, riding)

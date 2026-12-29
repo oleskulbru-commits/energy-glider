@@ -1,0 +1,86 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://shaders/tower_floodlight.gdshader" id="1_dust"]
+
+[sub_resource type="StandardMaterial3D" id="Metal"]
+albedo_color = Color(0.27, 0.29, 0.32, 1)
+metallic = 0.65
+roughness = 0.56
+
+[sub_resource type="BoxMesh" id="Arm"]
+material = SubResource("Metal")
+size = Vector3(0.38, 0.28, 2.25)
+
+[sub_resource type="BoxMesh" id="Housing"]
+material = SubResource("Metal")
+size = Vector3(1.96, 0.92, 0.52)
+
+[sub_resource type="StandardMaterial3D" id="Glass"]
+albedo_color = Color(1, 0.83, 0.55, 1)
+emission_enabled = true
+emission = Color(1, 0.78, 0.45, 1)
+emission_energy_multiplier = 8.0
+
+[sub_resource type="QuadMesh" id="Lens"]
+material = SubResource("Glass")
+size = Vector2(0.82, 0.7)
+flip_faces = true
+
+[sub_resource type="ShaderMaterial" id="Dust"]
+shader = ExtResource("1_dust")
+
+[sub_resource type="CylinderMesh" id="Shaft"]
+material = SubResource("Dust")
+top_radius = 0.95
+bottom_radius = 15.0
+height = 30.0
+radial_segments = 16
+rings = 0
+
+[node name="Floodlight" type="Node3D"]
+
+[node name="Arm" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, 1.1)
+mesh = SubResource("Arm")
+visibility_range_end = 225.0
+
+[node name="Housing" type="MeshInstance3D" parent="."]
+rotation = Vector3(-0.907571, 0, 0)
+mesh = SubResource("Housing")
+visibility_range_end = 225.0
+
+[node name="Spot" type="SpotLight3D" parent="Housing"]
+position = Vector3(0, 0, -0.36)
+visible = false
+light_color = Color(1, 0.83, 0.59, 1)
+light_energy = 21.0
+light_bake_mode = 0
+shadow_enabled = true
+distance_fade_enabled = true
+distance_fade_begin = 155.0
+distance_fade_shadow = 90.0
+distance_fade_length = 65.0
+spot_range = 33.0
+spot_attenuation = 0.7
+spot_angle = 46.0
+spot_angle_attenuation = 1.45
+
+[node name="Left" type="MeshInstance3D" parent="Housing/Spot"]
+position = Vector3(-0.45, 0, 0.085)
+cast_shadow = 0
+mesh = SubResource("Lens")
+visibility_range_end = 225.0
+
+[node name="Right" type="MeshInstance3D" parent="Housing/Spot"]
+position = Vector3(0.45, 0, 0.085)
+cast_shadow = 0
+mesh = SubResource("Lens")
+visibility_range_end = 225.0
+
+[node name="Dust" type="MeshInstance3D" parent="Housing/Spot"]
+position = Vector3(0, 0, -15)
+rotation = Vector3(1.5707963, 0, 0)
+cast_shadow = 0
+gi_mode = 0
+mesh = SubResource("Shaft")
+visibility_range_end = 240.0

@@ -64,6 +64,30 @@ func _run() -> void:
 		buried_core and buried_legs.size() == 4,
 		"All four legs and the center shaft should extend below the distant sand"
 	)
+	var fittings := tower.get_node("OutpostVisual/ServiceWorks") as MeshInstance3D
+	_fail_unless(fittings.mesh.get_surface_count() == 1, "Batch the tower fittings into one surface")
+	var radar := tower.get_node("OutpostVisual/Radar") as Node3D
+	var receiver := radar.get_node("Receiver") as MeshInstance3D
+	var silhouette := radar.get_node("Silhouette") as MeshInstance3D
+	var collider := tower.get_node("OutpostVisual/TowerCollision/Radar") as CollisionShape3D
+	_fail_unless(not radar.visible and collider.shape == null, "Regular relay should have no dish")
+	_fail_unless(
+		receiver.get_node(receiver.visibility_parent) == silhouette and silhouette.visibility_range_end == 0.0
+		and receiver.material_override == fittings.material_override
+		and silhouette.material_override == receiver.material_override,
+		"Radar needs the shared finish and an uninterrupted transition to its distant silhouette"
+	)
+	tower.tower_index = BonusTowerPlanner.index_for_level(4)
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == -1, "Bonus ID should show B+")
+	_fail_unless(radar.visible and collider.shape != null, "Bonus ID should enable the receiver")
+	tower.tower_index = 0
+	_fail_unless(not radar.visible and collider.shape == null, "Clearing the ID should remove the receiver")
+	tower.is_bonus = true
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == -1, "Bonus flag should show B+")
+	_fail_unless(radar.visible and collider.shape != null, "Bonus flag should enable the receiver")
+	tower.is_bonus = false
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == 0, "Home should show 00")
+	_fail_unless(not radar.visible and collider.shape == null, "Home must not retain a bonus dish")
 	await _verify_tower_collision(tower)
 
 	# Drop live terrain before the 41-tower layout check. Chunk workers race the
@@ -140,6 +164,11 @@ func _run() -> void:
 		var west := node as UpgradeTower
 		if west == null or not is_instance_valid(west) or west.is_bonus:
 			continue
+		var works := west.get_node("OutpostVisual/ServiceWorks") as MeshInstance3D
+		_fail_unless(
+			works.get_instance_shader_parameter(&"relay_number") == west.tower_index,
+			"Painted number should match tower %d after spawning" % west.tower_index
+		)
 		if west.is_home:
 			_fail_unless(west.tower_index == 0, "Home tower index should be 0")
 			_fail_unless(not west.is_upgrade_stop(), "Home should not be an upgrade stop")
@@ -198,6 +227,8 @@ func _verify_tower_collision(tower: UpgradeTower) -> void:
 	_fail_unless(nearest > 16.0 and nearest < 20.0, "Outer legs should block the glider")
 	nearest = await _coast_at_tower(glider, tower, Vector3(26, 50, 0), speed)
 	_fail_unless(nearest > 8.0 and nearest < 12.0, "Airborne gliders should hit the control room")
+	nearest = await _coast_at_tower(glider, tower, Vector3(29, 78, 0), speed)
+	_fail_unless(nearest > 20.0 and nearest < 23.0, "The cleared tower's radar rim should be solid")
 
 	glider.teleport_to(tower.global_position + approach + Vector3.BACK * 10.0, PlayerRig.SPAWN_YAW_WEST)
 	glider.linear_velocity = Vector3.LEFT * speed

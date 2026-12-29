@@ -1,12 +1,11 @@
+#include "glider_dust.gdshaderinc"
+
 // Keep the skin's nearest-mip sampling and packed glTF roughness/metalness.
 uniform sampler2D base_map : source_color, filter_nearest_mipmap, repeat_enable;
 uniform sampler2D orm_map : filter_nearest_mipmap, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_nearest_mipmap, repeat_enable;
 uniform sampler2D sand_mask : filter_nearest_mipmap, repeat_enable;
 uniform float sand_mask_lod = 0.0;
-uniform sampler2D sand_texture : source_color, filter_nearest_mipmap;
-uniform vec4 sand_tint : source_color;
-uniform float exposure : hint_range(0.0, 1.0) = 0.0;
 uniform float coat_limit : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D damage_mask : hint_default_black, filter_nearest_mipmap, repeat_enable;
 uniform float damage : hint_range(0.0, 1.0) = 0.0;
@@ -32,11 +31,8 @@ void fragment() {
 	float cavity = textureLod(sand_mask, UV, sand_mask_lod).r;
 	float filling = smoothstep(1.0, 1.52, cavity + 0.90 * exposure);
 	float coat = coat_limit * (0.36 * exposure * cavity + 0.63 * filling);
-	// The same albedo and tint as the ground. Its last mip gives the average
-	// grain colour without projecting dune-scale ripples onto the suit.
-	vec3 powder = sand_tint.rgb * textureLod(sand_texture, vec2(0.5), 8.0).rgb;
 
-	ALBEDO = mix(base.rgb, powder, coat);
+	ALBEDO = mix(base.rgb, settled_sand(), coat);
 	METALLIC = rm.y * (1.0 - coat);
 	ROUGHNESS = mix(rm.x, 0.95, coat);
 	NORMAL_MAP = detail;

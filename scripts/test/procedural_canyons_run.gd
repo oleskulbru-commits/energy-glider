@@ -1,0 +1,141 @@
+extends "res://scripts/test/canyons_combat_run.gd"
+
+const Generator := preload("res://scripts/test/procedural_canyons_terrain.gd")
+const Layout := Generator.GeneratedPlan
+const LENGTHS := [2, 4, 8, 12]
+@onready var generator: Generator = $"../TerrainManager"
+var _last_reach: Terrain.Plan.Reach
+var _last_checkpoint := 0
+var _complete := false
+
+
+func _boot() -> void:
+	first_tower_index = generator.course.stretch.legs[0].tower
+	await super._boot()
+
+
+func _start_at(number: int) -> void:
+	if number == 1 and not startup_complete:
+		await _start_at_distance(DUNE_START_M)
+	else:
+		await super._start_at(number)
+
+
+func _start_at_distance(west: float) -> void:
+	# Keep the rig's initial spawn and terrain grid local. Once the rig is
+	# ready, map its westward progress onto the selected campaign stretch.
+	terrain.run_origin.x = generator.course.stretch.origin_m
+	if not generator.world_stretch:
+		upgrades.clear_visited_this_life()
+	if west > generator.course.stretch.length_m:
+		upgrades.mark_visited_this_life(towers[-1].tower_index)
+	_complete = false
+	_last_checkpoint = 0
+	await super._start_at_distance(west)
+
+
+func _process(delta: float) -> void:
+	super._process(delta)
+	if _loading:
+		return
+	if not _complete and course_complete():
+		_complete = true
+		objective_changed.emit(get_objective_text())
+	if generator.world_stretch:
+		return
+	var layout := generator.course
+	var west := -_get_glider().global_position.x
+	var reach := layout.reach_at(west) if west < layout.stretch.length_m else null
+	var checkpoint := _checkpoint()
+	if reach == _last_reach and checkpoint == _last_checkpoint:
+		return
+	_last_reach = reach
+	_last_checkpoint = checkpoint
+	var location := "Canyon exit   ·   Shift+End  Look back"
+	if reach:
+		var feature := layout.features[layout.reaches.find(reach)]
+		location = "%s   ·   %s" % [Layout.REGION_NAMES[reach.region], Layout.FEATURE_NAMES[feature]]
+	var length_key := "    T  Length" if _next_count() != towers.size() else ""
+	var numbers := "1" if towers.size() == 1 else "1–%d" % mini(towers.size(), 9)
+	if towers.size() >= 10:
+		numbers += ", 0"
+	tips.text = "%s   ·   Seed %d   ·   Tower %d/%d   ·   %.1f km\n" % [
+			location, generator.world_seed, checkpoint, towers.size(), layout.stretch.length_m / 1000.0]
+	tips.text += "N  Seed%s    %s  Towers    [ ]  Prev/next    PgDn  Region    End  Exit    B  Bridge    R  Retry    L  Weapons    H  Hide" % [
+			length_key, numbers]
+
+
+func _next_count() -> int:
+	if not generator.itinerary.is_empty():
+		return towers.size()
+	var remaining := Generator.Route.Schedule.SEGMENT_COUNT - first_tower_index + 1
+	for length: int in LENGTHS:
+		if length > towers.size() and length <= remaining:
+			return length
+	return mini(LENGTHS[0], remaining)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if _loading or not event.pressed or event.is_echo() or get_tree().paused:
+		return
+	if generator.world_stretch and event.keycode in [KEY_N, KEY_T]:
+		return
+	match event.keycode:
+		KEY_END:
+			_preview_exit(event.shift_pressed)
+		KEY_N:
+			_regenerate(-1 if event.shift_pressed else 1, generator.tower_count)
+		KEY_T:
+			var next_count := _next_count()
+			if next_count == towers.size():
+				return
+			_regenerate(0, next_count)
+		KEY_BRACKETLEFT, KEY_BRACKETRIGHT, KEY_COMMA, KEY_PERIOD:
+			var step := -1 if event.keycode in [KEY_BRACKETLEFT, KEY_COMMA] else 1
+			_start_at(wrapi(_checkpoint() + step, 1, towers.size() + 1))
+		KEY_PAGEDOWN:
+			var west := -_get_glider().global_position.x
+			var target := DUNE_START_M
+			for cut in [terrain.plan.region_edges.x, terrain.plan.region_edges.y, terrain.plan.region_edges.z]:
+				if cut > west + 1.0 and cut < generator.course.stretch.length_m:
+					target = cut + DUNE_START_M
+					break
+			_start_at_distance(target)
+		_:
+			super._unhandled_key_input(event)
+			return
+	get_viewport().set_input_as_handled()
+
+
+func _preview_exit(look_back: bool) -> void:
+	var distance := -APPROACH_M if look_back else 55.0
+	await _start_at_distance(generator.course.stretch.length_m + distance)
+	if look_back:
+		var board := _rig.get_glider()
+		board.teleport_to(board.global_position, -PlayerRig.SPAWN_YAW_WEST)
+		var camera := _rig.get_follow_camera()
+		camera.reset_follow_state()
+		camera.snap_follow_yaw(-PlayerRig.SPAWN_YAW_WEST)
+		_rig.snap_camera_now()
+
+
+func _regenerate(seed_delta: int, count: int) -> void:
+	# Replace the complete test so in-flight mesh jobs never see a new plan.
+	var tree := get_tree()
+	_loading = true
+	loading.show()
+	tree.paused = true
+	enemies.clear_stream()
+	await tree.process_frame
+	var next := (load(tree.current_scene.scene_file_path) as PackedScene).instantiate()
+	var manager: Generator = next.get_node("SubViewport/Course/TerrainManager")
+	manager.world_seed = generator.world_seed + seed_delta
+	manager.first_tower = generator.first_tower
+	manager.tower_count = count
+	manager.difficulty_bias = generator.difficulty_bias
+	manager.width_scale = generator.width_scale
+	manager.itinerary = generator.itinerary
+	manager.canyon_visit = generator.canyon_visit
+	var director := next.get_node("SubViewport/Course/EonDirector")
+	director.start_tower = _checkpoint() if seed_delta != 0 else 1
+	tree.change_scene_to_node.call_deferred(next)

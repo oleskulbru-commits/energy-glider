@@ -5,6 +5,8 @@ const UPGRADE_TOWER_SCENE := preload("res://scenes/world/upgrade_tower.tscn")
 const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner.gd")
 
 @export var terrain_manager_path: NodePath
+## Only the campaign needs the hangar. The title screen also subclasses this spawner.
+@export var home_tower_scene: PackedScene
 @export var include_home := true
 @export var include_bonus := true
 ## Z-only ridge search. Clamped to hub radius so the westbound line stays inside deposit/night hub.
@@ -46,7 +48,7 @@ func _spawn_outposts() -> void:
 		for bonus in BonusTowerPlannerScript.plan(world_seed):
 			var pos := origin + Vector3(float(bonus.x_offset), 0.0, float(bonus.z_offset))
 			planned.append({
-				"pos": pos,
+				"pos": _bonus_site(pos, terrain),
 				"is_home": false,
 				"tower_index": int(bonus.tower_index),
 				"is_bonus": true,
@@ -64,6 +66,10 @@ func _spawn_outposts() -> void:
 		)
 
 
+func _bonus_site(pos: Vector3, _terrain: TerrainManager) -> Vector3:
+	return pos
+
+
 func _spawn_one(
 	approx: Vector3,
 	terrain: TerrainManager,
@@ -75,7 +81,13 @@ func _spawn_one(
 	var placed_xz := Vector2(approx.x, approx.z)
 	if not is_home and not is_bonus:
 		placed_xz = _pick_ridge_xz(approx, terrain)
-	var tower: UpgradeTower = UPGRADE_TOWER_SCENE.instantiate() as UpgradeTower
+	var scene := UPGRADE_TOWER_SCENE
+	if is_home:
+		# The campaign loads this with the world. Standalone spawners can still create a home.
+		if home_tower_scene == null:
+			home_tower_scene = load("res://scenes/world/home_tower.tscn")
+		scene = home_tower_scene
+	var tower := scene.instantiate() as UpgradeTower
 	add_child(tower)
 	tower.is_home = is_home
 	tower.is_bonus = is_bonus
@@ -83,6 +95,9 @@ func _spawn_one(
 	tower.source_level = source_level if source_level > 0 else tower_index
 	if terrain != null:
 		tower.terrain_manager_path = tower.get_path_to(terrain)
+		if terrain.relay_horizon != null:
+			var horizon := tower.get_node("OutpostVisual/Horizon") as MeshInstance3D
+			horizon.material_overlay = terrain.relay_horizon
 	tower.global_position = Vector3(placed_xz.x, 0.0, placed_xz.y)
 	tower.snap_to_terrain()
 

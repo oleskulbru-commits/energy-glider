@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/test/biome_transitions_test.gd" id="1_test"]
+
+[node name="BiomeTransitions" type="Node"]
+process_mode = 3
+script = ExtResource("1_test")
+
+[node name="Review" type="CanvasLayer" parent="."]
+layer = 110
+
+[node name="Backdrop" type="ColorRect" parent="Review"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.036, 0.075, 0.126, 1)
+
+[node name="Center" type="CenterContainer" parent="Review/Backdrop"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Strip" type="PanelContainer" parent="Review"]
+visible = false
+offset_left = 36.0
+offset_top = 32.0
+mouse_filter = 2

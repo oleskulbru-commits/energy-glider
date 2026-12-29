@@ -27,6 +27,10 @@ const FLAT_DETAIL_SUPPRESS := 0.15
 ## Radial start peak under the home tower — gentle dome, ~500 m falloff.
 const START_PEAK_RADIUS_M := 500.0
 const START_PEAK_RISE_M := 70.0
+## Includes the deck and a full terrain grid cell beyond the outside wall.
+const HOME_PAD_RADIUS := 22.0
+const HOME_BLEND_RADIUS := 100.0
+var home_pad_height := NAN
 
 var world_seed: int = 0
 var run_origin: Vector2 = Vector2.ZERO
@@ -93,6 +97,18 @@ func _setup_noise() -> void:
 
 func set_run_origin(origin: Vector2) -> void:
 	run_origin = origin
+	home_pad_height = NAN
+
+
+## Grade a gentle shoulder above the approach, even when the seed puts a
+## hollow under the tower. Sample once and share the result with chunk workers.
+func prepare_home_pad() -> void:
+	home_pad_height = NAN
+	var summit := sample_height(run_origin.x, run_origin.y)
+	for west in range(32, 129, 16):
+		for lateral in [-0.18, 0.0, 0.18]:
+			summit = maxf(summit, sample_height(run_origin.x - west, run_origin.y + west * lateral))
+	home_pad_height = summit + 2.0
 
 
 func sample_height(world_x: float, world_z: float) -> float:
@@ -121,7 +137,12 @@ func sample_height(world_x: float, world_z: float) -> float:
 			_sample_dune(world_x, world_z, slab.b),
 			t
 		)
-	return dune + _start_peak_rise(world_x, world_z)
+	var height := dune + _start_peak_rise(world_x, world_z)
+	if not is_nan(home_pad_height):
+		var distance := Vector2(world_x, world_z).distance_to(run_origin)
+		if distance < HOME_BLEND_RADIUS:
+			return lerpf(home_pad_height, height, smoothstep(HOME_PAD_RADIUS, HOME_BLEND_RADIUS, distance))
+	return height
 
 
 func _sample_dune(world_x: float, world_z: float, params: Dictionary) -> float:

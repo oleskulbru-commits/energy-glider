@@ -174,7 +174,7 @@ var _next_play: Dictionary[StringName, float] = {}
 var _rng := RandomNumberGenerator.new()
 var _clock := 0.0
 var _refresh := 0.0
-var _swarm := SwarmApproach.new()
+@onready var _swarm := SwarmApproach.new()
 var _next_call := 0.0
 
 

@@ -37,4 +37,7 @@ void fragment() {
 	ALBEDO = dust.rgb;
 	float fade = soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, 0.32);
 	ALPHA = sand_opacity * opacity * edge * (0.23 + 0.95 * dust.a) * fade;
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

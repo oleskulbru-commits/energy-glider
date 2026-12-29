@@ -1,6 +1,7 @@
 extends SceneTree
 
 const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
+const Density := preload("res://scripts/materials/texel_density.gd")
 const Preset = SandParticleVfx.BurstPreset
 const GliderScene := preload("res://scenes/player/glider.tscn")
 
@@ -296,7 +297,8 @@ func _verify_sand_spacing() -> void:
 	# Draw a ramp through the production sampling function. A laser cloud
 	# eight times as wide as a glider puff should resolve eight times as many steps.
 	var viewport := SubViewport.new()
-	viewport.size = Vector2i(512, 32)
+	# Resolve both partial edge cells even for a 4 m cloud at rider density.
+	viewport.size = Vector2i(1024, 64)
 	viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
@@ -317,22 +319,29 @@ render_mode unshaded;
 uniform float width_m;
 void fragment() {
 	// Repeat the ramp to keep adjacent steps distinct in an 8-bit capture.
-	ALBEDO = vec3(fract(sand_particle_uv(UV, vec2(width_m)).x * 4.0));
+	ALBEDO = vec3(fract(sand_particle_uv(UV, vec2(width_m)).x * 8.0));
 }
 """
 	quad.material_override = material
 	viewport.add_child(quad)
+	await _measure_sand_grid(viewport, material, 48.0)
+	material.set_shader_parameter(&"close_up_texels_per_m", Density.CHARACTER)
+	await _measure_sand_grid(viewport, material, Density.CHARACTER)
+	viewport.queue_free()
+
+
+func _measure_sand_grid(viewport: SubViewport, material: ShaderMaterial, density: float) -> void:
 	for width in [0.5, 1.0, 2.0, 4.0]:
 		material.set_shader_parameter(&"width_m", width)
 		await RenderingServer.frame_post_draw
 		var image := viewport.get_texture().get_image()
 		var steps := 0
 		for x in range(1, image.get_width()):
-			if absf(image.get_pixel(x, 16).r - image.get_pixel(x - 1, 16).r) > 0.004:
+			if absf(image.get_pixel(x, 32).r - image.get_pixel(x - 1, 32).r) > 0.004:
 				steps += 1
-		print("Sand grid at %s m measured %d steps" % [width, steps])
-		_fail_unless(absf(steps - width * 48.0) <= 1.0, "Sand pixel size changed on a %s m particle" % width)
-	viewport.queue_free()
+		print("Sand grid at %s texels/m over %s m measured %d steps" % [density, width, steps])
+		_fail_unless(absf(steps - width * density) <= 1.0,
+				"Sand grid deviated from %s texels/m on a %s m particle" % [density, width])
 
 
 func _assert_flame_material(material: ShaderMaterial, texture_name: String) -> void:

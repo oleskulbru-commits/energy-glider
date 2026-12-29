@@ -1,4 +1,4 @@
-// Ground marks and targeting cues keep the original terrain spacing.
+// Each ground mark or targeting texel spans two terrain texels per axis.
 const float VFX_TEXELS_PER_M = 12.8;
 // Smoke, fire, liquid and exhaust share the coarser grid. Use the fine
 // grid for thin emissive details such as sparks and tracer cores.

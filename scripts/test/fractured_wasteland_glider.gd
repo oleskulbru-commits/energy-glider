@@ -5,32 +5,45 @@ extends GliderPlayer
 const Wasteland := preload("res://scripts/test/fractured_wasteland_terrain.gd")
 const FATAL_DROP := 28.0
 
+@export var tilted_plates := false
+
 var _over_gap := false
 var _walked_off := false
 var _bottom := 0.0
 var _lip := 0.0
 var _support_offset := 0.0
+var _support_slope := Vector2.ZERO
 var fall_depth := 0.0
 
 
+func _fracture_field() -> Wasteland:
+	return _terrain_manager as Wasteland
+
+
 func _physics_process(delta: float) -> void:
+	var field := _fracture_field()
+	if not field:
+		super._physics_process(delta)
+		return
 	if freeze or is_run_ended():
 		return
-	var field := _terrain_manager as Wasteland
-	var p := global_position
+	var p := global_position - field.global_position
 	var lip := field.lip_height(p.x, p.z)
-	_bottom = field.sample_height(p.x, p.z)
+	var surface := field.sample_surface(p.x, p.z)
+	_bottom = surface.w
 	var was_open := _over_gap
 	_over_gap = lip - _bottom > Wasteland.OPEN_DROP
 	if _over_gap:
 		if not was_open:
 			_lip = lip
 		if _state == State.GROUNDED:
-			# Use the normal short jump grace at an edge. Simply riding off
-			# gets gravity immediately, without the takeoff ramp of a jump.
+			# Carry a genuine uphill takeoff into normal glide. Flat edges
+			# and low-speed misses still drop immediately. No extra impulse.
 			_detach_from_crest_lip()
-			_airborne_time = GliderPhysicsScript.AIR_GRAVITY_RAMP_DURATION
-			_walked_off = true
+			var climb := _support_slope.dot(Vector2(velocity.x, velocity.z))
+			_walked_off = climb < 1.0 or velocity.y < 0.5
+			if _walked_off:
+				_airborne_time = GliderPhysicsScript.AIR_GRAVITY_RAMP_DURATION
 		fall_depth = maxf(0.0, _lip - p.y)
 		if fall_depth >= FATAL_DROP or (fall_depth > 1.0 and p.y <= _bottom + 0.25):
 			end_run("death")
@@ -39,17 +52,38 @@ func _physics_process(delta: float) -> void:
 		_walked_off = false
 		fall_depth = 0.0
 		_support_offset = _bottom - lip
+		if tilted_plates:
+			# The centre ray already hit the triangle we are riding. Extend
+			# that plane to the other probes, ignoring the chipped bevels.
+			if _support_offset < 0.65 or was_open:
+				_support_slope = Vector2.ZERO
+			if _support_offset >= 0.65 and surface.y > 0.91:
+				var grade := -Vector2(surface.x, surface.z) / surface.y
+				# Soften a brief bevel without locking its angle in for an
+				# entire ramp when the first contact was on the chipped rim.
+				_support_slope = grade if _support_slope == Vector2.ZERO else _support_slope.move_toward(grade, 0.5 * delta)
 		if was_open:
 			_smoothed_clearance = p.y - BOARD_BOTTOM_OFFSET - _bottom
 	super._physics_process(delta)
 
 
 func _get_ground_y(x: float, z: float) -> float:
+	var field := _fracture_field()
+	if not field:
+		return super._get_ground_y(x, z)
 	# Keep all attitude probes on the supporting slab. A probe extending
 	# over a neighbouring edge must not tilt the board toward a 200 m drop.
 	if _over_gap:
 		return _bottom
-	return (_terrain_manager as Wasteland).lip_height(x, z) + _support_offset
+	if _support_slope != Vector2.ZERO:
+		return _bottom + _support_slope.dot(Vector2(x - global_position.x, z - global_position.z))
+	return field.lip_height(x - field.global_position.x, z) + _support_offset
+
+
+func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
+	if not _over_gap and _support_slope != Vector2.ZERO:
+		return Vector3(-_support_slope.x, 1.0, -_support_slope.y).normalized()
+	return super._sample_terrain_normal(world_x, world_z)
 
 
 func _try_touchdown() -> void:
@@ -87,9 +121,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	super._integrate_forces(state)
 
 
-func reset_for_respawn() -> void:
+func _clear_plate_support() -> void:
 	_over_gap = false
 	_walked_off = false
 	fall_depth = 0.0
 	_support_offset = 0.0
+	_support_slope = Vector2.ZERO
+
+
+func reset_for_respawn() -> void:
+	_clear_plate_support()
 	super.reset_for_respawn()

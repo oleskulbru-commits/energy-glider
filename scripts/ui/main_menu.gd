@@ -8,10 +8,20 @@ var _bar: ProgressBar
 var _world: Node
 var _loading_time := 0.0
 var _game: SubViewportContainer
+var _staging_game: Node
 var _reveal: Tween
+var _world_loader := Thread.new()
+var _sunset_loader := Thread.new()
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const SUNSET_SCENE := "res://scenes/ui/menu_sunset.tscn"
+# Match the live title before its first frame and while menu motion is reduced.
+const SUNSET_STILLS := {
+	GameSettings.SkyStyle.FAILED_TERRAFORMING: "res://assets/ui/main_menu/sunset.webp",
+	GameSettings.SkyStyle.MARS_V2: "res://assets/ui/main_menu/sunset_mars_v2.webp",
+	GameSettings.SkyStyle.MARS: "res://assets/ui/main_menu/sunset_mars.webp",
+	GameSettings.SkyStyle.CLASSIC: "res://assets/ui/main_menu/sunset_classic.webp",
+}
 const ViewportQuality := preload("res://scripts/rendering/viewport_quality.gd")
 const VestigeBankScript := preload("res://scripts/game/vestige_bank.gd")
 const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
@@ -74,6 +84,8 @@ func _ready() -> void:
 	_vestiges.draw.connect(_paint_balance)
 	$Background.material = ShaderMaterial.new()
 	$Background.material.shader = preload("res://shaders/menu_haze.gdshader")
+	add_to_group(&"preferences_listener")
+	apply_preferences()
 	if not GameSettings.preferences.get("reduced",false):
 		_buttons_box.modulate.a = 0.0
 		create_tween().tween_property(_buttons_box,"modulate:a",1.0,0.6)
@@ -104,6 +116,11 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	for loader: Thread in [_sunset_loader, _world_loader]:
+		if loader.is_started():
+			loader.wait_to_finish()
+	if _staging_game != null:
+		_staging_game.free()
 	var display := get_viewport()
 	if display != null and display.size_changed.is_connected(_cover_window):
 		display.size_changed.disconnect(_cover_window)
@@ -129,6 +146,11 @@ func _resize_sunset() -> void:
 
 
 func apply_preferences() -> void:
+	var still: String = SUNSET_STILLS[GameSettings.sky_style()]
+	if $Background.texture.resource_path != still:
+		$Background.texture = load(still)
+	if _sunset == null:
+		return
 	_sunset_quality.apply()
 	$Background.material.set_shader_parameter("dither_sunset", not _sunset_quality.native)
 	_resize_sunset()
@@ -139,11 +161,7 @@ func _load_sunset() -> void:
 	# fail to load, the title screen and Play remain usable.
 	_sunset_requested = true
 	await RenderingServer.frame_post_draw
-	if ResourceLoader.load_threaded_request(SUNSET_SCENE, "PackedScene") != OK:
-		return
-	while ResourceLoader.load_threaded_get_status(SUNSET_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-		await get_tree().process_frame
-	var packed := ResourceLoader.load_threaded_get(SUNSET_SCENE) as PackedScene
+	var packed := await _load_scene(_sunset_loader, SUNSET_SCENE)
 	if packed == null:
 		return
 	# Play may already have been pressed. Wait for Back rather than building
@@ -156,7 +174,6 @@ func _load_sunset() -> void:
 func _attach_sunset(scene: SubViewport) -> void:
 	_sunset = scene
 	_sunset_quality = ViewportQuality.new(_sunset)
-	add_to_group(&"preferences_listener")
 	apply_preferences()
 	add_child(_sunset)
 	$Background.material.set_shader_parameter("sunset", _sunset.get_texture())
@@ -249,21 +266,24 @@ func _set_theme_linear_volume(linear: float) -> void:
 	_ambience.mix_under_theme(linear)
 
 
-func _load_world() -> void:
-	if ResourceLoader.load_threaded_request(GAME_SCENE,"PackedScene") != OK:
-		_load_failed()
-		return
-	var progress := []
-	while true:
+func _load_scene(loader: Thread, path: String) -> PackedScene:
+	# In Godot 4.7 the shared threaded loader leaves RefCounteds behind
+	# for these scenes. Join each load before instantiating it on the main thread.
+	if loader.start(func(): return load(path)) != OK:
+		return null
+	while loader.is_alive():
 		await get_tree().process_frame
-		var status := ResourceLoader.load_threaded_get_status(GAME_SCENE,progress)
-		if status == ResourceLoader.THREAD_LOAD_LOADED:
-			break
-		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			_load_failed()
-			return
-		_bar.value = 0.02 + 0.63 * float(progress[0])
-	var packed := ResourceLoader.load_threaded_get(GAME_SCENE) as PackedScene
+		if not is_inside_tree():
+			return null
+	return loader.wait_to_finish() as PackedScene
+
+
+func _load_world() -> void:
+	_bar.indeterminate = true
+	var packed := await _load_scene(_world_loader, GAME_SCENE)
+	if not is_inside_tree():
+		return
+	_bar.indeterminate = false
 	if packed == null:
 		_load_failed()
 		return
@@ -273,16 +293,24 @@ func _load_world() -> void:
 	if game == null:
 		_load_failed()
 		return
+	_staging_game = game
 	_world = game.get_node("SubViewport/GameWorld")
 	# The menu's wind and sand will keep playing into the run.
 	_world.get_node("MarsAmbience").free()
 	# Reuse the live menu, including any unconfirmed God Mode edits.
 	_world.get_node("WeaponSelectMenu").free()
+	var terrain := _world.get_node("TerrainManager")
+	_bar.indeterminate = true
+	await terrain.stage_launch(_world_loader, get_tree())
+	if not is_inside_tree():
+		return
+	_bar.indeterminate = false
 	_bar.value = 0.74
 	await get_tree().process_frame
 	while _picker._root.modulate.a < 1.0:
 		await get_tree().process_frame
 	_game = game
+	_staging_game = null
 	game.staged_behind_menu = true
 	if _starting_game:
 		_cover_game()
@@ -295,20 +323,23 @@ func _load_world() -> void:
 	var pause := PauseMenu.find_menu(tree)
 	if pause:
 		pause.set_process_input(false)
-	var terrain := tree.get_first_node_in_group("terrain_manager") as TerrainManager
 	var director := tree.get_first_node_in_group("eon_director") as EonDirector
 	var viewport := game.get_node("SubViewport") as SubViewport
 	viewport.gui_disable_input = true
 	var deadline := Time.get_ticks_msec() + 60000
-	while not director.startup_complete or terrain.spawn_progress() < 1.0:
+	while not director.startup_complete or terrain.launch_progress() < 1.0:
 		if Time.get_ticks_msec() > deadline:
 			push_error("World startup timed out")
 			tree.paused = false
 			tree.change_scene_to_file(scene_file_path)
 			queue_free()
 			return
-		_bar.value = 0.76 + 0.22 * terrain.spawn_progress()
+		_bar.value = 0.76 + 0.22 * terrain.launch_progress()
 		await tree.process_frame
+	# Build the shields and draw the flight instruments once under the loadout.
+	# Both normally wait for the first unpaused frame. Keep the simulation paused.
+	_world.get_node("BonusTowerGarrison").reset_camps()
+	_world.get_node("PlayerRig/GliderHUD")._process(0.0)
 	_bar.value = 1.0
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -332,6 +363,13 @@ func _queue_start() -> void:
 
 
 func _finish_launch() -> void:
+	# Back is no longer available. Release the title's 3D world behind the
+	# opaque loadout so its teardown doesn't compete with the first input.
+	if _sunset != null:
+		$Background.material.set_shader_parameter("sunset", null)
+		_sunset.queue_free()
+		_sunset = null
+		_sunset_quality = null
 	await get_tree().process_frame
 	if not GameSettings.preferences.get("reduced",false):
 		await create_tween().tween_property(_picker._root,"modulate:a",0.0,0.25).finished

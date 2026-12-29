@@ -9,6 +9,11 @@
 [ext_resource type="Script" path="res://scripts/world/wind_streaks.gd" id="7_streaks"]
 [ext_resource type="PackedScene" path="res://scenes/player/the_glider_skin.tscn" id="8_skin"]
 [ext_resource type="CameraAttributesPractical" uid="uid://cc4h6kk8kog0k" path="res://assets/environment/glider_camera_attributes.tres" id="9_cam_attrs"]
+[ext_resource type="Shader" path="res://shaders/menu_relay.gdshader" id="10_relay"]
+
+[sub_resource type="ShaderMaterial" id="MenuRelay"]
+resource_local_to_scene = true
+shader = ExtResource("10_relay")
 
 [node name="MenuSunset" type="SubViewport"]
 own_world_3d = true
@@ -41,6 +46,7 @@ start_offset_sec = 228.24
 script = ExtResource("3_terrain")
 world_seed = 1337
 sand_material = ExtResource("4_sand")
+relay_horizon = SubResource("MenuRelay")
 track_node_path = NodePath("../Rider")
 stream_chunks = false
 
@@ -50,13 +56,15 @@ script = ExtResource("6_wind")
 [node name="WindStreaks" type="Node3D" parent="."]
 script = ExtResource("7_streaks")
 track_node_path = NodePath("../Rider")
+close_up = true
+crest_plume_opacity = 0.7
 
 [node name="Rider" parent="." instance=ExtResource("8_skin")]
-position = Vector3(-524.402, 0, -109.9206)
+position = Vector3(-44, 0, -16)
 rotation = Vector3(0.096566, -0.614478, 0.080565)
 
 [node name="Camera" type="Camera3D" parent="."]
-rotation = Vector3(0.064, 1.639734, 0)
+rotation = Vector3(-0.078, 1.64, 0)
 attributes = ExtResource("9_cam_attrs")
 fov = 34.0
 far = 4000.0

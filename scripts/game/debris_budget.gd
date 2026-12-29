@@ -19,6 +19,7 @@ const MAX_SPAWN_PER_FRAME := 4
 const MAX_SPAWN_PER_SECOND := 12
 const RESERVE_FOR_KILL := 8
 
+const DEBRIS_LAYER := 1 << 5
 const _PHYSICS_DEBRIS_GROUP := &"physics_debris"
 const _BUDGET_GROUP := &"debris_budget"
 
@@ -71,6 +72,8 @@ class EffectPool:
 
 var sparks := EffectPool.new(64)
 var goo := EffectPool.new(48)
+# Airborne limbs keep a slot through landing, independent of hit and kill sprays.
+var shard_blood := EffectPool.new(16)
 var scarab_bursts := EffectPool.new(24)
 var rocket_trails := EffectPool.new(32)
 # A full hail must not consume the player's exhaust budget.
@@ -194,6 +197,15 @@ func request_spawn(count: int, priority: Priority) -> int:
 		_spawned_this_frame += allowed
 		_spawned_this_second += allowed
 	return allowed
+
+
+## Set the filters before entering the tree, including scenes without a budget.
+## Terrain probes and the board must never see a piece as solid ground.
+static func create_body() -> RigidBody3D:
+	var body := RigidBody3D.new()
+	body.collision_layer = DEBRIS_LAYER
+	body.collision_mask = 1
+	return body
 
 
 func register(body: RigidBody3D, priority: Priority) -> void:

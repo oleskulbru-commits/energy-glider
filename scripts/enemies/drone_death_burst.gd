@@ -24,9 +24,6 @@ const UP_IMPULSE := 2.5
 const TORQUE_MAX := 8.0
 const MIN_MESH_VOLUME := 0.00008
 
-const DEBRIS_COLLISION_LAYER := 1
-const DEBRIS_COLLISION_MASK := 1
-
 var _terrain: TerrainManager
 var _spark_color: Color = DroneDamageSparkVfxScript.DEFAULT_EMBER_COLOR
 var _budget: DebrisBudgetScript
@@ -88,9 +85,7 @@ func _promote_piece(piece_root: Node3D, hit_pos: Vector3) -> void:
 	if _budget != null and _budget.request_spawn(1, DebrisBudgetScript.Priority.DEATH_BURST) <= 0:
 		return
 
-	var body := RigidBody3D.new()
-	body.collision_layer = DEBRIS_COLLISION_LAYER
-	body.collision_mask = DEBRIS_COLLISION_MASK
+	var body := DebrisBudgetScript.create_body()
 	body.gravity_scale = 1.0
 	body.continuous_cd = true
 	body.contact_monitor = true

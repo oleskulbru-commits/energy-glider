@@ -9,6 +9,8 @@ const DEFAULT_VOLUME := 1.0
 const SILENT_DB := -80.0
 const NATIVE_UNFILTERED := 3
 const NATIVE_TAA := 4
+# Append only. IDs are stored in player settings independently of the picker order.
+enum SkyStyle { MARS, CLASSIC, MARS_V2, FAILED_TERRAFORMING }
 
 static var save_path := SAVE_PATH
 
@@ -87,6 +89,14 @@ const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "s
 
 static func render_quality() -> int:
 	return clampi(preferences.get("quality", NATIVE_TAA), 0, NATIVE_TAA)
+
+
+static func sky_style() -> SkyStyle:
+	match preferences.get("sky_style"):
+		SkyStyle.MARS: return SkyStyle.MARS
+		SkyStyle.CLASSIC: return SkyStyle.CLASSIC
+		SkyStyle.MARS_V2: return SkyStyle.MARS_V2
+		_: return SkyStyle.FAILED_TERRAFORMING
 
 
 static func always_show_reticle() -> bool:

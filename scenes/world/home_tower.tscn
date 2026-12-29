@@ -1,0 +1,213 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/world/upgrade_tower.gd" id="1_home"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/station.res" id="2_bay"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/quarters.res" id="3_props"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/relay.res" id="4_mast"]
+[ext_resource type="ConcavePolygonShape3D" path="res://resources/meshes/home_tower/shell.res" id="5_hull"]
+[ext_resource type="Shader" path="res://shaders/tower_service.gdshader" id="6_paint"]
+[ext_resource type="Texture2D" path="res://assets/materials/textures/upgrade_tower/tower_steel_albedo.png" id="7_alloy"]
+[ext_resource type="Texture2D" path="res://resources/meshes/upgrade_tower/transfer_marks.res" id="8_marks"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/structure.res" id="9_structure"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/approach.res" id="10_approach"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/horizon.res" id="11_horizon"]
+[ext_resource type="ConcavePolygonShape3D" path="res://resources/meshes/home_tower/upper.res" id="12_upper"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/service_board.res" id="13_board"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/jacket.res" id="14_kit"]
+[ext_resource type="PackedScene" path="res://scenes/world/tower_floodlights.tscn" id="15_lights"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/impeller.res" id="16_impeller"]
+[ext_resource type="Texture2D" path="res://resources/meshes/home_tower/deck_wear.res" id="17_wear"]
+
+[sub_resource type="ShaderMaterial" id="DeckPaint"]
+shader = ExtResource("6_paint")
+shader_parameter/steel = ExtResource("7_alloy")
+shader_parameter/stencils = ExtResource("8_marks")
+shader_parameter/texels_per_metre = 51.2
+shader_parameter/has_deck_wear = true
+shader_parameter/deck_wear = ExtResource("17_wear")
+
+[sub_resource type="ShaderMaterial" id="InteriorPaint"]
+shader = ExtResource("6_paint")
+shader_parameter/steel = ExtResource("7_alloy")
+shader_parameter/stencils = ExtResource("8_marks")
+shader_parameter/texels_per_metre = 51.2
+
+[sub_resource type="Animation" id="Ventilation"]
+resource_name = "ventilation"
+length = 24.0
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/path = NodePath("OutpostVisual/ForwardImpeller:rotation:y")
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 24),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, 18.849556]
+}
+tracks/1/type = "value"
+tracks/1/path = NodePath("OutpostVisual/AftImpeller:rotation:y")
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 24),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, -12.566371]
+}
+
+[sub_resource type="AnimationLibrary" id="FanCycle"]
+_data = {
+&"ventilation": SubResource("Ventilation")
+}
+
+[sub_resource type="ShaderMaterial" id="HomePaint"]
+shader = ExtResource("6_paint")
+shader_parameter/steel = ExtResource("7_alloy")
+shader_parameter/stencils = ExtResource("8_marks")
+
+[sub_resource type="PhysicsMaterial" id="HullPhysics"]
+friction = 0.0
+
+[node name="HomeTower" type="Node3D"]
+script = ExtResource("1_home")
+is_home = true
+
+[node name="Floodlights" parent="." instance=ExtResource("15_lights")]
+rotation = Vector3(0, -0.43633232, 0)
+illuminate_home = true
+
+[node name="OutpostVisual" type="Node3D" parent="."]
+
+[node name="ServiceWorks" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("2_bay")
+material_override = SubResource("DeckPaint")
+instance_shader_parameters/relay_number = 0
+gi_mode = 0
+
+[node name="Quarters" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("3_props")
+material_override = SubResource("InteriorPaint")
+gi_mode = 0
+visibility_range_end = 126.0
+visibility_range_end_margin = 8.0
+
+[node name="ForwardImpeller" type="MeshInstance3D" parent="OutpostVisual"]
+position = Vector3(-3.297, 5.963, 0)
+mesh = ExtResource("16_impeller")
+material_override = SubResource("InteriorPaint")
+cast_shadow = 0
+gi_mode = 0
+visibility_range_end = 38.0
+visibility_range_end_margin = 4.0
+
+[node name="AftImpeller" type="MeshInstance3D" parent="OutpostVisual"]
+position = Vector3(1.69, 5.963, 0)
+mesh = ExtResource("16_impeller")
+material_override = SubResource("InteriorPaint")
+cast_shadow = 0
+gi_mode = 0
+visibility_range_end = 38.0
+visibility_range_end_margin = 4.0
+
+[node name="Ventilation" type="AnimationPlayer" parent="."]
+libraries/ = SubResource("FanCycle")
+autoplay = "ventilation"
+
+[node name="ServiceBoard" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("13_board")
+gi_mode = 0
+visibility_range_end = 64.0
+visibility_range_end_margin = 4.0
+
+[node name="FlightKit" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("14_kit")
+gi_mode = 0
+visibility_range_end = 40.0
+visibility_range_end_margin = 4.0
+
+[node name="Relay" type="MeshInstance3D" parent="OutpostVisual"]
+rotation = Vector3(0, -0.43633232, 0)
+mesh = ExtResource("4_mast")
+material_override = SubResource("HomePaint")
+gi_mode = 0
+visibility_range_end = 365.0
+visibility_range_end_margin = 15.0
+
+[node name="Structure" type="MeshInstance3D" parent="OutpostVisual"]
+rotation = Vector3(0, -0.43633232, 0)
+visibility_parent = NodePath("../Approach")
+mesh = ExtResource("9_structure")
+
+[node name="Approach" type="MeshInstance3D" parent="OutpostVisual"]
+rotation = Vector3(0, -0.43633232, 0)
+visibility_parent = NodePath("../Horizon")
+mesh = ExtResource("10_approach")
+cast_shadow = 0
+visibility_range_begin = 225.0
+visibility_range_begin_margin = 8.0
+
+[node name="Horizon" type="MeshInstance3D" parent="OutpostVisual"]
+rotation = Vector3(0, -0.43633232, 0)
+mesh = ExtResource("11_horizon")
+cast_shadow = 0
+visibility_range_begin = 650.0
+visibility_range_begin_margin = 20.0
+
+[node name="TowerCollision" type="StaticBody3D" parent="OutpostVisual" groups=["tower_structure"]]
+collision_layer = 16
+collision_mask = 0
+physics_material_override = SubResource("HullPhysics")
+
+[node name="Shell" type="CollisionShape3D" parent="OutpostVisual/TowerCollision"]
+shape = ExtResource("5_hull")
+
+[node name="Structure" type="CollisionShape3D" parent="OutpostVisual/TowerCollision"]
+rotation = Vector3(0, -0.43633232, 0)
+shape = ExtResource("12_upper")
+
+[node name="BenchLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-2.55, 2.53, 4.54)
+light_color = Color(0.72, 0.86, 1, 1)
+light_energy = 1.05
+omni_range = 3.5
+distance_fade_enabled = true
+distance_fade_begin = 47.0
+distance_fade_length = 20.0
+
+[node name="LockerLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-1.06, 2.6, -5.41)
+light_color = Color(0.57, 0.78, 1, 1)
+light_energy = 0.7
+omni_range = 2.85
+distance_fade_enabled = true
+distance_fade_begin = 47.0
+distance_fade_length = 20.0
+
+[node name="BerthLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-3.76, 1.57, -4.97)
+light_color = Color(0.43, 0.66, 1, 1)
+light_energy = 0.38
+omni_range = 2.4
+distance_fade_enabled = true
+distance_fade_begin = 20.0
+distance_fade_length = 8.0
+
+[node name="GantryLight" type="SpotLight3D" parent="OutpostVisual"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, -0.93, 5.72, -2.45)
+light_color = Color(0.42, 0.68, 1, 1)
+light_energy = 3.2
+shadow_enabled = true
+shadow_blur = 1.5
+spot_range = 10.0
+spot_angle = 62.0
+spot_angle_attenuation = 0.72
+distance_fade_enabled = true
+distance_fade_begin = 40.0
+distance_fade_length = 18.0
+
+[node name="ThresholdLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-6.16, 3.74, 0)
+light_color = Color(0.19, 0.49, 1, 1)
+light_energy = 2.15
+omni_range = 8.7
+distance_fade_enabled = true
+distance_fade_begin = 74.0
+distance_fade_length = 22.0

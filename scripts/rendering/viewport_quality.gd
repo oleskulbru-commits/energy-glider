@@ -9,6 +9,7 @@ var _view: SubViewport
 var _msaa: Viewport.MSAA
 var _screen_aa: Viewport.ScreenSpaceAA
 var _taa: bool
+var _sharpen := CanvasLayer.new()
 
 
 func _init(view: SubViewport) -> void:
@@ -16,6 +17,18 @@ func _init(view: SubViewport) -> void:
 	_msaa = view.msaa_3d
 	_screen_aa = view.screen_space_aa
 	_taa = view.use_taa
+	# Draw after the 3D resolve, before the HUD, menus and damage overlays.
+	_sharpen.name = "TaaSharpen"
+	_sharpen.layer = -100
+	_sharpen.visible = false
+	var pass_rect := ColorRect.new()
+	pass_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pass_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/taa_sharpen.gdshader")
+	pass_rect.material = material
+	_sharpen.add_child(pass_rect)
+	view.add_child(_sharpen)
 
 
 func apply() -> void:
@@ -25,6 +38,7 @@ func apply() -> void:
 	_view.use_taa = (level == GameSettings.NATIVE_TAA) if native else _taa
 	_view.msaa_3d = Viewport.MSAA_DISABLED if native else _msaa
 	_view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if native else _screen_aa
+	_sharpen.visible = level == GameSettings.NATIVE_TAA and GameSettings.preferences.get("taa_sharpen", true)
 
 
 func output_size(display: Viewport) -> Vector2:

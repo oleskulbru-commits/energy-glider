@@ -9,10 +9,12 @@ const PIER_DEPTH := 20.0
 const BAY_HEIGHT := PIER_DEPTH / 4.0
 const BEAM_SPAN := 9.0
 const STEEL := preload("res://assets/materials/tower_steel.tres")
+const Density := preload("res://scripts/materials/texel_density.gd")
 
 static var _foundations: ArrayMesh
 static var _frame_shape: ConcavePolygonShape3D
 static var _tower_shape: ConcavePolygonShape3D
+static var _radar_shape: ConcavePolygonShape3D
 @onready var _footings := MeshInstance3D.new()
 @onready var _foundation_collision: CollisionShape3D = $TowerCollision/Foundations
 
@@ -31,6 +33,15 @@ func _ready() -> void:
 	add_child(_footings)
 	_fit_foundations()
 	set_notify_transform(true)
+
+
+func configure_relay(index: int, bonus: bool) -> void:
+	$ServiceWorks.set_instance_shader_parameter(&"relay_number", -1 if bonus else clampi(index, 0, 99))
+	$Radar.visible = bonus
+	# Only the bonus towers need the extra collision, even after the shield goes down.
+	if bonus and _radar_shape == null:
+		_radar_shape = $Radar/Silhouette.mesh.create_trimesh_shape()
+	$TowerCollision/Radar.shape = _radar_shape if bonus else null
 
 
 func _notification(what: int) -> void:
@@ -54,11 +65,11 @@ func _fit_foundations() -> void:
 
 
 static func _build_foundations() -> ArrayMesh:
-	# Match the tower's 9 m steel tile in world space so taller piers don't stretch it.
+	# Match the tower steel in world space so taller piers don't stretch it.
 	var material := STEEL.duplicate() as StandardMaterial3D
 	material.uv1_triplanar = true
 	material.uv1_world_triplanar = true
-	material.uv1_scale = Vector3.ONE / 9.0
+	material.uv1_scale = Vector3.ONE * Density.world_scale(material.albedo_texture)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var core := CylinderMesh.new()

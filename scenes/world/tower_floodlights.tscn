@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/world/tower_floodlights.gd" id="1_lights"]
+[ext_resource type="Shader" path="res://shaders/tower_beacon.gdshader" id="2_beacon"]
+
+[sub_resource type="ShaderMaterial" id="WindowGlow"]
+render_priority = 2
+shader = ExtResource("2_beacon")
+
+[sub_resource type="SphereMesh" id="GalleryHalo"]
+material = SubResource("WindowGlow")
+radius = 28.0
+height = 40.0
+radial_segments = 24
+rings = 12
+
+[node name="Floodlights" type="Node3D"]
+script = ExtResource("1_lights")
+
+[node name="Beacon" type="MeshInstance3D" parent="."]
+position = Vector3(0, 49.9, 0)
+visible = false
+mesh = SubResource("GalleryHalo")
+cast_shadow = 0
+gi_mode = 0
+visibility_range_end = 3000.0
+
+[node name="ControlRoom" type="OmniLight3D" parent="."]
+position = Vector3(0, 50, 0)
+light_color = Color(1, 0.68, 0.36, 1)
+light_energy = 1.5
+distance_fade_enabled = true
+distance_fade_begin = 150.0
+distance_fade_length = 45.0
+omni_range = 12.0

@@ -20,6 +20,15 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
+	await _verify_course()
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	_check(await audio.unload_scene(self), "Fractured Wasteland audio survived teardown")
+	if not _failed:
+		print("Fractured wasteland verification passed.")
+	quit(int(_failed))
+
+
+func _verify_course() -> void:
 	var scene := COURSE.instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -29,8 +38,7 @@ func _run() -> void:
 		if not _course.loading.visible:
 			break
 	if _course.loading.visible:
-		push_error("Fractured wasteland did not finish loading")
-		quit(1)
+		_check(false, "Fractured wasteland did not finish loading")
 		return
 	_check_terrain_textures()
 	_check(get_nodes_in_group("upgrade_tower").size() == 3, "Expected three towers")
@@ -46,24 +54,38 @@ func _run() -> void:
 	await _cross_course()
 	await _check_failed_jump_and_retry()
 	await _check_clipped_landing()
-	if not _failed:
-		print("Fractured wasteland verification passed.")
-	quit(int(_failed))
 
 
 func _check_terrain_textures() -> void:
 	var terrain := _course.terrain as Wasteland
 	var sand := terrain.sand_material as StandardMaterial3D
 	var tile := sand.albedo_texture.get_size()
+	var surface := terrain._surface
+	var density := tile.x * sand.uv1_scale.x
+	_check(surface.get_shader_parameter("sand") == sand.albedo_texture
+		and is_equal_approx(surface.get_shader_parameter("sand_scale"), sand.uv1_scale.x),
+		"Fractured rock must use the dune texel density")
+	# Each rock pair covers a different distance at the same pixels per metre.
+	var repeats := {"plate_color": 10.0, "plate_surface": 10.0, "cliff_color": 7.5, "cliff_surface": 7.5}
+	for channel: String in repeats:
+		var rock := surface.get_shader_parameter(channel) as Texture2D
+		var data := rock.get_image() if rock else null
+		_check(data != null and data.get_format() == Image.FORMAT_RGBA8 and data.has_mipmaps()
+			and rock.get_size().is_equal_approx(Vector2.ONE * density * repeats[channel]),
+			"Wrong size or missing packed mipmaps for " + channel)
 	var plume := terrain._plume.material as ShaderMaterial
-	for material: ShaderMaterial in [terrain._surface, plume]:
+	for material: ShaderMaterial in [surface, plume]:
 		for line in material.shader.code.split("\n"):
 			if not line.begins_with("uniform sampler2D "):
 				continue
 			var parameter := line.get_slice(" ", 2)
+			if repeats.has(parameter):
+				_check(line.contains("filter_nearest_mipmap;"), parameter + " must use nearest mipmaps")
+				continue
 			var texture := material.get_shader_parameter(parameter) as Texture2D
 			_check(texture != null and texture.get_size() == tile, parameter + " must match the sand tile")
-			_check(line.contains("filter_nearest;"), parameter + " must use nearest filtering")
+			var sampler := "filter_nearest_mipmap;" if parameter in ["sand", "ripples"] else "filter_nearest;"
+			_check(line.contains(sampler), parameter + " must use " + sampler)
 
 
 func _check_fractures() -> void:

@@ -6,8 +6,8 @@ const MESH_DIR := "res://resources/meshes/glider_skin"
 const VFX_MESH_DIR := "res://resources/meshes/vfx"
 
 const VFX_MESH_PATHS := {
-	"Model/GliderRoot/GliderBoard/ThrusterSocket/BoostVfxPivot/BoostVfx/CylinderMesh2":
-		"res://resources/meshes/vfx/boost_cylinder.res",
+	"Model/GliderRoot/GliderBoard/ThrusterSocket/BoostVfxPivot/BoostVfx/BoostFlame":
+		"res://resources/meshes/vfx/boost_flame.res",
 	"Model/GliderRoot/GliderBoard/ThrusterSocket/ThrusterVfxPivot/ThrusterVfx/OrbMesh2":
 		"res://resources/meshes/vfx/thruster_orb.res",
 	"Model/GliderRoot/GliderBoard/ThrusterSocket/ThrusterVfxPivot/ThrusterVfx/CylinderMesh2":

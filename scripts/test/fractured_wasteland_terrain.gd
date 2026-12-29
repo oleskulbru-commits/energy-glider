@@ -3,6 +3,12 @@ extends "res://scripts/test/badlands_terrain.gd"
 const FloorField := preload("res://scripts/test/fractured_wasteland_height.gd")
 const PlateBuilder := preload("res://scripts/test/wasteland_plates.gd")
 const CRUST := preload("res://shaders/test/fractured_wasteland.gdshader")
+const BASALT_TILES := {
+	"plate_color": preload("res://assets/materials/fractured_wasteland/icelandic_smooth_cracked_rock_sm2jefdp_color.res"),
+	"plate_surface": preload("res://assets/materials/fractured_wasteland/icelandic_smooth_cracked_rock_sm2jefdp_surface.res"),
+	"cliff_color": preload("res://assets/materials/fractured_wasteland/icelandic_rock_cliff_ucdmcawdy_color.res"),
+	"cliff_surface": preload("res://assets/materials/fractured_wasteland/icelandic_rock_cliff_ucdmcawdy_surface.res"),
+}
 const VAPOR := preload("res://shaders/test/fissure_vapor.gdshader")
 const OPEN_DROP := 2.0
 const DISTANT_EDGE_ERROR := 0.20
@@ -12,31 +18,31 @@ var _down := PhysicsRayQueryParameters3D.new()
 var _cliff_contact := PhysicsMaterial.new()
 
 
+func _new_field() -> Heights:
+	return FloorField.new(world_seed)
+
+
+func _new_plates() -> PlateBuilder:
+	return PlateBuilder.new()
+
+
+func _plate_details(_builder: PlateBuilder) -> Dictionary:
+	return {}
+
+
 func _prewarm_height_cache() -> void:
 	super._prewarm_height_cache()
-	_height_sampler = FloorField.new(world_seed)
 	_down.collision_mask = 1
 	# The board stays level in the air. Its nose must slide off a chipped
 	# edge when the centre misses the landing.
 	_cliff_contact.friction = 0.49
 
 
-func _request_initial_chunks() -> void:
-	# Same stream radius, sand textures and resident skyline as the comparison course.
-	super._request_initial_chunks()
-	var sand := sand_material as StandardMaterial3D
-	# This course owns its noise texture. Match the actual dune tile, including
-	# the flecks of stone and the plumes that share this map.
+func _setup_ground_material() -> void:
+	_setup_surface(CRUST)
 	var weathering := _surface.get_shader_parameter("weathering") as NoiseTexture2D
-	weathering.width = sand.albedo_texture.get_width()
-	weathering.height = sand.albedo_texture.get_height()
-	weathering.generate_mipmaps = false
-	_surface.shader = CRUST
-	_surface.set_shader_parameter("sand", sand.albedo_texture)
-	_surface.set_shader_parameter("ripples", sand.normal_texture)
-	_surface.set_shader_parameter("sand_tint", sand.albedo_color)
-	_surface.set_shader_parameter("sand_scale", sand.uv1_scale.x)
-	_surface.set_shader_parameter("weathering", weathering)
+	for channel: String in BASALT_TILES:
+		_surface.set_shader_parameter(channel, BASALT_TILES[channel])
 	var mist := ShaderMaterial.new()
 	mist.shader = VAPOR
 	mist.set_shader_parameter("weathering", weathering)
@@ -68,7 +74,7 @@ func _update_streaming() -> void:
 
 
 func _build_chunk_async(key: Vector2i) -> void:
-	var field := FloorField.new(world_seed)
+	var field := _worker_field() as FloorField
 	var result := ChunkBuilder.build(field, key.x, key.y)
 	var arrays: Array = result.mesh_arrays
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -79,9 +85,11 @@ func _build_chunk_async(key: Vector2i) -> void:
 	var shadows := PackedVector3Array()
 	var stones: Array[Transform3D] = []
 	var vents := PackedVector3Array()
+	var crests := PackedVector3Array()
+	var details := {}
 	var faces: PackedVector3Array
 	var uncut := PackedVector3Array()
-	if BASIN.has_point(key):
+	if _has_cliffs(key):
 		uncut = vertices.duplicate()
 		for i in vertices.size():
 			var point := vertices[i]
@@ -94,8 +102,13 @@ func _build_chunk_async(key: Vector2i) -> void:
 		faces.resize(indices.size())
 		for i in indices.size():
 			faces[i] = vertices[indices[i]]
-		var builder := PlateBuilder.new()
+		var builder := _new_plates()
+		if campaign_band:
+			builder.plume_bounds = Rect2(Vector2(key) * CHUNK_SIZE, Vector2.ONE * CHUNK_SIZE)
 		plates = builder.build(field, key)
+		if campaign_band:
+			crests = PackedVector3Array(builder.plume_crests.values())
+		details = _plate_details(builder)
 		vents = builder.vents
 		stones = builder.rubble
 		if not plates.is_empty():
@@ -113,11 +126,14 @@ func _build_chunk_async(key: Vector2i) -> void:
 		colors.fill(Color.BLACK)
 		faces = ChunkBuilder.collision_faces(result)
 	arrays[Mesh.ARRAY_COLOR] = colors
-	_on_chunk_built.call_deferred({
+	var payload := {
 		"chunk_key": key, "mesh_arrays": arrays, "plates": plates,
 		"stones": stones, "lods": lods, "shadows": shadows, "vents": vents,
-		"collision_faces": faces, "uncut": uncut,
-	})
+		"collision_faces": faces, "uncut": uncut, "details": details,
+	}
+	if campaign_band:
+		payload.plume_points = crests if not plates.is_empty() else ChunkBuilder.crest_points(result)
+	_on_chunk_built.call_deferred(payload)
 
 
 func _finalize_mesh(payload: Dictionary) -> Node3D:
@@ -164,28 +180,34 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 
 func lip_height(x: float, z: float) -> float:
 	var floor_y := super.sample_height(x, z)
-	if not BASIN.has_point(Vector2i(floori(x / CHUNK_SIZE), floori(z / CHUNK_SIZE))):
+	if not _has_cliffs(Vector2i(floori(x / CHUNK_SIZE), floori(z / CHUNK_SIZE))):
 		return floor_y
 	var field := _height_sampler as FloorField
 	return field.crust_height(z, floor_y, field.badlands_weight(x, z))
 
 
 func sample_height(x: float, z: float) -> float:
+	return sample_surface(x, z).w
+
+
+## XYZ is the supporting triangle normal and W is the height under the board.
+func sample_surface(x: float, z: float) -> Vector4:
 	# One query against the rendered triangles, including plates that extend
 	# out of their parent chunk. Use the ordinary dune sampler outside the cut.
 	var field := _height_sampler as FloorField
 	var weight := field.badlands_weight(x, z)
 	if weight > 0.55:
-		_down.from = Vector3(x, 240.0, z)
-		_down.to = Vector3(x, -FloorField.CHASM_DEPTH - 60.0, z)
+		_down.from = Vector3(x, 240.0, z) + global_position
+		_down.to = Vector3(x, -FloorField.CHASM_DEPTH - 60.0, z) + global_position
 		var hit := get_world_3d().direct_space_state.intersect_ray(_down)
 		if not hit.is_empty():
-			return hit.position.y
+			var n: Vector3 = hit.normal
+			return Vector4(n.x, n.y, n.z, hit.position.y)
 		# A ray exactly along a shared triangle edge can miss both chunks.
 		# Fall back to the excavated bed, never a bridge across the void.
 		var bed := super.sample_height(x, z)
-		return bed - field.excavation(Vector3(x, bed, z), weight)
-	return lip_height(x, z)
+		return Vector4(0, 1, 0, bed - field.excavation(Vector3(x, bed, z), weight))
+	return Vector4(0, 1, 0, lip_height(x, z))
 
 
 func sample_normal(x: float, z: float, epsilon: float = 1.0) -> Vector3:

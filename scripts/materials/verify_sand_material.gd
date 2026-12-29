@@ -4,6 +4,7 @@ extends SceneTree
 ## godot --headless --script res://scripts/materials/verify_sand_material.gd
 
 const SAND_PATH := "res://assets/materials/sand.tres"
+const Density := preload("res://scripts/materials/texel_density.gd")
 const TEXTURE_128_PREFIX := "res://assets/materials/textures/Desert_Texture/128/"
 const MARS_TINT := Color(1.15, 0.78, 0.58, 1)
 const TINT_EPSILON := 0.02
@@ -31,9 +32,12 @@ func _init() -> void:
 
 	_fail_unless(sand.normal_enabled, "Normal map must be enabled on sand material")
 	_fail_unless(
-		sand.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST,
-		"Sand texture_filter must be NEAREST (got %d)" % sand.texture_filter
+		sand.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
+		"Sand must use nearest sampling with mipmaps (got %d)" % sand.texture_filter
 	)
+	for channel: Texture2D in [sand.albedo_texture, sand.normal_texture, sand.roughness_texture, sand.ao_texture]:
+		_fail_unless(channel != null and channel.get_size() == sand.albedo_texture.get_size()
+				and channel.get_image().has_mipmaps(), "All sand maps must share the same grid and have mipmaps")
 
 	var tint_err := sand.albedo_color.r - MARS_TINT.r
 	tint_err = maxf(tint_err, absf(sand.albedo_color.g - MARS_TINT.g))
@@ -45,9 +49,10 @@ func _init() -> void:
 
 	_fail_unless(sand.uv1_triplanar, "Sand UV1 triplanar must be enabled")
 	_fail_unless(sand.uv1_world_triplanar, "Sand UV1 world triplanar must be enabled")
+	_fail_unless(not sand.heightmap_enabled, "Godot cannot use height mapping on triplanar sand")
 	_fail_unless(
-		sand.uv1_scale.is_equal_approx(Vector3.ONE * 0.1),
-		"World triplanar sand should repeat every 10 m on all axes (got %s)" % sand.uv1_scale
+		sand.uv1_scale.is_equal_approx(Vector3.ONE * Density.world_scale(sand.albedo_texture)),
+		"World triplanar sand should repeat every 5 m on all axes (got %s)" % sand.uv1_scale
 	)
 
 	if not _failed:

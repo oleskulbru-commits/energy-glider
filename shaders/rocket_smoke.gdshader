@@ -144,6 +144,10 @@ void fragment() {
 	vec3 glow = drone ? vec3(0.085, 0.49, 1.8) : vec3(1.14, 0.27, 0.045);
 	EMISSION = glow * heat * mask * (1.2 - density);
 	ALPHA = opacity * mask * smoothstep(0.06, 0.72, density) * smoothstep(0.0, 0.86, gap);
+	// Empty parts of a puff do not need the Forward+ light loop.
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }
 
 void light() {

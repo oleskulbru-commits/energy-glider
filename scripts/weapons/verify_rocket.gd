@@ -119,6 +119,11 @@ func _verify_stats() -> void:
 	)
 	var missile: RocketMissile = RocketMissileScript.new()
 	root.add_child(missile)
+	missile.global_position = Vector3(-174000, 7, 0)
+	missile._dir = Vector3.LEFT
+	missile._orient()
+	_fail_unless((-missile.global_basis.z).is_equal_approx(Vector3.LEFT),
+			"A westbound rocket should still face west near tower 40")
 	missile.set("_damage", 23)
 	missile.set("_crit_chance", 1.0)
 	var rng := RandomNumberGenerator.new()

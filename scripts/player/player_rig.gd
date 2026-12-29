@@ -3,8 +3,9 @@ extends Node3D
 
 signal tower_departed
 
-## East of home tower so the tower sits behind when facing west (−X).
+## Open practice courses use the old start. Home 00 faces west with its door at -8.4 m.
 const SPAWN_EAST_OFFSET_M := 40.0
+const HANGAR_START_X := -2.0
 ## Clear the 20 m visit trigger while still inside the 30 m hub.
 const SPAWN_WEST_OFFSET_M := 25.0
 const SPAWN_YAW_WEST := -PI / 2.0
@@ -57,6 +58,8 @@ func _setup_west_start_pose() -> void:
 		origin_z = _terrain_manager.run_origin.y
 
 	var spawn_x := origin_x + SPAWN_EAST_OFFSET_M
+	if _terrain_manager != null and _terrain_manager.home_hangar:
+		spawn_x = origin_x + HANGAR_START_X
 	var spawn_z := origin_z
 	var spawn_y := _glider.global_position.y
 	if _terrain_manager != null:

@@ -5,6 +5,7 @@ uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_nearest;
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 uniform sampler2D turbulence : repeat_enable, filter_nearest;
 uniform vec4 air; // accumulated wind in XZ, local seconds, heat
+instance uniform float shimmer_scale = 1.0;
 
 varying vec3 ray;
 
@@ -56,7 +57,7 @@ void fragment() {
 	float lift = mix(wave - 0.5, curl - 0.5, 0.15 + 0.55 * pockets);
 	vec2 ripple = clamp(vec2(curl - 0.5, lift) * 4.0, vec2(-1.0), vec2(1.0));
 	float strength = max(ridge * (0.55 + 0.4 * patches), pockets);
-	vec2 shift = round(ripple * vec2(0.8, 1.65) * max(1.0, VIEWPORT_SIZE.y / 1080.0));
+	vec2 shift = round(ripple * vec2(0.8, 1.65) * max(1.0, VIEWPORT_SIZE.y / 1080.0) * shimmer_scale);
 	float glint = pockets * smoothstep(0.48, 0.73, curl) * (1.0 - smoothstep(0.014, 0.040, abs(h)));
 	if (glint <= 0.01 && shift == vec2(0.0)) {
 		discard;

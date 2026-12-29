@@ -439,12 +439,10 @@ static func compute_hover_force(ctx: Context, mass: float, delta: float) -> Vect
 
 
 static func _hover_point_normal(normal: Vector3, reference: Vector3 = Vector3.UP) -> Vector3:
-	if normal.length_squared() < 0.0001:
-		return reference
-	var aligned := normal.normalized()
-	if aligned.dot(reference) < 0.0:
-		aligned = -aligned
-	return aligned
+	# A probe may already be on the far side of a lip while the board is
+	# aligned to the near side. Both faces must restore height toward ground.
+	var support := normal if normal.length_squared() >= 0.0001 else reference
+	return (-support if support.y < 0.0 else support).normalized()
 
 
 static func _hover_point_repulsion_scale(_ctx: Context, penetration: float) -> float:

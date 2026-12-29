@@ -13,6 +13,18 @@ func track(node: Node) -> void:
 		track(child)
 
 
+## A seed change can replace the scene originally instantiated by a course test.
+## Capture the live voices before removing their players from the tree.
+func unload_scene(tree: SceneTree) -> bool:
+	# Loadout feedback plays on an autoload and can outlive the last checkpoint.
+	track(tree.root.get_node("MenuAudio"))
+	if tree.current_scene != null:
+		track(tree.current_scene)
+		tree.unload_current_scene()
+		await tree.process_frame
+	return await wait_for_release(tree)
+
+
 func wait_for_release(tree: SceneTree) -> bool:
 	var deadline := Time.get_ticks_msec() + 1000
 	for playback in _playbacks:

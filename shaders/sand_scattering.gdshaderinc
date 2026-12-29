@@ -10,6 +10,10 @@ const vec3 WIND_GRAIN = vec3(0.6939, 0.2502, 0.0908);
 const vec3 WIND_DUST = vec3(0.8070, 0.4397, 0.2542);
 instance uniform vec3 sand_soil = vec3(0.7305, 0.3095, 0.1384);
 instance uniform vec3 sand_fines = vec3(0.8070, 0.4397, 0.2542);
+// Independent of the boost/landing profiles. Only the salt course sets this.
+instance uniform float salt_fraction = 0.0;
+const vec3 SALT_GRAIN = vec3(0.69, 0.625, 0.55);
+const vec3 SALT_DUST = vec3(0.91, 0.885, 0.84);
 
 // Sample ambient light reflected by the dunes. Two-sided wind ribbons and
 // camera-facing particles must agree even when their face winding differs.
@@ -18,19 +22,23 @@ vec3 sand_ambient_normal(mat4 view_matrix) {
 }
 
 vec3 sand_grain(float shade) {
-	return WIND_GRAIN * mix(0.55, 1.45, shade);
+	return mix(WIND_GRAIN, SALT_GRAIN, salt_fraction) * mix(0.55, 1.45, shade);
 }
 
 // Evaluate once per vertex. A stable permutation of 20 slots gives four
 // dark grains, eleven midtones and five pale wisps, even in a dense boost.
 vec3 spray_tint(int id, float age) {
 	int slot = (id * 7 + 3) % 20;
-	vec3 tint = slot < 4 ? sand_soil * vec3(0.70, 0.50, 0.44) : sand_soil;
+	vec3 tint = mix(sand_soil, SALT_GRAIN, salt_fraction);
+	vec3 fines = mix(sand_fines, SALT_DUST, salt_fraction);
+	if (slot < 4) {
+		tint *= mix(vec3(0.70, 0.50, 0.44), vec3(0.56), salt_fraction);
+	}
 	if (slot >= 15) {
-		return sand_fines;
+		return fines;
 	}
 	// The coarsest material drops out first as the suspended dust spreads.
-	return mix(tint, sand_fines, smoothstep(0.12, 0.82, age));
+	return mix(tint, fines, smoothstep(0.12, 0.82, age));
 }
 
 vec4 sand_cloud_at(vec2 uv, vec3 tint) {

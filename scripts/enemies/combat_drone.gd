@@ -142,7 +142,8 @@ func _physics_process(delta: float) -> void:
 	if _stun_left > 0.0:
 		velocity = Vector3.ZERO
 		_hit_velocity = Vector3.ZERO
-		move_and_slide()
+		if collision_mask != 0:
+			move_and_slide()
 		_update_weapons(delta)
 		return
 
@@ -153,7 +154,12 @@ func _physics_process(delta: float) -> void:
 		Vector3.ZERO,
 		HIT_KNOCKBACK_SPEED / maxf(HIT_KNOCKBACK_DECAY_SEC, 0.001) * delta
 	)
-	move_and_slide()
+	# Free-flying drones have a hit layer for projectiles but no obstacles
+	# to slide against. Preserve sliding for variants with a collision mask.
+	if collision_mask == 0:
+		global_position += velocity * delta
+	else:
+		move_and_slide()
 	_snap_to_cruise_height(false, delta)
 	if garrisoned:
 		_face_target()
@@ -409,7 +415,7 @@ func _try_spawn_hit_fragments(
 	if count <= 0:
 		return
 	var spark_color := Color(1.6, 0.58, 0.12) if is_lethal else Color.TRANSPARENT
-	var debris := EnemyHitFragmentVfxScript.spawn(
+	EnemyHitFragmentVfxScript.spawn(
 		get_tree(),
 		kit,
 		hit_pos,
@@ -424,11 +430,6 @@ func _try_spawn_hit_fragments(
 		_hit_fragment_priority(is_crit, is_lethal),
 		_launch_wreckage if is_lethal else Callable()
 	)
-	if debris != null:
-		# Keep the terrain mask. Neither a nearby chip nor a sibling shard
-		# should trigger landing dust and extinguish the sparks midair.
-		for shard: RigidBody3D in debris.get_children():
-			shard.collision_layer = 0
 	_hit_fragment_cooldown_left = HIT_FRAGMENT_COOLDOWN_SEC
 
 

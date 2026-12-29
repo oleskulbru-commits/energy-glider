@@ -47,4 +47,7 @@ void fragment() {
 	}
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, align_to_motion ? 0.07 : 0.78);
 	ALPHA = sand_opacity * min(opacity, 1.0);
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

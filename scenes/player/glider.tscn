@@ -11,9 +11,13 @@
 [ext_resource type="Script" uid="uid://bov25lxyrksu4" path="res://scripts/audio/hoverboard_audio.gd" id="18_audio"]
 [ext_resource type="Script" path="res://scripts/player/glider_sand.gd" id="19_sand"]
 [ext_resource type="Script" uid="uid://borf1s4q5ujmw" path="res://scripts/player/landing_sand_wave.gd" id="20_wave"]
+[ext_resource type="Script" path="res://scripts/player/glider_debris_deflector.gd" id="21_deflector"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_glider"]
 size = Vector3(0.8, 0.15, 2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_deflector"]
+size = Vector3(1.05, 1.96, 2.2)
 
 [node name="Glider" type="RigidBody3D" unique_id=1591013784]
 collision_layer = 2
@@ -76,3 +80,12 @@ script = ExtResource("15_death")
 
 [node name="HoverboardAudio" type="Node" parent="."]
 script = ExtResource("18_audio")
+
+[node name="DebrisDeflector" type="Area3D" parent="."]
+collision_layer = 0
+monitorable = false
+script = ExtResource("21_deflector")
+
+[node name="BoardAndRider" type="CollisionShape3D" parent="DebrisDeflector"]
+position = Vector3(0, 0.82, 0)
+shape = SubResource("BoxShape3D_deflector")

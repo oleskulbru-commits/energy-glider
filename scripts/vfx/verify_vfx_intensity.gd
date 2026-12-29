@@ -59,8 +59,13 @@ func _check_exhaust() -> void:
 		"Hover changed the shared material")
 	_check(is_equal_approx(cruise.get_cylinder_base_albedo_alpha(), Gain.TRAIL),
 		"Cruise should leave room for boost")
-	_check(is_equal_approx(boost.get_cylinder_base_albedo_alpha(), Gain.BOOST_EXHAUST),
-		"Boost should compensate for nozzle overlap once")
+	boost.debug_simulate_boost_only()
+	boost._process(boost.fade_in_duration)
+	var drive: Vector4 = boost.get_material_override().get_shader_parameter(&"drive")
+	_check(is_equal_approx(drive.z, Gain.BOOST_EXHAUST), "Boost should reach its calibrated peak")
+	boost.set_boost_intensity(0.5)
+	drive = boost.get_material_override().get_shader_parameter(&"drive")
+	_check(is_equal_approx(drive.z, Gain.BOOST_EXHAUST * 0.5), "Boost intensity should apply once")
 	skin.free()
 
 

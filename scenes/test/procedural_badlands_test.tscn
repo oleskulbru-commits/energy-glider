@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/test/badlands_test.tscn" id="1_course"]
+[ext_resource type="Script" path="res://scripts/test/procedural_badlands_test.gd" id="2_test"]
+[ext_resource type="Script" path="res://scripts/test/procedural_badlands_terrain.gd" id="3_terrain"]
+
+[node name="ProceduralBadlandsTest" instance=ExtResource("1_course")]
+
+[node name="Course" parent="SubViewport" index="0"]
+script = ExtResource("2_test")
+
+[node name="TerrainManager" parent="SubViewport/Course" index="3"]
+script = ExtResource("3_terrain")
+extra_plateaus = false
+width_scale = 0.75
+world_seed = 7241
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" index="0"]
+flat_center_width = 0.0

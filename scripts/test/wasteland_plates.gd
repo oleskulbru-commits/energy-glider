@@ -12,6 +12,8 @@ var vents := PackedVector3Array()
 var rubble: Array[Transform3D] = []
 var distant_indices := PackedInt32Array()
 var shadow_faces := PackedVector3Array()
+var plume_bounds := Rect2()
+var plume_crests: Dictionary[Vector2i, Vector3] = {}
 var _sites: Dictionary[Vector2i, Vector2] = {}
 var _field: FloorField
 var _rng := RandomNumberGenerator.new()
@@ -43,6 +45,10 @@ func build(field: FloorField, key: Vector2i) -> Array:
 				var point := site + polygon[0]
 				if field.badlands_weight(point.x, point.y) > 0.84:
 					vents.append(Vector3(point.x, field.sample_height(point.x, point.y), point.y))
+	return _arrays()
+
+
+func _arrays() -> Array:
 	if _indices.is_empty():
 		return []
 	var arrays := []
@@ -79,19 +85,23 @@ func _polygon(id: Vector2i, site: Vector2) -> PackedVector2Array:
 				continue
 			var axis := _site(id + Vector2i(x, z)) - site
 			var limit := axis.length_squared() * 0.5
-			var clipped := PackedVector2Array()
-			var prev := poly[-1]
-			var a := prev.dot(axis) - limit
-			for point in poly:
-				var b := point.dot(axis) - limit
-				if (a > 0.0) != (b > 0.0):
-					clipped.append(prev.lerp(point, a / (a - b)))
-				if b <= 0.0:
-					clipped.append(point)
-				prev = point
-				a = b
-			poly = clipped
+			poly = _clip(poly, axis, limit)
 	return poly
+
+
+func _clip(poly: PackedVector2Array, axis: Vector2, limit: float) -> PackedVector2Array:
+	var clipped := PackedVector2Array()
+	var prev := poly[-1]
+	var a := prev.dot(axis) - limit
+	for point in poly:
+		var b := point.dot(axis) - limit
+		if (a > 0.0) != (b > 0.0):
+			clipped.append(prev.lerp(point, a / (a - b)))
+		if b <= 0.0:
+			clipped.append(point)
+		prev = point
+		a = b
+	return clipped
 
 
 func _plate(site: Vector2, corners: PackedVector2Array) -> void:
@@ -102,12 +112,17 @@ func _plate(site: Vector2, corners: PackedVector2Array) -> void:
 	# Spend most of the geometry on exposed rock along the playable crossing.
 	var step := lerpf(0.78, 3.4, smoothstep(90.0, 390.0, absf(site.y)))
 	step += 2.0 * (1.0 - smoothstep(0.33, 0.62, blend))
+	_emit_plate(site, corners, size, uplift, tone, blend, step)
+
+
+func _emit_plate(site: Vector2, corners: PackedVector2Array, size: float, uplift: float,
+		tone: float, blend: float, step: float) -> void:
 	var outline := _outline(site, corners, size, uplift, step)
 	var center := _crest(site, uplift)
 	var hub := _vertices.size()
 	_vertex(center, Vector3.UP, Color(blend, 1.0, tone), Vector2(0.0, -SPACING * 0.5))
 	var along := 0.0
-	var distant := hub + 1
+	var rim := PackedInt32Array([hub + 1])
 	var last_distance := 0.0
 	# Duplicate only the final profile so distance around the edge never
 	# interpolates backwards across the last strip of cliff.
@@ -125,23 +140,41 @@ func _plate(site: Vector2, corners: PackedVector2Array) -> void:
 		if i == 0:
 			continue
 		var prev := current - PROFILE
-		_triangle(hub, prev, current)
 		for j in PROFILE - 1:
 			_triangle(prev + j, prev + j + 1, current + j + 1)
 			_triangle(prev + j, current + j + 1, current + j)
-		# The walls retreat inside the lip. Only the outline needs to block
-		# sunlight, even when looking down a several-hundred-metre shaft.
-		shadow_faces.append(center)
-		shadow_faces.append(_vertices[prev + 2])
-		shadow_faces.append(_vertices[current + 2])
 		# The far mesh keeps the silhouette and reuses the same vertex buffer.
 		# Skip the small recesses and the sub-metre bends as a group.
 		if along - last_distance >= 2.6 or k == 0:
-			_far_strip(hub, distant, current)
-			distant = current
+			rim.append(current)
+			if blend >= 0.5 and plume_bounds.has_area():
+				_record_shoulder(_vertices[current + 1])
 			last_distance = along
 		if blend > 0.6 and absf(here.z) < 280.0 and _rng.randf() < 0.037:
 			_scatter_chips(prev, current)
+	_emit_top(hub, rim)
+
+
+## Pick the highest shoulder in each quadrant while building the rim.
+## Plates can overhang a neighbouring chunk, but each source has one owner.
+func _record_shoulder(point: Vector3) -> void:
+	var xz := Vector2(point.x, point.z)
+	if not plume_bounds.has_point(xz):
+		return
+	var sector := Vector2i((xz - plume_bounds.position) * (ChunkBuilder.CRESTS_PER_SIDE / ChunkBuilder.CHUNK_SIZE))
+	if not plume_crests.has(sector) or point.y > plume_crests[sector].y:
+		plume_crests[sector] = point
+
+
+func _emit_top(hub: int, rim: PackedInt32Array) -> void:
+	# Each rim entry is the first vertex of a profile retained by the far mesh.
+	for a in range(rim[0], rim[-1], PROFILE):
+		_triangle(hub, a, a + PROFILE)
+		shadow_faces.append(_vertices[hub])
+		shadow_faces.append(_vertices[a + 2])
+		shadow_faces.append(_vertices[a + PROFILE + 2])
+	for i in rim.size() - 1:
+		_far_strip(hub, rim[i], rim[i + 1])
 
 
 func _far_strip(hub: int, a: int, b: int) -> void:

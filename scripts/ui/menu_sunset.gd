@@ -6,25 +6,24 @@ const DISTANCE := 8.9
 const BODY_OFFSET := 0.24943
 const BALANCE_POINT := Vector3(0.11, 1.24, -0.40) # Rider's hips in the idle pose.
 const SKELETON := ^"Rider/Model/GliderRoot/Hero_Rig/Skeleton3D"
+const GliderSand := preload("res://scripts/player/glider_sand.gd")
 
 @onready var _camera: Camera3D = $Camera
 @onready var _wind: WindField = $WindField
 @onready var _sand: WindStreaks = $WindStreaks
 @onready var _clock: DayNightCycle = $DayNightCycle
+@onready var _dunes: TerrainManager.DistantDunes = $Terrain/DistantDunes
 @onready var _rider: Node3D = $Rider
 @onready var _rest_pose := _rider.transform
 @onready var _animation: AnimationTree = $Rider/AnimationTree
 var _look := IdleLook.new()
+var _motion: GliderSand.RiderWind
+var _sail_motion: GliderSand.SailWind
 var _seconds := 0.0
 var has_frame := false
 
 
 func _enter_tree() -> void:
-	# The game's clock writes fog and sky uniforms. Keep all three resources local.
-	var environment: Environment = $WorldEnvironment.environment.duplicate()
-	environment.sky = environment.sky.duplicate()
-	environment.sky.sky_material = environment.sky.sky_material.duplicate()
-	$WorldEnvironment.environment = environment
 	$WindStreaks._terrain = $Terrain
 	$WindStreaks._wind_field = $WindField
 	var board := $Rider/Model/GliderRoot/GliderBoard
@@ -79,6 +78,11 @@ func _ready() -> void:
 	_animation.advance(1.2)
 	_animation.set("parameters/idle_speed/scale", 0.5)
 	var skeleton := get_node(SKELETON) as Skeleton3D
+	_motion = GliderSand.dress_rider(skeleton)
+	_sail_motion = GliderSand.rig_sail($Rider/Model/GliderRoot/SailPivot/MastBase)
+	# The idle glider only catches ambient wind, seen almost face-on.
+	_sail_motion.bow_amplitude = 0.115
+	_sail_motion.ripple_amplitude = 0.078
 	_level_idle_feet(skeleton)
 	skeleton.add_child(_look)
 	var towers := TitleTowers.new()
@@ -106,7 +110,9 @@ func _frame_rider() -> void:
 	var aspect := float(size.x) / maxf(1.0, size.y)
 	var lateral := DISTANCE * tan(deg_to_rad(_camera.fov * 0.5)) * aspect / 3.0 - BODY_OFFSET
 	var back := _camera.basis.z.slide(Vector3.UP).normalized()
-	_camera.position = _rest_pose.origin + Vector3.UP * 1.12 + back * DISTANCE - _camera.basis.x * lateral
+	# Keep her upper body centered vertically as the lens pitches down over the hill.
+	var height := 1.69 - tan(_camera.rotation.x) * DISTANCE
+	_camera.position = _rest_pose.origin + Vector3.UP * height + back * DISTANCE - _camera.basis.x * lateral
 
 
 func _idle_glider(t: float) -> void:
@@ -125,12 +131,16 @@ func _idle_glider(t: float) -> void:
 
 func _advance(delta: float) -> void:
 	_wind._physics_process(delta)
-	_sand._process(delta)
+	_motion.advance(delta, _wind.get_wind_at(_rider.global_position))
+	_sail_motion.advance(delta, _motion.get_airflow(), 1.0)
 	# Let the sun settle behind the tower while the clouds keep moving.
 	_clock._wind_seconds += delta
 	var drift := 0.24 * (1.0 - exp(-_seconds / 0.95))
 	_clock.time_normalized = (_clock.start_offset_sec + drift) / _clock.get_full_cycle_sec()
 	_clock._apply_time_visuals()
+	_sand._process(delta)
+	# The fixed menu terrain has no streaming tick to update its horizon.
+	_dunes.follow(_rest_pose.origin)
 
 
 func _process(delta: float) -> void:
@@ -159,16 +169,22 @@ func set_running(running: bool) -> void:
 class TitleTowers extends OutpostSpawner:
 	func _ready() -> void:
 		var terrain := get_node("../Terrain") as TerrainManager
-		var camera := get_node("../Camera") as Camera3D
-		var x := 0.0
-		for i in LevelRunGenerator.DISTANCE_SCHEDULE_M.size():
-			x -= LevelRunGenerator.DISTANCE_SCHEDULE_M[i]
-			if camera.position.x - x > camera.far:
-				break
-			_spawn_one(Vector3(x, 0.0, 0.0), terrain, false, i + 1)
-			var tower := get_child(-1)
-			tower.remove_from_group(&"upgrade_tower")
-			tower.get_node("OutpostVisual/TowerCollision").remove_from_group(&"tower_structure")
+		# From the summit, later towers project above the distant terrain.
+		# Frame just the first relay under the setting sun at its usual distance west.
+		ridge_sample_radius_m = 0.0
+		var west := LevelRunGenerator.DISTANCE_SCHEDULE_M[0]
+		_spawn_one(Vector3(-west, 0.0, 145.0), terrain, false, 1)
+		var tower := get_child(0)
+		tower.remove_from_group(&"upgrade_tower")
+		var visual := tower.get_node("OutpostVisual") as Node3D
+		visual.get_node("TowerCollision").remove_from_group(&"tower_structure")
+		# The fixed 34° lens resolves the antenna even a kilometre away.
+		# Tuck the supports behind the simplified ridge in this shot.
+		visual.position.y = -11.0
+		visual.get_node("Horizon").hide()
+		var approach := visual.get_node("Approach") as MeshInstance3D
+		approach.visibility_parent = NodePath()
+		approach.material_overlay = terrain.relay_horizon
 
 
 ## Add a glance along the horizon to the authored idle. The modifier runs

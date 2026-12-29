@@ -1,0 +1,54 @@
+[gd_scene format=3 uid="uid://b7t7gjcf0v7dv"]
+
+[ext_resource type="PackedScene" uid="uid://8boxahfnsehn" path="res://scenes/test/badlands_test.tscn" id="1_course"]
+[ext_resource type="Script" uid="uid://c3pjnt5dmtbny" path="res://scripts/test/salt_flats_test.gd" id="2_test"]
+[ext_resource type="Script" uid="uid://bv73hkg8iaf7m" path="res://scripts/test/salt_flats_terrain.gd" id="3_terrain"]
+[ext_resource type="Script" uid="uid://p2cuy6v7c2pb" path="res://scripts/world/wind_field.gd" id="4_wind"]
+[ext_resource type="Script" uid="uid://dviu8cndx88wh" path="res://scripts/world/wind_streaks.gd" id="5_dust"]
+[ext_resource type="Script" uid="uid://co42a3mrhuosl" path="res://scripts/test/salt_whirl.gd" id="6_whirl"]
+[ext_resource type="Script" uid="uid://g5y7ibw1vjvx" path="res://scripts/test/salt_fronts.gd" id="7_fronts"]
+[ext_resource type="Script" uid="uid://ul2c52kkcr57" path="res://scripts/test/salt_skimmer.gd" id="8_skimmer"]
+[ext_resource type="Script" uid="uid://cnv8ypgq8dmdx" path="res://scripts/test/salt_flats_glider.gd" id="9_glider"]
+
+[node name="SaltFlatsTest" unique_id=1129824337 instance=ExtResource("1_course")]
+
+[node name="Course" parent="SubViewport" parent_id_path=PackedInt32Array(1127442859) index="0" unique_id=499276348]
+script = ExtResource("2_test")
+
+[node name="DayNightCycle" parent="SubViewport/Course" index="2" unique_id=1908501694]
+heat_wind_path = NodePath("../WindField")
+sun_max_elevation_deg = 51.0
+
+[node name="TerrainManager" parent="SubViewport/Course" index="3" unique_id=762182763]
+script = ExtResource("3_terrain")
+extra_plateaus = false
+width_scale = 1.0
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(1433227719) index="0" unique_id=1483107723]
+script = ExtResource("9_glider")
+terrain_manager_path = NodePath("../../TerrainManager")
+
+[node name="Label" parent="SubViewport/Course/HUD/Loading" parent_id_path=PackedInt32Array(1228824457) index="0" unique_id=421980872]
+text = "Surveying the salt flats…"
+
+[node name="WindField" type="Node" parent="SubViewport/Course" index="10" unique_id=2097341449]
+script = ExtResource("4_wind")
+wind_direction = Vector2(0.88, 0.47)
+wind_strength = 7.4
+rotation_rate = 0.006
+
+[node name="WindStreaks" type="Node3D" parent="SubViewport/Course" index="11" unique_id=1953375446]
+script = ExtResource("5_dust")
+track_node_path = NodePath("../PlayerRig/Glider")
+crest_plume_opacity = 0.0
+distant_haze_opacity = 0.4
+sand_opacity = 0.54
+
+[node name="SaltWhirl" type="MultiMeshInstance3D" parent="SubViewport/Course" index="12" unique_id=1374558762]
+script = ExtResource("6_whirl")
+
+[node name="SaltFronts" type="MultiMeshInstance3D" parent="SubViewport/Course" index="13" unique_id=1955494656]
+script = ExtResource("7_fronts")
+
+[node name="SaltSkimmer" type="Node3D" parent="SubViewport/Course" index="14" unique_id=1449720684]
+script = ExtResource("8_skimmer")

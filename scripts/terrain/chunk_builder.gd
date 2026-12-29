@@ -2,7 +2,7 @@ class_name ChunkBuilder
 extends RefCounted
 
 const CHUNK_SIZE := 256.0
-## Mesh UV divisor; SandMaterial.texture_world_scale default (40) yields uv1_scale 0.2.
+## Mesh UV divisor. World-triplanar sand is independent of these UVs.
 const TEXTURE_UV_WORLD_SCALE := 8.0
 ## Near home (~4 m spacing). Farther west uses denser grids so mesh tracks sharp dunes.
 const RENDER_VERTS_NEAR := 65
@@ -51,7 +51,7 @@ static func build(
 
 ## Pick one exposed ridge per quadrant on the worker. Every render density
 ## contains this 8 m lattice, so the points lie exactly on the rendered sand.
-static func crest_points(render: Dictionary) -> PackedVector3Array:
+static func crest_points(render: Dictionary, ceiling := INF, brine := PackedVector2Array()) -> PackedVector3Array:
 	var vertices: PackedVector3Array = render.mesh_arrays[Mesh.ARRAY_VERTEX]
 	var width: int = render.verts_per_side
 	var stride := (width - 1) / (COLLISION_VERTS_PER_SIDE - 1)
@@ -64,6 +64,9 @@ static func crest_points(render: Dictionary) -> PackedVector3Array:
 			for z in range(row * sector + 2, (row + 1) * sector - 1):
 				for x in range(col * sector + 2, (col + 1) * sector - 1):
 					var i := (z * width + x) * stride
+					# Keep the wind along the canyon floor and off standing water.
+					if vertices[i].y > ceiling or (not brine.is_empty() and brine[i].x >= 0.38):
+						continue
 					# A ridge falls away on both sides along at least one axis.
 					var shoulder_x := maxf(vertices[i - 2 * stride].y, vertices[i + 2 * stride].y)
 					var shoulder_z := maxf(vertices[i - 2 * stride * width].y, vertices[i + 2 * stride * width].y)

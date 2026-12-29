@@ -1,0 +1,68 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/test/procedural_world_test.gd" id="1_script"]
+
+[node name="ProceduralWorldTest" type="ColorRect"]
+process_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.036, 0.075, 0.126, 1)
+script = ExtResource("1_script")
+
+[node name="Map" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 190.0
+offset_top = 76.0
+offset_right = -190.0
+offset_bottom = -72.0
+theme_override_constants/separation = 18
+
+[node name="Header" type="HBoxContainer" parent="Map"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Title" type="Label" parent="Map/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "CAMPAIGN ROUTE"
+
+[node name="Seed" type="Label" parent="Map/Header"]
+layout_mode = 2
+
+[node name="Reroll" type="Button" parent="Map/Header"]
+custom_minimum_size = Vector2(222, 0)
+layout_mode = 2
+text = "NEW SEED    N"
+
+[node name="Summary" type="Label" parent="Map"]
+layout_mode = 2
+
+[node name="Scroll" type="ScrollContainer" parent="Map"]
+layout_mode = 2
+size_flags_vertical = 3
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="Visits" type="VBoxContainer" parent="Map/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Legend" type="HBoxContainer" parent="Map"]
+layout_mode = 2
+theme_override_constants/separation = 26
+
+[node name="Help" type="Label" parent="Map/Legend"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Select a tower to play   /   M   Return to route   /   Shift + N   Previous seed"
+
+[node name="Boss" type="Label" parent="Map/Legend"]
+layout_mode = 2
+text = "BOSS TOWERS"

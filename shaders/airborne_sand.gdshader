@@ -22,10 +22,12 @@ void vertex() {
 	vec2 across = vec2(-wind_dir.y, wind_dir.x);
 	float len = distant ? mix(18.0, 36.0, seed) : mix(7.0, 21.0, seed);
 	float width = distant ? mix(3.2, 6.4, INSTANCE_CUSTOM.w) : mix(0.75, 2.65, INSTANCE_CUSTOM.w);
+	len *= wind_shape.x;
+	width *= wind_shape.y;
 	float along = (UV.x - 0.5) * len;
 	float side = UV.y - 0.5;
 	float phase = seed * TAU + along * (distant ? 0.19 : 0.46) - travel * 0.16;
-	float bend = 0.32 * sin(phase) + 0.14 * sin(phase * 1.8 + seed);
+	float bend = (0.32 * sin(phase) + 0.14 * sin(phase * 1.8 + seed)) * wind_shape.w;
 	vec2 xz = center + wind_dir * along + across * (bend + side * width * mix(1.0, 0.48, lifted));
 
 	float floor_y = height_at(xz);
@@ -34,7 +36,7 @@ void vertex() {
 	float crest = smoothstep(0.03, 0.7, 2.0 * floor_y - upwind - downwind);
 	float wake = clamp(upwind - floor_y, 0.0, 1.6);
 	float loft = (0.62 + seed * 1.12 + crest * 1.65 + wake) * strength;
-	loft *= 0.9 + 0.18 * sin(phase * 0.73 + 3.0 * side);
+	loft *= wind_shape.z * (0.9 + 0.18 * sin(phase * 0.73 + 3.0 * side));
 	float arc = 0.32 + 0.68 * sin(UV.x * 2.65);
 	float skim = 0.09 + 0.09 * arc + 0.05 * sin(phase);
 	if (distant) {
@@ -54,6 +56,9 @@ void vertex() {
 		edge *= smoothstep(27.0, 44.0, length(xz - anchor.xz));
 	}
 	density = edge * strength * (0.28 + 1.28 * smoothstep(0.30, 0.72, gust) + crest * 0.65);
+	density *= wind_exposure(xz);
+	// Don't stretch a sheet down a fault or up a sheer canyon face.
+	density *= 1.0 - smoothstep(4.0, 10.0, max(abs(upwind - floor_y), abs(downwind - floor_y)));
 }
 
 void fragment() {
@@ -72,10 +77,14 @@ void fragment() {
 
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, mix(0.14, 0.48, lifted));
 	// Apricot (#DC9568) along the surface, paler where the wind lifts it.
-	ALBEDO = mix(vec3(0.7157, 0.3005, 0.1384), WIND_DUST, lifted * 0.62)
-			* (0.76 + 0.48 * strands);
+	vec3 sand_tint = mix(vec3(0.7157, 0.3005, 0.1384), WIND_DUST, lifted * 0.62);
+	ALBEDO = mix(sand_tint * wind_tint, mix(SALT_GRAIN, SALT_DUST, lifted), salt_fraction) * (0.76 + 0.48 * strands);
+	EMISSION = lit_dust(mat3(INV_VIEW_MATRIX) * -VIEW);
 	if (beam_count > 0 && opacity > 0.001) {
-		EMISSION = laser_scatter((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 0.0);
+		EMISSION += laser_scatter((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 0.0);
 	}
 	ALPHA = sand_opacity * clamp(opacity, 0.0, 0.65);
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

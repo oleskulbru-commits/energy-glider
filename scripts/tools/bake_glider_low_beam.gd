@@ -6,6 +6,7 @@ const OUTPUT := "res://assets/vfx/glider/low_beam.res"
 const SIZE := 768
 const EXTENT := tan(deg_to_rad(50.0))
 const AIM := tan(deg_to_rad(7.7))
+const REACH_SCALE := 3.0
 const CORE := Color("209cff")
 const FRINGE := Color("323fff")
 
@@ -35,7 +36,9 @@ func _profile(x: float, down: float) -> float:
 	var side := absf(x)
 	# Lift the right shoulder slightly, keeping both sides below the horizon.
 	var cutoff := 0.052 - 0.025 * smoothstep(-0.08, 0.10, x) + 0.045 * side * side
-	var edge := smoothstep(cutoff - 0.013, cutoff + 0.016, down)
+	# At triple the distance, level ground is at one third the downward slope.
+	# Extend only the cutoff so the nearby reflector pattern stays in place.
+	var edge := smoothstep(cutoff - 0.013, cutoff + 0.016, down * REACH_SCALE)
 	var wing := 1.0 - smoothstep(0.64, 1.13, side)
 	# Two overlapping reflector lobes and a broad shelf below the stepped cutoff.
 	var key := Vector2((side - 0.17) / 0.145, (down - cutoff - 0.041) / 0.063)
