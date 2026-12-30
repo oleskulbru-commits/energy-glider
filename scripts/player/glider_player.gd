@@ -908,10 +908,18 @@ func _apply_wind(state: PhysicsDirectBodyState3D, ctx: GliderPhysicsScript.Conte
 	var speed := planar.length()
 	var flow := 0.0
 	if speed > 0.1:
+		var best_alignment := -INF
 		for tunnel in get_tree().get_nodes_in_group("wind_tunnels"):
-			flow = tunnel.flow_at(state.transform.origin, planar)
-			if flow != 0.0:
+			var candidate: float = tunnel.flow_at(state.transform.origin, planar)
+			if candidate == 0.0:
+				continue
+			if not tunnel.is_in_group("causeway_wind"):
+				flow = candidate
 				break
+			var alignment := planar.dot(-tunnel.global_basis.x)
+			if alignment > best_alignment:
+				best_alignment = alignment
+				flow = candidate
 	var change := _wind.advance(flow, delta, ctx.braking)
 	ctx.wind_bonus = _wind.bonus
 	if change == 0.0 or speed <= 0.1:
@@ -1525,6 +1533,10 @@ func _target_terrain_normal(predict_blend: float) -> Vector3:
 
 
 func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
+	if _terrain_manager and _terrain_manager.causeway:
+		var normal: Vector3 = _terrain_manager.causeway.deck_normal(world_x, world_z)
+		if normal != Vector3.ZERO:
+			return normal
 	return TerrainQuery.sample_normal(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,
@@ -1539,6 +1551,10 @@ func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
 
 
 func _get_ground_y(world_x: float, world_z: float) -> float:
+	if _terrain_manager and _terrain_manager.causeway:
+		var deck: float = _terrain_manager.causeway.height_at(world_x, world_z)
+		if deck > -INF and deck <= global_position.y + 2.0:
+			return maxf(deck, _terrain_manager.sample_height(world_x, world_z))
 	return TerrainQuery.sample_height(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,

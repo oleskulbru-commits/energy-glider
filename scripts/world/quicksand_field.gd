@@ -47,6 +47,30 @@ class Site:
 @onready var _terrain: TerrainManager = $"../TerrainManager"
 var sites: Dictionary[Vector2i, Site] = {}
 var wall_sites := {}
+var _pool: ShaderMaterial
+var ocean_extent := Vector2.ZERO
+var ocean_growth := 0.0
+
+
+func spread_ocean(value: float) -> void:
+	ocean_growth = value
+	_pool.set_shader_parameter("growth_time",value)
+
+
+func start_ocean(center: Vector2, extent: Vector2) -> void:
+	_pool_center = center
+	_pool = ShaderMaterial.new()
+	_pool.shader = VORTEX
+	_pool.set_shader_parameter("center", center)
+	_pool.set_shader_parameter("sand", _terrain.sand_material.albedo_texture)
+	ocean_extent = extent
+	_pool.set_shader_parameter("ocean", extent)
+	_refresh_wall_sites()
+var _pool_center := Vector2.ZERO
+var _pool_half_length := 0.0
+var _pool_radius := 0.0
+var _pool_growth := Vector2.ZERO
+var _pool_spacing := 0.0
 var _previous := {}
 
 
@@ -125,6 +149,38 @@ func clear_wall_sites(course: Node) -> void:
 		_refresh_wall_sites()
 
 
+func start_pillar_pool(center: Vector2, length_m: float, radius: float, spacing: float) -> void:
+	_pool_spacing = spacing
+	_pool_center = center
+	_pool_half_length = length_m * 0.5
+	_pool_radius = radius
+	_pool_growth = Vector2.ZERO
+	_pool = ShaderMaterial.new()
+	_pool.shader = VORTEX
+	_pool.set_shader_parameter("center", center)
+	_pool.set_shader_parameter("pool_spacing", spacing)
+	_pool.set_shader_parameter("sand", _terrain.sand_material.albedo_texture)
+	_pool.set_shader_parameter("pool_half_length", _pool_half_length)
+	_pool.set_shader_parameter("pool_radius", radius)
+	_refresh_wall_sites()
+
+
+func grow_pillar_pool(index: int, growth: float) -> void:
+	if _pool != null and _pool_growth[index] != growth:
+		_pool_growth[index] = growth
+		_pool.set_shader_parameter("pool_growth", _pool_growth)
+
+
+func clear_pillar_pool() -> void:
+	if _pool == null:
+		return
+	_pool = null
+	ocean_extent = Vector2.ZERO
+	ocean_growth = 0.0
+	_pool_growth = Vector2.ZERO
+	_refresh_wall_sites()
+
+
 func _refresh_wall_sites() -> void:
 	var surfaces := _terrain.sand_surfaces()
 	for key in surfaces:
@@ -138,6 +194,17 @@ func _apply_wall_sites(key: Vector2i, surface: MeshInstance3D) -> void:
 		surface.mesh = surface.get_meta("before_wall_sites")
 		surface.material_overlay = null
 		surface.remove_meta("before_wall_sites")
+	if surface.has_meta("pillar_pool"):
+		surface.material_overlay = null
+		surface.remove_meta("pillar_pool")
+	if _pool != null:
+		# Include the shader's soft fringe beyond the playable shoreline.
+		var extent := Vector2(_pool_radius + 66.0 + _pool_spacing, _pool_half_length + _pool_radius + 66.0)
+		if ocean_extent.x > 0:
+			extent = ocean_extent + Vector2.ONE * 32.0
+		if Rect2(_pool_center-extent, extent*2.0).intersects(Rect2(Vector2(key)*CHUNK, Vector2.ONE*CHUNK)):
+			surface.material_overlay = _pool
+			surface.set_meta("pillar_pool", true)
 	var bounds := Rect2(Vector2(key)*CHUNK, Vector2.ONE*CHUNK).grow(MAX_RADIUS*1.125)
 	var local: Array[Site] = []
 	for ends in wall_sites.values():
@@ -185,6 +252,29 @@ func site_at(point: Vector2) -> Site:
 
 func contains_point(pos: Vector3) -> bool:
 	var point := Vector2(pos.x, pos.z)
+	if ocean_extent.x > 0:
+		var p := point - _pool_center
+		var half := ocean_extent.x+23.0
+		var sector := clampf(floorf((half-p.x)/(half*0.5)),0,3)
+		var reach := smoothstep(0,3.5,8.0*ocean_growth-sector*1.47)
+		if reach <= 0 or absf(p.y) > reach*(ocean_extent.y+25.0):
+			return false
+		var edge := maxf(absf(p.x)-ocean_extent.x,absf(p.y)-ocean_extent.y) - 7.0*sin(p.y*0.059+p.x*0.027)
+		if edge <= 0 and _terrain.causeway:
+			if _terrain.causeway.dune_height(pos.x,pos.z)>_terrain.natural_height(pos.x,pos.z):
+				return false
+			var deck: float = _terrain.causeway.height_at(pos.x,pos.z)
+			return deck == -INF or pos.y < deck-2.0
+	for index in 2:
+		if _pool_growth[index] <= 0.0:
+			continue
+		var p := point - _pool_center + Vector2.RIGHT * (_pool_spacing * index)
+		if absf(p.x) < _pool_radius + 56.0 and absf(p.y) < _pool_half_length + _pool_radius + 56.0:
+			# Same shoreline as quicksand.gdshader, independent of the animated ripples.
+			var d := Vector2(p.x, maxf(absf(p.y)-_pool_half_length, 0.0)).length()
+			var spread := 30.0 + 11.0*sin(p.y*0.059+p.x*0.027) + 7.0*sin(p.y*0.131-p.x*0.051) + 4.0*sin(p.x*0.113+p.y*0.23)
+			if d <= _pool_radius + spread * _pool_growth[index]:
+				return true
 	var site := site_at(point)
 	return site != null and point.distance_squared_to(site.center) <= site.radius * site.radius
 

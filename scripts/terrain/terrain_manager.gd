@@ -26,6 +26,7 @@ var run_origin: Vector2 = Vector2.ZERO
 const JumpDune := preload("res://scripts/world/great_jump.gd")
 var jump_dune: JumpDune
 var bastions: Array[Node3D] = []
+var causeway: Node
 var dune_crests: Dictionary[Vector2i, PackedVector3Array] = {}
 var crest_revision := 0
 var _height_sampler: DuneHeight
@@ -119,8 +120,14 @@ func surface_ready_at(point: Vector2) -> bool:
 	return chunk != null and not chunk.get_meta("collision_pending", true)
 
 
+func natural_height(world_x: float, world_z: float) -> float:
+	return _height_sampler.sample_height(world_x,world_z)
+
+
 func sample_height(world_x: float, world_z: float) -> float:
 	var base := _height_sampler.sample_height(world_x, world_z)
+	if causeway:
+		base = maxf(base,causeway.dune_height(world_x,world_z))
 	if not bastions.is_empty() and world_x > run_origin.x - 2000.0:
 		for preview in bastions:
 			base = maxf(base, preview.height_at(world_x, world_z))
@@ -128,7 +135,8 @@ func sample_height(world_x: float, world_z: float) -> float:
 
 
 func sample_normal(world_x: float, world_z: float, epsilon: float = 1.0) -> Vector3:
-	if jump_dune != null or (not bastions.is_empty() and world_x > run_origin.x - 2000.0):
+	var on_dune := causeway != null and is_finite(causeway.dune_height(world_x,world_z))
+	if on_dune or jump_dune != null or (not bastions.is_empty() and world_x > run_origin.x - 2000.0):
 		var dx := sample_height(world_x - epsilon, world_z) - sample_height(world_x + epsilon, world_z)
 		var dz := sample_height(world_x, world_z - epsilon) - sample_height(world_x, world_z + epsilon)
 		return Vector3(dx, 2.0 * epsilon, dz).normalized()

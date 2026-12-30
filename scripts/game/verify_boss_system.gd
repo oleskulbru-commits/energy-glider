@@ -149,6 +149,26 @@ func _verify_encounter_gates() -> void:
 		not BossDirectorScript.can_start_encounter(8, false, {8: true}),
 		"A defeated boss should not spawn again"
 	)
+	_fail_unless(
+		BossDirectorScript.can_spawn_on_level(8, 8, false),
+		"A fresh boss should spawn on every 8th level"
+	)
+	_fail_unless(
+		not BossDirectorScript.can_spawn_on_level(8, 9, false),
+		"Level 9 should not start a fresh boss fight"
+	)
+	_fail_unless(
+		BossDirectorScript.can_spawn_on_level(8, 9, true),
+		"A started boss fight should resume if the E.O.N. dropped just west of the tower"
+	)
+	_fail_unless(
+		not BossDirectorScript.can_spawn_on_level(8, 10, true),
+		"A boss fight should not resume two levels later"
+	)
+	_fail_unless(
+		not BossDirectorScript.can_spawn_on_level(9, 9, false),
+		"Level 9 is not a boss level"
+	)
 
 
 func _verify_sun_eater_theme() -> void:
@@ -1744,6 +1764,11 @@ func _verify_boss_relocate() -> void:
 		cramped.length() >= 49.0,
 		"When 100 m is impossible, relocate should pick as far as possible"
 	)
+	rng.seed = 11
+	var held := SunEaterScript.try_pick_boss_xz(
+		rng, Vector2(-7900, 0), [Vector2(-7900, 0)], 400.0, 100.0, 64, -7999.0
+	)
+	_fail_unless(held.x >= -7999.0, "Relocate should keep the boss on the 8th-level side of the tower")
 
 	var boss: SunEater = SunEaterScene.instantiate() as SunEater
 	root.add_child(boss)

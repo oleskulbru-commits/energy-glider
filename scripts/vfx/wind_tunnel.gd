@@ -55,6 +55,7 @@ class Route:
 
 
 var _length: float
+var _deck_radius := 0.0
 var _size_multiplier := 1.0
 var _centers := PackedVector2Array()
 var _fronts := Vector2(1.0 + FEATHER, 0.0)
@@ -88,13 +89,15 @@ func fade_out() -> Tween:
 
 
 func radius_at(distance: float) -> float:
+	if _deck_radius > 0:
+		return _deck_radius
 	return _size_multiplier * lerpf(9.0, 5.0, smoothstep(0.0, 19.0, distance))
 
 
 func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var point := to_local(world_pos)
 	var d := -point.x
-	if d < 0.0 or d > _length:
+	if d < 0.0 or d > _length or (_deck_radius > 0 and point.y < 0.0):
 		return 0.0
 	var t := d / _length
 	var strength := smoothstep(t, t + FEATHER, _fronts.x) - smoothstep(t, t + FEATHER, _fronts.y)
@@ -112,14 +115,17 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	return signf(alignment) * strength if absf(alignment) >= MIN_ALIGNMENT else 0.0
 
 
-func build(terrain: TerrainManager, route: Route) -> void:
-	sand_route = route
-	add_to_group("sand_tunnels")
+func build(terrain: TerrainManager, route: Route, deck_y := 0.0, deck_radius := 0.0, rise := 0.0) -> void:
+	_deck_radius = deck_radius
+	if deck_radius == 0:
+		sand_route = route
+		add_to_group("sand_tunnels")
 	var heading := route.start.direction_to(route.finish)
 	_length = route.start.distance_to(route.finish)
 	_size_multiplier = route.size_multiplier
 	global_rotation.y = atan2(heading.y, -heading.x)
-	global_position = Vector3(route.start.x, terrain.sample_height(route.start.x, route.start.y), route.start.y)
+	var base_y := deck_y if deck_radius > 0 else terrain.sample_height(route.start.x, route.start.y)
+	global_position = Vector3(route.start.x, base_y, route.start.y)
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Sample a common centerline for the shader mesh and wind physics.
@@ -130,13 +136,14 @@ func build(terrain: TerrainManager, route: Route) -> void:
 		var t := float(row) / rows
 		var distance := _length * t
 		var point := route.point_at(t)
-		var height := terrain.sample_height(point.x, point.y) - global_position.y + CENTER_HEIGHT * _size_multiplier
+		var height := rise*t if deck_radius > 0 else terrain.sample_height(point.x, point.y) - global_position.y + CENTER_HEIGHT * _size_multiplier
 		var radius := radius_at(distance)
 		var lateral := route.offset_at(t)
 		_centers.append(Vector2(height, lateral))
 		for side in range(SIDES + 1):
 			var turn := float(side) / SIDES
-			var angle := TAU * turn
+			# Deck tunnels occupy only the upper semicircle, edge to edge.
+			var angle := PI * (turn - 0.5) if deck_radius > 0 else TAU * turn
 			var radial := Vector3(0, cos(angle), sin(angle))
 			surface.set_normal(radial)
 			surface.set_uv(Vector2(distance, turn))

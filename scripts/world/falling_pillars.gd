@@ -5,9 +5,12 @@ extends Node3D
 @export var rideable_enabled := false
 const STONE := preload("res://shaders/pillar_stone.gdshader")
 const QUAKE := preload("res://assets/audio/rifts/quake.wav")
+const RUBBLE := preload("res://assets/audio/rifts/rubble.wav")
+const RUMBLE_DISTANCE := 420.0
 const CRASH := preload("res://assets/audio/rifts/rupture.wav")
 const SOUND_SPEED := 343.0
 const SINK_DELAY := 5.0
+const POOL_SPREAD_SEC := 3.0
 const SINK_DURATION := 15.0
 const RAMP := 72.0
 const LANE := 10.0
@@ -16,11 +19,14 @@ const RAMP_RISE := 3.2
 const FALL := 5.0
 const REVEAL_DISTANCE := 2700.0
 const CROSSING_WEST := REVEAL_DISTANCE + 8.0
+const SECOND_OFFSET := 60.0
 const TIP_DISTANCE := 200.0
 const CROSSING_FALL := 7.0
 const RAMP_WEST := 740.0
 
 class Pillar extends Node3D:
+	var direction_z := 1.0
+	var pool_index := 0
 	var forward := false
 	var length_m: float
 	var radius: float
@@ -41,6 +47,8 @@ class Pillar extends Node3D:
 	var footing_bottom := 0.0
 	var approach: MeshInstance3D
 	var sound := AudioStreamPlayer.new()
+	var rumble: AudioStreamPlayer
+	var cascade: CPUParticles3D
 	var base := StaticBody3D.new()
 	var rubble := StaticBody3D.new()
 	var dust: Array[CPUParticles3D] = []
@@ -53,6 +61,7 @@ class Pillar extends Node3D:
 @onready var rig: PlayerRig = $"../PlayerRig"
 @onready var sand := $"../QuicksandField"
 var across: Pillar
+var second: Pillar
 var along: Pillar
 var armed := false
 var stone := ShaderMaterial.new()
@@ -70,24 +79,30 @@ func _ready() -> void:
 	grains.albedo_color = Color("e9aa68")
 	grains.vertex_color_use_as_albedo = true
 	grains.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_reserve_sites()
+	armed = true
+
+
+func _reserve_sites() -> void:
 	for key in sand.sites.keys():
 		var site = sand.sites[key]
 		var west: float = terrain.run_origin.x-site.center.x
-		if absf(west-CROSSING_WEST) < 100+site.radius or (rideable_enabled and absf(west-RAMP_WEST) < 300+site.radius):
+		if absf(west-CROSSING_WEST-SECOND_OFFSET*0.5) < 100+site.radius+SECOND_OFFSET*0.5 or (rideable_enabled and absf(west-RAMP_WEST) < 300+site.radius):
 			sand.sites.erase(key)
-	armed = true
 
 
 func _clear() -> void:
 	armed = false
+	sand.clear_pillar_pool()
 	remove_from_group("wind_tunnels")
 	terrain.bastions.erase(self)
-	for pillar in [across,along]:
+	for pillar in [across,second,along]:
 		if pillar:
 			pillar.sound.stop()
 			remove_child(pillar)
 			pillar.queue_free()
 	across = null
+	second = null
 	along = null
 
 
@@ -106,21 +121,26 @@ func _physics_process(delta: float) -> void:
 	if rider.velocity.x < -2:
 		if not across and west >= CROSSING_WEST-REVEAL_DISTANCE and west < CROSSING_WEST-TIP_DISTANCE:
 			across = _spawn(false)
+			second = _spawn(false,true)
 		if rideable_enabled and not along and west >= RAMP_WEST-100 and west < RAMP_WEST-RAMP:
 			along = _spawn(true)
 			terrain.bastions.append(self)
 	if across:
 		_advance(across,delta)
+		_advance(second,delta)
 	if along:
 		_advance(along,delta)
 
 
-func _spawn(forward: bool) -> Pillar:
+func _spawn(forward: bool, mirrored := false) -> Pillar:
 	var p := Pillar.new()
 	p.forward = forward
+	if mirrored:
+		p.direction_z = -1.0
+		p.pool_index = 1
 	p.length_m = 224.0 if forward else 528.0
 	p.radius = 13.0 if forward else 22.0
-	p.position = Vector3(terrain.run_origin.x-(RAMP_WEST if forward else CROSSING_WEST),0,terrain.run_origin.y-(0.0 if forward else p.length_m*0.5))
+	p.position = Vector3(terrain.run_origin.x-(RAMP_WEST if forward else CROSSING_WEST+SECOND_OFFSET*p.pool_index),0,terrain.run_origin.y-(0.0 if forward else p.direction_z*p.length_m*0.5))
 	if forward:
 		p.deadline = 9.0
 	else:
@@ -132,9 +152,9 @@ func _spawn(forward: bool) -> Pillar:
 	p.add_child(p.sound)
 	p.sound.bus = &"SFX"
 	p.sound.stream = QUAKE
-	p.sound.volume_db = -9
+	p.sound.volume_db = -9 if forward else -24
 	p.sound.play()
-	var axis := Vector3.LEFT if forward else Vector3.BACK
+	var axis := Vector3.LEFT if forward else Vector3.BACK*p.direction_z
 	var high := -INF
 	var low := INF
 	for i in range(0,int(p.length_m)+1,4):
@@ -149,6 +169,12 @@ func _spawn(forward: bool) -> Pillar:
 	p.shaft.mesh = _monolith(p.length_m,p.radius)
 	p.shaft.material_override = stone
 	if not forward:
+		p.rumble = AudioStreamPlayer.new()
+		p.rumble.stream = RUBBLE
+		p.rumble.bus = &"SFX"
+		p.rumble.pitch_scale = 0.72
+		p.add_child(p.rumble)
+		p.cascade = _make_cascade(p)
 		# Keep a dark shape against the horizon even through the long-range haze.
 		var silhouette := ShaderMaterial.new()
 		silhouette.shader = preload("res://shaders/pillar_silhouette.gdshader")
@@ -197,12 +223,14 @@ func _box(body: StaticBody3D, center: Vector3, size: Vector3) -> void:
 func _advance(p: Pillar, delta: float) -> void:
 	var pos := rider.global_position
 	var ahead := pos.x-p.position.x
-	var lateral := pos.z-p.position.z
+	var lateral := (pos.z-p.position.z)*p.direction_z
 	p.elapsed += delta
 	if p.caught and not p.launched and absf(lateral) <= LANE and ahead < -p.length_m+16 and ahead > -p.length_m and rider.velocity.x < -2 and absf(pos.y-p.top) < 3 and not rider.is_braking():
 		p.launched = true
 		rider.launch_bastion()
 	if p.fallen:
+		if not p.forward and p.elapsed-delta < POOL_SPREAD_SEC:
+			sand.grow_pillar_pool(p.pool_index,smoothstep(0.0,POOL_SPREAD_SEC,p.elapsed))
 		if p.wave_radius >= 0:
 			_advance_boom(p,delta)
 		if not p.forward and p.elapsed > SINK_DELAY:
@@ -248,7 +276,7 @@ func _advance(p: Pillar, delta: float) -> void:
 		p.angle = maxf(p.angle,lerpf(angle,PI*0.5,smoothstep(0.0,1.0,settle)))
 	else:
 		p.angle = t*t*PI*0.5
-	p.shaft.rotation = Vector3(0,0,p.angle) if p.forward else Vector3(p.angle,0,0)
+	p.shaft.rotation = Vector3(0,0,p.angle) if p.forward else Vector3(p.direction_z*p.angle,0,0)
 	var rise_time := RAMP_RISE if p.forward else RISE
 	var rise := smoothstep(0.0,rise_time,p.elapsed)
 	p.shaft.position.y = lerpf(p.rise_start,p.top-p.radius,rise)
@@ -257,7 +285,9 @@ func _advance(p: Pillar, delta: float) -> void:
 	if p.forward:
 		var ramp_rise := maxf(rise,1.0-smoothstep(RAMP,RAMP+50,ahead))
 		p.approach.position.y = -80*(1.0-ramp_rise)
-	if p.elapsed < rise_time and absf(ahead) < 650.0:
+	if not p.forward:
+		_update_tremor(p, ahead, lateral)
+	elif p.elapsed < rise_time and absf(ahead) < 650.0:
 		_rumble(0.14)
 	if (not p.forward and p.elapsed < p.deadline) or (p.forward and p.angle < PI*0.5-0.0001):
 		return
@@ -271,8 +301,12 @@ func _advance(p: Pillar, delta: float) -> void:
 	if p.forward:
 		_boom(p)
 	else:
+		p.rumble.stop()
+		p.cascade.emitting = false
 		p.sound.stop()
 		p.wave_radius = 0.0
+		if p == across:
+			sand.start_pillar_pool(Vector2(p.position.x,terrain.run_origin.y),p.length_m,p.radius,SECOND_OFFSET)
 		_advance_boom(p,0.0)
 	_rumble(0.95)
 	for plume in p.dust:
@@ -283,7 +317,7 @@ func _advance_boom(p: Pillar, delta: float) -> void:
 	# Sound spreads from the entire impact line, following the moving listener.
 	p.wave_radius += delta*SOUND_SPEED
 	var pos := rider.global_position
-	var z := clampf(pos.z,p.position.z,p.position.z+p.length_m)
+	var z := p.position.z+p.direction_z*clampf((pos.z-p.position.z)*p.direction_z,0.0,p.length_m)
 	var impact := Vector3(p.position.x,terrain.sample_height(p.position.x,z),z)
 	if pos.distance_to(impact) <= p.wave_radius:
 		_boom(p)
@@ -295,6 +329,75 @@ func _boom(p: Pillar) -> void:
 	p.sound.pitch_scale = 0.66
 	p.sound.volume_db = -3
 	p.sound.play()
+
+
+func _update_tremor(p: Pillar, ahead: float, lateral: float) -> void:
+	var distance := Vector2(ahead, lateral-clampf(lateral,0.0,p.length_m)).length()
+	var near := 1.0-smoothstep(0.0,RUMBLE_DISTANCE,distance)
+	var strength := near * (0.65+0.35*sin(p.angle))
+	p.sound.volume_linear = lerpf(0.063,0.94,strength)
+	if near <= 0.0:
+		if p.rumble.playing:
+			p.rumble.stop()
+		p.cascade.emitting = false
+		return
+	_rumble(0.30*strength)
+	p.rumble.volume_linear = 0.62*strength
+	if not p.rumble.playing:
+		p.rumble.play()
+	if not p.cascade.emitting:
+		p.cascade.emitting = true
+
+
+func _make_cascade(p: Pillar) -> CPUParticles3D:
+	var dust := CPUParticles3D.new()
+	dust.emitting = false
+	dust.local_coords = false
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust.amount = 1100
+	dust.lifetime = 3.4
+	dust.randomness = 0.35
+	dust.gravity = Vector3.DOWN * 13.0
+	dust.direction = Vector3.DOWN
+	dust.spread = 65.0
+	dust.initial_velocity_min = 1.5
+	dust.initial_velocity_max = 5.0
+	# Emit from pockets on the bevels. Released sand keeps falling in world space.
+	var points := PackedVector3Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 192
+	var blocks := roundi(p.length_m/(14*p.radius/13.0))
+	for i in range(1,blocks+1):
+		for side in [Vector3.RIGHT,Vector3.BACK,Vector3.LEFT,Vector3.FORWARD]:
+			if rng.randf() < 0.28:
+				continue
+			var seam: Vector3 = side*(p.radius+0.6)+Vector3.UP*(p.length_m*i/blocks)
+			var tangent: Vector3 = side.cross(Vector3.UP)
+			var pocket := rng.randf_range(-12.0,12.0)
+			for j in 8:
+				points.append(seam+tangent*(pocket+rng.randf_range(-2.5,2.5)))
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
+	dust.emission_points = points
+	var sand := terrain.sand_material as BaseMaterial3D
+	if sand == null:
+		sand = preload("res://assets/materials/sand.tres")
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/pillar_sand.gdshader")
+	mat.set_shader_parameter("sand_texture", sand.albedo_texture)
+	mat.set_shader_parameter("sand_tint", sand.albedo_color)
+	mat.set_shader_parameter("puff", preload("res://assets/vfx/effect_textures/radial_smoke_puff.png"))
+	var puff := QuadMesh.new()
+	puff.size = Vector2(3.4,6.0)
+	puff.material = mat
+	dust.mesh = puff
+	dust.scale_amount_min = 0.55
+	dust.scale_amount_max = 2.1
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0,0.08,0.45,1.0])
+	fade.colors = PackedColorArray([Color("ffffff00"),Color("ffffffcf"),Color("ffffffa0"),Color("ffffff00")])
+	dust.color_ramp = fade
+	p.shaft.add_child(dust)
+	return dust
 
 
 func _rumble(strength: float) -> void:
@@ -388,8 +491,8 @@ func _edge_spray(p: Pillar, side: int) -> CPUParticles3D:
 	var points := PackedVector3Array()
 	var x := side*(p.radius+0.35)
 	for z in int(p.length_m)+1:
-		var h := terrain.sample_height(p.position.x+x,p.position.z+z)
-		points.append(Vector3(x,h+0.15,z))
+		var h := terrain.sample_height(p.position.x+x,p.position.z+z*p.direction_z)
+		points.append(Vector3(x,h+0.15,z*p.direction_z))
 	var spray := _plume(p,Vector3.ZERO)
 	spray.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
 	spray.emission_points = points

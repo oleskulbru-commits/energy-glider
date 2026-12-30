@@ -1,7 +1,8 @@
 class_name BossDirector
 extends Node3D
 
-## Westbound bosses at towers 8, 16, 24, 32, and 40.
+## Westbound bosses on every 8th level: 8, 16, 24, 32, and 40.
+## The fight starts only while the player carries the E.O.N.
 ## Level 1 keeps the regular enemy stream. One living encounter at a time.
 
 signal boss_spawned(boss: Node)
@@ -33,6 +34,7 @@ var _visit: TowerVisitController
 var _living: SunEater
 var _living_tower_index := 0
 var _defeated: Dictionary = {}
+var _started: Dictionary = {}
 var _theme: AudioStreamPlayer
 var _theme_fade_t := -1.0
 var _theme_audible_while_paused := false
@@ -71,6 +73,8 @@ func _bind_director() -> void:
 		return
 	if not _eon.attempt_started.is_connected(reset_living_boss):
 		_eon.attempt_started.connect(reset_living_boss)
+	if _eon.has_signal("eon_collected") and not _eon.eon_collected.is_connected(_try_spawn):
+		_eon.eon_collected.connect(_try_spawn)
 
 
 func _process(_delta: float) -> void:
@@ -116,6 +120,15 @@ static func can_start_encounter(tower_index: int, has_living: bool, defeated: Di
 	return true
 
 
+static func can_spawn_on_level(tower_index: int, player_level: int, encounter_started: bool) -> bool:
+	if not is_boss_tower(tower_index):
+		return false
+	if player_level == tower_index:
+		return true
+	# A fight that already began may resume if death dropped the E.O.N. just west of the tower.
+	return encounter_started and player_level == tower_index + 1
+
+
 func has_living_boss() -> bool:
 	return _living != null and is_instance_valid(_living) and _living.is_alive()
 
@@ -142,6 +155,8 @@ func prepare_god_mode_start(start_index: int) -> void:
 			var tower := _tower_by_index(index)
 			if tower != null:
 				_eon.checkpoint_tower = tower
+	if is_boss_tower(start_index):
+		_started[start_index] = true
 
 
 func living_boss() -> SunEater:
@@ -161,7 +176,7 @@ func reset_living_boss() -> void:
 
 
 func _try_spawn() -> void:
-	if _eon != null and _eon.is_rescuing_eon():
+	if _eon != null and not _eon.is_run_active():
 		return
 	if has_living_boss():
 		return
@@ -178,8 +193,11 @@ func _try_spawn() -> void:
 
 func _next_spawn_tower(player_x: float) -> UpgradeTower:
 	var living := has_living_boss()
+	var player_level := _player_level(player_x)
 	for index in BOSS_TOWER_INDEXES:
 		if not can_start_encounter(index, living, _defeated):
+			continue
+		if not can_spawn_on_level(index, player_level, bool(_started.get(index, false))):
 			continue
 		var tower := _tower_by_index(index)
 		if tower == null:
@@ -187,6 +205,13 @@ func _next_spawn_tower(player_x: float) -> UpgradeTower:
 		if has_reached_trigger(player_x, tower.global_position.x):
 			return tower
 	return null
+
+
+func _player_level(player_x: float) -> int:
+	var origin_x := 0.0
+	if _terrain != null:
+		origin_x = _terrain.run_origin.x
+	return LevelRun.level_at_world_x(player_x, origin_x)
 
 
 func _spawn_at_tower(tower: UpgradeTower, player: Node3D) -> void:
@@ -207,6 +232,7 @@ func _spawn_at_tower(tower: UpgradeTower, player: Node3D) -> void:
 		boss.health_changed.connect(_on_boss_health_changed)
 	_living = boss
 	_living_tower_index = tower.tower_index
+	_started[tower.tower_index] = true
 	_play_theme()
 	boss_spawned.emit(boss)
 	boss_health_changed.emit(boss.get_health(), boss.get_max_health())
@@ -247,7 +273,7 @@ func _tower_by_index(index: int) -> UpgradeTower:
 		return null
 	for node in get_tree().get_nodes_in_group("upgrade_tower"):
 		var tower := node as UpgradeTower
-		if tower != null and tower.tower_index == index:
+		if tower != null and tower.tower_index == index and not tower.is_bonus:
 			return tower
 	return null
 

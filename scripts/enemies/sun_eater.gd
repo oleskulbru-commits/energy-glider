@@ -1065,7 +1065,15 @@ func _begin_relocate_ascent() -> void:
 	_buried_waiting = false
 	_relocate_count += 1
 	_batch_size = 1 + _relocate_count
-	var next_xz := try_pick_boss_xz(_rng, _origin_xz, _previous_xz)
+	var next_xz := try_pick_boss_xz(
+		_rng,
+		_origin_xz,
+		_previous_xz,
+		SPREAD_RADIUS_M,
+		MIN_RELOCATE_SEP_M,
+		BOSS_PLACE_TRIES,
+		_origin_xz.x - BossDirector.SPAWN_EAST_OF_TOWER_M + 1.0
+	)
 	if not next_xz.is_finite():
 		next_xz = Vector2(global_position.x, global_position.z)
 	_apply_relocate_position(next_xz)
@@ -1504,13 +1512,16 @@ static func try_pick_boss_xz(
 	previous: Array[Vector2],
 	spread_radius: float = SPREAD_RADIUS_M,
 	min_sep: float = MIN_RELOCATE_SEP_M,
-	tries: int = BOSS_PLACE_TRIES
+	tries: int = BOSS_PLACE_TRIES,
+	min_x: float = -INF
 ) -> Vector2:
 	var valid: Array[Vector2] = []
 	var best := origin
 	var best_min := -1.0
 	for _i in tries:
 		var point := _sample_spread_disk(rng, origin, spread_radius)
+		if point.x < min_x:
+			continue
 		var dmin := min_distance_to_points(point, previous)
 		if dmin >= min_sep:
 			valid.append(point)
@@ -1520,6 +1531,8 @@ static func try_pick_boss_xz(
 	for i in BOSS_RIM_SAMPLES:
 		var ang := TAU * float(i) / float(BOSS_RIM_SAMPLES)
 		var point := origin + Vector2(cos(ang), sin(ang)) * spread_radius
+		if point.x < min_x:
+			continue
 		var dmin := min_distance_to_points(point, previous)
 		if dmin >= min_sep:
 			valid.append(point)
@@ -1528,6 +1541,8 @@ static func try_pick_boss_xz(
 			best = point
 	if not valid.is_empty():
 		return valid[rng.randi() % valid.size()]
+	if best.x < min_x:
+		best.x = min_x
 	return best
 
 

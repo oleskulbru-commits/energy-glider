@@ -17,6 +17,8 @@ const STAT_NAMES := {
 const SUPPORT := [&"glider_speed", &"glide", &"steering", &"hp_regen", &"health", &"luck", &"momentum_retention", &"duration"]
 var _elapsed := 0.0
 const MAX_WEAPONS := UpgradeCatalog.MAX_OWNED_WEAPONS
+const CAUSEWAY_START := LevelRunGenerator.SEGMENT_COUNT + 1
+const CausewayPlan := preload("res://scripts/world/causeway_plan.gd")
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _weapon_rows: VBoxContainer = %WeaponRows
@@ -35,6 +37,11 @@ func _ready() -> void:
 	_style_action(%BackButton, false)
 	_style_action(_tower_picker, false)
 	_tower_picker.add_item("NORMAL START", 0)
+	_tower_picker.add_item("LEVEL 5 - CAUSEWAY I", CAUSEWAY_START)
+	_tower_picker.add_item("LEVEL 6 - CAUSEWAY II", CAUSEWAY_START+5)
+	_tower_picker.add_item("LEVEL 7 - CAUSEWAY III", CAUSEWAY_START+6)
+	for i in CausewayPlan.NAMES.size():
+		_tower_picker.add_item("L5 - "+CausewayPlan.NAMES[i].to_upper(),CAUSEWAY_START+1+i)
 	for index in range(1, LevelRunGenerator.SEGMENT_COUNT + 1):
 		_tower_picker.add_item("START AT TOWER %d" % index, index)
 	_tower_picker.get_popup().max_size.y = 480
@@ -337,7 +344,7 @@ func _on_start_pressed() -> void:
 	if _tower_picker.get_selected_id() > 0:
 		var previous_mode := process_mode
 		process_mode = Node.PROCESS_MODE_DISABLED
-		_start_button.text = "LOADING TOWER..."
+		_start_button.text = "LOADING..."
 		await _start_at_tower(_tower_picker.get_selected_id())
 		_start_button.text = "START RUN"
 		process_mode = previous_mode
@@ -351,19 +358,29 @@ func _start_at_tower(index: int) -> void:
 	var terrain := get_tree().get_first_node_in_group("terrain_manager") as TerrainManager
 	if rig == null:
 		return
+	if index >= CAUSEWAY_START:
+		var course := get_tree().get_first_node_in_group("fallen_causeway")
+		if course:
+			var choice := index-CAUSEWAY_START
+			course.prepare_god_start(choice-1 if choice<=4 else -1,choice-3 if choice>4 else 1)
+			await _finish_teleport(terrain,director)
+		return
 	for tower in get_tree().get_nodes_in_group("upgrade_tower"):
 		if tower is UpgradeTower and tower.tower_index == index and not tower.is_bonus:
 			var bosses := get_tree().get_first_node_in_group("boss_director") as BossDirector
 			if bosses != null:
 				bosses.prepare_god_mode_start(index)
 			rig.teleport_in_front_of(tower.global_position)
-			# Keep the run paused while the destination terrain streams in.
-			var deadline := Time.get_ticks_msec() + 10000
-			while terrain != null and terrain.spawn_progress() < 1.0 and Time.get_ticks_msec() < deadline:
-				await get_tree().process_frame
-			if director != null and director.phase == EonDirector.Phase.AWAITING_EON:
-				director._on_eon_collected()
+			await _finish_teleport(terrain,director)
 			return
+
+
+func _finish_teleport(terrain: TerrainManager, director: EonDirector) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while terrain != null and terrain.spawn_progress() < 1.0 and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if director != null and director.phase == EonDirector.Phase.AWAITING_EON:
+		director._on_eon_collected()
 
 
 func _process(delta: float) -> void:

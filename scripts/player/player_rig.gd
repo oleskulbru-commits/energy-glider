@@ -289,9 +289,13 @@ func _should_enable_look_input() -> bool:
 
 
 func teleport_in_front_of(tower_pos: Vector3) -> void:
+	teleport_westbound(in_front_xz(tower_pos))
+	tower_departed.emit()
+
+
+func teleport_westbound(spawn_xz: Vector2) -> void:
 	if _glider == null:
 		return
-	var spawn_xz := in_front_xz(tower_pos)
 	var spawn_y := _glider.global_position.y
 	if _terrain_manager != null:
 		spawn_y = (
@@ -309,7 +313,6 @@ func teleport_in_front_of(tower_pos: Vector3) -> void:
 		_camera.reset_follow_state()
 		_camera.snap_follow_yaw(SPAWN_YAW_WEST)
 		snap_camera_now()
-	tower_departed.emit()
 
 
 static func in_front_xz(tower_pos: Vector3) -> Vector2:
