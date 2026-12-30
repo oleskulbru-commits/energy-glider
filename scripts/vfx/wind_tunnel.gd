@@ -53,6 +53,9 @@ class Route:
 		var heading := start.direction_to(finish)
 		return start.lerp(finish, t) + Vector2(heading.y, -heading.x) * offset_at(t)
 
+	func deck_height_at(t: float, rise: float) -> float:
+		return rise*t
+
 
 var _length: float
 var _deck_radius := 0.0
@@ -97,7 +100,7 @@ func radius_at(distance: float) -> float:
 func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var point := to_local(world_pos)
 	var d := -point.x
-	if d < 0.0 or d > _length or (_deck_radius > 0 and point.y < 0.0):
+	if d < 0.0 or d > _length:
 		return 0.0
 	var t := d / _length
 	var strength := smoothstep(t, t + FEATHER, _fronts.x) - smoothstep(t, t + FEATHER, _fronts.y)
@@ -107,6 +110,8 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var sample := d / _length * rows
 	var row := mini(int(sample), rows - 1)
 	var center := _centers[row].lerp(_centers[row + 1], sample - row)
+	if _deck_radius > 0 and point.y < center.x:
+		return 0.0
 	if Vector2(point.y, point.z).distance_to(center) > radius_at(d):
 		return 0.0
 	var direction := Vector3(travel.x, 0.0, travel.z).normalized()
@@ -136,7 +141,7 @@ func build(terrain: TerrainManager, route: Route, deck_y := 0.0, deck_radius := 
 		var t := float(row) / rows
 		var distance := _length * t
 		var point := route.point_at(t)
-		var height := rise*t if deck_radius > 0 else terrain.sample_height(point.x, point.y) - global_position.y + CENTER_HEIGHT * _size_multiplier
+		var height := route.deck_height_at(t,rise) if deck_radius > 0 else terrain.sample_height(point.x, point.y) - global_position.y + CENTER_HEIGHT * _size_multiplier
 		var radius := radius_at(distance)
 		var lateral := route.offset_at(t)
 		_centers.append(Vector2(height, lateral))

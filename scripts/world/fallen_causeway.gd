@@ -14,7 +14,47 @@ const Planner := preload("res://scripts/world/causeway_plan.gd")
 var plan: Planner.Plan
 var forced_layout := -1
 const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
+const Crossing := preload("res://scripts/world/causeway_crossing.gd")
+const Bowl := preload("res://scripts/world/causeway_bowl.gd")
+var bowls: Array[Bowl] = []
+enum Break { BLOCK, LAUNCH, SINK }
+const HINGE := 162.0
+const SHARD_RUN := 40.0
+const SHARD_LIFT := 32.0
+const SHARD_TAIL := 10.0
+var pocket_time := 0.0
+
 class Span extends Pillar:
+	var crossing: Crossing
+	# Start, end and the two deck offsets measured along the centre shaft.
+	var pieces: Array[Vector4] = []
+	var break_kind := -1
+
+	func piece_at(z: float) -> Vector4:
+		for piece in pieces:
+			if z>=piece.x-0.001 and z<=piece.y+0.001:
+				return piece
+		return Vector4.ZERO
+	# Axial displacement per metre across each mitered end.
+	var cuts := Vector2.ZERO
+	var joined_start := false
+	var joined_end := false
+
+	func distance_on_deck(x: float,z: float) -> float:
+		var a := cuts.x*x
+		return (z-a)*length_m/(length_m+cuts.y*x-a)
+
+	func fit_vertex(v: Vector3, distance: float, section_length: float, first: bool, last: bool) -> float:
+		var t := distance/section_length
+		var offset := lerpf(cuts.x if first else 0.0,cuts.y if last else 0.0,t)*v.x
+		# Cut back into the rock on either side of the shared plane.
+		# The bases touch and the chipped riding edges leave a narrow crack.
+		var chip := 0.06+0.5*absf(sin(v.x*1.31+v.z*0.73))
+		if first and joined_start and distance<0.01:
+			offset += chip
+		if last and joined_end and section_length-distance<0.01:
+			offset -= chip
+		return offset
 	var rise := 0.0
 	var sinking := -1.0
 	var fall_clock := -1.0
@@ -28,6 +68,7 @@ class Span extends Pillar:
 # Future encounters can rise while the current crossing is still in play.
 # Only the active course owns terrain, wind, particles and collisions.
 class Reveal extends Node3D:
+	var bowls: Array[Bowl] = []
 	var spans: Array[Span] = []
 	var plan: Planner.Plan
 	var top := -INF
@@ -104,6 +145,8 @@ func _clear_active() -> void:
 		remove_child(child)
 		child.queue_free()
 	spans.clear()
+	bowls = []
+	pocket_time = 0.0
 	dunes.clear()
 	terrain.causeway = null
 	age = 0.0
@@ -139,6 +182,8 @@ func _update_reveals(west: float, delta: float) -> void:
 		var progress: float = (REVEAL_DISTANCE-ahead)/(REVEAL_DISTANCE-RUN_INS[i])
 		preview.elapsed = maxf(preview.elapsed+delta,RISE*progress)
 		var rise := smoothstep(0.0,RISE,preview.elapsed)
+		for dish in preview.bowls:
+			dish.set_rise(rise)
 		for p in preview.spans:
 			p.shaft.position.y = lerpf(p.rise_start,preview.top-p.radius,rise)
 			p.footing.position.y = p.shaft.position.y-130
@@ -167,10 +212,12 @@ func _physics_process(delta: float) -> void:
 		if rider.velocity.x >= -2:
 			return
 		_build()
+	if not bowls.is_empty():
+		_check_pocket(spans[plan.safe_count],delta)
 	age += delta
 	# Distance also advances the reveal for fast starts and tower teleports.
 	var approach := smoothstep(boundaries[level-1],entry-106,west)
-	age = maxf(age,6.35*approach+7.0*smoothstep(entry-106,entry+100,west))
+	age = maxf(age,7.6*approach+7.0*smoothstep(entry-106,entry+100,west))
 	collapse = maxf(0,age-3)
 	for p in spans:
 		if p.fallen:
@@ -182,8 +229,32 @@ func _physics_process(delta: float) -> void:
 			var ahead := rider.global_position.x-p.start.x
 			if ahead<420:
 				p.fall_clock = maxf(p.fall_clock+delta,5.0*(1.0-clampf((ahead-95)/325,0,1)))
-			t = clampf(p.fall_clock/5.0,0,1)
-		p.shaft.rotation.x = PI*0.5*t*t*(1.5-0.5*t)
+			t = clampf((p.fall_clock-(0.75 if p.crossing else 0.0))/5.0,0,1)
+			if p.crossing and ahead<=95:
+				t = 1.0
+		var angle := PI*0.5*t*t*(1.5-0.5*t)
+		if not bowls.is_empty() and p==spans[plan.safe_count]:
+			# First contact of the descending face with the near rim.
+			var rim := Vector2(Bowl.DISTANCE-Bowl.RADIUS,p.radius+Bowl.BANK)
+			var hit := acos(p.radius/rim.length())-rim.angle()
+			if angle>=hit:
+				var progress := smoothstep(hit,PI*0.5,angle)
+				for dish in bowls:
+					if not dish.split and not (west>entry and age<=13.35):
+						_fracture_effect(p,dish)
+					dish.separate(p.start.y,p.deck_radius*progress)
+		if p.crossing:
+			var joint := p.crossing
+			var contact := PI*0.5-atan2(joint.peak,joint.center)
+			if angle>=contact:
+				if joint.parts.is_empty():
+					p.cascade.emitting = false
+					joint.fracture(self,p,false)
+				if joint.settle(delta) or (rider.global_position.x-p.start.x<=110 and t>=1):
+					joint.settle(Crossing.SETTLE)
+					_land(p,false)
+				continue
+		p.shaft.rotation.x = angle
 		p.cascade.emitting = t > 0 and t < 1
 		if t >= 1:
 			_land(p,west>entry and age<=13.35)
@@ -198,7 +269,11 @@ func _sink_behind(p: Span, west: float, delta: float) -> void:
 		if west < terrain.run_origin.x-p.end.x+85:
 			return
 		p.sinking = 0
-		p.wind.fade_out()
+		if p.crossing:
+			for wind in p.crossing.winds:
+				wind.fade_out()
+		else:
+			p.wind.fade_out()
 		for dune in dunes.duplicate():
 			if dune.owner_span==p:
 				dunes.erase(dune)
@@ -230,6 +305,19 @@ func _make_reveal(index: int) -> Reveal:
 			var radius := layout.widths[i]*0.5
 			for side in [-radius,0.0,radius]:
 				preview.top = maxf(preview.top,terrain.natural_height(v.x,v.y+side)+5)
+	if index==0:
+		var center := origin+Vector2(-Bowl.DISTANCE,0)
+		var offset := layout.widths[layout.safe_count]*0.5*FLAT_FRACTION
+		for side in [1,-1]:
+			for x in range(-90,91,6):
+				for z in range(0,91,6):
+					if x*x+z*z<=Bowl.RADIUS*Bowl.RADIUS:
+						preview.top = maxf(preview.top,terrain.natural_height(center.x+x,center.y+side*(offset+z))+5-Bowl.lift(x,z))
+		for side in [1,-1]:
+			var dish := Bowl.new()
+			preview.add_child(dish)
+			preview.bowls.append(dish)
+			dish.build(center,side,preview.top,stone)
 	for i in layout.lines.size():
 		var line: Vector4 = layout.lines[i]
 		var p := Span.new()
@@ -269,7 +357,24 @@ func _build() -> void:
 	previews.erase(index)
 	plan = preview.plan
 	deck_y = preview.top
+	bowls = preview.bowls
+	for dish in bowls:
+		dish.set_rise(1)
 	spans.assign(preview.spans)
+	for a in spans:
+		for b in spans:
+			if a.end.distance_squared_to(b.start)>0.0001:
+				continue
+			var normal := (a.axis+b.axis).normalized()
+			a.joined_end = true
+			b.joined_start = true
+			a.cuts.y = -Vector2(a.axis.y,-a.axis.x).dot(normal)/a.axis.dot(normal)
+			b.cuts.x = -Vector2(b.axis.y,-b.axis.x).dot(normal)/b.axis.dot(normal)
+	for i in plan.crossings:
+		var upper := spans[i]
+		var lower := spans[plan.crossings[i]]
+		upper.crossing = Crossing.new(upper,lower,plan.bridges[i],deck_y)
+		upper.delay = maxf(upper.delay,lower.delay+0.75)
 	for p in spans:
 		p.shaft.position.y = deck_y-p.radius
 		p.footing.position.y = p.shaft.position.y-130
@@ -302,16 +407,161 @@ func prepare_god_start(layout := -1, difficulty := 1) -> void:
 	rig.teleport_westbound(_world(-125,0))
 
 
-func _solidify(p: Span) -> void:
+func _check_pocket(p: Span,delta: float) -> void:
+	var pos := rider.global_position
+	var along := p.start.x-pos.x
+	# The two stone banks seal the pit. Retry upstream after a missed jump.
+	if p.fallen and along>96 and along<178 and absf(pos.z-p.start.y)<=p.deck_radius+1 and pos.y<deck_y-2 and rider.is_grounded() and sand.contains_point(pos):
+		pocket_time += delta
+		if pocket_time>=2.5:
+			rider.teleport_to(Vector3(p.start.x-48,deck_y+0.8,p.start.y),-PI/2)
+			rider.settle_grounded()
+			pocket_time = 0
+	else:
+		pocket_time = 0
+
+func _break_centre(p: Span) -> void:
+	# Diamond and Crossover share the raised shard in the layout picker.
+	if forced_layout>=0:
+		p.break_kind = [Break.BLOCK,Break.BLOCK,Break.LAUNCH,Break.SINK][forced_layout]
+	else:
+		p.break_kind = hash([terrain.world_seed,"bowl"])%Break.size()
+	var length := p.length_m
+	match p.break_kind:
+		Break.BLOCK:
+			# The exposed end slopes back from the point where it meets the deck.
+			var toe := HINGE-SHARD_RUN-SHARD_LIFT*SHARD_LIFT/SHARD_RUN
+			var end := HINGE+SHARD_TAIL
+			var drop := SHARD_LIFT*SHARD_TAIL/SHARD_RUN
+			p.pieces.assign([Vector4(0,toe,0,0),Vector4(HINGE-SHARD_RUN,end,SHARD_LIFT,-drop),Vector4(end,length,0,0)])
+		Break.LAUNCH:
+			p.pieces.assign([Vector4(0,84,0,0),Vector4(84,154,-6,7),Vector4(176,length,0,0)])
+		Break.SINK:
+			var drop := terrain.natural_height(p.start.x-160,p.start.y)-deck_y-5
+			p.pieces.assign([Vector4(0,98,0,0),Vector4(98,160,0,drop),Vector4(174,length,0,0)])
+	var mesh := SurfaceTool.new()
+	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for piece in p.pieces:
+		if piece.z*piece.w<0:
+			_tilted_shard(p,piece)
+			continue
+		var length_m := piece.y-piece.x
+		var arrays := _monolith(length_m,p.radius,true).surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for i in verts.size():
+			var v := verts[i]
+			var t := v.y/length_m
+			var chip := 0.0
+			if v.y<0.1 and piece.x>0:
+				chip = 0.12+absf(sin(v.x*1.12))*0.65
+			elif v.y>length_m-0.1 and piece.y<length:
+				chip = -0.12-absf(sin(v.x*1.12))*0.65
+			mesh.set_color(colors[i].darkened(0.42 if chip!=0 else 0.0))
+			mesh.add_vertex(Vector3(v.x,piece.x+v.y+chip,v.z-lerpf(piece.z,piece.w,t)))
+		_solidify(p,piece)
+		var tunnel := Tunnel.new()
+		add_child(tunnel)
+		tunnel.add_to_group("causeway_wind")
+		tunnel.build(terrain,Tunnel.Route.new(p.start+p.axis*piece.x,p.start+p.axis*piece.y),deck_y+piece.z,p.deck_radius,piece.w-piece.z)
+		if not p.wind:
+			p.wind = tunnel
+	mesh.set_smooth_group(-1)
+	mesh.generate_normals()
+	p.shaft.mesh = mesh.commit()
+
+func _tilted_shard(p: Span, piece: Vector4) -> void:
+	# Rotate the actual octagonal shaft about its deck-level pivot. The
+	# material samples local coordinates, so the grain turns with the rock.
+	var run := piece.y-piece.x
+	var fall := piece.z-piece.w
+	var length := Vector2(run,fall).length()
+	var pivot := piece.z/fall
+	var near := -length*pivot
+	var fragment := MeshInstance3D.new()
+	p.shaft.add_child(fragment)
+	fragment.position = Vector3(0,piece.x+run*pivot,-p.radius)
+	fragment.rotation.x = atan2(fall,run)
+	fragment.material_override = stone
+	fragment.material_overlay = p.shaft.material_overlay
+	var arrays := _monolith(length,p.radius,true,2).surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(0,vertices.size(),3):
+		var cap := vertices[i].y==0 and vertices[i+1].y==0 and vertices[i+2].y==0
+		if cap:
+			# Replace the flat end cap with angular, recessed fracture planes.
+			_fracture_face(surface,vertices[i],vertices[i+1],p.radius,-near)
+			continue
+		for j in range(i,i+3):
+			var v := vertices[j]
+			if v.y==0:
+				v = _broken_edge(v,p.radius)
+			elif v.y<1:
+				v.y = 3.8
+			surface.set_color(colors[j].darkened(0.32 if vertices[j].y==0 else 0.0))
+			surface.add_vertex(v+Vector3(0,near,p.radius))
+	surface.generate_normals()
+	fragment.mesh = surface.commit()
+	# Use the rotated perimeter for the physical face and the same two
+	# deck endpoints for the wind and analytic ground queries.
+	var points := PackedVector3Array()
+	for y in [near,near+length]:
+		for side in [-1,1]:
+			for edge in [Vector2(p.deck_radius,0.15),Vector2(p.radius,p.radius-p.deck_radius),Vector2(p.radius,2*p.radius-p.deck_radius),Vector2(p.deck_radius,2*p.radius)]:
+				var local := fragment.transform*Vector3(side*edge.x,y,edge.y)
+				points.append(Vector3(local.x,deck_y-p.radius-local.z,local.y))
+	_add_hull(p,points)
+	var wind := Tunnel.new()
+	add_child(wind)
+	wind.add_to_group("causeway_wind")
+	wind.build(terrain,Tunnel.Route.new(p.start+p.axis*piece.x,p.start+p.axis*piece.y),deck_y+piece.z,p.deck_radius,-fall)
+
+func _broken_edge(v: Vector3,radius: float) -> Vector3:
+	var chip := sin(v.x*1.7+v.z*0.39)*cos(v.z*1.4-v.x*0.6)
+	v.y = 0.9+chip*1.8+v.x/radius
+	return v
+
+func _fracture_face(surface: SurfaceTool,a: Vector3,b: Vector3,radius: float,length: float) -> void:
+	var offset := Vector3(0,-length,radius)
+	var left := _broken_edge(a,radius)
+	var right := _broken_edge(b,radius)
+	var shade := sin(a.x*3.1+a.z*0.4)
+	# Shared ridge positions keep the irregular facets watertight.
+	var center := Vector3(radius*0.16,2.8,-radius*0.46)
+	for ring in [0.72,0.37,0.0]:
+		var u := center.lerp(a,ring)
+		var v := center.lerp(b,ring)
+		u.y += ring*2.7*sin(u.x+u.z*1.5)
+		v.y += ring*2.7*sin(v.x+v.z*1.5)
+		surface.set_color(Color(0.77,0.63,0.52)*(0.86+0.23*shade))
+		for point in [left,right,u]:
+			surface.add_vertex(point+offset)
+		if ring>0:
+			surface.set_color(Color(0.68,0.59,0.52)*(0.82-0.26*shade))
+			for point in [u,right,v]:
+				surface.add_vertex(point+offset)
+		left = u
+		right = v
+
+func _solidify(p: Span, piece := Vector4.ZERO) -> void:
 	# The span's local +Z runs from hinge to tip. Match the upper bevel
 	# and extend below the dunes so low sand never opens an underpass.
 	var points := PackedVector3Array()
-	for z in [0.0,p.length_m]:
-		var top: float = deck_y+p.rise*z/p.length_m
+	if piece==Vector4.ZERO:
+		piece = Vector4(0,p.length_m,0,p.rise)
+	for z in [piece.x,piece.y]:
+		var top: float = deck_y+(piece.z if z==piece.x else piece.w)
+		var cut := p.cuts.x if z==0 else (p.cuts.y if z==p.length_m else 0.0)
 		for side in [-1.0,1.0]:
-			points.append(Vector3(side*p.radius,-130.0,z))
-			points.append(Vector3(side*p.radius,top-(p.radius-p.deck_radius),z))
-			points.append(Vector3(side*p.deck_radius,top-0.15,z))
+			points.append(Vector3(side*p.radius,-130.0,z+cut*side*p.radius))
+			points.append(Vector3(side*p.radius,top-(p.radius-p.deck_radius),z+cut*side*p.radius))
+			points.append(Vector3(side*p.deck_radius,top-0.15,z+cut*side*p.deck_radius))
+	_add_hull(p,points)
+
+func _add_hull(p: Span,points: PackedVector3Array) -> void:
 	var hull := ConvexPolygonShape3D.new()
 	hull.points = points
 	var collider := CollisionShape3D.new()
@@ -323,22 +573,49 @@ func _solidify(p: Span) -> void:
 	p.rubble.collision_layer = 16
 
 
+func _fit_shaft(p: Span) -> void:
+	var arrays := _monolith(p.length_m,p.radius,true).surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var mesh := SurfaceTool.new()
+	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in vertices.size():
+		var v := vertices[i]
+		var z := v.y+p.fit_vertex(v,v.y,p.length_m,true,true)
+		var chipped := (p.joined_start and v.y<1) or (p.joined_end and v.y>p.length_m-1)
+		mesh.set_color(colors[i].darkened(0.3) if chipped else colors[i])
+		mesh.add_vertex(Vector3(v.x,z,v.z-p.rise*v.y/p.length_m))
+	mesh.set_smooth_group(-1)
+	mesh.generate_normals()
+	p.shaft.mesh = mesh.commit()
+
+
 func _land(p: Span, silent := false) -> void:
 	p.fallen = true
-	if p.rise>0:
-		# Shear the shaft along its length to keep both end faces vertical.
-		var basis_at_rest := p.shaft.basis
-		basis_at_rest.y.y = p.rise/p.length_m
-		p.shaft.basis = basis_at_rest
-	_solidify(p)
+	if p.joined_start:
+		p.footing.hide()
+	if not bowls.is_empty() and p==spans[plan.safe_count]:
+		_break_centre(p)
+	elif p.crossing:
+		if p.crossing.parts.is_empty():
+			p.crossing.fracture(self,p,silent)
+		p.crossing.finish(self,p)
+	else:
+		if p.joined_start or p.joined_end or p.rise>0:
+			_fit_shaft(p)
+		_solidify(p)
+		var tunnel := Tunnel.new()
+		p.wind = tunnel
+		add_child(tunnel)
+		tunnel.add_to_group("causeway_wind")
+		tunnel.build(terrain,Tunnel.Route.new(p.start,p.end),deck_y,p.deck_radius,p.rise)
 	if sand.ocean_extent.x == 0:
 		sand.start_ocean(_world(plan.length_m/2,0),Vector2(plan.length_m/2-23,OCEAN_HALF_WIDTH))
-	var tunnel := Tunnel.new()
-	p.wind = tunnel
-	add_child(tunnel)
-	tunnel.add_to_group("causeway_wind")
-	tunnel.build(terrain,Tunnel.Route.new(p.start,p.end),deck_y,p.deck_radius,p.rise)
 	var index := spans.find(p)
+	if index==plan.safe_count and not bowls.is_empty():
+		for dish in bowls:
+			dish.separate(p.start.y,p.deck_radius)
+			dish.activate(terrain)
 	if plan.lines[index].x == 0:
 		_dune(p,p.start,Vector2.RIGHT,96)
 	if is_equal_approx(plan.lines[index].z,plan.length_m):
@@ -347,7 +624,17 @@ func _land(p: Span, silent := false) -> void:
 		var middle := p.start.lerp(p.end,plan.recovery[index])
 		var side: float = plan.ramp_sides[index]
 		# Carry the crest over the solid edge even on diagonal spans.
+		if p.crossing:
+			var joint := p.crossing
+			var along := p.length_m*(0.18 if joint.center>p.length_m*0.5 else 0.82)
+			middle = p.start+p.axis*along+joint.lateral*joint._shift(along)
+			# Point the recovery dune away from the lower road and its tunnel.
+			var separation := (middle-p.start-p.axis*joint.center).cross(joint.lower_axis)
+			if separation*Vector2(0,side).cross(joint.lower_axis)<0:
+				side = -side
 		_dune(p,middle,Vector2(0,side),105,p.deck_radius/absf(p.axis.x))
+		if plan.paired_recovery.has(index):
+			_dune(p,middle,Vector2(0,-side),105,p.deck_radius/absf(p.axis.x))
 	if silent:
 		return
 	for j in range(0,int(p.length_m),36):
@@ -360,6 +647,28 @@ func _land(p: Span, silent := false) -> void:
 	p.sound.pitch_scale = 0.63+0.03*(index%4)
 	p.sound.play()
 	_rumble(0.22)
+
+func _fracture_effect(p: Span,dish: Bowl) -> void:
+	var at := Vector3(dish.mouth.x,deck_y+0.5,dish.mouth.y+dish.side*3)
+	var dust := _plume(p,p.to_local(at))
+	dust.emission_box_extents = Vector3(3,1,88)
+	dust.amount = 220
+	dust.scale_amount_max = 3.2
+	dust.restart()
+	var chips := _plume(p,p.to_local(at))
+	chips.emission_box_extents = Vector3(2,1,88)
+	chips.amount = 85
+	chips.direction = Vector3(0,1,dish.side*0.6)
+	chips.angular_velocity_max = 480
+	chips.angular_velocity_min = -480
+	chips.gravity = Vector3.DOWN*28
+	var shard := PrismMesh.new()
+	shard.size = Vector3(1,0.65,0.8)
+	var rock := StandardMaterial3D.new()
+	rock.albedo_color = Color("85685a")
+	shard.material = rock
+	chips.mesh = shard
+	chips.restart()
 
 func _dune(span: Span, at: Vector2, direction: Vector2, distance: int, lip := 0.0) -> void:
 	var dune := Dune.new()
@@ -381,11 +690,15 @@ func _dune(span: Span, at: Vector2, direction: Vector2, distance: int, lip := 0.
 			var drift := sin(point.x*0.083+point.y*0.052)
 			var shoulder := absf(across+drift*3.0)
 			var width := (44.0 if recovery else 58.0)+4.0*sin(along*0.06+at.y)
+			if recovery:
+				width = minf(width,at.distance_to(span.start)-6.0)
 			var sides := 1.0-smoothstep(14.0,width,shoulder)
 			var toe := distance+6.0*sin(across*0.075+at.x)
 			var slope := 1.0-smoothstep(3.0+lip,toe,along)
 			var lee := smoothstep(-38.0,-4.0,along+drift*2.0)
 			var gain := clampf((point-span.start).dot(span.axis)/span.length_m,0,1)*span.rise
+			if span.crossing:
+				gain = span.crossing._lift(clampf((point-span.start).dot(span.axis),0,span.length_m))
 			var crest := deck_y+gain+1.05+0.22*drift-0.00055*across*across
 			var h := lerpf(ground-0.65,crest,sides*slope*lee)
 			if recovery and along>=0:
@@ -394,7 +707,7 @@ func _dune(span: Span, at: Vector2, direction: Vector2, distance: int, lip := 0.
 				var run := clampf((along-lip)/maxf(1,distance-lip),0,1)
 				var grade := lerpf(run,smoothstep(0,1,run),0.32)
 				var center := lerpf(crest,foot_height-0.65,grade)
-				var blend := (1.0-smoothstep(10,35,absf(across)))*(1.0-smoothstep(0.8,1.0,run))
+				var blend := (1.0-smoothstep(10,minf(width,35),absf(across)))*(1.0-smoothstep(0.8,1.0,run))
 				h = lerpf(h,maxf(ground-0.65,center),blend)
 			dune.vertices.append(Vector3(point.x,h,point.y))
 			uv.append(point/ChunkBuilder.TEXTURE_UV_WORLD_SCALE)
@@ -419,6 +732,16 @@ func _dune(span: Span, at: Vector2, direction: Vector2, distance: int, lip := 0.
 	surface.create_trimesh_collision()
 	dunes.append(dune)
 
+func near_recovery(point: Vector2, radius: float) -> bool:
+	for dune in dunes:
+		if dune.outward.y==0:
+			continue
+		var toe := dune.origin+dune.outward*120
+		var nearest := Geometry2D.get_closest_point_to_segment(point,dune.origin,toe)
+		if point.distance_to(nearest)<radius+35:
+			return true
+	return false
+
 func dune_height(x: float,z: float) -> float:
 	var west := terrain.run_origin.x-x
 	if west<entry-120 or west>entry+plan.length_m+120 or absf(z-terrain.run_origin.y)>625:
@@ -430,27 +753,52 @@ func dune_height(x: float,z: float) -> float:
 			highest = maxf(highest,dune.height(point))
 	return highest
 
-func height_at(x: float,z: float) -> float:
+func height_at(x: float,z: float, sample_y := INF) -> float:
 	var point := Vector2(x,z)
+	var highest := -INF
+	for dish in bowls:
+		highest = maxf(highest,dish.height(point))
 	for p in spans:
 		if not p.fallen or p.sinking>=9:
 			continue
+		if p.crossing:
+			highest = maxf(highest,p.crossing.height(point,sample_y-p.position.y)+p.position.y)
+			continue
 		var d := point-p.start
-		if absf(d.cross(p.axis)) <= p.deck_radius and d.dot(p.axis) >= 0 and d.dot(p.axis) <= p.length_m:
-			return deck_y+p.position.y+p.rise*d.dot(p.axis)/p.length_m
-	return -INF
+		var x_local := d.cross(p.axis)
+		if absf(x_local)<=p.deck_radius:
+			if not p.pieces.is_empty():
+				var along := d.dot(p.axis)
+				var piece := p.piece_at(along)
+				if piece!=Vector4.ZERO:
+					var top := deck_y+lerpf(piece.z,piece.w,inverse_lerp(piece.x,piece.y,along))
+					if minf(piece.z,piece.w)>=0 or top>terrain.natural_height(x,point.y):
+						highest = maxf(highest,top)
+				continue
+			var z_local := p.distance_on_deck(x_local,d.dot(p.axis))
+			if z_local>=-0.002 and z_local<=p.length_m+0.002:
+				highest = maxf(highest,deck_y+p.position.y+p.rise*z_local/p.length_m)
+	return highest
 
 func deck_normal(x: float,z: float) -> Vector3:
-	var h := height_at(x,z)
+	var h := height_at(x,z,rider.global_position.y)
 	if h == -INF or h > rider.global_position.y+2:
 		return Vector3.ZERO
 	if dune_height(x,z)>h:
 		return Vector3.ZERO
-	if level>1:
-		for p in spans:
-			if p.rise<=0 or not p.fallen:
-				continue
-			var d := Vector2(x,z)-p.start
-			if absf(d.cross(p.axis))<=p.deck_radius and d.dot(p.axis)>=0 and d.dot(p.axis)<=p.length_m:
-				return Vector3(p.rise/p.length_m,1,0).normalized()
+	for dish in bowls:
+		if is_finite(dish.height(Vector2(x,z))):
+			return dish.normal(Vector2(x,z))
+	for p in spans:
+		if p.crossing and p.fallen and p.crossing.height(Vector2(x,z),rider.global_position.y-p.position.y)+p.position.y==h:
+			return p.crossing.normal(Vector2(x,z))
+		if not p.pieces.is_empty() and absf(z-p.start.y)<=p.deck_radius:
+			var piece := p.piece_at(p.start.x-x)
+			if piece!=Vector4.ZERO:
+				return Vector3((piece.w-piece.z)/(piece.y-piece.x),1,0).normalized()
+		if p.rise<=0 or not p.fallen:
+			continue
+		var d := Vector2(x,z)-p.start
+		if absf(d.cross(p.axis))<=p.deck_radius and d.dot(p.axis)>=0 and d.dot(p.axis)<=p.length_m:
+			return Vector3(p.rise/p.length_m,1,0).normalized()
 	return Vector3.UP

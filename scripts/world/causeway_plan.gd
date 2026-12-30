@@ -4,15 +4,18 @@ const NAMES := ["Diamond","Crossover","Serpent","Funnel"]
 const WIDTHS := [32.0,40.0,48.0,56.0,64.0]
 const MIN_LENGTH := 90.0
 const MAX_LENGTH := 560.0
-# Lateral control points relative to the straight jump lane. One safe
-# route always meets it at the first fork, before any mandatory commitment.
+# Keep crossings inside straight runs, clear of end joints. The middle
+# lane remains a single straight line through each optional jump.
 const PROFILES := [
-	[[-440,0,90,-165,-395],[440,310,265,340,415]],
-	[[-440,0,270,120,-155],[440,270,85,-205,-400]],
-	[[-440,0,175,45,-225],[440,355,440,290,110]],
-	[[-440,0,130,110,330],[440,245,130,-135,-400]]
+	[[-440,-160,150,275,95],[440,325,380,450,285]],
+	[[-440,-155,155,325,435],[440,365,330,120,-150]],
+	[[-440,-135,160,145,-140],[440,305,395,370,155]],
+	[[-440,-160,145,125,405],[440,400,335,285,110]]
 ]
 class Plan:
+	# Broken span index -> intact span index, ordered from entry to exit.
+	var crossings := {}
+	var bridges := {}
 	var rises := {}
 	var kind: int
 	var length_m: float
@@ -21,6 +24,7 @@ class Plan:
 	var gaps: Array[Vector2] = []
 	var recovery := {}
 	var ramp_sides := {}
+	var paired_recovery := {}
 	var safe_count := 0
 	var shortcut: float
 	var paths: Array[PackedVector2Array] = []
@@ -30,17 +34,60 @@ static func generate(world_seed: int, forced := -1) -> Plan:
 	rng.seed = hash([world_seed,"causeway-level-1"])
 	var roll := rng.randi_range(0,3)
 	var kind := forced if forced >= 0 else roll
-	for trial in 128:
-		var plan := _candidate(rng,kind)
-		if valid(plan):
-			return plan
-	# Deterministic known-good candidate stream if a seed exhausts its budget.
-	rng.seed = hash([0,"causeway-level-1"])
-	rng.randi_range(0,3)
-	var fallback := _candidate(rng,kind)
-	while not valid(fallback):
-		fallback = _candidate(rng,kind)
-	return fallback
+	# A tested fallback stream keeps very rare rejection streaks bounded.
+	for seed_value in [world_seed,42]:
+		rng.seed = hash([seed_value,"causeway-level-1"])
+		rng.randi_range(0,3)
+		for attempt in 256:
+			var plan := _candidate(rng,kind)
+			if valid(plan) and _classify(plan,world_seed,1):
+				return plan
+	push_error("No valid route for layout %d" % kind)
+	return null
+
+# Reject contact between unrelated edges and crossings too close to a bend
+# for the two fragments. Each broken shaft must have a single fracture.
+static func _classify(p: Plan, world_seed: int, tier: int) -> bool:
+	var roll := RandomNumberGenerator.new()
+	roll.seed = hash([world_seed,tier,"crossing-style"])
+	for i in p.lines.size():
+		var l := p.lines[i]
+		var a := Vector2(l.x,l.y)
+		var b := Vector2(l.z,l.w)
+		for k in range(i+1,p.lines.size()):
+			var r := p.lines[k]
+			var c := Vector2(r.x,r.y)
+			var d := Vector2(r.z,r.w)
+			if b.distance_to(c)<0.01 or a.distance_to(d)<0.01:
+				continue
+			# Collinear jump ends are separated by a deliberate air gap.
+			if a.y==b.y and c.y==d.y and a.y==c.y:
+				continue
+			var hit = Geometry2D.segment_intersects_segment(a,b,c,d)
+			if hit==null:
+				var pair := Geometry2D.get_closest_points_between_segments(a,b,c,d)
+				if pair[0].distance_to(pair[1])<(p.widths[i]+p.widths[k])*0.5+3:
+					return false
+				continue
+			var broken := i if tier==1 or i%9==3 else k
+			var intact := k if broken==i else i
+			if p.crossings.has(broken) or p.crossings.has(intact) or broken in p.crossings.values():
+				return false
+			var axis := a.direction_to(b)
+			var other := c.direction_to(d)
+			var sine := absf(axis.cross(other))
+			if sine<0.56:
+				return false
+			var margin := (p.widths[i]+p.widths[k])*0.5/sine+8
+			if minf(a.distance_to(hit),b.distance_to(hit))<margin or minf(c.distance_to(hit),d.distance_to(hit))<margin:
+				return false
+			var line := p.lines[broken]
+			var reach := minf(Vector2(line.x,line.y).distance_to(hit),Vector2(line.z,line.w).distance_to(hit))
+			if reach<maxf(116,margin+62):
+				return false
+			p.crossings[broken] = intact
+			p.bridges[broken] = roll.randf()<0.5
+	return not p.crossings.is_empty()
 
 static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 	var p := Plan.new()
@@ -52,7 +99,6 @@ static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 	var scale := rng.randf_range(0.83,1.03)*mirror
 	var spread := rng.randf_range(400,500)
 	var fork := quarter+rng.randf_range(-16,16)
-	var join := rng.randf_range(100,155)*scale+p.shortcut
 	for lane in 2:
 		var points := PackedVector2Array()
 		for j in 5:
@@ -65,29 +111,16 @@ static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 				z += rng.randf_range(-32,32)
 			if j==1:
 				x = fork
-				if lane==0:
-					z = p.shortcut
-			if kind==3 and j==2:
-				x = quarter*2
-				z = join
 			points.append(Vector2(x,z))
 		p.paths.append(points)
 		for j in 4:
 			var a := points[j]
 			var b := points[j+1]
 			var dir := a.direction_to(b)
-			if j>0:
-				a -= dir*14
-			if j<3:
-				b += dir*14
-			# Keep short links flush and straight, away from the jump lane.
-			var splits := p.lines.size()-(lane*4+j)
-			if splits<3 and (rng.randf()<0.34 or (splits==0 and j==3)):
-				var cut := rng.randf_range(MIN_LENGTH+1, minf(160,a.distance_to(b)-MIN_LENGTH-1))
-				var mid := a+dir*cut
-				var tip := mid+dir*2.0
-				p.lines.append(Vector4(a.x,a.y,tip.x,tip.y))
-				a = mid-dir*2.0
+			if j==0 and (lane==0 or rng.randf()<0.5):
+				var mid := a+dir*rng.randf_range(95,157)
+				p.lines.append(Vector4(a.x,a.y,mid.x,mid.y))
+				a = mid
 			if j in [1,2]:
 				p.recovery[p.lines.size()] = 0.5
 			p.lines.append(Vector4(a.x,a.y,b.x,b.y))
@@ -100,12 +133,12 @@ static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 	for j in range(1,count+1):
 		var x := fork+(p.length_m-fork)*(j-1)/(count-1)
 		var cut := j>1 and j<count and (gap_count==count-2 or (j==skip if gap_count==1 else j!=skip))
-		var overlap := 0.0 if j==count else 12.0
+		var half_gap := 0.0
 		if cut:
-			overlap = -rng.randf_range(5,11)
+			half_gap = rng.randf_range(5,11)
 			p.gaps.append(Vector2(x,p.shortcut))
-		p.lines.append(Vector4(start,p.shortcut,x+overlap,p.shortcut))
-		start = x-overlap
+		p.lines.append(Vector4(start,p.shortcut,x-half_gap,p.shortcut))
+		start = x+half_gap
 	# Keep entrances, exits and jump landings forgiving. Narrow links
 	# only occur inside continuous routes.
 	var narrow_link := false
@@ -131,9 +164,16 @@ static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 		for side in [-1.0,1.0]:
 			var clearance := INF
 			for k in p.lines.size():
+				if k==i:
+					continue
 				var other := p.lines[k]
 				var a := Vector2(other.x,other.y)
 				var b := Vector2(other.z,other.w)
+				if i>=p.safe_count:
+					# Check the entire ride, including the quicksand beyond the toe.
+					var pair := Geometry2D.get_closest_points_between_segments(at,at+Vector2(0,side*120),a,b)
+					clearance = minf(clearance,pair[0].distance_to(pair[1])-p.widths[k]*0.5)
+					continue
 				for d in [55,85,105]:
 					var v := at+Vector2(0,side*d)
 					clearance = minf(clearance,v.distance_to(Geometry2D.get_closest_point_to_segment(v,a,b))-p.widths[k]*0.5)
@@ -183,7 +223,12 @@ static func valid(p: Plan) -> bool:
 
 
 static func playtest(world_seed: int, level: int, forced := -1) -> Plan:
-	return generate(world_seed,forced) if level==1 else _advanced(world_seed,level)
+	if level==1:
+		return generate(world_seed,forced)
+	var advanced := _advanced(world_seed,level)
+	var ok := _classify(advanced,world_seed,level)
+	assert(ok and advanced.crossings.size()==level)
+	return advanced
 
 
 static func _advanced(world_seed: int, level: int) -> Plan:
@@ -200,33 +245,33 @@ static func _advanced(world_seed: int, level: int) -> Plan:
 		var turn := x+stage*0.54
 		var lip := x+stage*0.78
 		var gap := rng.randf_range(17,22) if level==2 else rng.randf_range(26,32)
-		var swap := (j+mirror)%2
+		# Swap the same pair back, keeping the third route clear.
+		var swap := mirror
 		var next := lanes.duplicate()
 		next[swap] = lanes[swap+1]
 		next[swap+1] = lanes[swap]
 		for k in 3:
 			var z: float = next[k]
 			var width := float(rng.randi_range(7,10)*4) if level==2 else float(rng.randi_range(6,9)*4)
-			var dir := Vector2(turn-x,z-lanes[k]).normalized()
-			var a := Vector2(x,lanes[k])-dir*(8.0 if j>0 else 0.0)
-			var b := Vector2(turn,z)+dir*8.0
-			# Trim the junction overlap at the edge of the kilometre-wide course.
-			a.y = clampf(a.y,-500,500)
-			b.y = clampf(b.y,-500,500)
-			p.lines.append(Vector4(a.x,a.y,b.x,b.y))
+			p.lines.append(Vector4(x,lanes[k],turn,z))
 			p.widths.append(width)
 			# The same lane stays continuous through the crossover on level two.
 			var bypass := level==2 and k==2-mirror*2
-			var end := lip+4 if bypass else lip
+			var end := lip
 			var landing := lip if bypass else lip+gap
 			if not bypass:
 				p.gaps.append(Vector2(lip+gap*0.5,z))
 				p.rises[p.lines.size()] = 7.0 if level==2 else 14.0
-			p.lines.append(Vector4(turn-8,z,end,z))
+			p.lines.append(Vector4(turn,z,end,z))
 			p.widths.append(width)
-			if is_zero_approx(z) or (level==2 and bypass):
+			if bypass:
 				p.recovery[p.lines.size()] = 0.52
 				p.ramp_sides[p.lines.size()] = (1.0 if z>=0 else -1.0)
+			else:
+				# Both sides of every jump landing, beyond the jump's far lip.
+				p.recovery[p.lines.size()] = 0.5
+				p.ramp_sides[p.lines.size()] = 1.0
+				p.paired_recovery[p.lines.size()] = true
 			p.lines.append(Vector4(landing,z,x+stage,z))
 			p.widths.append(width+4)
 		lanes = next

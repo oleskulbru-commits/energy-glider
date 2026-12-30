@@ -1552,7 +1552,7 @@ func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
 
 func _get_ground_y(world_x: float, world_z: float) -> float:
 	if _terrain_manager and _terrain_manager.causeway:
-		var deck: float = _terrain_manager.causeway.height_at(world_x, world_z)
+		var deck: float = _terrain_manager.causeway.height_at(world_x, world_z, global_position.y)
 		if deck > -INF and deck <= global_position.y + 2.0:
 			return maxf(deck, _terrain_manager.sample_height(world_x, world_z))
 	return TerrainQuery.sample_height(

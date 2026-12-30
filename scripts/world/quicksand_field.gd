@@ -263,7 +263,7 @@ func contains_point(pos: Vector3) -> bool:
 		if edge <= 0 and _terrain.causeway:
 			if _terrain.causeway.dune_height(pos.x,pos.z)>_terrain.natural_height(pos.x,pos.z):
 				return false
-			var deck: float = _terrain.causeway.height_at(pos.x,pos.z)
+			var deck: float = _terrain.causeway.height_at(pos.x,pos.z,pos.y)
 			return deck == -INF or pos.y < deck-2.0
 	for index in 2:
 		if _pool_growth[index] <= 0.0:

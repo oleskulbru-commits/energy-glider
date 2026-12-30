@@ -261,3 +261,12 @@ func _verify_radar(hud: GliderHUD) -> void:
 	radar.pin()
 	_check(radar._north and radar._range.is_empty() and radar._attacker.is_empty() and radar._reward.is_empty(),
 		"Failed scans must not disclose the previous tower's information")
+	var director := EonDirector.new()
+	hud._director = director
+	_check(not hud._bonus_scan_allowed(), "Bonus scan stays hidden before the first E.O.N. pickup")
+	director._run_bootstrapped = true
+	_check(hud._bonus_scan_allowed(), "Bonus scan unlocks after the first E.O.N. pickup")
+	director.phase = EonDirector.Phase.RESCUE
+	_check(hud._bonus_scan_allowed(), "Bonus scan still shows after the E.O.N. is dropped again")
+	director.free()
+	hud._director = null

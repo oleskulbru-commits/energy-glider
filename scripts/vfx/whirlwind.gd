@@ -102,6 +102,9 @@ func _advance_funnel(delta: float) -> void:
 	dust_material.set_shader_parameter("dissipation", _dissipation)
 
 
+func pull_radius() -> float:
+	return core_diameter * 0.8 + 20.0
+
 func pull_strength(pos: Vector3) -> float:
 	if _dispersing:
 		return 0.0
@@ -109,7 +112,7 @@ func pull_strength(pos: Vector3) -> float:
 	var distance := Vector2(pos.x - global_position.x, pos.z - global_position.z).length()
 	var height := 56.0 * sqrt(core_diameter / 10.0) * maxf(0.05, smoothstep(0.18, 1.0, _formation))
 	var vertical := 1.0 - smoothstep(height * 0.65, height, pos.y - global_position.y)
-	return smoothstep(0.25, 1.0, _formation) * vertical * (1.0 - smoothstep(radius, radius * 1.6 + 20.0, distance))
+	return smoothstep(0.25, 1.0, _formation) * vertical * (1.0 - smoothstep(radius, pull_radius(), distance))
 
 
 func _schedule_gust() -> void:

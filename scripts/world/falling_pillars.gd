@@ -449,28 +449,37 @@ func _make_ramp(p: Pillar) -> void:
 	p.add_child(p.approach)
 
 
-func _monolith(length_m: float, radius: float) -> ArrayMesh:
+func _monolith(length_m: float, radius: float, fitted := false, min_courses := 1, seat := -1.0) -> ArrayMesh:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var corners := [Vector2(-1,-0.76),Vector2(-0.76,-1),Vector2(0.76,-1),Vector2(1,-0.76),Vector2(1,0.76),Vector2(0.76,1),Vector2(-0.76,1),Vector2(-1,0.76)]
+	if fitted:
+		# Extra samples along the riding face for chipped edges.
+		for n in range(1,12):
+			corners.insert(1+n,Vector2(lerpf(-0.76,0.76,n/12.0),-1))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 82
-	var count := roundi(length_m/(14*radius/13.0))
+	var count := maxi(min_courses,roundi(length_m/(14*radius/13.0)))
 	for i in count:
 		var tint := Color.WHITE*rng.randf_range(0.72,1.0)
 		tint.a = 1
 		var rings: Array[PackedVector3Array] = []
-		for j in 4:
+		var start := length_m*i/count
+		var end := length_m*(i+1)/count
+		var rows := [start,start+0.75,end-0.75,end]
+		if seat>start and seat<end:
+			rows.append(seat)
+			rows.sort()
+		for y in rows:
 			var ring := PackedVector3Array()
-			var bevel := 0.92 if j == 0 or j == 3 else 1.0
-			var y: float = length_m*i/count + [0.0,0.75,length_m/count-0.75,length_m/count][j]
+			var bevel := 0.92 if (y==start or y==end) and y!=seat else 1.0
 			for corner in corners:
 				var v: Vector2 = corner*radius*bevel
 				ring.append(Vector3(v.x,y,v.y))
 			rings.append(ring)
-		for k in 8:
-			var next := (k+1)%8
-			for j in 3:
+		for k in corners.size():
+			var next := (k+1)%corners.size()
+			for j in range(rings.size()-1):
 				var a := rings[j][k]
 				var b := rings[j][next]
 				var c := rings[j+1][k]
@@ -478,7 +487,7 @@ func _monolith(length_m: float, radius: float) -> ArrayMesh:
 				for point in [a,b,c,b,d,c]:
 					mesh.set_color(tint)
 					mesh.add_vertex(point)
-			for point in [rings[0][next],rings[0][k],Vector3.UP*rings[0][k].y,rings[3][k],rings[3][next],Vector3.UP*rings[3][k].y]:
+			for point in [rings[0][next],rings[0][k],Vector3.UP*rings[0][k].y,rings[-1][k],rings[-1][next],Vector3.UP*rings[-1][k].y]:
 				mesh.set_color(tint)
 				mesh.add_vertex(point)
 	mesh.set_smooth_group(-1)

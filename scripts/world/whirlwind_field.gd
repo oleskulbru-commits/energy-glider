@@ -111,7 +111,9 @@ func _physics_process(_delta: float) -> void:
 			_spawn(event, pos)
 	for i in range(live.size() - 1, -1, -1):
 		var storm := live[i]
-		if storm.anchor.x - pos.x > 950.0 or storm.anchor.distance_to(pos) > 2350.0:
+		var center := Vector2(storm.global_position.x,storm.global_position.z)
+		if storm.anchor.x - pos.x > 950.0 or storm.anchor.distance_to(pos) > 2350.0 or (
+				terrain.causeway and terrain.causeway.near_recovery(center,storm.pull_radius())):
 			storm.disperse()
 			live.remove_at(i)
 

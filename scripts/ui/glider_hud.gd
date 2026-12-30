@@ -457,6 +457,7 @@ func _on_integrity_changed(_value: int) -> void:
 func _on_run_started() -> void:
 	_death_board_populated = false
 	_refresh_mission()
+	_arm_bonus_radar_for_level(_current_level())
 
 
 func _on_attempt_started() -> void:
@@ -1012,9 +1013,15 @@ func _clear_bonus_radar() -> void:
 		_radar.hide()
 
 
+func _bonus_scan_allowed() -> bool:
+	return _director == null or _director.has_collected_eon()
+
+
 func _arm_bonus_radar_for_level(level: int) -> void:
 	_bonus_radar_pending_level = 0
 	_bonus_radar_delay = 0.0
+	if not _bonus_scan_allowed():
+		return
 	if level < BonusTowerPlanner.MIN_LEVEL:
 		return
 	if _bonus_radar_pinged.get(level, false):
@@ -1095,6 +1102,8 @@ func _update_bonus_objective_visit() -> void:
 
 
 func _try_show_bonus_radar(level: int) -> void:
+	if not _bonus_scan_allowed():
+		return
 	if level < BonusTowerPlanner.MIN_LEVEL:
 		return
 	if _bonus_radar_pinged.get(level, false):
