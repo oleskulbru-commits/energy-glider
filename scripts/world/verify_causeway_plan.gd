@@ -3,6 +3,7 @@ const Planner := preload("res://scripts/world/causeway_plan.gd")
 func _init() -> void:
 	for kind in 4:
 		var counts := {}
+		var linked := 0
 		for n in 500:
 			var p := Planner.generate(n,kind)
 			var again := Planner.generate(n,kind)
@@ -10,6 +11,8 @@ func _init() -> void:
 				push_error("Invalid layout %s seed %s" % [kind,n])
 				quit(1)
 				return
+			if p.connector_target>=0:
+				linked += 1
 			var shortest := INF
 			var narrowest := INF
 			for i in p.lines.size():
@@ -29,6 +32,10 @@ func _init() -> void:
 				for j in 4:
 					for step in 21:
 						var point: Vector2 = path[j].lerp(path[j+1],step/20.0)
+						if path==p.paths[0] and j==0 and point.x>p.lines[0].z and point.x<p.lines[1].x:
+							continue
+						if path==p.paths[1] and j==0 and point.distance_to(path[0].lerp(path[1],0.5))<Planner.DETOUR_HALF:
+							continue
 						var distance := INF
 						for i in p.safe_count:
 							var line := p.lines[i]
@@ -39,6 +46,6 @@ func _init() -> void:
 							quit(1)
 							return
 			counts[p.gaps.size()] = counts.get(p.gaps.size(),0)+1
-		print(Planner.NAMES[kind],counts)
+		print(Planner.NAMES[kind],counts," connectors ",linked)
 	print("Causeway generation passed")
 	quit()

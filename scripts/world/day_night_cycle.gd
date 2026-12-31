@@ -354,6 +354,8 @@ func _volume_night_blend(include_hidden := false) -> float:
 		return 0.0
 	var peak := 0.0
 	for node in tree.get_nodes_in_group("night_volume"):
+		if node.is_queued_for_deletion():
+			continue
 		if include_hidden and node is NightVolume:
 			peak = maxf(peak, node.camera_night_blend(true))
 		elif node.has_method("camera_night_blend"):

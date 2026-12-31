@@ -154,7 +154,8 @@ class WindMomentum:
 		if flow != 0.0:
 			# A weakening gust adds less momentum without removing speed already earned.
 			bonus = move_toward(bonus, signf(flow) * MAX_SPEED, ACCEL * absf(flow) * delta)
-			hold = HOLD_TIME if bonus > 0.0 else 0.0
+			# The last few metres of a pipe must not shorten its flight hold.
+			hold = maxf(hold,HOLD_TIME) if bonus > 0.0 else 0.0
 		elif bonus < 0.0:
 			bonus = move_toward(bonus, 0.0, MAX_SPEED * delta / HEADWIND_RECOVERY_SEC)
 		else:
@@ -199,6 +200,7 @@ class Context:
 	var chain_grace := false
 	var braking: bool = false
 	var brake_strength: float = 0.0
+	var on_bridge := false
 	var coast_blend: float = 0.0
 	var hover_at_rest: bool = false
 	var steering: bool = false
@@ -301,7 +303,7 @@ static func target_horizontal_speed(ctx: Context) -> float:
 	var max_speed := maxf(ctx.launch_speed, flat_max_speed(ctx.boost_active, ctx.speed_bonus))
 	var signed_g := signed_travel_grade(ctx)
 	## Boost ignores climb caps — escape card limited only by charge duration.
-	if signed_g < 0.0 and not ctx.boost_active:
+	if signed_g < 0.0 and not ctx.boost_active and not ctx.on_bridge:
 		var climb_t := clampf((-signed_g) / UPHILL_GRADE_REF, 0.0, 1.0)
 		var keep := 1.0 - clampf(ctx.momentum_retention, 0.0, 1.0)
 		max_speed = maxf(
@@ -357,6 +359,9 @@ static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vec
 	var h := horizontal_velocity(ctx.velocity)
 	var speed := h.length()
 	var target := target_horizontal_speed(ctx)
+	if ctx.on_bridge and ctx.forward_held and not ctx.braking and ctx.brake_strength <= 0.0:
+		# Carry approach momentum while the next fragment's tailwind builds.
+		target = maxf(target, speed)
 	var rate := horizontal_speed_accel_rate(ctx, speed, target)
 
 	var board_h := MathUtil.horizontal(ctx.thrust_forward)
@@ -399,6 +404,8 @@ static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vec
 	var step := minf(err, rate * dt)
 	var accel := step / dt
 	var force := delta_v.normalized() * accel * mass
+	if ctx.on_bridge:
+		return force
 	var tangent := force.slide(ctx.ground_normal)
 	if tangent.length_squared() > 0.0001:
 		return tangent
@@ -697,7 +704,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 	var v := velocity
 	var normal := ctx.ground_normal
 
-	if mode == MODE_GROUNDED:
+	if mode == MODE_GROUNDED and not ctx.on_bridge:
 		var hover_clearance := _hover_clearance_for_force(ctx)
 		if ctx.hover_at_rest and hover_clearance >= BASE_HEIGHT - HOVER_SPRING_DEADBAND:
 			var normal_vel := v.dot(normal)
@@ -713,7 +720,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 		var tangent_vel := v.slide(normal)
 		var cap := hard_speed_cap(ctx.speed_bonus, ctx.downhill_bonus, ctx.wind_bonus, ctx.launch_speed)
 		if ctx.downhill_bonus > 0.0 and tangent_vel.y < 0.0:
-			# Descending adds vertical speed. Cap the horizontal component as in flight.
+			# Vertical travel on these slopes doesn't consume the horizontal speed budget.
 			var horizontal := horizontal_velocity(tangent_vel).length()
 			if horizontal > cap:
 				tangent_vel *= cap / horizontal
@@ -721,7 +728,7 @@ static func apply_velocity_constraints(ctx: Context, velocity: Vector3, mode: in
 			tangent_vel = clamp_tangent_speed(tangent_vel, cap)
 		v = tangent_vel + normal * v.dot(normal)
 
-	elif mode == MODE_GLIDING:
+	elif mode == MODE_GLIDING or ctx.on_bridge:
 		var horizontal := horizontal_velocity(v)
 		horizontal = clamp_tangent_speed(
 			horizontal,

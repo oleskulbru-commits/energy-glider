@@ -62,7 +62,7 @@ func build(origin: Vector2, direction: float, deck: float, stone: Material) -> v
 	broken_mesh = _geometry(false)
 	mesh = _geometry(true) if side>0 else null
 
-func _geometry(whole: bool) -> ArrayMesh:
+func _geometry(whole: bool, solid_rim := false) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Radial masonry with dark joints and a lighter coping around the rim.
@@ -90,7 +90,7 @@ func _geometry(whole: bool) -> ArrayMesh:
 				surface.add_vertex(q)
 		var left := _vertex(a,RINGS,whole)
 		var right := _vertex(b,RINGS,whole)
-		_wall(surface,left,right,shade,not whole)
+		_wall(surface,left,right,shade,solid_rim or not whole)
 	if not whole:
 		# Broken lip sits above a shallow dark fissure. The riding plane
 		# stays continuous, including where larger chips have come away.
@@ -141,6 +141,15 @@ func separate(center: float, offset: float) -> void:
 
 func activate(terrain: TerrainManager) -> void:
 	set_rise(1)
+	_add_walls()
+	var route := Carve.new(mouth+Vector2.RIGHT*72,mouth-Vector2.RIGHT*72,side*61)
+	route.bank = bank_height
+	wind = Tunnel.new()
+	add_child(wind)
+	wind.add_to_group("causeway_wind")
+	wind.build(terrain,route,grade,12)
+
+func _add_walls() -> void:
 	var body := StaticBody3D.new()
 	body.collision_layer = 16
 	body.collision_mask = 0
@@ -151,9 +160,3 @@ func activate(terrain: TerrainManager) -> void:
 	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	body.add_child(collider)
-	var route := Carve.new(mouth+Vector2.RIGHT*72,mouth-Vector2.RIGHT*72,side*61)
-	route.bank = bank_height
-	wind = Tunnel.new()
-	add_child(wind)
-	wind.add_to_group("causeway_wind")
-	wind.build(terrain,route,grade,12)

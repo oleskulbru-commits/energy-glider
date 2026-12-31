@@ -13,6 +13,8 @@ const INSET := Vector2(38, 50)
 var _edge := GradientTexture2D.new()
 var _title := ""
 var _helper := ""
+var _completion_age := -1.0
+const CHECK_TIMES := [0.14, 0.48]
 var _integrity := -1
 const LOSS_DURATION := 1.15
 var _loss_points := 0
@@ -67,7 +69,17 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-func set_mission(title: String, integrity: int, helper := "") -> void:
+func show_tower_completion(index: int, integrity: int, age: float) -> void:
+	var reached := _reduced or age >= CHECK_TIMES[0]
+	var chosen := _reduced or age >= CHECK_TIMES[1]
+	set_mission("GET TO UPGRADE TOWER %02d" % index, integrity,
+		"Tower %d reached %d/1\nUpgrade chosen %d/1" % [index, int(reached), int(chosen)], age)
+
+
+func set_mission(title: String, integrity: int, helper := "", completion_age := -1.0) -> void:
+	if _completion_age != completion_age:
+		_completion_age = completion_age
+		queue_redraw()
 	if integrity < 0 and _loss_points > 0:
 		_loss_points = 0
 		set_process(false)
@@ -113,7 +125,9 @@ func _draw() -> void:
 	draw_texture_rect(_edge, Rect2(0, 0, size.x, 130.0 * scale_xy.y), false)
 
 	var inset := INSET * unit
-	draw_set_transform(inset, 0.0, scale_xy)
+	var exit_ratio := 0.0 if _reduced else smoothstep(1.53, 1.85, _completion_age)
+	var origin := inset - Vector2.RIGHT * 540.0 * scale_xy.x * exit_ratio
+	draw_set_transform(origin, 0.0, scale_xy)
 	if not _title.is_empty():
 		var tower := PackedVector2Array([Vector2(0,14), Vector2(13,-13), Vector2(18,-13),
 			Vector2(31,14), Vector2(27,14), Vector2(21,3), Vector2(10,3), Vector2(4,14)])
@@ -130,7 +144,20 @@ func _draw() -> void:
 		if not _helper.is_empty():
 			var lines := _helper.split("\n")
 			for i in lines.size():
-				Style.instrument(self, Vector2(44, 35 + 20 * i), lines[i], 16, Color.WHITE)
+				var at := Vector2(44, 35 + 20 * i)
+				var color := Color.WHITE
+				if _completion_age >= 0.0:
+					var age: float = _completion_age - CHECK_TIMES[i]
+					if age >= 0.0 or _reduced:
+						color = GOLD
+						var pulse := 0.0 if _reduced else sin(PI * clampf(age / 0.32, 0.0, 1.0))
+						draw_set_transform(origin + at * scale_xy, 0.0, scale_xy * (1.0 + pulse * 0.09))
+						at = Vector2.ZERO
+						draw_polyline(PackedVector2Array([Vector2(-20,-6), Vector2(-16,-2),
+							Vector2(-8,-11)]), GOLD, 2.0, true)
+				Style.instrument(self, at, lines[i], 16, color)
+				draw_set_transform(origin, 0.0, scale_xy)
+	draw_set_transform(inset, 0.0, scale_xy)
 	if _integrity >= 0:
 		var y := 84 if _title.begins_with("GET TO ") or not _helper.is_empty() else 46
 		Style.instrument(self, Vector2(0, y), "E.O.N.", 20, ICE)

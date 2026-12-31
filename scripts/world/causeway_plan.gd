@@ -4,6 +4,7 @@ const NAMES := ["Diamond","Crossover","Serpent","Funnel"]
 const WIDTHS := [32.0,40.0,48.0,56.0,64.0]
 const MIN_LENGTH := 90.0
 const MAX_LENGTH := 560.0
+const DETOUR_HALF := 54.0
 # Keep crossings inside straight runs, clear of end joints. The middle
 # lane remains a single straight line through each optional jump.
 const PROFILES := [
@@ -26,6 +27,10 @@ class Plan:
 	var ramp_sides := {}
 	var paired_recovery := {}
 	var safe_count := 0
+	var detour := -1
+	var connector: Vector2
+	var connector_radius: float
+	var connector_target := -1
 	var shortcut: float
 	var paths: Array[PackedVector2Array] = []
 
@@ -40,7 +45,10 @@ static func generate(world_seed: int, forced := -1) -> Plan:
 		rng.randi_range(0,3)
 		for attempt in 256:
 			var plan := _candidate(rng,kind)
-			if valid(plan) and _classify(plan,world_seed,1):
+			if _fit_bowl_routes(plan,world_seed) and valid(plan) and _classify(plan,world_seed,1):
+				var connected := _connect_paths(plan)
+				if kind==0 and not connected:
+					continue
 				return plan
 	push_error("No valid route for layout %d" % kind)
 	return null
@@ -89,6 +97,72 @@ static func _classify(p: Plan, world_seed: int, tier: int) -> bool:
 			p.bridges[broken] = roll.randf()<0.5
 	return not p.crossings.is_empty()
 
+# A side transfer needs clear stone on BOTH sides of the bowl. Search
+# along the central shortcut, keeping jump landings and recovery toes free.
+static func _connect_paths(p: Plan) -> bool:
+	for i in range(p.safe_count+1,p.lines.size()):
+		var road := p.lines[i]
+		for x in range(ceili(road.x+60),int(road.z-45),10):
+			for side in [-1,1]:
+				for radius in [56.0,68.0,80.0,92.0]:
+					var at := Vector2(x,side*(radius+p.widths[i]*0.5+12))
+					var target := -1
+					var clear := true
+					for k in p.lines.size():
+						var line := p.lines[k]
+						var a := Vector2(line.x,line.y)
+						var b := Vector2(line.z,line.w)
+						var near := Geometry2D.get_closest_point_to_segment(at,a,b)
+						var gap: float = near.distance_to(at)-p.widths[k]*0.5-radius
+						if gap<10:
+							clear = false
+							break
+						if p.recovery.has(k):
+							var base := a.lerp(b,p.recovery[k])
+							var toe := base+Vector2(0,120*p.ramp_sides[k])
+							if at.distance_to(Geometry2D.get_closest_point_to_segment(at,base,toe))<radius+45:
+								clear = false
+								break
+						if k<p.safe_count and gap<30 and not p.crossings.has(k) and absf(near.x-x)<55 and near.distance_to(a)>32 and near.distance_to(b)>32:
+							target = k
+					if clear and target>=0:
+						p.connector = at
+						p.connector_radius = radius
+						p.connector_target = target
+						return true
+	return false
+
+static func _fit_bowl_routes(p: Plan,world_seed: int) -> bool:
+	# Use the two existing entrance shafts. Trimming their shared ends
+	# removes both stone and wind without disturbing any later crossings.
+	if p.detour<0:
+		return false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([world_seed,p.kind,"bowl chain"])
+	var spacing := 100.0+rng.randf_range(80,94)
+	var start := p.paths[0][0]
+	var end := p.paths[0][1]
+	var axis := start.direction_to(end)
+	var lead := minf(96,start.distance_to(end)-80-spacing)
+	if lead<66:
+		return false
+	var launch := start+axis*lead
+	var landing := launch+axis*spacing
+	p.lines[0] = Vector4(start.x,start.y,launch.x,launch.y)
+	p.lines[1] = Vector4(landing.x,landing.y,end.x,end.y)
+	var a := p.paths[1][0]
+	var b := p.paths[1][1]
+	var middle := a.lerp(b,0.5)
+	var offset := a.direction_to(b)*DETOUR_HALF
+	p.lines[p.detour] = Vector4(a.x,a.y,middle.x-offset.x,middle.y-offset.y)
+	p.lines[p.detour+1] = Vector4(middle.x+offset.x,middle.y+offset.y,b.x,b.y)
+	p.widths[1] = p.widths[0]
+	p.widths[p.detour] = 56
+	p.widths[p.detour+1] = 56
+	if not p.widths.has(32) and not p.widths.has(40):
+		p.widths[3] = 40
+	return true
+
 static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 	var p := Plan.new()
 	p.kind = kind
@@ -118,6 +192,8 @@ static func _candidate(rng: RandomNumberGenerator, kind: int) -> Plan:
 			var b := points[j+1]
 			var dir := a.direction_to(b)
 			if j==0 and (lane==0 or rng.randf()<0.5):
+				if lane==1:
+					p.detour = p.lines.size()
 				var mid := a+dir*rng.randf_range(95,157)
 				p.lines.append(Vector4(a.x,a.y,mid.x,mid.y))
 				a = mid
@@ -196,10 +272,12 @@ static func valid(p: Plan) -> bool:
 			if absf(previous.angle_to(heading)) > deg_to_rad(75):
 				return false
 			previous = heading
-	for line in p.lines:
+	for i in p.lines.size():
+		var line := p.lines[i]
 		var a := Vector2(line.x,line.y)
 		var b := Vector2(line.z,line.w)
-		if maxf(absf(a.y),absf(b.y))>500 or a.distance_to(b)<MIN_LENGTH or a.distance_to(b)>MAX_LENGTH:
+		var minimum := 60.0 if i in [0,1,p.detour,p.detour+1] else MIN_LENGTH
+		if maxf(absf(a.y),absf(b.y))>500 or a.distance_to(b)<minimum or a.distance_to(b)>MAX_LENGTH:
 			return false
 		if a.y==p.shortcut and b.y==p.shortcut:
 			continue

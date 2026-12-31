@@ -8,6 +8,7 @@ extends Node3D
 signal boss_spawned(boss: Node)
 signal boss_health_changed(current: int, max_hp: int)
 signal boss_despawned
+signal boss_defeated
 signal theme_playing_changed(playing: bool)
 
 const SunEaterScene := preload("res://scenes/enemies/sun_eater.tscn")
@@ -246,6 +247,7 @@ func _on_boss_died() -> void:
 	var index := _living_tower_index
 	_defeated[index] = true
 	_clear_living(true)
+	boss_defeated.emit()
 	boss_despawned.emit()
 	_fade_theme()
 	var tower := _tower_by_index(index)

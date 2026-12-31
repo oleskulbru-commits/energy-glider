@@ -16,6 +16,13 @@ var forced_layout := -1
 const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
 const Crossing := preload("res://scripts/world/causeway_crossing.gd")
 const Bowl := preload("res://scripts/world/causeway_bowl.gd")
+const Intact := preload("res://scripts/world/intact_bowl.gd")
+const StoneIsland := preload("res://scripts/world/stone_island.gd")
+const Pipe := preload("res://scripts/world/quarter_pipe.gd")
+var pipes: Array[Pipe] = []
+const TEST_SINKING_ISLAND := true
+var platforms: Array[StoneIsland] = []
+var islands: Array[Intact] = []
 var bowls: Array[Bowl] = []
 enum Break { BLOCK, LAUNCH, SINK }
 const HINGE := 162.0
@@ -68,6 +75,9 @@ class Span extends Pillar:
 # Future encounters can rise while the current crossing is still in play.
 # Only the active course owns terrain, wind, particles and collisions.
 class Reveal extends Node3D:
+	var pipes: Array[Pipe] = []
+	var platforms: Array[StoneIsland] = []
+	var islands: Array[Intact] = []
 	var bowls: Array[Bowl] = []
 	var spans: Array[Span] = []
 	var plan: Planner.Plan
@@ -145,6 +155,9 @@ func _clear_active() -> void:
 		remove_child(child)
 		child.queue_free()
 	spans.clear()
+	pipes = []
+	platforms = []
+	islands = []
 	bowls = []
 	pocket_time = 0.0
 	dunes.clear()
@@ -182,6 +195,12 @@ func _update_reveals(west: float, delta: float) -> void:
 		var progress: float = (REVEAL_DISTANCE-ahead)/(REVEAL_DISTANCE-RUN_INS[i])
 		preview.elapsed = maxf(preview.elapsed+delta,RISE*progress)
 		var rise := smoothstep(0.0,RISE,preview.elapsed)
+		for ramp in preview.pipes:
+			ramp.set_rise(rise)
+		for platform in preview.platforms:
+			platform.set_rise(rise)
+		for island in preview.islands:
+			island.set_rise(rise)
 		for dish in preview.bowls:
 			dish.set_rise(rise)
 		for p in preview.spans:
@@ -214,6 +233,10 @@ func _physics_process(delta: float) -> void:
 		_build()
 	if not bowls.is_empty():
 		_check_pocket(spans[plan.safe_count],delta)
+	for platform in platforms:
+		var rumble := platform.advance(rider,delta)
+		if rumble>0:
+			_rumble(rumble)
 	age += delta
 	# Distance also advances the reveal for fast starts and tower teleports.
 	var approach := smoothstep(boundaries[level-1],entry-106,west)
@@ -349,7 +372,186 @@ func _make_reveal(index: int) -> Reveal:
 			part.mesh = _monolith(p.length_m if part == p.shaft else 131.0,p.radius)
 			part.material_override = stone
 			part.material_overlay = haze
+	if index==0:
+		_scatter_bowls(preview,origin)
+		_place_platforms(preview,origin)
+	elif index==1:
+		_place_pipes(preview)
 	return preview
+
+func _pipe(preview: Reveal) -> Pipe:
+	var ramp := Pipe.new()
+	preview.add_child(ramp)
+	preview.pipes.append(ramp)
+	return ramp
+
+func _place_pipes(preview: Reveal) -> void:
+	# Each stage has one uninterrupted outer lane. Keep its riding surface
+	# clear and branch from its two shoulders before the recovery dune.
+	var stage := preview.plan.length_m/2
+	for base in [0,9]:
+		var lane := preview.spans[base]
+		if absf(lane.axis.y)>0.01:
+			lane = preview.spans[base+6]
+		var side := signf(lane.start.y-terrain.run_origin.y)
+		var out := Vector2(0,side)
+		var middle := preview.spans[base+4]
+		if absf(middle.start.y-terrain.run_origin.y)>1:
+			middle = preview.spans[base+1 if lane==preview.spans[base+6] else base+7]
+		for style in [Pipe.Kind.CLASSIC,Pipe.Kind.BANKED,Pipe.Kind.TRANSFER,Pipe.Kind.BROKEN]:
+			var ramp := _pipe(preview)
+			var variant := 1 if base==9 else 0
+			if style==Pipe.Kind.CLASSIC or style==Pipe.Kind.BROKEN:
+				var broken: bool = style==Pipe.Kind.BROKEN
+				var west := 197.0 if broken else 79.0
+				var width := 19.0+variant*3
+				var at := lane.start+Vector2.LEFT*west+out*(lane.deck_radius+width)
+				ramp.configure(style,at,Vector2.LEFT,88+variant*5,width,(33 if broken else 43)+variant*3,preview.top,stone)
+				ramp.target = lane.start+Vector2.LEFT*stage*(0.85 if broken else 0.575)
+				ramp.target_y = preview.top
+				continue
+			var transfer: bool = style==Pipe.Kind.TRANSFER
+			var at := lane.start+Vector2.LEFT*stage*(0.18 if transfer else 0.41)-out*lane.deck_radius
+			ramp.configure(style,at,-out,94+variant*6,24+variant*2,49 if transfer else 42,preview.top,stone)
+			# Catch the diagonal flight on the near side of the middle lane.
+			var receive := _pipe(preview)
+			var along := stage*(0.06 if transfer else 0.177)
+			var foot := middle.start+Vector2.LEFT*along+out*middle.deck_radius
+			var deck := preview.top+middle.rise*along/middle.length_m
+			receive.configure(style,foot,out,124,31,42 if transfer else 8,deck,stone,true)
+			ramp.target = foot+out*70
+			ramp.target_y = receive.height(ramp.target)
+
+func _platform_clear(preview: Reveal,origin: Vector2,point: Vector2) -> bool:
+	var layout := preview.plan
+	var west := origin.x-point.x
+	if west<105 or west>layout.length_m-105:
+		return false
+	if point.distance_to(origin+Vector2.LEFT*Bowl.DISTANCE)<Bowl.RADIUS+82:
+		return false
+	for bowl in preview.islands:
+		if point.distance_to(bowl.mouth)<bowl.extent+54:
+			return false
+	for gap in layout.gaps:
+		if point.distance_to(origin+Vector2(-gap.x,gap.y))<85:
+			return false
+	for i in preview.spans.size():
+		var p := preview.spans[i]
+		if point.distance_to(Geometry2D.get_closest_point_to_segment(point,p.start,p.end))<p.radius+43:
+			return false
+		if layout.recovery.has(i):
+			var at := p.start.lerp(p.end,layout.recovery[i])
+			var toe := at+Vector2(0,layout.ramp_sides[i]*120)
+			if point.distance_to(Geometry2D.get_closest_point_to_segment(point,at,toe))<95:
+				return false
+	return true
+
+func _place_platforms(preview: Reveal,origin: Vector2) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([terrain.world_seed,"stone islands"])
+	# Sample both shoulders of real riding lines so every island has a takeoff.
+	var candidates: Array[Vector2] = []
+	var axes: Array[Vector2] = []
+	for p in preview.spans:
+		if p.rise>0:
+			continue
+		for side in [-1,1]:
+			for along in range(30,int(p.length_m)-25,18):
+				var point: Vector2 = p.start+p.axis*along+p.axis.orthogonal()*side*(p.radius+49)
+				if _platform_clear(preview,origin,point):
+					candidates.append(point)
+					axes.append(p.axis)
+	var kinds := [StoneIsland.Kind.FLAT,StoneIsland.Kind.TILTED,StoneIsland.Kind.FRACTURED]
+	kinds = kinds+kinds
+	if TEST_SINKING_ISLAND:
+		kinds.append(StoneIsland.Kind.SINKING)
+	for j in kinds.size():
+		var target := origin+Vector2(-preview.plan.length_m*(0.2+0.1*j),320 if j%2 else -320)
+		var best := -1
+		var cost := INF
+		for i in candidates.size():
+			var score := candidates[i].distance_to(target)
+			for other in preview.platforms:
+				if candidates[i].distance_to(other.center)<100:
+					score = INF
+					break
+			if score<cost:
+				best = i
+				cost = score
+		if best<0:
+			break
+		var platform := StoneIsland.new()
+		preview.add_child(platform)
+		preview.platforms.append(platform)
+		platform.configure(terrain,candidates[best],axes[best],preview.top,kinds[j],stone,rng)
+
+func _scatter_bowls(preview: Reveal,origin: Vector2) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([terrain.world_seed,"intact bowls"])
+	var layout := preview.plan
+	# Tilt away from the lane so both access lips stay low. The first
+	# pair share a line across their banks, the other bypasses a missing span.
+	for lane in 2:
+		var index := 0 if lane==0 else layout.detour
+		var first := preview.spans[index]
+		var last := preview.spans[index+1]
+		var outward := first.axis.orthogonal()
+		if outward.y*(first.start.y-origin.y)<0:
+			outward = -outward
+		var width := maxf(first.radius,last.radius)
+		for j in (2 if lane==0 else 1):
+			var along := (first.length_m if j==0 else first.start.distance_to(last.start)) if lane==0 else first.length_m+Planner.DETOUR_HALF
+			var size := 50.0 if lane==0 else 66.0
+			var offset := size+width+10 if lane==0 else sqrt(pow(size+width+10,2)-Planner.DETOUR_HALF*Planner.DETOUR_HALF)
+			var center := first.start+first.axis*along+outward*offset
+			var dish := Intact.new()
+			preview.add_child(dish)
+			preview.islands.append(dish)
+			dish.route_axis = first.axis
+			dish.link = j if lane==0 else 2
+			dish.configure(terrain,center,outward,size,Intact.Kind.TILTED,preview.top,stone)
+	if layout.connector_target>=0:
+		var link := Intact.new()
+		preview.add_child(link)
+		preview.islands.append(link)
+		var center := origin+Vector2(-layout.connector.x,layout.connector.y)
+		link.route_axis = Vector2(0,signf(layout.connector.y))
+		link.link = 3
+		link.configure(terrain,center,Vector2.LEFT,layout.connector_radius,Intact.Kind.TILTED,preview.top,stone)
+	for side in [-1,1]:
+		for slot in range(1,3):
+			var kind: int = [1,2,0][slot] if side<0 else [1,0,2][slot]
+			var size := rng.randf_range(50,63)
+			var west := layout.length_m*(0.135+slot*0.32)+rng.randf_range(-10,10)+(55 if side>0 else 0)
+			var point := origin+Vector2(-west,side*920)
+			var outward := Vector2(0,side)
+			# Approach from outside until the rim is a short jump from the
+			# outermost lane. Leave the recovery slopes and their toes clear.
+			for step in 450:
+				var next := point-Vector2(0,side*2)
+				var closest := INF
+				var near := point
+				for i in preview.spans.size():
+					var span := preview.spans[i]
+					var foot := Geometry2D.get_closest_point_to_segment(next,span.start,span.end)
+					var clearance := next.distance_to(foot)-span.radius
+					if layout.recovery.has(i):
+						var at := span.start.lerp(span.end,layout.recovery[i])
+						var toe := at+Vector2(0,layout.ramp_sides[i]*120)
+						clearance = minf(clearance,next.distance_to(Geometry2D.get_closest_point_to_segment(next,at,toe))-50)
+					if clearance<closest:
+						closest = clearance
+						near = foot
+				for other in preview.islands:
+					closest = minf(closest,next.distance_to(other.mouth)-other.extent)
+				if closest<size+10:
+					outward = near.direction_to(point)
+					break
+				point = next
+			var island := Intact.new()
+			preview.add_child(island)
+			preview.islands.append(island)
+			island.configure(terrain,point,outward,size,kind,preview.top,stone)
 
 func _build() -> void:
 	var index := level-1
@@ -357,6 +559,15 @@ func _build() -> void:
 	previews.erase(index)
 	plan = preview.plan
 	deck_y = preview.top
+	pipes = preview.pipes
+	for ramp in pipes:
+		ramp.activate(terrain)
+	platforms = preview.platforms
+	for platform in platforms:
+		platform.activate()
+	islands = preview.islands
+	for island in islands:
+		island.activate(terrain)
 	bowls = preview.bowls
 	for dish in bowls:
 		dish.set_rise(1)
@@ -406,6 +617,38 @@ func prepare_god_start(layout := -1, difficulty := 1) -> void:
 	sand.spread_ocean(1.0)
 	rig.teleport_westbound(_world(-125,0))
 
+
+func prepare_bowl_start(detour: bool, connector := false) -> void:
+	prepare_god_start(0 if connector else -1)
+	var lane := spans[plan.detour if detour else 0]
+	var at := lane.start+lane.axis*10
+	var heading := atan2(lane.axis.x,lane.axis.y)
+	if connector and plan.connector_target>=0:
+		at = _world(plan.connector.x-46,0)
+		heading = atan2(-0.35,signf(plan.connector.y))
+	var pos := Vector3(at.x,maxf(deck_y,terrain.sample_height(at.x,at.y))+0.8,at.y)
+	terrain.ensure_loaded_at(pos)
+	rider.teleport_to(pos,heading)
+	rider.settle_grounded()
+	var camera = rig.get_follow_camera()
+	camera.reset_follow_state()
+	camera.snap_follow_yaw(heading)
+	rig.snap_camera_now()
+
+func prepare_pipe_start(style: int) -> void:
+	prepare_god_start(-1,2)
+	for ramp in pipes:
+		if ramp.receiving or ramp.kind!=style:
+			continue
+		var at := ramp.toe+ramp.axis*4
+		var heading := atan2(ramp.axis.x,ramp.axis.y)
+		var pos := Vector3(at.x,ramp.grade+0.8,at.y)
+		terrain.ensure_loaded_at(pos)
+		rider.teleport_to(pos,heading)
+		rider.settle_grounded()
+		rig.get_follow_camera().snap_follow_yaw(heading)
+		rig.snap_camera_now()
+		return
 
 func _check_pocket(p: Span,delta: float) -> void:
 	var pos := rider.global_position
@@ -756,6 +999,12 @@ func dune_height(x: float,z: float) -> float:
 func height_at(x: float,z: float, sample_y := INF) -> float:
 	var point := Vector2(x,z)
 	var highest := -INF
+	for ramp in pipes:
+		highest = maxf(highest,ramp.height(point))
+	for platform in platforms:
+		highest = maxf(highest,platform.height(point))
+	for island in islands:
+		highest = maxf(highest,island.height(point))
 	for dish in bowls:
 		highest = maxf(highest,dish.height(point))
 	for p in spans:
@@ -780,12 +1029,41 @@ func height_at(x: float,z: float, sample_y := INF) -> float:
 				highest = maxf(highest,deck_y+p.position.y+p.rise*z_local/p.length_m)
 	return highest
 
+func bridge_height(pos: Vector3) -> float:
+	if not plan:
+		return -INF
+	var point := Vector2(pos.x,pos.z)
+	for ramp in pipes:
+		var surface := ramp.height(point)
+		if absf(pos.y-surface)<2:
+			return surface
+	for i in plan.bridges:
+		if not plan.bridges[i] or i>=spans.size():
+			continue
+		var p = spans[i]
+		if not p.fallen or not p.crossing:
+			continue
+		var h: float = p.crossing.height(point,pos.y-p.position.y)+p.position.y
+		if h < pos.y-2 or dune_height(point.x,point.y)>h:
+			continue
+		return h
+	return -INF
+
 func deck_normal(x: float,z: float) -> Vector3:
 	var h := height_at(x,z,rider.global_position.y)
 	if h == -INF or h > rider.global_position.y+2:
 		return Vector3.ZERO
 	if dune_height(x,z)>h:
 		return Vector3.ZERO
+	for ramp in pipes:
+		if ramp.height(Vector2(x,z))==h:
+			return ramp.normal(Vector2(x,z))
+	for platform in platforms:
+		if platform.height(Vector2(x,z))==h:
+			return platform.normal(Vector2(x,z))
+	for island in islands:
+		if is_finite(island.height(Vector2(x,z))):
+			return island.normal(Vector2(x,z))
 	for dish in bowls:
 		if is_finite(dish.height(Vector2(x,z))):
 			return dish.normal(Vector2(x,z))

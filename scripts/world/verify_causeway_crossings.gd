@@ -11,6 +11,11 @@ func _test() -> void:
 	while not course.director.startup_complete:
 		await process_frame
 	var board: GliderPlayer = course.rider
+	for seed_id in 100:
+		var layout := preload("res://scripts/world/causeway_plan.gd").playtest(seed_id,2)
+		if layout.bridges[12] and not layout.bridges[3]:
+			terrain.world_seed = seed_id
+			break
 	board.set_piloted(true)
 	board.freeze = false
 	_place(board,terrain,-7010)
@@ -26,6 +31,7 @@ func _test() -> void:
 	await physics_frame
 	await physics_frame
 	_check(course.plan.crossings.size()==2,"Two crossings")
+	_check(course.plan.bridges[12],"Sloped crossing after flat approach")
 	for i in [3,12]:
 		var broken = course.spans[i]
 		var lower = course.spans[course.plan.crossings[i]]
@@ -42,6 +48,41 @@ func _test() -> void:
 		var lower_dir := Vector3(lower.axis.x,0,lower.axis.y)
 		_check(lower.wind.flow_at(Vector3(center.x,course.deck_y+1,center.y),lower_dir)>0.99,"Intact wind at crossing")
 		if joint.bridge:
+			var approach: Vector2 = broken.start-broken.axis*8
+			var dir := Vector3(broken.axis.x,0,broken.axis.y)
+			_check(is_equal_approx(course.height_at(approach.x,approach.y),course.deck_y),"Flat approach")
+			board.teleport_to(Vector3(approach.x,course.deck_y+0.8,approach.y),atan2(dir.x,dir.z))
+			board.settle_grounded()
+			board.velocity = dir*35
+			course.rig.get_follow_camera().snap_follow_yaw(atan2(dir.x,dir.z))
+			course.rig.snap_camera_now()
+			Input.action_press("move_forward")
+			var entry := 0.0
+			var slowest := INF
+			var distance := -8.0
+			var drift := 0.0
+			var sideways := 0.0
+			var max_clearance := 0.0
+			for tick in 1500:
+				await physics_frame
+				var here := board.global_position
+				distance = (Vector2(here.x,here.z)-broken.start).dot(broken.axis)
+				var speed := Vector2(board.velocity.x,board.velocity.z).length()
+				if distance < -3:
+					entry = speed
+				elif distance <= 40:
+					slowest = minf(slowest,speed)
+				drift = maxf(drift,absf((Vector2(here.x,here.z)-broken.start).cross(broken.axis)))
+				sideways = maxf(sideways,absf(Vector2(board.velocity.x,board.velocity.z).cross(broken.axis)))
+				max_clearance = maxf(max_clearance,here.y-course.height_at(here.x,here.z))
+				if distance >= broken.length_m-5:
+					break
+			Input.action_release("move_forward")
+			print("Crossing seam entry ",entry," minimum ",slowest," distance ",distance)
+			print("Crossing drift ",drift," lateral speed ",sideways," max clearance ",max_clearance)
+			_check(distance>=broken.length_m-5 and entry>25 and slowest>=entry-0.3,"Carry speed up broken stone")
+			_check(drift<0.3 and sideways<0.3,"Hold heading across both halves")
+			_check(max_clearance<1.5,"Stay supported over the crest")
 			_check(course.height_at(center.x,center.y,course.deck_y+1)==course.deck_y,"Tunnel floor")
 			_check(is_equal_approx(course.height_at(center.x,center.y),course.deck_y+joint.peak),"Raised crest")
 			var floor_point := Vector3(center.x,course.deck_y+1,center.y)

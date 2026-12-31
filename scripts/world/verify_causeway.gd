@@ -24,6 +24,104 @@ func _check_fitted_ends(course) -> void:
 			_check(is_finite(course.height_at(seam.x,seam.y)),"Deck supports rider on seam")
 	_check(joints>0,"Tested fitted junctions")
 
+func _check_islands(c) -> void:
+	var gap_m: float = c.islands[0].mouth.distance_to(c.islands[1].mouth)-c.islands[0].extent-c.islands[1].extent
+	_check(gap_m>=79.99 and gap_m<=94.01,"Bowl chain rim spacing")
+	print("Chain gap ",gap_m)
+	var counts := [0,0,0]
+	for island in c.islands:
+		counts[island.kind] += 1
+		var low: Vector2 = island.mouth-island.uphill*(island.extent-0.1)
+		var high: Vector2 = island.mouth+island.uphill*(island.extent-0.1)
+		var entry: float = island.height(low)
+		var exit: float = island.height(high)
+		var gap := INF
+		for span in c.spans:
+			var near := Geometry2D.get_closest_point_to_segment(island.mouth,span.start,span.end)
+			gap = minf(gap,near.distance_to(island.mouth)-span.radius-island.extent)
+		print("Island ",island.kind," gap ",gap," rim ",entry-c.deck_y," exit ",exit-c.deck_y)
+		_check(gap>=9.9 and is_finite(exit),"Free-standing bowl clear of pillars")
+		_check((island.wind==null)==(island.kind==0),"Only inclined bowls get wind")
+		if island.kind==0:
+			_check(absf(entry-exit)<0.1,"Level rim")
+		elif island.kind==1:
+			_check(exit>entry+24 and entry<c.deck_y+4,"Reachable tilted rim")
+		else:
+			_check(entry==-INF and c.sand.contains_point(Vector3(low.x,c.terrain.sample_height(low.x,low.y),low.y)),"Open submerged entrance")
+	_check(counts==[2,3+int(c.plan.connector_target>=0),2],"Route bowls plus scenery and recovery")
+
+func _ride_islands(c,board: GliderPlayer) -> void:
+	for i in [c.islands.size()-4,c.islands.size()-3]:
+		var dish = c.islands[i]
+		var dir: Vector2 = dish.uphill
+		var origin: Vector2 = dish.mouth
+		var radius: float = dish.extent
+		var start := origin
+		if dish.kind==1:
+			# Start on the approach pillar, just inside its riding edge.
+			start -= dir*(radius+26)
+		elif dish.kind==2:
+			start -= dir*(radius+2)
+		var floor_y: float = maxf(c.height_at(start.x,start.y),c.terrain.sample_height(start.x,start.y))
+		board.teleport_to(Vector3(start.x,floor_y+0.8,start.y),atan2(dir.x,dir.y))
+		board.settle_grounded()
+		if dish.kind==1:
+			_check(is_finite(c.height_at(start.x,start.y)),"Tilted bowl within jumping distance")
+			board.velocity = Vector3(dir.x,0,dir.y)*32
+			Input.action_press("jump")
+		if dish.kind==2:
+			_check(c.sand.contains_point(board.global_position),"Buried bowl starts in quicksand")
+		Input.action_press("move_forward")
+		var ridden := false
+		var progress := -INF
+		for frame in 3200:
+			await physics_frame
+			var pos := board.global_position
+			var point := Vector2(pos.x,pos.z)
+			progress = (point-origin).dot(dir)
+			if frame==3:
+				Input.action_release("jump")
+			if point.distance_to(origin)<radius-5 and board.is_grounded() and is_finite(dish.height(point)) and pos.y>=dish.height(point):
+				ridden = true
+			if progress>radius+1:
+				break
+		Input.action_release("move_forward")
+		Input.action_release("jump")
+		print("Ride island ",dish.kind," progress ",progress," rim ",radius," ridden ",ridden)
+		_check(ridden and progress>radius,"Ride out over the intact rim")
+
+func _jump_leg(c,board: GliderPlayer,from: Vector2,dir: Vector2,target,leg: String,speed := 32.0) -> void:
+	var y: float = c.height_at(from.x,from.y)
+	_check(is_finite(y),"Solid takeoff "+leg)
+	if not is_finite(y):
+		return
+	board.teleport_to(Vector3(from.x,y+0.8,from.y),atan2(dir.x,dir.y))
+	board.settle_grounded()
+	if speed>32 or leg.begins_with("connector"):
+		for tick in 12:
+			await physics_frame
+	board.velocity = Vector3(dir.x,0,dir.y)*speed
+	Input.action_press("move_forward")
+	Input.action_press("jump")
+	var airborne := false
+	for frame in 420:
+		await physics_frame
+		if frame==3:
+			Input.action_release("jump")
+		if not board.is_grounded():
+			airborne = true
+		elif airborne:
+			break
+	Input.action_release("move_forward")
+	Input.action_release("jump")
+	var pos := board.global_position
+	var at := Vector2(pos.x,pos.z)
+	if leg.begins_with("connector"):
+		print("Aim ",from," to ",at," height ",c.height_at(at.x,at.y)," landed ground ",board.is_grounded())
+	var landed: bool = is_finite(target.height(at)) if target else is_finite(c.height_at(at.x,at.y)) and absf(pos.y-c.deck_y)<3
+	print("Leg ",leg," travel ",from.distance_to(at)," landed ",landed," y ",pos.y-c.deck_y)
+	_check(airborne and board.is_grounded() and landed,"Bowl jump "+leg)
+
 func _test() -> void:
 	var game := preload("res://scenes/game_world.tscn").instantiate()
 	game.get_node("MarsAmbience").free()
@@ -78,7 +176,7 @@ func _test() -> void:
 	_check(c.dunes.size()==6+c.plan.recovery.size(),"All dunes")
 	_check(c.sand.contains_point(Vector3(-6000,0,1050)) and not c.sand.contains_point(Vector3(-6000,0,1140)),"Wide ocean")
 	var tunnels := get_nodes_in_group("wind_tunnels")
-	_check(tunnels.size()==c.spans.size()+c.plan.crossings.size()+1+centre.pieces.size(),"Stone and bowl wind tunnels")
+	_check(tunnels.size()==c.spans.size()+c.plan.crossings.size()+6+int(c.plan.connector_target>=0)+centre.pieces.size(),"Stone and bowl wind tunnels")
 	for i in c.spans.size():
 		var span = c.spans[i]
 		if span.crossing:
@@ -105,7 +203,10 @@ func _test() -> void:
 				top += p.crossing._lift(p.length_m*j/100.0)
 			_check(absf(c.height_at(v.x,v.y,top+1)-top)<0.02,"Deck")
 			_check(not c.sand.contains_point(Vector3(v.x,top+1,v.y)),"Safe")
-		if c.plan.lines[i].z < c.plan.length_m-1:
+		if i==0 or i==c.plan.detour:
+			var mid: Vector2 = p.end.lerp(c.spans[i+1].start,0.5)
+			_check(c.height_at(mid.x,mid.y)==-INF and c.sand.contains_point(Vector3(mid.x,0,mid.y)),"Missing pillar over sand")
+		elif c.plan.lines[i].z < c.plan.length_m-1:
 			_check(p.end.distance_to(c.spans[i+1].start)<0.01,"Junction")
 	for gap in c.plan.gaps:
 		var v: Vector2 = c._world(gap.x,gap.y)
@@ -118,7 +219,7 @@ func _test() -> void:
 		_place(board,terrain,-c.boundaries[tier-1]-10)
 		c._physics_process(0.1)
 		_check(c.level==tier and c.sand.ocean_extent.x==0,"Switch after exit")
-		_check(c.bowls.is_empty(),"Only Causeway I has the bowl")
+		_check(c.islands.is_empty() and c.bowls.is_empty(),"Only Causeway I has the bowl")
 		_place(board,terrain,-entry+104)
 		c._physics_process(0.1)
 		_check(c.spans[0].fallen and c.spans[3].fallen and c.spans[6].fallen,"Entrances ready before climbing")
@@ -137,9 +238,40 @@ func _test() -> void:
 	_check(get_nodes_in_group("wind_tunnels").is_empty(),"Wind resets")
 	var menu := preload("res://scenes/ui/god_mode_menu.tscn").instantiate() as GodModeMenu
 	root.add_child(menu)
+	await menu._start_at_tower(GodModeMenu.CAUSEWAY_START+9)
+	_check(c.plan.connector_target>=0 and c.islands[3].link==3,"Connector shortcut")
+	for choice in [7,8]:
+		await menu._start_at_tower(GodModeMenu.CAUSEWAY_START+choice)
+		var lane = c.spans[c.plan.detour if choice==8 else 0]
+		_check(Vector2(board.global_position.x,board.global_position.z).distance_to(lane.start+lane.axis*10)<0.1,"Bowl shortcut spawn")
 	for kind in [1,2,3,0]:
 		await menu._start_at_tower(GodModeMenu.CAUSEWAY_START+1+kind)
 		_check_fitted_ends(c)
+		_check_islands(c)
+		print("Island count ",c.platforms.size()," layout ",kind)
+		_check(c.platforms.size()==7,"Six permanent islands plus one sinking test island")
+		for platform in c.platforms:
+			var center: Vector2 = platform.center
+			for i in 15:
+				var at: Vector2 = center+Vector2.from_angle(TAU*(i+0.5)/15)*24
+				var y: float = c.height_at(at.x,at.y)
+				_check(is_equal_approx(y,platform.height(at)) and y>terrain.natural_height(at.x,at.y),"Rideable island")
+				_check(not c.sand.contains_point(Vector3(at.x,y+0.8,at.y)),"Island protects from sand")
+			if platform.kind==c.StoneIsland.Kind.SINKING and kind==1:
+				platform.advance(board,1)
+				_check(platform.elapsed<0,"Wait for landing")
+				var before := board.global_position
+				board.teleport_to(Vector3(center.x,platform.grade+0.8,center.y),-PI/2)
+				board.settle_grounded()
+				_check(platform.advance(board,0.5)==0 and platform.shaking_stone.position==Vector3.ZERO,"Quiet before descent")
+				var rumble: float = platform.advance(board,0.5)
+				_check(rumble>0 and rumble<0.2 and platform.shaking_stone.position.length()>0,"Gentle sinking tremor")
+				_check(platform.position.y<platform.grade,"Island descends after landing")
+				board.teleport_to(before,-PI/2)
+				board.settle_grounded()
+				_check(platform.advance(board,0.1)==0,"No rumble after leaving")
+				platform.advance(board,60)
+				_check(c.height_at(center.x,center.y)==-INF,"Submerged island releases support")
 		_check(c.plan.kind==kind,"Selected layout")
 		for dish in c.bowls:
 			_check(is_equal_approx(dish.position.y,c.deck_y) and dish.wind!=null,"God start brings up bowl")
@@ -225,7 +357,7 @@ func _test() -> void:
 		paused = true
 		board.teleport_to(spawn,-PI/2)
 		board.settle_grounded()
-		_check(get_nodes_in_group("causeway_wind").size()==c.spans.size()+c.plan.crossings.size()+1+pillar.pieces.size(),"All tunnels ready")
+		_check(get_nodes_in_group("causeway_wind").size()==c.spans.size()+c.plan.crossings.size()+6+int(c.plan.connector_target>=0)+pillar.pieces.size(),"All tunnels ready")
 
 	_check(board.global_position.x == 125-c.entry and board.global_position.z == 0,"God start facing center ramp")
 	_check(c.dunes.size()==6+c.plan.recovery.size() and c.sand.ocean_growth==1.0 and c.director.has_collected_eon(),"Ready to cross")
@@ -275,6 +407,29 @@ func _test() -> void:
 			Input.action_release("move_forward")
 			print("Bowl outward ",outward," arrival ",board.global_position)
 			_check(crossed,"Ride across bowl seam")
+	for detour in [false,true]:
+		var lead_dish = c.islands[2 if detour else 0]
+		var end_dish = lead_dish if detour else c.islands[1]
+		var span = c.spans[c.plan.detour if detour else 0]
+		var along: Vector2 = span.axis
+		var out: Vector2 = lead_dish.uphill
+		var lead_distance: float = (lead_dish.mouth-span.start).dot(along)
+		var takeoff: Vector2 = (span.end-along*8 if detour else span.start+along*(lead_distance-36))+out*(span.deck_radius-4)
+		await _jump_leg(c,board,takeoff,(along+out).normalized(),lead_dish,"takeoff "+str(detour))
+		if not detour:
+			await _jump_leg(c,board,lead_dish.mouth+along*40-out*14,along,end_dish,"transfer")
+		var lip: Vector2 = end_dish.mouth+(along*33-out*49 if detour else along*24-out*35)
+		# Bleed speed through the turn before the short hop back to the lane.
+		await _jump_leg(c,board,lip,(along-out).normalized(),null,"exit "+str(detour),32.0 if detour else 24.0)
+	var fast_start = c.islands[0]
+	await _jump_leg(c,board,fast_start.mouth+fast_start.route_axis*40-fast_start.uphill*14,fast_start.route_axis,c.islands[1],"fast transfer",40.0)
+	var link = c.islands[3]
+	var target_span = c.spans[c.plan.connector_target]
+	var landing := Geometry2D.get_closest_point_to_segment(link.mouth,target_span.start,target_span.end)
+	var across: Vector2 = link.mouth.direction_to(landing)
+	await _jump_leg(c,board,Vector2(link.mouth.x+link.extent*0.45,link.route_axis.y*12),link.route_axis,link,"connector entry",32)
+	await _jump_leg(c,board,link.mouth+across*(link.extent-9),across,null,"connector exit",24)
+	await _ride_islands(c,board)
 	for point in c.plan.gaps:
 		var gap: float = c.entry+point.x
 		board.teleport_to(Vector3(-gap+85,c.deck_y+0.8,point.y),-PI/2)

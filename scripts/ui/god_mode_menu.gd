@@ -38,7 +38,12 @@ func _ready() -> void:
 	_style_action(_tower_picker, false)
 	_tower_picker.add_item("NORMAL START", 0)
 	_tower_picker.add_item("LEVEL 5 - CAUSEWAY I", CAUSEWAY_START)
+	_tower_picker.add_item("L5 - BOWL CHAIN", CAUSEWAY_START+7)
+	_tower_picker.add_item("L5 - BOWL DETOUR", CAUSEWAY_START+8)
+	_tower_picker.add_item("L5 - BOWL CONNECTOR", CAUSEWAY_START+9)
 	_tower_picker.add_item("LEVEL 6 - CAUSEWAY II", CAUSEWAY_START+5)
+	for style in 4:
+		_tower_picker.add_item("L6 - PIPE "+preload("res://scripts/world/quarter_pipe.gd").NAMES[style],CAUSEWAY_START+10+style)
 	_tower_picker.add_item("LEVEL 7 - CAUSEWAY III", CAUSEWAY_START+6)
 	for i in CausewayPlan.NAMES.size():
 		_tower_picker.add_item("L5 - "+CausewayPlan.NAMES[i].to_upper(),CAUSEWAY_START+1+i)
@@ -362,7 +367,12 @@ func _start_at_tower(index: int) -> void:
 		var course := get_tree().get_first_node_in_group("fallen_causeway")
 		if course:
 			var choice := index-CAUSEWAY_START
-			course.prepare_god_start(choice-1 if choice<=4 else -1,choice-3 if choice>4 else 1)
+			if choice in [10,11,12,13]:
+				course.prepare_pipe_start(choice-10)
+			elif choice in [7,8,9]:
+				course.prepare_bowl_start(choice==8,choice==9)
+			else:
+				course.prepare_god_start(choice-1 if choice<=4 else -1,choice-3 if choice>4 else 1)
 			await _finish_teleport(terrain,director)
 		return
 	for tower in get_tree().get_nodes_in_group("upgrade_tower"):

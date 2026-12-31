@@ -12,6 +12,7 @@ const VestigeWalletScript = preload("res://scripts/game/vestige_wallet.gd")
 signal extra_projectiles_changed(count: int)
 signal weapons_changed
 signal upgrades_changed
+signal tower_upgrade_chosen(tower_index: int)
 signal vampirism_healed(source: Vector3)
 
 var extra_projectiles := 0
@@ -651,7 +652,10 @@ func pick_offer(tower_index: int, slot: int) -> StringName:
 	offers[slot] = String(UpgradeCatalog.EMPTY_OFFER)
 	_offers[tower_index] = offers
 	_apply_upgrade(id)
+	var first_choice := not has_chosen_upgrade(tower_index)
 	_upgraded_this_life[tower_index] = true
+	if first_choice:
+		tower_upgrade_chosen.emit(tower_index)
 	upgrades_changed.emit()
 	return id
 

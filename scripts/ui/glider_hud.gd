@@ -97,6 +97,8 @@ var _mission_target := ""
 var _mission_elapsed := 0.0
 const TOWER_TEXT_DELAY := 2.5
 var _tower_state: RunUpgradeState
+var _completed_tower := 0
+var _completion_time := 0.0
 @onready var _typing_tick := AudioStreamPlayer.new()
 @onready var _range_ping := AudioStreamPlayer.new()
 @onready var _loss_alert := AudioStreamPlayer.new()
@@ -127,6 +129,10 @@ var _bonus_radar_entry: Dictionary = {}
 var _bonus_objective_index := -1
 var _level_progress: Node
 var _boss_director: Node
+const BOSS_NAME := "SUN EATER"
+enum BossMission { NONE, ACTIVE, DEFEATED }
+var _boss_mission := BossMission.NONE
+var _boss_completion_time := 0.0
 var _safe_pulse_time := 0.0
 var _fail_fade_tween: Tween
 var _fail_fade_active := false
@@ -347,6 +353,7 @@ func _connect_weapon_tray() -> void:
 		state.weapons_changed.connect(_readouts.set_loadout.bind(state))
 		_readouts.set_loadout(state)
 		state.upgrades_changed.connect(_update_upgrades.bind(state))
+		state.tower_upgrade_chosen.connect(_on_tower_upgrade_chosen)
 		if _health != null:
 			_health.shield_triggered.connect(_update_upgrades.bind(state))
 		_update_upgrades(state)
@@ -461,6 +468,7 @@ func _on_run_started() -> void:
 
 
 func _on_attempt_started() -> void:
+	_boss_mission = BossMission.NONE
 	_projection.reset_motion()
 	_refresh_mission()
 	_clear_bonus_radar_pings()
@@ -568,9 +576,53 @@ func _update_retrieval(delta: float, moving: bool) -> void:
 	_refresh_mission()
 
 
+func _on_tower_upgrade_chosen(index: int) -> void:
+	if _director == null or not _director.is_run_active():
+		return
+	var level := _director.next_upgrade_tower_label.to_int()
+	# The visit radius straddles the level boundary.
+	if index > 0 and index <= LevelLayout.segment_count() and index in [level, level - 1]:
+		_completed_tower = index
+		_completion_time = 0.0
+
+
+func _next_mission_tower() -> int:
+	var index := _director.next_upgrade_tower_label.to_int()
+	while _tower_state != null and _tower_state.has_chosen_upgrade(index) and index < LevelLayout.segment_count():
+		index += 1
+	return index
+
+
 func _refresh_mission(delta := 0.0) -> void:
 	if _director == null:
 		return
+	var handoff := false
+	if not _director.is_run_active():
+		_boss_mission = BossMission.NONE
+	if _boss_mission == BossMission.ACTIVE:
+		_readouts.set_mission("DEFEAT THE " + BOSS_NAME, _director.integrity, "Boss defeated 0/1")
+		return
+	if _boss_mission == BossMission.DEFEATED:
+		if not get_tree().paused:
+			_boss_completion_time += delta
+		if _boss_completion_time < 1.85:
+			var done := _readouts._reduced or _boss_completion_time >= Readouts.CHECK_TIMES[0]
+			_readouts.set_mission("DEFEAT THE " + BOSS_NAME, _director.integrity,
+				"Boss defeated %d/1" % int(done), _boss_completion_time)
+			return
+		_boss_mission = BossMission.NONE
+		handoff = true
+		_mission_target = ""
+	if _completed_tower > 0:
+		if _director.is_run_active() and _tower_state.has_chosen_upgrade(_completed_tower):
+			if not get_tree().paused:
+				_completion_time += delta
+			if _completion_time < 1.85:
+				_readouts.show_tower_completion(_completed_tower, _director.integrity, _completion_time)
+				return
+			handoff = true
+			_mission_target = ""
+		_completed_tower = 0
 	if _initial_pickup():
 		if _intro_time < 0.0:
 			_readouts.set_mission("", -1)
@@ -598,11 +650,11 @@ func _refresh_mission(delta := 0.0) -> void:
 	if _director.has_collected_eon():
 		integrity = _director.integrity
 	var target := _director.get_objective_text().to_upper() if _director.is_awaiting_eon() else (
-		"GET TO UPGRADE TOWER %02d" % _director.next_upgrade_tower_label.to_int())
+		"GET TO UPGRADE TOWER %02d" % _next_mission_tower())
 	# Integrity and objective signals can arrive together. Only a new instruction restarts typing.
 	if target != _mission_target:
 		_mission_target = target
-		_mission_elapsed = 0.0
+		_mission_elapsed = TOWER_TEXT_DELAY if handoff else 0.0
 		_typed_count = 0
 	_mission_elapsed += delta
 	if _director.is_run_active():
@@ -620,7 +672,7 @@ func _show_tower_mission(title: String, integrity: int) -> void:
 	if elapsed < 0.0:
 		_readouts.set_mission("", -1)
 		return
-	var index := _director.next_upgrade_tower_label.to_int()
+	var index := _next_mission_tower()
 	var reached := _tower_state != null and _tower_state.has_visited_this_life(index)
 	var chosen := _tower_state != null and _tower_state.has_chosen_upgrade(index)
 	var first := "Tower %d reached %d/1" % [index, int(reached)]
@@ -948,6 +1000,8 @@ func _bind_boss_director() -> void:
 	if director == null:
 		return
 	_boss_director = director
+	if director.has_signal("boss_defeated") and not director.boss_defeated.is_connected(_on_boss_defeated):
+		director.boss_defeated.connect(_on_boss_defeated)
 	if director.has_signal("boss_spawned") and not director.boss_spawned.is_connected(_on_boss_spawned):
 		director.boss_spawned.connect(_on_boss_spawned)
 	if director.has_signal("boss_health_changed") and not director.boss_health_changed.is_connected(_on_boss_health_changed):
@@ -957,12 +1011,13 @@ func _bind_boss_director() -> void:
 	if director.has_method("living_boss"):
 		var living: Variant = director.call("living_boss")
 		if living != null and living is SwarmPill:
-			var boss := living as SwarmPill
-			_show_boss_health_bar(boss.get_health(), boss.get_max_health())
+			_on_boss_spawned(living)
 
 
 func _on_boss_spawned(boss: Node) -> void:
 	if boss != null and boss.has_method("get_health") and boss.has_method("get_max_health"):
+		_boss_mission = BossMission.ACTIVE
+		_refresh_mission()
 		_show_boss_health_bar(int(boss.call("get_health")), int(boss.call("get_max_health")))
 
 
@@ -970,8 +1025,16 @@ func _on_boss_health_changed(current: int, max_hp: int) -> void:
 	_show_boss_health_bar(current, max_hp)
 
 
+func _on_boss_defeated() -> void:
+	_boss_mission = BossMission.DEFEATED
+	_boss_completion_time = 0.0
+
+
 func _on_boss_despawned() -> void:
 	_hide_boss_health_bar()
+	if _boss_mission == BossMission.ACTIVE:
+		_boss_mission = BossMission.NONE
+		_refresh_mission()
 
 
 func _show_boss_health_bar(current: int, max_hp: int) -> void:
@@ -981,7 +1044,7 @@ func _show_boss_health_bar(current: int, max_hp: int) -> void:
 	_boss_health_bar.max_value = float(cap)
 	_boss_health_bar.value = float(clampi(current, 0, cap))
 	if _boss_health_label != null:
-		_boss_health_label.text = "SUN EATER  %d / %d" % [maxi(current, 0), cap]
+		_boss_health_label.text = "%s  %d / %d" % [BOSS_NAME, maxi(current, 0), cap]
 	_boss_health_panel.visible = current > 0
 
 
@@ -1227,7 +1290,7 @@ func _resolve_outpost_bearings(track_pos: Vector3) -> Array:
 func _find_next_objective_tower() -> UpgradeTower:
 	if _director == null:
 		return null
-	var tower_n := int(_director.next_upgrade_tower_label)
+	var tower_n := _next_mission_tower()
 	var offsets: Array[float] = LevelLayout.tower_x_offsets_from_origin()
 	if tower_n < 1 or tower_n > offsets.size():
 		return null

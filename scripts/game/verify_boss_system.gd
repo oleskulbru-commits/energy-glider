@@ -1260,9 +1260,16 @@ func _verify_night_volume() -> void:
 	root.add_child(camera)
 	camera.global_position = Vector3(280.0, center.y, 50.0)
 	camera.make_current()
+	# Detached boss spheres remain in the group until the frame ends.
+	var retiring := NightVolumeScript.new()
+	root.add_child(retiring)
+	retiring.global_position = camera.global_position
+	retiring.set_fade(1.0)
+	_fail_unless(cycle.get_night_blend() > 0.95, "A second active sphere should light the headlights")
+	retiring.queue_free()
 	_fail_unless(
 		cycle.get_night_blend() < 0.05,
-		"Headlight night blend should stay off when the camera is outside the volume"
+		"Headlights should switch off immediately outside all active night volumes"
 	)
 	camera.global_position = center
 	_fail_unless(
