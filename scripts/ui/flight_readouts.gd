@@ -10,14 +10,13 @@ const ICE := Color("88ebff")
 const LOW := Color("ff8969")
 const CHARGE_PULSE_SEC := 2.2
 const WeaponReadout := preload("res://scripts/ui/weapon_readout.gd")
+const BiomeTitle := preload("res://scripts/ui/biome_title.gd")
 const INSET := Vector2(38, 50)
-const COMPASS_TOP := 35.0
-const LOCATION_PX := 16
+const COMPASS_TOP := BiomeTitle.COMPASS_TOP
 
 var _edge := GradientTexture2D.new()
 var _title := ""
-var _location := PackedStringArray()
-var _location_width := Vector2.ZERO
+var biome_title := BiomeTitle.new()
 var _integrity := -1
 var _battery := -1
 var _solar := false
@@ -41,6 +40,7 @@ func _ready() -> void:
 	_edge.fill_to = Vector2.DOWN
 	_edge.gradient = Gradient.new()
 	_edge.gradient.colors = PackedColorArray([Color("0711216d"), Color("07112100")])
+	add_child(biome_title)
 	# The icon shares the bar's transform but has its own opacity.
 	_charge_material.shader = preload("res://shaders/battery_charge.gdshader")
 	_battery_fill.material = _charge_material
@@ -54,6 +54,7 @@ func _ready() -> void:
 func preferences(factor: float, reduced: bool) -> void:
 	_factor = factor
 	_reduced = reduced
+	biome_title.preferences(factor, reduced)
 	if reduced:
 		_reset_charge_pulse()
 	queue_redraw()
@@ -64,16 +65,6 @@ func set_mission(title: String, integrity: int) -> void:
 		_title = title
 		_integrity = integrity
 		queue_redraw()
-
-
-func set_location(names: PackedStringArray) -> void:
-	if names == _location:
-		return
-	_location = names
-	for i in names.size():
-		_location_width[i] = Style.FONT.get_string_size(names[i].to_upper(),
-				HORIZONTAL_ALIGNMENT_LEFT, -1, LOCATION_PX).x
-	queue_redraw()
 
 
 func set_battery(ratio: float, solar: bool, delta: float) -> void:
@@ -116,9 +107,6 @@ func _draw() -> void:
 	draw_texture_rect(_edge, Rect2(0, 0, size.x, 143.0 * scale_xy.y), false)
 	draw_set_transform(size, PI)
 	draw_texture_rect(_edge, Rect2(0, 0, size.x, 130.0 * scale_xy.y), false)
-	if _location.size() == 2:
-		draw_set_transform(Vector2(size.x * 0.5, COMPASS_TOP * unit), 0.0, scale_xy)
-		_draw_location()
 
 	var inset := INSET * unit
 	draw_set_transform(inset, 0.0, scale_xy)
@@ -146,21 +134,6 @@ func _draw() -> void:
 	_battery_fill.position = size - inset
 	_battery_fill.scale = scale_xy
 	_draw_battery()
-
-
-func _draw_location() -> void:
-	# Centre the whole line under the heading even when the names differ in length.
-	var half_gap := 12.0
-	var divider := Vector2((_location_width.x - _location_width.y) * 0.5, 42.5)
-	var x := divider.x - half_gap - _location_width.x
-	for i in 2:
-		var at := Vector2(x, 48)
-		var text := _location[i].to_upper()
-		Style.instrument(self, at + Vector2(0, 1), text, LOCATION_PX, Color("091426a0"))
-		Style.instrument(self, at, text, LOCATION_PX, GOLD if i == 0 else WHITE)
-		x = divider.x + half_gap
-	draw_polyline(PackedVector2Array([divider + Vector2.UP * 3.3, divider + Vector2.RIGHT * 3.3,
-		divider + Vector2.DOWN * 3.3, divider + Vector2.LEFT * 3.3, divider + Vector2.UP * 3.3]), ICE, 1.1, true)
 
 
 func weapons_wrap(inset_x: float, scale_x: float) -> bool:

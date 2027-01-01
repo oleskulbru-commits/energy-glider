@@ -103,6 +103,7 @@ position = Vector3(-44, 0, -16)
 rotation = Vector3(0.096566, -0.614478, 0.080565)
 
 [node name="Camera" type="Camera3D" parent="."]
+physics_interpolation_mode = 2
 rotation = Vector3(-0.078, 1.64, 0)
 attributes = ExtResource("9_cam_attrs")
 fov = 34.0

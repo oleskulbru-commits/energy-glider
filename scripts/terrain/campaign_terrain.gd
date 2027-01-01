@@ -34,6 +34,7 @@ var plan: World.Plan
 var corridors := Band.Corridors.new()
 var _bonuses: Dictionary[int, Vector2] = {}
 var transitions := PackedFloat64Array()
+var _visit_indices := PackedInt32Array()
 var regions: Array[Ground] = []
 var _columns: Dictionary[int, Ground] = {}
 var crossings: Array[Band.Crossing] = []
@@ -163,7 +164,13 @@ func _prepare_regions() -> void:
 	var erosion: NoiseTexture2D
 	if stream_chunks and sand_material is StandardMaterial3D:
 		erosion = Ground.make_weathering_mask(world_seed, sand_material.albedo_texture)
+	var visits: Dictionary[int, int] = {}
 	for visit in plan.stretches:
+		# Adjacent stretches of the same biome share a name and have no transition.
+		if visit.previous != visit.biome:
+			var index: int = visits.get(visit.biome, 0)
+			_visit_indices.append(index)
+			visits[visit.biome] = index + 1
 		var finish := Band.boundary_after(visit)
 		var departure: Band.Crossing
 		if visit.following >= 0:
@@ -264,6 +271,11 @@ func biome_location(point: Vector3) -> PackedStringArray:
 	var profile := _dune_profile_at(-point.x)
 	var zone := profile.region_name(-point.x - profile.visit.origin_m) if profile else "Drifts"
 	return PackedStringArray(["Dunes", zone])
+
+
+func biome_visit_index(point: Vector3) -> int:
+	# At a tile seam the exact boundary still belongs to the eastern column.
+	return _visit_indices[transitions.bsearch(-point.x)] if not _visit_indices.is_empty() else 0
 
 
 func sample_tower_ground(point: Vector3) -> Vector4:

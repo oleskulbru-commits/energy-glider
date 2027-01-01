@@ -156,6 +156,18 @@ func _layout_upgrade_panel() -> void:
 	_upgrade_panel.size = content
 	_upgrade_panel.scale = Vector2.ONE * fit
 	_upgrade_panel.position = Vector2(board.end.x - content.x * fit, top)
+	_layout_biome_title()
+
+
+func _layout_biome_title() -> void:
+	# A full two-column build and the bonus scan can both reach into the
+	# title at large HUD sizes. Keep the announcement centred between them.
+	var inset := 0.0
+	if _radar.visible:
+		inset = _radar.position.x + 332.0 * _radar.scale.x
+	if _upgrade_panel.visible:
+		inset = maxf(inset, get_viewport().get_visible_rect().size.x - _upgrade_panel.position.x)
+	_readouts.biome_title.side_inset = inset
 
 
 func apply_preferences() -> void:
@@ -193,6 +205,7 @@ func _ready() -> void:
 	_night_warning_panel.minimum_size_changed.connect(_layout_night_warning)
 	_upgrade_panel.minimum_size_changed.connect(_layout_upgrade_panel)
 	_upgrade_panel.visibility_changed.connect(_layout_upgrade_panel)
+	_radar.visibility_changed.connect(_layout_biome_title)
 	_outpost_board.resized.connect(_layout_upgrade_panel)
 	_outpost_board.visibility_changed.connect(_layout_upgrade_panel)
 	apply_preferences()
@@ -307,14 +320,18 @@ func _connect_weapon_tray() -> void:
 
 
 func _update_instruments(delta: float) -> void:
-	_readouts.visible = not _player.is_run_ended()
-	if OS.is_debug_build() and _rig and _readouts.visible:
+	var ended := _player.is_run_ended()
+	if ended and _readouts.visible:
+		_readouts.biome_title.reset()
+	_readouts.visible = not ended
+	if _rig and _readouts.visible:
 		_location_timer -= delta
 		if _location_timer <= 0.0:
 			_location_timer = 0.1
 			var terrain := _rig.get_terrain_manager()
 			if terrain:
-				_readouts.set_location(terrain.biome_location(_tracking_position()))
+				var point := terrain.to_local(_tracking_position())
+				_readouts.biome_title.observe(terrain.biome_location(point), terrain.biome_visit_index(point))
 	# The thruster gets sunlight first. Only the surplus goes to the battery.
 	var target := FlightProjection.ChargeTarget.NONE
 	if _player.is_solar_charging():
@@ -418,6 +435,8 @@ func _on_run_started() -> void:
 
 func _on_attempt_started() -> void:
 	_projection.reset_motion()
+	_readouts.biome_title.reset()
+	_location_timer = 0.0
 	_refresh_mission()
 	_clear_bonus_radar_pings()
 	_bind_level_progress()

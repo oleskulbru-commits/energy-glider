@@ -127,10 +127,15 @@ func tower_departure_direction(_tower: Vector3) -> Vector2:
 	return Vector2.LEFT
 
 
-## Biome and dominant region at a terrain-local point for the playtest HUD.
+## Biome and dominant region at a terrain-local point.
 ## Plain terrain scenes have no regional layout.
 func biome_location(_point: Vector3) -> PackedStringArray:
 	return PackedStringArray()
+
+
+## Zero-based occurrence of this biome on the route, independent of travel direction.
+func biome_visit_index(_point: Vector3) -> int:
+	return 0
 
 
 ## Camera cues at a terrain-local point. X is open sand, Y is canyon

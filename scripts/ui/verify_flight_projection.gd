@@ -85,6 +85,7 @@ func _run() -> void:
 	_check(is_equal_approx(gauges.scale.x, normal_scale * 1.4), "HUD size preference")
 	_verify_radar(hud)
 	_verify_weapon_tray(hud)
+	await _verify_biome_title(hud._readouts)
 
 	rig.queue_free()
 	await process_frame
@@ -92,6 +93,57 @@ func _run() -> void:
 	if not _failed:
 		print("Flight projection and bonus tower verification passed.")
 	quit(int(_failed))
+
+
+func _verify_biome_title(readouts: GliderHUD.Readouts) -> void:
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	var title := readouts.biome_title
+	var dunes := PackedStringArray(["Dunes", "Drifts"])
+	var salt := PackedStringArray(["Salt Flats", "Shoreline"])
+	var flats := PackedStringArray(["Salt Flats", "Mirror Flats"])
+	title.observe(PackedStringArray(["Dunes", "Crescents"]))
+	title.observe(dunes)
+	_check(not title.is_processing() and not title.announcing and not title._chime.playing,
+			"Spawn and subregions should be quiet")
+	title.observe(salt)
+	title._process(0.14)
+	_check(title.location == dunes and title.self_modulate.a > 0 and title.self_modulate.a < 1,
+			"The old region must fade before the next one appears")
+	title.observe(dunes)
+	title._process(0.5)
+	_check(not title.is_processing() and not title.announcing and not title._chime.playing
+			and title.self_modulate.a == 1, "Brief crossing failed to restore the compass quietly")
+	title.observe(salt)
+	title._process(0.3)
+	_check(title.location == dunes and is_zero_approx(title.self_modulate.a)
+			and not title._chime.playing, "Compass revealed the next biome too early")
+	title._process(0.06)
+	_check(title.announcing and title.location == salt and title.place == "Terra Sirenum",
+			"Missing first Salt Flats arrival")
+	_check(title._chime.playing and title._chime.bus == &"UI" and title._chime.volume_db == -9.0
+			and title._chime.stream.loop_mode == AudioStreamWAV.LOOP_DISABLED, "Arrival sound mix or playback")
+	audio.track(title)
+	title.observe(flats)
+	title._process(title.DURATION)
+	_check(not title.announcing and title.location == flats and is_zero_approx(title.self_modulate.a),
+			"Compass must stay hidden until the reveal finishes")
+	title._process(0.25)
+	_check(title.self_modulate.a > 0 and title.self_modulate.a < 1, "Missing compass fade-in")
+	title._process(0.5)
+	_check(not title.is_processing() and title.self_modulate.a == 1, "Compass did not settle")
+	title.observe(dunes, 1)
+	title._process(title.SETTLE_SEC)
+	_check(title.announcing and title.place == "Abalos Undae", "Missing second Dunes name")
+	audio.track(title)
+	title.observe(salt)
+	title._process(title.SETTLE_SEC)
+	_check(title.place == "Terra Sirenum", "Backtracking changed the place name")
+	audio.track(title)
+	title.reset()
+	title.observe(salt)
+	_check(not title.announcing and not title.is_processing() and not title._chime.playing,
+			"Retry carried an arrival forward")
+	_check(await audio.wait_for_release(self), "Biome audio survived reset")
 
 
 func _verify_weapon_tray(hud: GliderHUD) -> void:

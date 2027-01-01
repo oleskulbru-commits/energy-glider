@@ -3,6 +3,7 @@ render_mode unshaded, blend_disabled;
 
 uniform sampler2D scene : hint_screen_texture, filter_linear, repeat_disable;
 #include "res://shaders/taa_sharpen.gdshaderinc"
+#include "res://shaders/flight_blur.gdshaderinc"
 
 uniform sampler2D lens_mask : filter_linear, repeat_enable;
 uniform bool sharpen;
@@ -112,6 +113,7 @@ void fragment() {
 	if (sharpen) {
 		rgb = sharpen_scene(uv, SCREEN_PIXEL_SIZE, rgb);
 	}
+	rgb = blur_flight(uv, SCREEN_PIXEL_SIZE, rgb);
 	if (motion.y * move > 0.0) {
 		vec2 shift = p * 0.0016 * motion.y * move;
 		rgb.r = mix(rgb.r, textureLod(scene, uv + shift, 0.0).r, 0.32);

@@ -132,8 +132,15 @@ func _check_render_quality(options: Options) -> void:
 	if DisplayServer.get_name() != "headless":
 		await _check_sharpen_pixels(view)
 
-	var sky := options._page.get_child(8).get_child(1) as OptionButton
-	var lens := options._page.get_child(9).get_child(1) as OptionButton
+	var blur := options._page.get_child(8).get_child(1) as Button
+	_check(not blur.button_pressed and blur.text == "OFF", "Motion blur must be opt-in")
+	for on in [true, false]:
+		blur.button_pressed = on
+		Settings.load_preferences()
+		_check(Settings.preferences.motion_blur == on and Settings.render_quality() == Settings.NATIVE_TAA
+				and Settings.lens_effects() == Settings.LensEffects.SUBTLE, "Independent motion blur setting")
+	var sky := options._page.get_child(9).get_child(1) as OptionButton
+	var lens := options._page.get_child(10).get_child(1) as OptionButton
 	_check(lens.text == "Subtle" and Settings.lens_effects() == Settings.LensEffects.SUBTLE,
 			"Lens effects must default to Subtle")
 	for mode in [Settings.LensEffects.OFF, Settings.LensEffects.CINEMATIC, Settings.LensEffects.SUBTLE]:

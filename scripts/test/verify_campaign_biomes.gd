@@ -410,10 +410,17 @@ func _drive_across(index: int) -> void:
 		Input.action_release("boost")
 	var after := ground.region_at_x(board.global_position.x)
 	_check(after != before and board._region == after, "Failed to cross at %d m" % west)
-	if OS.is_debug_build():
-		var hud := preview.rig.get_node("GliderHUD") as GliderHUD
-		_check(hud._readouts._location == ground.biome_location(board.global_position),
-				"Stale location title after crossing at %d m" % west)
+	var hud := preview.rig.get_node("GliderHUD") as GliderHUD
+	var location := ground.biome_location(board.global_position)
+	var title := hud._readouts.biome_title
+	_check(title.location == location, "Stale location after crossing at %d m" % west)
+	var visit_index := 0
+	for prior in index:
+		if ground.crossings[prior].source == ground.crossings[index].target:
+			visit_index += 1
+	_check(ground.biome_visit_index(board.global_position) == visit_index, "Wrong visit at %d m" % west)
+	_check(title.announcing and title.place == title.PLACES[location[0]][visit_index],
+			"Missing or incorrect Martian arrival at %d m" % west)
 	_check(board.get_collision_mask_value(1) == (after != null), "Incorrect terrain collision mask")
 	var in_canyon := after is Terrain.Canyons
 	_check((board.canyon_plan != null) == in_canyon, "Wrong canyon contact state after crossing")

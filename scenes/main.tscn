@@ -4,6 +4,7 @@
 [ext_resource type="PackedScene" path="res://scenes/game_world.tscn" id="2_game_world"]
 [ext_resource type="Shader" uid="uid://ckmws4jowb56t" path="res://shaders/pixel_present.gdshader" id="3_present_shader"]
 [ext_resource type="Script" uid="uid://bngxiscdkjb1i" path="res://scripts/rendering/flight_lens.gd" id="4_lens"]
+[ext_resource type="Script" path="res://scripts/rendering/flight_blur.gd" id="5_blur"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_present"]
 shader = ExtResource("3_present_shader")
@@ -39,5 +40,10 @@ process_mode = 1
 process_mode = 1
 process_priority = 100
 script = ExtResource("4_lens")
+
+[node name="FlightBlur" type="Node" parent="SubViewport" unique_id=1059356681]
+process_mode = 1
+process_priority = 100
+script = ExtResource("5_blur")
 
 [editable path="SubViewport/GameWorld"]

@@ -161,6 +161,12 @@ func show_tab(tab: String) -> void:
 			sharpen.get_parent().visible = quality.selected == Settings.NATIVE_TAA
 			quality.item_selected.connect(func(index: int):
 				sharpen.get_parent().visible = index == Settings.NATIVE_TAA)
+			var reduced: bool = Settings.preferences.get("reduced", false)
+			var blur := _switch("Motion blur", not reduced and Settings.preferences.get("motion_blur", false))
+			blur.disabled = reduced
+			blur.toggled.connect(_save_option.bind("motion_blur"))
+			if reduced:
+				UI.label(_page, "Turn off Reduce motion in Accessibility to use motion blur.", 23, UI.ICE)
 			var styles := [Settings.SkyStyle.FAILED_TERRAFORMING, Settings.SkyStyle.MARS_V2,
 					Settings.SkyStyle.MARS, Settings.SkyStyle.CLASSIC]
 			var sky := _pick("Sky style", ["Failed Terraforming", "Mars V2", "Mars V1", "Classic"],
@@ -170,7 +176,7 @@ func show_tab(tab: String) -> void:
 			lens.item_selected.connect(_save_option.bind("lens_effects"))
 		"Accessibility":
 			_toggle("Camera shake", "shake", true)
-			_toggle("Reduce menu motion", "reduced", false)
+			_toggle("Reduce motion", "reduced", false)
 			var filter := _pick("Color assistance", ["Off","Red weakness","Green weakness","Blue weakness"], Settings.preferences.get("filter",0))
 			filter.item_selected.connect(_save_option.bind("filter"))
 			_slider("HUD text size", 90, 140, Settings.preferences.get("hud_size",100), "%", _save_option.bind("hud_size"))

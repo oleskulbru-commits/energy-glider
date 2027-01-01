@@ -4,6 +4,7 @@ extends SceneTree
 const Main := preload("res://scenes/main.tscn")
 const Review := preload("res://scripts/test/biome_transitions_test.gd")
 const Lens := preload("res://scripts/rendering/flight_lens.gd")
+const Blur := preload("res://scripts/rendering/flight_blur.gd")
 const Teardown := preload("res://scripts/test/audio_teardown.gd")
 var _failed := false
 
@@ -102,6 +103,7 @@ func _run() -> void:
 	GameSettings.preferences.taa_sharpen = false
 	main.apply_preferences()
 	_check(not layer.visible, "Off left an unused screen copy")
+	await _check_motion_blur(main, layer, rect)
 	lens._visit([], false, true)
 	_check(lens._film == Vector4.ZERO and lens._soot == 0.0 and lens._wet == 0.0,
 			"Waiting until dawn must clean all deposits, even while the lens is off")
@@ -114,3 +116,34 @@ func _run() -> void:
 	await process_frame
 	print("Flight lens verification ", "failed" if _failed else "passed")
 	quit(1 if _failed else 0)
+
+
+func _check_motion_blur(main: Node, layer: CanvasLayer, rect: ColorRect) -> void:
+	var blur := main.get_node("SubViewport/FlightBlur") as Blur
+	var camera := blur._camera
+	var original := camera.compositor
+	_check(not blur.is_processing() and not blur._field, "Off allocated a motion field")
+	GameSettings.preferences.motion_blur = true
+	main.apply_preferences()
+	if RenderingServer.get_rendering_device():
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		_check(blur._texture and camera.compositor != original and blur._field.needs_motion_vectors,
+				"Camera did not publish a stable velocity field")
+		_check(layer.visible and rect.material == blur._pass and not blur._pass.get_shader_parameter("sharpen"),
+				"Blur alone should leave the lens and sharpening off")
+		var field := blur._field
+		GameSettings.preferences.lens_effects = GameSettings.LensEffects.SUBTLE
+		main.apply_preferences()
+		_check(blur._field == field and layer.get_child_count() == 1 and rect.material == blur._pass
+				and blur._pass.get_shader_parameter("flight_velocity") == blur._texture,
+				"Changing lenses should reuse the same pre-HUD pass and velocity field")
+		GameSettings.preferences.lens_effects = GameSettings.LensEffects.OFF
+	else:
+		_check(not layer.visible and not blur._field, "Headless rendering tried to enable motion blur")
+	GameSettings.preferences.reduced = true
+	main.apply_preferences()
+	_check(not layer.visible and not blur._field and camera.compositor == original,
+			"Reduced motion should detach the field and release the screen copy")
+	GameSettings.preferences.erase("motion_blur")
+	GameSettings.preferences.erase("reduced")
