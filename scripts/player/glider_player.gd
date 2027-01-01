@@ -27,6 +27,11 @@ const MIN_STEER_SPEED := 0.5
 const YAW_DAMPING := 3.2
 const MAX_YAW_VELOCITY := 1.8
 const STRAFE_ACCEL := 14.0
+## Broadside heading change in degrees. The existing contact impulse supplies the skid.
+const HIT_YAW_DEG := 3.5
+const CHARGER_YAW_DEG := 9.5
+# Limit repeated pushes independently of the shorter rider animation.
+const CHARGER_TURN_COOLDOWN := 2.3
 
 
 static func steering_mul(bonus: float) -> float:
@@ -153,6 +158,9 @@ var _state: State = State.GROUNDED
 var _yaw: float = 0.0
 var _yaw_velocity: float = 0.0
 var _turn_rate: float = 0.0
+var _hit_yaw := 0.0
+var _hit_elapsed := 0.0
+var _hit_recovery := 0.0
 var _ground_normal := Vector3.UP
 var _predictive_surface: TerrainProbesScript.SurfaceResult = null
 var _predictive_normal := Vector3.UP
@@ -1296,6 +1304,23 @@ func _on_impact_dust_finished() -> void:
 		_impact_dust.visible = false
 
 
+func _hit_turn(delta: float, steer: float) -> float:
+	if _hit_elapsed >= _hit_recovery:
+		return 0.0
+	# Deflect only during the initial weight shift. Keep the rest of the
+	# recovery free of further forced turns, even in a swarm.
+	var duration := 0.46 * minf(_hit_recovery, RiderMotion.recovery_seconds(1.0))
+	var start := _hit_elapsed
+	_hit_elapsed += delta
+	if start >= duration or not _input.is_locomotion_enabled():
+		return 0.0
+	var travel := smoothstep(0.0, duration, _hit_elapsed) - smoothstep(0.0, duration, start)
+	# Steering right is negative yaw. Opposing input arrests the shove
+	# immediately without damping the player's own turn or recentering later.
+	var counter := maxf(0.0, steer * signf(_hit_yaw))
+	return _hit_yaw * travel * (1.0 - counter)
+
+
 func _apply_steering(delta: float) -> void:
 	var air := _state == State.GLIDING
 	var axis := Vector3.UP if air else _ground_normal
@@ -1310,11 +1335,11 @@ func _apply_steering(delta: float) -> void:
 	var target_turn_rate := -steer * turn_rate_max if steering else 0.0
 	var turn_response := TURN_RESPONSE if steering else TURN_RELEASE_RESPONSE
 	_turn_rate = lerpf(_turn_rate, target_turn_rate, turn_response * delta)
-	var turn := _turn_rate * delta
+	var turn := _turn_rate * delta + _hit_turn(delta, steer) * air_scale
 
 	if absf(turn) > 0.0001:
 		_yaw += turn
-		_yaw_velocity = lerpf(_yaw_velocity, _turn_rate, 4.5 * delta)
+		_yaw_velocity = lerpf(_yaw_velocity, turn / delta, 4.5 * delta)
 	else:
 		var yaw_damp := YAW_DAMPING if steering else YAW_RELEASE_DAMPING
 		_yaw_velocity = lerpf(_yaw_velocity, 0.0, yaw_damp * delta)
@@ -1770,13 +1795,19 @@ func is_landing() -> bool:
 	return _landing_stabilize_timer > 0.0
 
 
-func play_hit_reaction() -> void:
-	_landing_stabilize_timer = LANDING_STABILIZE_DURATION
-	if _state != State.GROUNDED:
+func play_hit_reaction(strength := 1.0, hit_direction := Vector3.ZERO, charger_hit := false) -> void:
+	if not _piloted or _run_ended:
 		return
-	var anim := _get_anim_controller()
-	if anim != null:
-		anim.force_landing_reaction()
+	# Freeze the incoming direction in deck space before the nose starts turning.
+	var push := Vector3(hit_direction.x, 0.0, hit_direction.z).rotated(Vector3.UP, -_yaw).normalized()
+	if _rider_motion != null:
+		_rider_motion.hit(strength, push)
+	if strength < 0.5 or _hit_elapsed < _hit_recovery or push.is_zero_approx():
+		return
+	var angle := CHARGER_YAW_DEG if charger_hit else HIT_YAW_DEG * strength
+	_hit_yaw = deg_to_rad(angle) * push.x * smoothstep(MIN_STEER_SPEED, 7.0, get_horizontal_speed())
+	_hit_elapsed = 0.0
+	_hit_recovery = CHARGER_TURN_COOLDOWN if charger_hit else RiderMotion.recovery_seconds(strength)
 
 
 func _get_anim_controller() -> GliderAnimControllerScript:
@@ -1865,6 +1896,7 @@ func end_run(reason: String = "") -> void:
 	_clear_landing_feedback()
 	_end_reason = reason
 	_run_ended = true
+	_hit_recovery = 0.0
 	if reason == "death":
 		if _death_sequence != null and _death_sequence.has_method("begin"):
 			_death_sequence.begin(reason)
@@ -1885,6 +1917,7 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_hit_recovery = 0.0
 	_clear_landing_feedback()
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
@@ -1955,6 +1988,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_hit_recovery = 0.0
+	_pending_knockback = Vector3.ZERO
 	if _rider_motion != null:
 		_rider_motion.reset()
 	if _head_look != null:
@@ -1996,6 +2031,8 @@ func set_piloted(active: bool) -> void:
 	if active:
 		collision_layer = _saved_collision_layer
 	else:
+		_hit_recovery = 0.0
+		_pending_knockback = Vector3.ZERO
 		_clear_jump_input()
 		_clear_landing_feedback()
 		_crest_jump_timer = 0.0

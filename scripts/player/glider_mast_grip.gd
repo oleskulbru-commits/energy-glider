@@ -20,6 +20,9 @@ var _closed_fingers: Dictionary[int, Quaternion] = {}
 @onready var _right: Node3D = _pivot.get_node("Grip_R")
 @onready var _left_hand := get_skeleton().find_bone(&"mixamorig_LeftHand")
 @onready var _right_hand := get_skeleton().find_bone(&"mixamorig_RightHand")
+@onready var _right_fore := get_skeleton().get_bone_parent(_right_hand)
+@onready var _right_arm := get_skeleton().get_bone_parent(_right_fore)
+@onready var _right_shoulder := get_skeleton().get_bone_parent(_right_arm)
 
 
 func bind_pilot(pilot: GliderPlayer) -> void:
@@ -44,8 +47,39 @@ func _process_modification_with_delta(_delta: float) -> void:
 	# Work in the shared GliderRoot space to avoid losing precision far from spawn.
 	var rig := sk.get_parent() as Node3D
 	var to_skeleton := (rig.transform * sk.transform).affine_inverse() * _pivot.transform
+	var grip := to_skeleton * _right.position
+	var motion := _pilot._rider_motion if _pilot and _pilot.is_piloted() and not _pilot.is_run_ended() else null
 	_grip(sk, _left_hand, to_skeleton * _left.position, 1.0, to_skeleton.basis)
-	_grip(sk, _right_hand, to_skeleton * _right.position, -1.0, to_skeleton.basis)
+	if motion and motion.fingers_open > 0.0:
+		_release_hand(sk, grip, to_skeleton.basis, motion)
+	else:
+		_grip(sk, _right_hand, grip, -1.0, to_skeleton.basis)
+
+
+func _release_hand(sk: Skeleton3D, grip: Vector3, mast: Basis, motion: GliderPlayer.RiderMotion) -> void:
+	var free := motion.arm_release
+	# Peel off the moving bar through a bent elbow. Stop solving for
+	# the grip before the twisting chest takes it out of the arm's reach.
+	var peel := smoothstep(0.0, 0.39, free)
+	if peel < 1.0:
+		var shoulder := sk.get_bone_pose(_right_shoulder)
+		_grip(sk, _right_hand, grip, -1.0, mast)
+		sk.set_bone_pose(_right_shoulder, sk.get_bone_pose(_right_shoulder).interpolate_with(shoulder, peel))
+	# Keep the elbow folded near the ribs as the body falls away.
+	# The forearm leads the return to the bar.
+	var swing := smoothstep(0.10, 1.0, free)
+	_swing(sk, _right_arm, Vector3(50, 10, -24), Vector3(46, 6, 4), peel, swing)
+	_swing(sk, _right_fore, Vector3(2, 5, -82), Vector3(0, 3, -93), peel, swing * (1.0 - 0.65 * motion.reaching))
+	_swing(sk, _right_hand, Vector3(9, -33, 16), Vector3(10, -24, 8), peel, swing)
+	for finger in _closed_fingers:
+		var relaxed := sk.get_bone_rest(finger).basis.get_rotation_quaternion()
+		var pose := sk.get_bone_pose_rotation(finger)
+		sk.set_bone_pose_rotation(finger, pose.slerp(relaxed, 0.75 * motion.fingers_open))
+
+
+func _swing(sk: Skeleton3D, bone: int, released: Vector3, tucked: Vector3, peel: float, swing: float) -> void:
+	var target := Quaternion.from_euler(released.lerp(tucked, swing) * (PI / 180.0))
+	sk.set_bone_pose_rotation(bone, sk.get_bone_pose_rotation(bone).slerp(target, peel))
 
 
 func _grip(sk: Skeleton3D, hand_idx: int, grip: Vector3, side: float, mast: Basis) -> void:

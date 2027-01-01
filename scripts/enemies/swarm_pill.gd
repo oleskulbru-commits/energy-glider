@@ -1059,7 +1059,8 @@ func _apply_contact_damage() -> void:
 	var health := get_tree().get_first_node_in_group("player_health")
 	if health == null or not health.has_method("take_damage"):
 		return
-	health.take_damage(contact_damage)
+	# Damage scales with the run, so identify chargers separately for the stronger pushback.
+	health.take_damage(contact_damage, _target.global_position - global_position, is_in_group(&"charger_pill"))
 
 
 ## Horizontal shove (+ slight up) applied as velocity delta via GliderPlayer.queue_knockback.

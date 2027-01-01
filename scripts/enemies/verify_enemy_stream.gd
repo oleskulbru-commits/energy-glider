@@ -589,6 +589,7 @@ func _verify_leaper() -> void:
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
 		"Gliding through a leaping leaper should deal contact damage"
 	)
+	_fail_unless(health.last_hit_direction == Vector3.LEFT, "Contact should push Eve away from the leaper")
 	health.current = PlayerHealth.BASE_HEALTH
 	dummy.global_position = Vector3(0.0, 0.5, 0.0)
 	jumper.global_position = Vector3(0.4, 0.0, 0.0)

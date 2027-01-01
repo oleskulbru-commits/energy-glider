@@ -120,7 +120,6 @@ var _jump_elapsed := 0.0
 var _jump_entry_in_flight := false
 var _jump_entry_realtime := 0.0
 var _jump_from_boost_takeoff := false
-var _touchdown := false
 var _locomotion_crossfade_warm := false
 var _root_desync_elapsed := 0.0
 var _nested_exit_active := false
@@ -153,19 +152,6 @@ func _ready() -> void:
 	_brake_playback = _tree.get("parameters/body/brake/playback") as AnimationNodeStateMachinePlayback
 	if _root_playback != null:
 		_bootstrap_playback()
-
-
-func force_landing_reaction() -> void:
-	if _root_playback == null or _tree == null or _glider == null:
-		return
-	if not _glider.is_grounded():
-		return
-	_locomotion_crossfade_warm = false
-	_jump_root_lock = false
-	_touchdown = false
-	_apply_root_start(&"landing")
-	_root_state = &"landing"
-	_advance_animation_tree(0.0)
 
 
 func get_body_root_state() -> StringName:
@@ -219,7 +205,6 @@ func apply_boost_trigger_immediate() -> void:
 
 
 func reset_animation_state() -> void:
-	_touchdown = false
 	_snap_jump_entry = false
 	_snap_jump_charge_entry = false
 	_snap_boost_entry = false
@@ -547,8 +532,6 @@ func _apply_root_travel(state: StringName, xfade: float = ROOT_GROUND_XFADE) -> 
 		return
 	if _root_blend_target == state and _root_blend_time > 0.0:
 		return
-	if state == &"landing":
-		_touchdown = true
 	_root_playback.travel(state)
 	_root_blend_target = state
 	_root_blend_time = xfade
@@ -1260,9 +1243,8 @@ func _can_exit_landing() -> bool:
 	var length := _root_playback.get_current_length()
 	if length <= 0.0:
 		return false
-	# The knees start extending halfway through Eve_Land. Keep the whole
-	# reaction when the same clip is used for a hit or leads into boost.
-	var exit_time := length * 0.5 if _touchdown and not _glider.is_boost_active() else length - 0.05
+	# The knees start extending halfway through Eve_Land. Finish the full crouch before boost.
+	var exit_time := length - 0.05 if _glider.is_boost_active() else length * 0.5
 	return _root_playback.get_current_play_position() >= exit_time
 
 

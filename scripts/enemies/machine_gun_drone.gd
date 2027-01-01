@@ -201,7 +201,7 @@ func _deal_pass_damage() -> void:
 	if _pass_damage_dealt:
 		return
 	_pass_damage_dealt = true
-	DroneLaserBlastScript.apply_damage(get_tree(), PASS_DAMAGE, _target)
+	DroneLaserBlastScript.apply_damage(get_tree(), PASS_DAMAGE, _target, _charge_heading)
 
 
 func _begin_exit() -> void:

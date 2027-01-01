@@ -191,6 +191,7 @@ func _run_tests() -> void:
 	LevelRunScript.ensure(42)
 	_verify_boost_steering_harder()
 	_verify_steering_upgrade_scale()
+	_verify_hit_steering()
 	_verify_chase_camera_math()
 	_verify_landing_recovery()
 	await _verify_fall_pitch_moves_camera()
@@ -328,6 +329,56 @@ func _verify_boost_climb_target_speed() -> void:
 		boosted > cruise + 10.0,
 		"Boost climb escape should far exceed crawl (cruise %.2f boost %.2f)" % [cruise, boosted]
 	)
+
+
+func _verify_hit_steering() -> void:
+	_release_all_input()
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	var board := GliderScene.instantiate() as GliderPlayer
+	_get_input(board)
+	root.add_child(board)
+	# +X on a westbound deck points south. Check both the nose and actual travel.
+	var heading := -PI / 2.0
+	for side: float in [-1.0, 1.0]:
+		var push := Vector3.BACK * side
+		for ram: bool in [false, true]:
+			board.teleport_to(Vector3.ZERO, heading)
+			board.velocity = Vector3.LEFT * 25.0
+			GameSettings.preferences["reduced"] = side < 0.0
+			board.play_hit_reaction(1.0, push, ram)
+			for tick in 80:
+				if tick == 12:
+					board.play_hit_reaction(1.0, -push, true)
+				board._apply_steering(PHYSICS_DT)
+			var angle := rad_to_deg(board.get_yaw() - heading) * side
+			var expected := GliderPlayer.CHARGER_YAW_DEG if ram else GliderPlayer.HIT_YAW_DEG
+			_fail_unless(absf(angle - expected) < 0.05, "Unexpected impact deflection %.2f" % angle)
+			_fail_unless(board.velocity.dot(push) > 0.1 and board.velocity.length() <= 25.01,
+				"Impact should redirect travel without adding a second impulse")
+			var settled := board.get_yaw()
+			for tick in 30:
+				board._apply_steering(PHYSICS_DT)
+			_fail_unless(is_equal_approx(board.get_yaw(), settled), "Forced turn survived recovery")
+	for push: Vector3 in [Vector3.ZERO, Vector3.UP, Vector3.LEFT, Vector3.RIGHT]:
+		board.teleport_to(Vector3.ZERO, heading)
+		board.velocity = Vector3.LEFT * 25.0
+		board.play_hit_reaction(1.0, push, true)
+		for tick in 40:
+			board._apply_steering(PHYSICS_DT)
+		_fail_unless(is_equal_approx(board.get_yaw(), heading), "A square hit must not pick a side")
+	board.teleport_to(Vector3.ZERO, heading)
+	board.velocity = Vector3.LEFT * 25.0
+	board.play_hit_reaction(1.0, Vector3.BACK, true)
+	Input.action_press("steer_right")
+	board._apply_steering(PHYSICS_DT)
+	_fail_unless(board.get_yaw() < heading, "Countersteering must work on the first tick")
+	_release_all_input()
+	board.teleport_to(Vector3.ZERO, heading)
+	for tick in 30:
+		board._apply_steering(PHYSICS_DT)
+	_fail_unless(is_equal_approx(board.get_yaw(), heading), "Teleport retained an impact turn")
+	GameSettings.preferences["reduced"] = reduced
+	board.queue_free()
 
 
 func _verify_ground_boost_accel_rate() -> void:

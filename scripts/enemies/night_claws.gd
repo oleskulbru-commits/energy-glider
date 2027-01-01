@@ -409,7 +409,8 @@ func _try_hit_body_at_claw(body: Node3D, slot: ClawSlot) -> void:
 		return
 	var health := tree.get_first_node_in_group("player_health")
 	if health != null and health.has_method("take_damage"):
-		health.call("take_damage", damage)
+		var origin := Vector3(slot.xz.x, slot.ground_y, slot.xz.y)
+		health.call("take_damage", damage, body.global_position - origin)
 
 
 func _body_over_claw(body: Node3D, slot: ClawSlot) -> bool:

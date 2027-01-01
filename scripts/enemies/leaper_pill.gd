@@ -437,7 +437,7 @@ func _apply_landing_hit() -> void:
 		_apply_knockback()
 	var health := get_tree().get_first_node_in_group("player_health")
 	if health != null and health.has_method("take_damage"):
-		health.take_damage(amount)
+		health.take_damage(amount, player_pos - global_position)
 	_in_contact = true
 	_damage_timer = DAMAGE_INTERVAL_SEC
 

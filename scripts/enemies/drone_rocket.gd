@@ -312,7 +312,7 @@ func _try_air_hit_at(point: Vector3) -> bool:
 	_spent = true
 	var health := get_tree().get_first_node_in_group("player_health")
 	if health != null and health.has_method("take_damage"):
-		health.take_damage(DAMAGE)
+		health.take_damage(DAMAGE, _dir)
 	_spawn_explosion_at(point)
 	queue_free()
 	return true
@@ -367,7 +367,7 @@ func _detonate() -> void:
 			if flat.length() <= BLAST_RADIUS_M:
 				var health := get_tree().get_first_node_in_group("player_health")
 				if health != null and health.has_method("take_damage"):
-					health.take_damage(DAMAGE)
+					health.take_damage(DAMAGE, delta if not flat.is_zero_approx() else _dir)
 	_spawn_explosion_at(_impact)
 	queue_free()
 

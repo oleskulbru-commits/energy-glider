@@ -1,7 +1,7 @@
 extends SkeletonModifier3D
 
-## Physics drives the targets once per fixed tick. Pose changes are applied only
-## to the rider, before the leg, mast grip and camera-look modifiers run.
+## Physics drives the targets once per fixed tick. Shape the stance and
+## brace against the bar before leg IK plants the boots.
 
 # Scale sudden loads separately from the riding stance and airborne poses.
 const JOLT_SCALE := 0.4
@@ -21,13 +21,28 @@ var _hips_speed := Vector3.ZERO
 var _lean := Vector3.ZERO
 var _lean_speed := Vector3.ZERO
 var _brace := 0.0
+var _recoil := Vector3.ZERO
+var _recoil_speed := Vector3.ZERO
 var _head_level := Vector2.ZERO
+
+# All impacts share the same directional pose and regrip timing.
+var _hit_phase := 1.0
+var _hit_strength := 0.0
+var _hit_shift := Vector3.ZERO
+var _hit_turn := Vector3.ZERO
+var _slip := 0.0
+var _twist := 0.0
+var _catch := 0.0
+var arm_release := 0.0
+var reaching := 0.0
+var fingers_open := 0.0
 
 @onready var _hips := get_skeleton().find_bone(&"mixamorig_Hips")
 @onready var _spine := get_skeleton().find_bone(&"mixamorig_Spine")
 @onready var _chest := get_skeleton().find_bone(&"mixamorig_Spine2")
 @onready var _neck := get_skeleton().find_bone(&"mixamorig_Neck")
 @onready var _left_shoulder := get_skeleton().find_bone(&"mixamorig_LeftShoulder")
+@onready var _left_arm := get_skeleton().find_bone(&"mixamorig_LeftArm")
 @onready var _right_shoulder := get_skeleton().find_bone(&"mixamorig_RightShoulder")
 @onready var _board: Node3D = $"../../../GliderBoard"
 @onready var _left_mark: Node3D = _board.get_node("Foot_L")
@@ -57,7 +72,54 @@ func reset() -> void:
 	_lean = Vector3.ZERO
 	_lean_speed = Vector3.ZERO
 	_brace = 0.0
+	_recoil = Vector3.ZERO
+	_recoil_speed = Vector3.ZERO
 	_head_level = Vector2.ZERO
+	_hit_phase = 1.0
+	_sample_hit()
+
+
+static func recovery_seconds(strength: float) -> float:
+	return lerpf(1.02, 1.24, inverse_lerp(0.5, 1.0, clampf(strength, 0.5, 1.0)))
+
+
+func hit(strength: float, push: Vector3) -> void:
+	# Glancing blows and burn ticks only jolt the torso. A volley must
+	# never rewind the reach or leave Eve riding one-handed indefinitely.
+	if _hit_phase < 1.0:
+		return
+	if strength < 0.5 or GameSettings.preferences.get("reduced", false):
+		var jolt := Vector3(4.0 * push.z, -1.6 * push.x, -4.0 * push.x)
+		if push.is_zero_approx():
+			jolt = Vector3(-3.2, -1.6, -4.0)
+		_recoil_speed = (_recoil_speed + jolt * clampf(strength, 0.0, 0.4)).limit_length(6.0)
+		return
+	if push.is_zero_approx():
+		push = Vector3.RIGHT
+	# Blend four poses by the incoming shove. The planted lead hand makes
+	# the reach asymmetric. +X is the open side, -X the mast, +Z the nose.
+	var side := absf(push.x) / (absf(push.x) + absf(push.z))
+	var across := Vector3(0.155, -0.16, 0.015) if push.x > 0.0 else Vector3(-0.01, -0.11, 0.0)
+	var along := Vector3(0.03, -0.15, 0.025) if push.z > 0.0 else Vector3(0.02, -0.11, -0.025)
+	var roll := Vector3(0.10, -0.90, -0.55) if push.x > 0.0 else Vector3(0.0, -0.34, 0.38)
+	var pitch := Vector3(0.56, -0.26, -0.06) if push.z > 0.0 else Vector3(-0.48, -0.58, 0.08)
+	_hit_shift = along.lerp(across, side)
+	_hit_turn = pitch.lerp(roll, side)
+	_hit_strength = clampf(strength, 0.5, 1.0)
+	_hit_phase = 0.0
+
+
+func _sample_hit() -> void:
+	var t := _hit_phase
+	var weight := lerpf(0.38, 1.0, _hit_strength)
+	# The pelvis goes first. The trailing shoulder keeps travelling after
+	# the lead arm takes the load, then the knees absorb the catch.
+	_slip = smoothstep(0.0, 0.23, t) * (1.0 - smoothstep(0.31, 0.76, t)) * weight
+	_twist = smoothstep(0.03, 0.32, t) * (1.0 - smoothstep(0.4, 0.8, t)) * weight
+	_catch = smoothstep(0.57, 0.78, t) * (1.0 - smoothstep(0.78, 1.0, t)) * weight
+	arm_release = smoothstep(0.015, 0.37, t) * (1.0 - smoothstep(0.43, 0.82, t))
+	reaching = smoothstep(0.37, 0.61, t) * (1.0 - smoothstep(0.61, 0.82, t))
+	fingers_open = smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(0.80, 0.89, t))
 
 
 func _on_jumped() -> void:
@@ -80,6 +142,9 @@ func _on_landed(approach: float) -> void:
 
 
 func step(delta: float, clearance: float) -> void:
+	if _hit_phase < 1.0:
+		_hit_phase = minf(1.0, _hit_phase + delta / recovery_seconds(_hit_strength))
+		_sample_hit()
 	var velocity := _glider.velocity
 	var deck := _glider.get_deck_world_basis()
 	var pitch := asin(clampf(deck.z.y, -1.0, 1.0))
@@ -137,6 +202,12 @@ func step(delta: float, clearance: float) -> void:
 	_hips_shift += _hips_speed * delta
 	_lean_speed = _spring(_lean, _lean_speed, tilt, 11.0, 0.78, delta)
 	_lean += _lean_speed * delta
+	if _recoil_speed != Vector3.ZERO or _recoil != Vector3.ZERO:
+		_recoil_speed = _spring(_recoil, _recoil_speed, Vector3.ZERO, 14.0, 0.61, delta)
+		_recoil += _recoil_speed * delta
+		if _recoil.length_squared() + _recoil_speed.length_squared() < 0.000001:
+			_recoil = Vector3.ZERO
+			_recoil_speed = Vector3.ZERO
 	_brace = lerpf(_brace, 0.065 * sail_pull + 0.035 * extension * pace, 1.0 - exp(-10.0 * delta))
 	_head_level = _head_level.lerp(Vector2(pitch, -bank).limit_length(0.5) * 0.33, 1.0 - exp(-9.0 * delta))
 
@@ -160,16 +231,21 @@ func _process_modification_with_delta(_delta: float) -> void:
 	# Eve_Forward_To_Boost rolls the rear boot onto its ball. Follow the
 	# animated joint through crossfades so Eve_Boost owns the full crouch.
 	var weight := 1.0 - _rear_heel_lift(sk)
+	var axes := to_rider.basis.orthonormalized()
+	var board_axes := deck.basis.orthonormalized()
+	if _recoil != Vector3.ZERO:
+		_turn(sk, _spine, axes * _recoil * 0.55)
+		_turn(sk, _chest, axes * _recoil * 0.45)
+	if _hit_phase < 1.0:
+		_stumble(sk, board_axes, weight)
 	if weight == 0.0:
 		return
-	var axes := to_rider.basis.orthonormalized()
 	var hips := sk.get_bone_global_pose(_hips)
 	hips.origin += axes * _hips_shift * weight
 	# A tilted pelvis loads the downhill knee more heavily.
 	var roll := -0.09 * _hips_shift.x / 0.05 * weight
 	hips.basis = Basis(axes.z, roll) * hips.basis
 	sk.set_bone_global_pose(_hips, hips)
-	var board_axes := deck.basis.orthonormalized()
 	var fold := _balance_over_boots(sk, board_axes, weight)
 	# On near-straight legs, bring the pelvis inside each ankle's reach.
 	_fit_leg(sk, _left_ankle, _left_foot.position)
@@ -181,6 +257,31 @@ func _process_modification_with_delta(_delta: float) -> void:
 	_turn(sk, _right_shoulder, axes.y * (_brace - _lean.y * 0.25) * weight)
 	var level := axes * Vector3(_head_level.x - _lean.x * 0.55, 0.0, _head_level.y - _lean.z * 0.55)
 	_turn(sk, _neck, level * weight - board_axes.z * fold * 0.65)
+
+
+func _stumble(sk: Skeleton3D, deck: Basis, weight: float) -> void:
+	# The lead shoulder draws close to the bar during the first push off
+	# and in a deep carve. Shorten the movement to keep the elbow bent.
+	var arm := sk.get_bone_global_pose(_left_arm)
+	var space := (_left_foot.position - arm.origin).dot(deck.z)
+	var room := lerpf(0.45, 1.0, smoothstep(0.16, 0.43, space))
+	var hips := sk.get_bone_global_pose(_hips)
+	var slide := _hit_shift * _slip * room
+	var lean := _hit_turn * Vector3(_slip, _twist, _slip) * room
+	# A second, shallower knee bend absorbs the weight as the glove closes.
+	hips.origin += deck * (slide + Vector3.DOWN * 0.06 * _catch) * weight
+	sk.set_bone_global_pose(_hips, hips)
+	# Carry the lead shoulder with the chest but keep its original elbow
+	# plane and wrist orientation for the grip solver, especially in a tuck.
+	var support := arm.basis
+	var recover := Vector3(0.14 - 0.25 * _hit_turn.x, 0.0, -0.25 * _hit_turn.z)
+	var wrench := deck * (lean + recover * _catch)
+	_turn(sk, _spine, wrench * 0.48)
+	_turn(sk, _chest, wrench * 0.52)
+	arm = sk.get_bone_global_pose(_left_arm)
+	arm.basis = support
+	sk.set_bone_global_pose(_left_arm, arm)
+	_turn(sk, _neck, deck * (Vector3(0.18 * _twist, 0.0, 0.0) - lean * Vector3(0.3, 0.62, 0.29)))
 
 
 func _rear_heel_lift(sk: Skeleton3D) -> float:

@@ -44,9 +44,16 @@ func _verify_damage_heal_clamp() -> void:
 	var health := PlayerHealthScript.new()
 	var dealt := {"n": 0}
 	health.damaged.connect(func(amount: int) -> void: dealt["n"] = amount)
-	health.take_damage(2)
+	health.take_damage(2, Vector3.LEFT * 4.0)
 	_fail_unless(dealt["n"] == 2, "damaged signal should emit dealt amount")
 	_fail_unless(health.get_current() == 48, "Health should be 48 after take_damage(2)")
+	_fail_unless(health.last_hit_direction == Vector3.LEFT, "Damage should carry the incoming direction")
+	health.invulnerable = true
+	health.take_damage(2, Vector3.RIGHT)
+	_fail_unless(health.last_hit_direction == Vector3.LEFT, "Blocked hits should not replace the last impact")
+	health.invulnerable = false
+	health.take_damage(2)
+	_fail_unless(health.last_hit_direction.is_zero_approx(), "Burn ticks must not inherit an earlier direction")
 	health.free()
 
 

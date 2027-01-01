@@ -471,6 +471,7 @@ func _verify_laser_rework() -> void:
 		_fail_unless(fireball != null and is_equal_approx(fireball.scale.x, 12.2),
 			"The laser strike should use a 12.2 m fireball billboard")
 	_fail_unless(health.current == 15, "Laser pulse should deal 35 damage on impact")
+	_fail_unless(health.last_hit_direction.is_equal_approx(Vector3.RIGHT), "Laser hit lost its travel direction")
 	_fail_unless(blast.is_finished(), "Laser pulse should finish after impact")
 	blast.advance(DroneLaserBlast.IMPACT_FLASH_SEC)
 	var afterglow := (blast.get_node("TravelLight") as OmniLight3D).light_energy
@@ -1258,6 +1259,7 @@ func _verify_machine_gun_drone() -> void:
 	mg._try_pass_damage()
 	_fail_unless(bool(mg.get("_pass_damage_dealt")), "Pass damage should hit when cube overlaps player")
 	_fail_unless(health.get_current() == 35, "Pass-by should deal 15 damage once")
+	_fail_unless(health.last_hit_direction == Vector3.RIGHT, "Gun pass should push along the charge heading")
 	mg.set("_pass_damage_dealt", false)
 	health.reset_full()
 	mg.global_position = Vector3(10.0, 0.0, 0.0)
@@ -1546,14 +1548,25 @@ func get_glider() -> Node3D:
 	root.add_child(hit_rocket)
 	hit_rocket.launch_to_air_point(origin, impact)
 	elapsed = 0.0
+	var previous := origin
 	while elapsed < loop_limit:
 		if bool(hit_rocket.get("_spent")):
 			break
+		previous = hit_rocket.global_position
 		hit_rocket._physics_process(step)
 		elapsed += step
 	_fail_unless(bool(hit_rocket.get("_spent")), "Air rocket should detonate when player is in blast radius")
 	_fail_unless(hit_health.current < before, "Air rocket should damage player on hit")
+	_fail_unless(hit_health.last_hit_direction.dot(previous.direction_to(hit_rocket.global_position)) > 0.999,
+		"Air rocket should push along its final approach")
 	hit_rocket.queue_free()
+	var ground_rocket := DroneRocketScript.new()
+	root.add_child(ground_rocket)
+	ground_rocket.launch_from_drone(origin, impact)
+	hit_player.global_position = impact + Vector3.LEFT
+	ground_rocket._detonate()
+	_fail_unless(hit_health.last_hit_direction.is_equal_approx(Vector3.LEFT),
+		"Ground rocket should push away from the blast centre")
 	hit_rig.queue_free()
 
 
