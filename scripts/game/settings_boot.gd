@@ -6,6 +6,12 @@ const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
 var _filter := ColorRect.new()
 
 
+func _enter_tree() -> void:
+	# Opt in on the glider only. Keep the HUD, streamed world and combat
+	# effects on their existing update paths.
+	get_tree().root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+
 func _ready() -> void:
 	GameSettingsScript.apply()
 	GameSettingsScript.load_preferences()

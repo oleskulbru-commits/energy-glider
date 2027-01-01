@@ -1,6 +1,6 @@
 extends SceneTree
 
-## godot --headless --fixed-fps 60 --script res://scripts/player/verify_glider_camera.gd
+## godot --headless --fixed-fps 120 --script res://scripts/player/verify_glider_camera.gd
 const RigScene := preload("res://scenes/player/player_rig.tscn")
 const Pellet := preload("res://scenes/weapons/shotgun_pellet.tscn")
 const DT := 1.0 / 60.0
@@ -16,6 +16,7 @@ class Floor extends TerrainManager:
 	var landscape := Vector3.ZERO
 	var samples := 0
 	var gap := false
+	var crest := Vector3.INF
 
 	func _ready() -> void:
 		stream_chunks = false
@@ -26,6 +27,8 @@ class Floor extends TerrainManager:
 
 	func sample_height(_x: float, z: float) -> float:
 		probes += 1
+		if crest.is_finite():
+			return crest.y - GliderPhysics.BASE_HEIGHT + clampf((crest.z - z) * 0.5, -2.0, 0.9)
 		return -200.0 if gap and z >= 3.0 else 0.0
 
 
@@ -42,7 +45,7 @@ func _check(ok: bool, message: String) -> void:
 func _run() -> void:
 	GameSettings.preferences.merge({"shake": true, "reduced": false, "fov": 78.0}, true)
 	for child in rig.get_children():
-		if child.name not in [&"Glider", &"GliderInput", &"PlayerHealth", &"PlayerDamageFeedback"]:
+		if child.name not in [&"Glider", &"GliderInput", &"GliderHUD", &"PlayerHealth", &"PlayerDamageFeedback"]:
 			child.free()
 	rig.get_node("Glider/HoverboardAudio").free()
 	root.add_child(rig)
@@ -55,11 +58,14 @@ func _run() -> void:
 	var velocity := board.velocity
 	_check_drive()
 	_check_turn_and_aim()
+	_check_recenter()
 	_check_air()
 	_check_impacts()
 	_check_framing()
+	_check_crest()
 	_check_preferences()
 	_check(board.global_transform == start and board.velocity == velocity, "Camera moved the board")
+	await _check_interpolation()
 	rig.free()
 	if not failed:
 		print("Glider camera verification passed.")
@@ -68,6 +74,64 @@ func _run() -> void:
 
 func _arm() -> Vector3:
 	return cam.global_position - board.global_position - Vector3.UP * cam.pivot_height
+
+
+func _check_crest() -> void:
+	var floor := Floor.new()
+	root.add_child(floor)
+	floor.crest = board.global_position
+	var rest := _reset()
+	cam.speed_shake_enabled = false
+	# The lens still clears the lip and velocity is level, but the ground ahead drops.
+	var early := _cross(floor, 1)
+	_check(early.y > rest.y and early.angle_to(rest) < deg_to_rad(0.5), "Missing gentle lift before crest")
+	_reset()
+	cam.follow(board, 0.0, Vector3.BACK * CRUISE, DT, false, floor)
+	_check(_arm().is_equal_approx(rest), "Airborne camera chased a drop below the board")
+	floor.free()
+
+
+func _check_interpolation() -> void:
+	rig.set_physics_process(false)
+	board.set_physics_process(false)
+	board.freeze = true
+	await process_frame
+	_check(board.is_physics_interpolated_and_enabled() and cam.is_physics_interpolated_and_enabled()
+			and not rig.is_physics_interpolated_and_enabled(), "Interpolation must stay local to the glider")
+	cam.speed_shake_enabled = false
+	_reset()
+	cam.set_orbit_hold(true)
+	var hud := rig.get_node("GliderHUD") as GliderHUD
+	var start := board.global_position
+	board.get_global_transform_interpolated()
+	await physics_frame
+	for mouse in [true, false]:
+		var before := cam.get_follow_yaw()
+		board.position.x += 0.4
+		if mouse:
+			cam.apply_look_input(90.0, 0.0)
+		else:
+			cam.apply_stick_input(Vector2(-0.7, 0.6), DT)
+		var heading := cam.get_forward_flat()
+		_ride(1)
+		await process_frame
+		var view := cam.get_camera_transform()
+		var shown := board.get_global_transform_interpolated().origin
+		var forward := MathUtil.horizontal(-view.basis.z).normalized()
+		_check(before != cam.get_follow_yaw() and forward.distance_to(heading) < 0.0001,
+				"Displayed look lagged the weapon heading")
+		_check(view.basis.is_equal_approx(cam.global_basis), "Look pitch took an extra tick")
+		_check((view.origin - shown).is_equal_approx(cam.global_position - board.global_position),
+				"Turning broke glider and camera synchronization")
+		var point := cam.unproject_position(shown + Vector3.UP * cam.look_height)
+		_check(hud._player_reticle_screen_anchor().screen_pos.is_equal_approx(point), "Reticle led the rider")
+		await physics_frame
+	board.teleport_to(start + Vector3.RIGHT * 500.0, 1.2)
+	rig.snap_camera_now()
+	await process_frame
+	_check(cam.get_camera_transform().is_equal_approx(cam.global_transform)
+			and board.get_global_transform_interpolated().origin.is_equal_approx(board.global_position),
+			"Interpolated across a teleport")
 
 
 func _ride(ticks: int, speed := CRUISE, up := 0.0, grounded := true) -> Vector3:
@@ -131,6 +195,40 @@ func _check_turn_and_aim() -> void:
 	cam.set_orbit_hold(false)
 
 
+func _check_recenter() -> void:
+	_reset()
+	# Look past 180 degrees and up. The shorter way home crosses the yaw wrap.
+	cam.apply_look_input(1650.0, -150.0)
+	var glance := cam.get_look_offset(0.0)
+	_ride(179)
+	_check(cam.get_look_offset(0.0) == glance, "Auto-center started before three seconds")
+	var previous := glance
+	var last_step := Vector2.ZERO
+	for i in 150:
+		_ride(1)
+		var offset := cam.get_look_offset(0.0)
+		var step := previous - offset
+		_check(offset.x >= 0.0 and offset.y <= 0.0 and offset.length() <= previous.length() + 0.00001,
+				"Auto-center overshot or turned the long way")
+		_check(absf(step.x) < deg_to_rad(2.1) and absf(step.y) < deg_to_rad(0.81),
+				"Auto-center exceeded the turn limits")
+		_check(step.distance_to(last_step) < deg_to_rad(0.16), "Auto-center snapped in or out")
+		previous = offset
+		last_step = step
+	_check(previous.length() < deg_to_rad(0.1), "Auto-center failed to settle")
+
+	cam.apply_look_input(620.0, 0.0)
+	_ride(205)
+	cam.apply_stick_input(Vector2.RIGHT, DT)
+	var heading := cam.get_follow_yaw()
+	_ride(30)
+	_check(cam.get_follow_yaw() == heading, "Stick input failed to interrupt auto-center")
+	cam.set_orbit_hold(true)
+	_ride(200)
+	_check(cam.get_follow_yaw() == heading, "Auto-center fought held aim")
+	cam.set_orbit_hold(false)
+
+
 func _check_air() -> void:
 	var rest := _reset()
 	var launch := _ride(5, CRUISE, 4.0, false)
@@ -145,6 +243,20 @@ func _check_air() -> void:
 	board.landed.emit(14.0)
 	_check(_ride(3).y < rest.y - 0.09, "Heavy touchdown missing compression")
 	_check(_ride(60).distance_to(rest) < 0.001, "Landing kick persisted")
+
+	# Cover both initial contact and the later handoff from descent to cruise.
+	_ride(90, CRUISE, -14.0, false)
+	var previous := asin(-cam.global_basis.z.y)
+	var last_step := 0.0
+	board.landed.emit(14.0)
+	for i in 90:
+		_ride(1)
+		var pitch := asin(-cam.global_basis.z.y)
+		var step := pitch - previous
+		_check(absf(step - last_step) < deg_to_rad(0.16), "Sharp pitch change during landing recovery")
+		previous = pitch
+		last_step = step
+	_check(_ride(120).distance_to(rest) < 0.01, "Hard landing left a pitch offset")
 
 
 func _check_impacts() -> void:

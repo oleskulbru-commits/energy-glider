@@ -1960,6 +1960,7 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	angular_velocity = Vector3.ZERO
 	var xf := Transform3D(Basis.from_euler(Vector3(0.0, yaw, 0.0)), world_pos)
 	global_transform = xf
+	reset_physics_interpolation()
 	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
 	if sand != null and sand.is_node_ready():
 		sand.reset_wind()

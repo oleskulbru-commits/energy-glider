@@ -129,7 +129,7 @@ func _feedback(delta: float) -> void:
 
 func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, target: ChargeTarget,
 		charge_icon_alpha: float) -> void:
-	var point := board.global_position + Vector3.UP * 1.05
+	var point := board.get_global_transform_interpolated().origin + Vector3.UP * 1.05
 	visible = not board.is_run_ended() and camera != null and not camera.is_position_behind(point)
 	if not visible:
 		_anchor_x = NAN

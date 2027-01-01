@@ -1360,7 +1360,7 @@ func _player_reticle_screen_anchor() -> Dictionary:
 			_camera = _rig.get_node_or_null("Glider/Camera3D") as GliderCamera
 	if _camera == null:
 		return {"screen_pos": fallback, "valid": false}
-	var world_pos := _player.global_position + Vector3(0.0, _camera.look_height, 0.0)
+	var world_pos := _player.get_global_transform_interpolated().origin + Vector3.UP * _camera.look_height
 	if _camera.is_position_behind(world_pos):
 		return {"screen_pos": fallback, "valid": false}
 	return {"screen_pos": _camera.unproject_position(world_pos), "valid": true}

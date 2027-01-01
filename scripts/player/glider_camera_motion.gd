@@ -7,6 +7,9 @@ const BOOST_BANK := deg_to_rad(2.5)
 const BOOST_REACH := 0.64 # At 12 degrees, dropping 15 cm puts the 6 m boom at 6.6 m.
 const BOOST_DROP := 0.15
 const IMPACT_RATE := 18.0
+const LAND_DIP_M := 0.12
+const LAND_COMPRESS_SEC := 0.07
+const LAND_SETTLE_SEC := 0.24
 const DAMPING := 10.0
 const FREQUENCY := 9.0
 const STIFFNESS := DAMPING * DAMPING + FREQUENCY * FREQUENCY
@@ -27,6 +30,8 @@ var _sway := Vector3.ZERO
 var _rate := Vector3.ZERO
 var _hit := Vector3.ZERO
 var _hit_rate := Vector3.ZERO
+var _land_depth := 0.0
+var _land_time := 0.0
 var _scrape := Vector3.ZERO
 var _scrape_phase := 0.0
 
@@ -49,14 +54,35 @@ func reset_follow(speed: float, yaw: float, grounded: bool, boosting: bool, aimi
 func clear_impacts() -> void:
 	_hit = Vector3.ZERO
 	_hit_rate = Vector3.ZERO
+	_land_depth = 0.0
+	_land_time = 0.0
 	_scrape = Vector3.ZERO
 	_scrape_phase = 0.0
 
 
 func kick(direction: Vector3, strength: float) -> void:
-	# All blasts in a chain share one bounded spring, including landing impacts.
+	# All blasts in a chain share one bounded spring.
 	if strength > 0.0 and not direction.is_zero_approx():
 		_hit_rate = (_hit_rate + direction.normalized() * strength * 5.6).limit_length(6.0)
+
+
+func land(strength: float) -> void:
+	if strength > 0.0:
+		_land_depth = LAND_DIP_M * strength
+		_land_time = 0.0
+
+
+func step_landing(dt: float) -> float:
+	if _land_depth == 0.0:
+		return 0.0
+	_land_time += dt
+	var end := LAND_COMPRESS_SEC + LAND_SETTLE_SEC
+	if _land_time >= end:
+		_land_depth = 0.0
+		return 0.0
+	var dip := smoothstep(0.0, LAND_COMPRESS_SEC, _land_time)
+	var release := smoothstep(LAND_COMPRESS_SEC, end, _land_time)
+	return _land_depth * (dip - release) * (1.0 - aim)
 
 
 func scrape(normal: Vector3, slide_speed: float) -> void:

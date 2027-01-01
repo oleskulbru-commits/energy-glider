@@ -130,6 +130,8 @@ func _setup_plumes() -> void:
 	_plume_material.shader = PLUME_SHADER
 	_plumes.name = "CrestPlumes"
 	_plumes.top_level = true
+	# Slots are reassigned to different ridges during render updates.
+	_plumes.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_plumes.multimesh = batch
 	_plumes.material_override = _plume_material
 	_plumes.extra_cull_margin = 115.0

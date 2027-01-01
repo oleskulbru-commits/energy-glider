@@ -54,16 +54,18 @@ const TERRAIN_BUFFER_SPEED := 22.0
 const MOUSE_YAW_SENSITIVITY := 0.0022
 const MOUSE_PITCH_SENSITIVITY := 0.0018
 const MAX_LOOK_PITCH_DEG := 35.0
-const LOOK_OFFSET_SPRING := 8.0
-const LOOK_OFFSET_DAMPING := 6.0
 const LOOK_RECENTER_DELAY := 3.0
-const LOOK_RECENTER_RAMP_TIME := 1.4
-const LOOK_STEER_RECENTER_SCALE := 0.45
-const LOOK_SPEED_RECENTER_REF := 18.0
+const LOOK_RECENTER_RAMP_TIME := 0.46
+const LOOK_RECENTER_LAG := 0.12
+const LOOK_RECENTER_YAW_SPEED := deg_to_rad(125.0)
+const LOOK_RECENTER_PITCH_SPEED := deg_to_rad(48.0)
 const TERRAIN_PROBE_STEP := 1.5
 const TERRAIN_LEAD_SEC := 0.16
 const TERRAIN_MAX_LEAD := 6.0
-const TERRAIN_RISE_RATE := 20.0
+const CREST_GROUND_WEIGHT := 0.51
+const CREST_MAX_DROP := 0.58
+const TERRAIN_RISE_RATE := 9.0
+const TERRAIN_STEEP_RISE_RATE := 20.0
 const TERRAIN_RETURN_RATE := 5.0
 const TERRAIN_RISE_SPEED := deg_to_rad(108.0)
 const TERRAIN_RETURN_SPEED := deg_to_rad(45.0)
@@ -79,6 +81,7 @@ var _board: GliderPlayer
 var _last_pivot := Vector3.INF
 var _orbit_yaw := 0.0
 var _orbit_initialized := false
+var _manual_look := Vector2.ZERO
 var _look_pitch_offset := 0.0
 var _terrain_pitch := -PI / 2.0
 var _look_idle_time := 0.0
@@ -140,7 +143,10 @@ func follow(
 
 	var riding := not _board or (target == _board and not _board.is_run_ended())
 	var boosting := riding and _board != null and _board.is_boost_active()
-	var reset_motion := snap or not riding or reduced_motion or pivot.distance_squared_to(_last_pivot) > 64.0
+	var cut := snap or pivot.distance_squared_to(_last_pivot) > 64.0
+	var reset_motion := cut or not riding or reduced_motion
+	var previous_pivot := _last_pivot
+	var previous_view := global_transform
 	_last_pivot = pivot
 	_update_landing_recovery(grounded, delta, snap)
 
@@ -179,17 +185,22 @@ func follow(
 					_distance, view_weight * (1.0 - _motion.aim), delta)
 		else:
 			_framing.reset()
+	var compression := 0.0
 	if reset_motion or not impact_shake_enabled:
 		_motion.clear_impacts()
 	else:
 		arm += _motion.step_impacts(delta, boom_forward)
+		compression = _motion.step_landing(delta)
+		arm.y -= compression
 	if terrain_manager != null:
-		arm = _clear_terrain(terrain_manager, pivot, arm, boom_pitch, velocity, delta, snap)
+		arm = _clear_terrain(terrain_manager, pivot, arm, boom_pitch, velocity, delta, snap, grounded and riding)
 	else:
 		_terrain_pitch = -PI / 2.0
 	global_position = _enforce_camera_floor(pivot + arm, terrain_manager)
 
-	var look_target := pivot + Vector3(0.0, look_height, 0.0)
+	# Carry the focus down with most of the suspension travel. The rider
+	# still feels the impact without throwing the horizon upwards.
+	var look_target := pivot + Vector3.UP * (look_height - 0.65 * compression)
 	if terrain_manager != null and terrain_manager.home_hangar:
 		_clear_hangar(terrain_manager, look_target)
 	look_at(look_target, Vector3.UP)
@@ -198,11 +209,35 @@ func follow(
 	var cruise := GliderPhysics.cruise_speed_for(speed_bonus)
 	_apply_handheld_offset(delta, speed, snap, cruise)
 	_apply_impact_offset(delta, snap)
+	if cut:
+		reset_physics_interpolation()
+	elif not _manual_look.is_zero_approx() and is_physics_interpolated_and_enabled():
+		_apply_live_look(previous_view, previous_pivot, pivot, terrain_manager)
+	_manual_look = Vector2.ZERO
 
 	var speed_t := clampf(speed / cruise, 0.0, 1.0)
 	var fov_t := 1.0 if snap else 1.0 - exp(-FOV_RATE * delta)
 	_fov_blend = lerpf(_fov_blend, speed_t, fov_t)
 	fov = camera_fov + camera_fov_speed_boost * _fov_blend + boost_fov_degrees * _motion.boost + _framing.extra_fov
+
+
+## Apply deliberate look input to both interpolation endpoints. The weapon
+## already uses this tick's orbit. Keep interpolating travel with the board.
+func _apply_live_look(previous: Transform3D, anchor: Vector3, pivot: Vector3, terrain: TerrainManager) -> void:
+	var current_view := global_transform
+	if is_zero_approx(_manual_look.y):
+		# A horizontal turn should still ease over a crest.
+		var turn := Basis(Vector3.UP, _manual_look.x)
+		previous = Transform3D(turn * previous.basis, anchor + turn * (previous.origin - anchor))
+	else:
+		# Use the pitch that actually cleared the terrain, including its limits.
+		previous = current_view.translated(anchor - pivot)
+	previous.origin = _enforce_camera_floor(previous.origin, terrain)
+	global_transform = previous
+	if terrain != null and terrain.home_hangar:
+		_clear_hangar(terrain, anchor + Vector3.UP * look_height)
+	reset_physics_interpolation()
+	global_transform = current_view
 
 
 ## The player can orbit and zoom under a solid roof. Shorten the boom along
@@ -235,7 +270,7 @@ func wall_contact(normal: Vector3, impact: float, slide: Vector3) -> void:
 
 func _landing(approach: float) -> void:
 	if impact_shake_enabled and not reduced_motion:
-		_motion.kick(Vector3.DOWN, smoothstep(3.0, 14.0, approach))
+		_motion.land(smoothstep(3.0, 14.0, approach))
 
 
 func get_impact_trauma() -> float:
@@ -290,6 +325,7 @@ func _rotate_view(yaw_delta: float, pitch_delta: float) -> void:
 	if not _mouse_look_enabled:
 		return
 	_look_idle_time = 0.0
+	var previous_pitch := _look_pitch_offset
 	_orbit_yaw -= yaw_delta
 	_look_pitch_offset += pitch_delta
 	var rest_pitch := _rest_pitch()
@@ -299,6 +335,7 @@ func _rotate_view(yaw_delta: float, pitch_delta: float) -> void:
 		rest_pitch - max_pitch,
 		rest_pitch + max_pitch
 	)
+	_manual_look += Vector2(-yaw_delta, _look_pitch_offset - previous_pitch)
 
 
 func set_orbit_hold(held: bool) -> void:
@@ -316,6 +353,7 @@ func is_mouse_look_enabled() -> bool:
 
 
 func snap_follow_yaw(yaw: float) -> void:
+	_manual_look = Vector2.ZERO
 	_orbit_yaw = yaw
 	_look_pitch_offset = _rest_pitch()
 	_look_idle_time = 0.0
@@ -327,6 +365,7 @@ func request_hard_snap() -> void:
 
 
 func reset_follow_state() -> void:
+	_manual_look = Vector2.ZERO
 	_last_pivot = Vector3.INF
 	_motion.reset_follow(0.0, 0.0, true, false, false)
 	_motion.clear_impacts()
@@ -350,23 +389,22 @@ func _update_orbit_recenter(body_yaw: float, delta: float) -> void:
 	if _look_idle_time < LOOK_RECENTER_DELAY:
 		return
 
-	var rest_pitch := _rest_pitch()
-	var yaw_error := absf(angle_diff(_orbit_yaw, body_yaw))
-	var pitch_error := absf(_look_pitch_offset - rest_pitch)
-	if yaw_error < 0.001 and pitch_error < 0.001:
+	var yaw_error := angle_diff(_orbit_yaw, body_yaw)
+	var pitch_error := _rest_pitch() - _look_pitch_offset
+	if is_zero_approx(yaw_error) and is_zero_approx(pitch_error):
 		_orbit_yaw = body_yaw
-		_look_pitch_offset = rest_pitch
+		_look_pitch_offset = _rest_pitch()
 		return
 
-	var ramp := clampf(
-		(_look_idle_time - LOOK_RECENTER_DELAY) / LOOK_RECENTER_RAMP_TIME,
-		0.0,
-		1.0
-	)
-	var rate := lerpf(LOOK_OFFSET_SPRING * 0.35, LOOK_OFFSET_SPRING, ramp)
-	var t := clampf(rate * delta, 0.0, 1.0)
-	_orbit_yaw = lerp_angle(_orbit_yaw, body_yaw, t)
-	_look_pitch_offset = lerpf(_look_pitch_offset, rest_pitch, t)
+	# Use one return time so a diagonal glance settles on both axes together.
+	# Large turns approach the speed limits. Small corrections ease to rest.
+	var ramp := smoothstep(0.0, LOOK_RECENTER_RAMP_TIME, _look_idle_time - LOOK_RECENTER_DELAY)
+	var yaw_time := yaw_error / LOOK_RECENTER_YAW_SPEED
+	var pitch_time := pitch_error / LOOK_RECENTER_PITCH_SPEED
+	var response := sqrt(LOOK_RECENTER_LAG * LOOK_RECENTER_LAG + yaw_time * yaw_time + pitch_time * pitch_time)
+	var t := 1.0 - exp(-ramp * delta / response)
+	_orbit_yaw += yaw_error * t
+	_look_pitch_offset += pitch_error * t
 
 
 func _rest_pitch() -> float:
@@ -503,9 +541,12 @@ func _update_fall_pitch(descent_speed: float, grounded: bool, delta: float) -> v
 			fall_pitch_speed_ref
 		)
 	elif _land_recover_blend > 0.0:
-		target_fall_pitch = _land_recover_pitch_latch * _land_recover_blend
-		pitch_rate = land_pitch_recover_rate
-	var pitch_t := clampf(pitch_rate * delta, 0.0, 1.0)
+		# Ease both the target and its response back to cruise. Switching rates
+		# in one tick caused a second hitch well after touchdown.
+		var remaining := smoothstep(0.0, 1.0, _land_recover_blend)
+		target_fall_pitch = _land_recover_pitch_latch * remaining
+		pitch_rate = lerpf(fall_pitch_rate, land_pitch_recover_rate, remaining)
+	var pitch_t := 1.0 - exp(-maxf(pitch_rate, 0.0) * delta)
 	_fall_pitch = lerpf(_fall_pitch, target_fall_pitch, pitch_t)
 
 
@@ -655,7 +696,8 @@ func _clear_terrain(
 	base_pitch: float,
 	velocity: Vector3,
 	delta: float,
-	snap: bool
+	snap: bool,
+	grounded: bool
 ) -> Vector3:
 	# Swing up over the highest point along the sightline. Keep the player's
 	# pitch and zoom intact even when a crest lies between two clear endpoints.
@@ -696,7 +738,12 @@ func _clear_terrain(
 		var ground := terrain.sample_height(ahead.x, ahead.z)
 		if _framing.watch_drops:
 			_framing.observe_drop(rim_y, ground)
-		ahead.y = maxf(ahead.y, ground + pivot_height + GliderPhysics.BASE_HEIGHT)
+		var surface := ground + pivot_height + GliderPhysics.BASE_HEIGHT
+		ahead.y = maxf(ahead.y, surface)
+		if grounded:
+			# At a rounded crest the velocity tangent runs above the downslope.
+			# Start lifting earlier, without following the bottom of a fissure.
+			ahead.y -= minf(CREST_MAX_DROP, (ahead.y - surface) * CREST_GROUND_WEIGHT)
 		var p := ahead + back * reach
 		var rise := terrain.sample_height(p.x, p.z) + clearance - ahead.y
 		goal = maxf(goal, atan2(rise, reach))
@@ -706,7 +753,11 @@ func _clear_terrain(
 		# Use the buffer to ease over a crest. Only actual obstructions should
 		# override the turn speed. The lens floor is checked at its final XZ.
 		var start := maxf(pitch, _terrain_pitch)
-		var rise_t := 1.0 - exp(-TERRAIN_RISE_RATE * delta)
+		# A steep ridge can consume the buffer in just a few ticks at short
+		# zoom. Speed up for the actual slope, never for the forecast alone.
+		var urgency := smoothstep(deg_to_rad(4.0), deg_to_rad(9.0), limit - start)
+		var rise_rate := lerpf(TERRAIN_RISE_RATE, TERRAIN_STEEP_RISE_RATE, urgency)
+		var rise_t := 1.0 - exp(-rise_rate * delta)
 		var eased := lerpf(start, goal, rise_t)
 		_terrain_pitch = maxf(atan(sightline), move_toward(start, eased, TERRAIN_RISE_SPEED * delta))
 	else:
