@@ -8,6 +8,7 @@ var staged_behind_menu := false
 @onready var _sub_viewport: SubViewport = $SubViewport
 @onready var _quality := ViewportQuality.new(_sub_viewport)
 @onready var _presentation := material
+@onready var _lens := _sub_viewport.get_node_or_null("FlightLens")
 
 
 func _ready() -> void:
@@ -47,7 +48,7 @@ func _resize_native() -> void:
 
 func apply_preferences() -> void:
 	var was_native := _quality.native
-	_quality.apply()
+	_quality.apply(_lens.configure() if _lens else null)
 	var native := _quality.native
 	if was_native == native:
 		return

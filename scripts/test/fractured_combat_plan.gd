@@ -6,12 +6,14 @@ const Plan := preload("res://scripts/test/procedural_fractured_plan.gd")
 const Route := preload("res://scripts/game/biome_route.gd")
 const SHORE_M := 740.0
 enum Region { ORIGINAL, UPLIFT, CONTINENTAL, SHATTERED }
+const REGION_NAMES := ["Broken Plains", "Uplift", "Continental", "Shattered"]
 
 var towers: Array[Vector2] = []
 var crossings: Array[Crossing] = []
 var boundaries := PackedFloat32Array()
 var arenas: Array[Vector2] = []
 var platforms: Array[Platform] = []
+var bonus_shelves: Dictionary[int, float] = {}
 var entry_blend := 385.0
 var exit_blend := 520.0
 
@@ -159,10 +161,24 @@ func _init(value: int, offsets: Array[float], visit: Route.Stretch = null) -> vo
 			# Reserve a crossing on every approach, even if a full pair of
 			# forks would not fit between the protected departure and arrival.
 			var count := maxi(1, roundi((end - start) / spacing))
+			# Put the bonus on solid ground between complete crossings. On a
+			# short leg use the last landing, well before the numbered tower.
+			var gap := 0.0
+			var split := ceili(count * 0.5)
+			if leg.has_bonus:
+				gap = Route.TOWER_DEPARTURE_M + 110.0
+				if count == 1:
+					end = minf(end - gap if leg.boss else end, leg.end_m - gap - 80.0)
+					bonus_shelves[leg.tower] = end + 55.0
+				else:
+					end -= gap
+					bonus_shelves[leg.tower] = lerpf(start, end, float(split) / count) + 55.0
 			var half_slot := 0.5 * (end - start) / count
 			var radius := minf(SHORE_M, half_slot)
 			for j in count:
 				var center := lerpf(start, end, (j + 0.5) / count)
+				if j >= split:
+					center += gap
 				if geography:
 					var room := minf(175.0, half_slot - radius)
 					var roll := float(hash([leg.seed_value, j, "shore"]) % 65536) / 65535.0

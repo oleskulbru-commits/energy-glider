@@ -68,9 +68,8 @@ void fragment() {
 		p.y += 0.40 * (sand_noise_at(p * vec2(0.024, 0.076)) - 0.5);
 	}
 	float body = sand_noise_at(p * vec2(0.019, 0.11));
-	float strands = sand_noise_at(p * vec2(0.033, 0.57));
-	float grit = distant ? 0.5 : sand_noise_at(p * vec2(0.23, 1.15));
-	float sand = smoothstep(0.42, 0.69, body * 0.48 + strands * 0.35 + grit * 0.17);
+	float strands = sand_noise_at(p * vec2(0.033, 0.39));
+	float sand = smoothstep(0.39, 0.72, body * 0.66 + strands * 0.34);
 	vec2 edge = UV * (1.0 - UV) * 4.0;
 	float taper = edge.x * edge.y * edge.y;
 	float opacity = taper * density * (0.012 + mix(0.28, 0.31, lifted) * sand);
@@ -78,7 +77,7 @@ void fragment() {
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, mix(0.14, 0.48, lifted));
 	// Apricot (#DC9568) along the surface, paler where the wind lifts it.
 	vec3 sand_tint = mix(vec3(0.7157, 0.3005, 0.1384), WIND_DUST, lifted * 0.62);
-	ALBEDO = mix(sand_tint * wind_tint, mix(SALT_GRAIN, SALT_DUST, lifted), salt_fraction) * (0.76 + 0.48 * strands);
+	ALBEDO = mix(sand_tint * wind_tint, mix(SALT_GRAIN, SALT_DUST, lifted), salt_fraction) * (0.83 + 0.34 * strands);
 	EMISSION = lit_dust(mat3(INV_VIEW_MATRIX) * -VIEW);
 	if (beam_count > 0 && opacity > 0.001) {
 		EMISSION += laser_scatter((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 0.0);

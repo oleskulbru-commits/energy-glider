@@ -2,6 +2,7 @@
 
 [ext_resource type="PackedScene" uid="uid://drudt8oqrd48v" path="res://scenes/test/badlands_combat_test.tscn" id="1_course"]
 [ext_resource type="Script" uid="uid://c3dyrxhwpd2e3" path="res://scripts/test/procedural_canyons_terrain.gd" id="2_terrain"]
+[ext_resource type="Script" uid="uid://bcuw8st67lj4e" path="res://scripts/game/biome_stretch.gd" id="3_g18bn"]
 [ext_resource type="Script" uid="uid://bniac2i4hhmt7" path="res://scripts/test/procedural_canyons_run.gd" id="3_run"]
 [ext_resource type="Script" uid="uid://cw3dpvudvq5lc" path="res://scripts/test/canyons_combat_spawner.gd" id="4_spawns"]
 [ext_resource type="Script" uid="uid://dut4fd6lioqxw" path="res://scripts/test/canyons_sun_shafts.gd" id="5_shafts"]
@@ -15,7 +16,12 @@ sun_max_elevation_deg = 67.5
 
 [node name="TerrainManager" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="3" unique_id=364899545]
 script = ExtResource("2_terrain")
-generate_route = false
+generate_route = true
+first_tower = 1
+tower_count = 8
+difficulty_bias = 0.0
+itinerary = Array[ExtResource("3_g18bn")]([])
+canyon_visit = 1
 width_scale = 1.0
 
 [node name="EonDirector" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="11" unique_id=1111127513]

@@ -12,6 +12,7 @@ var works: Array[Ruins.Site] = []
 var ramps: Array[Ruins.Ramp] = []
 var rocks: Array = []
 var edges: Vector4
+var fade: float
 var geography: Route.Regions
 var mirror_span: Vector2
 var works_span: Vector2
@@ -45,6 +46,7 @@ func _init(value: int, offsets: Array[float], visit: Route.Stretch = null) -> vo
 		mirror_span = Vector2(edges.x, edges.y)
 		works_span = Vector2(edges.y, edges.z)
 		garden_span = Vector2(edges.z, edges.w)
+	fade = minf(220.0, edges.x * 0.32)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = value
 	phase = rng.randf() * TAU

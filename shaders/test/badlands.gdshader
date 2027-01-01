@@ -5,10 +5,12 @@ shader_type spatial;
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
 #include "res://shaders/test/badlands_regions.gdshaderinc"
+#include "res://shaders/test/badlands_light.gdshaderinc"
 
 uniform sampler2D weathering : repeat_enable, filter_nearest;
 
 #include "res://shaders/test/campaign_ground.gdshaderinc"
+#include "res://shaders/test/terrain_skyline.gdshaderinc"
 
 varying vec3 location;
 varying vec3 surface_normal;
@@ -16,8 +18,29 @@ varying vec4 regions;
 
 void vertex() {
 	location = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	VERTEX.y = terrain_height(VERTEX.y, location.xz - MAIN_CAM_INV_VIEW_MATRIX[3].xz, true);
 	regions = continuous_beds ? region_weights(location.xz) : vec4(0.0);
 	surface_normal = MODEL_NORMAL_MATRIX * NORMAL;
+	indirect = vec4(0.0, 0.0, 0.0, 1.0);
+	if (continuous_beds && COLOR.r > 0.0) {
+		// Fitted cliff profiles have their own bake. Ground and sand
+		// banks store three occlusion ranges and a zero in the last byte.
+		if (!skyline_patch && CUSTOM0.a > 0.0) {
+			indirect = rock_irradiance(CUSTOM0, regions, normalize(surface_normal), 0.0);
+		} else {
+			float d = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, location);
+			vec3 contact = skyline_patch ? vec3(0.0) : CUSTOM0.rgb * (1.0 - smoothstep(vec3(890.0, 310.0, 410.0),
+					vec3(1210.0, 455.0, 590.0), vec3(d)));
+			float cover = max(contact.r, max(contact.g, contact.b));
+			float slope = 1.0 - smoothstep(0.42, 0.94, surface_normal.y);
+			float shelter = min(1.0, cover + 0.28 * slope + 0.16 * COLOR.g);
+			// Open flats keep their original illumination. A narrow fringe
+			// of reflected light collects at the edge of each shadow.
+			float fringe = (0.48 * cover + 0.12 * slope) * (1.0 - shelter);
+			indirect.rgb = mineral_bounce(regions, shelter) * badlands_light[1] * fringe * COLOR.r;
+			indirect.a = 1.0 - 0.82 * shelter * COLOR.r;
+		}
+	}
 }
 
 // Use the ground projection on sand. On cliffs, project onto the two
@@ -143,8 +166,10 @@ void fragment() {
 	}
 	float drift_weight = apply_crossing(location, layer,
 			base, detail, roughness, ground_ao);
-	AO = ground_ao;
-	ALBEDO = base;
+	float contact = (1.0 - indirect.a) * (1.0 - drift_weight);
+	AO = ground_ao * (1.0 - contact);
+	ALBEDO = base * (1.0 - 0.27 * contact);
+	EMISSION = base * ground_ao * indirect.rgb * (1.0 - drift_weight);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, detail);
 	ROUGHNESS = roughness;
 	SPECULAR = mix(0.18, 0.2, drift_weight);

@@ -41,25 +41,26 @@ vec3 spray_tint(int id, float age) {
 	return mix(tint, fines, smoothstep(0.12, 0.82, age));
 }
 
+// Let broad lobes carry the opacity. Fine contrast in both colour and
+// opacity breaks up a puff when it moves across the nearest-sampled grid.
+vec4 dust_billow(vec3 tint, float body, float fold) {
+	float density = smoothstep(0.34, 0.68, mix(body, fold, 0.28));
+	return vec4(tint * (0.80 + 0.40 * fold), density);
+}
+
 vec4 sand_cloud_at(vec2 uv, vec3 tint) {
 	float curl = sand_noise_at(uv);
-	vec2 warped = uv * 2.1 + 0.066 * vec2(curl, -curl);
-	float cloud = sand_noise_at(warped);
-	float powder = sand_noise_at(warped * 5.0);
-	float billow = smoothstep(0.35, 0.67, 0.48 * curl + 0.36 * cloud + 0.16 * powder);
-	return vec4(tint * (0.69 + 0.62 * cloud), billow);
+	vec2 warped = uv * 1.85 + 0.04 * vec2(curl, -curl);
+	return dust_billow(tint, curl, sand_noise_at(warped));
 }
 
 // Keep kicked-up billows independent of the sprite's pixel grid. Sample
 // the broad layers at finer mips so large impacts retain crisp edges.
 vec4 sand_cloud(vec2 offset, vec2 metres, vec3 tint) {
-	vec2 uv = offset + metres * vec2(0.09, 0.125);
+	vec2 uv = offset + metres * vec2(0.058, 0.08);
 	float curl = textureLod(sand_noise, uv, 0.0).r;
-	vec2 warped = uv * 2.1 + 0.066 * vec2(curl, -curl);
-	float cloud = textureLod(sand_noise, warped, 1.0).r;
-	float powder = sand_noise_at(warped * 2.5);
-	float billow = smoothstep(0.35, 0.67, 0.56 * curl + 0.36 * cloud + 0.08 * powder);
-	return vec4(tint * (0.69 + 0.62 * cloud), billow);
+	vec2 warped = uv * 1.85 + 0.04 * vec2(curl, -curl);
+	return dust_billow(tint, curl, textureLod(sand_noise, warped, 1.0).r);
 }
 
 // Soften the intersection with the board, dune and nearby structures.

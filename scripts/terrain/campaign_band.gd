@@ -4,6 +4,7 @@ extends RefCounted
 ## belongs to the biome on its approach. Leave its departure pad and boss
 ## arena intact before switching to the next generator.
 const World := preload("res://scripts/game/world_generator.gd")
+const Corridors := preload("res://scripts/terrain/departure_corridors.gd")
 const Route := World.Route
 const Spec := World.Spec
 const SIZE := ChunkBuilder.CHUNK_SIZE
@@ -16,6 +17,7 @@ var east_m: float
 var west_m: float
 var anchor_m: float
 var layout: Route.Stretch
+var corridors: Corridors
 var first_column: int
 var end_column: int
 var _entry_x: float
@@ -33,9 +35,15 @@ static func boundary_after(visit: Route.Stretch) -> float:
 	if visit.following == -1:
 		return ceilf((visit.origin_m + visit.length_m + extra) / SIZE) * SIZE
 	var next_length := World.Schedule.DISTANCE_SCHEDULE_M[visit.legs[-1].tower]
-	# Even a 1 km next leg must have room for its arrival.
+	var tower := visit.origin_m + visit.length_m
+	# Keep room for the arrival. A very short Canyon -> Fractures leg can
+	# otherwise lose most of a crossing to rounding up to the next column.
 	extra = minf(extra, next_length - 810.0)
-	return ceilf((visit.origin_m + visit.length_m + extra) / SIZE) * SIZE
+	var boundary := ceilf((tower + extra) / SIZE) * SIZE
+	if visit.following == Spec.Biome.FRACTURED_WASTELAND and tower + next_length - boundary < 810.0:
+		if boundary - SIZE >= tower + 300.0:
+			return boundary - SIZE
+	return boundary
 
 
 func _init(visit: Route.Stretch, start_m: float, finish_m: float) -> void:
@@ -105,10 +113,19 @@ func configure_ground(mesh: MeshInstance3D, column: int) -> void:
 
 func grade(x: float, z: float, height: float) -> float:
 	var weight := influence(x)
-	if weight >= 1.0:
-		return height
-	var edge := entry if _entry_x - x < x - _exit_x else departure
-	return lerpf(edge.height(x - anchor_m, z), height, weight) if edge else height
+	if weight < 1.0:
+		var edge := entry if _entry_x - x < x - _exit_x else departure
+		if edge:
+			height = lerpf(edge.height(x - anchor_m, z), height, weight)
+	return corridors.grade(x - anchor_m, z, height) if corridors else height
+
+
+func departure_distance(p: Vector2) -> float:
+	return corridors.distance_to(Vector2(p.x - anchor_m, p.y)) if corridors else INF
+
+
+func blocks_rock(p: Vector2, radius: float) -> bool:
+	return departure_distance(p) < Corridors.HALF_WIDTH + radius
 
 
 ## Both generators sample this same world-space profile at their common edge.
@@ -167,6 +184,9 @@ class Crossing extends RefCounted:
 ## the mesh workers and the board use the same profiles in world space.
 class DuneProfile:
 	enum Zone { DRIFTS, SWALES, CROSSWINDS, CRESCENTS, RIDGES }
+	const REGION_NAMES := ["Drifts", "Swales", "Crosswinds", "Crescents", "Ridges"]
+	# Fraction of pale ochre in the red sand reflected by each landform.
+	const OCHRE := [0.83, 0.32, 0.16, 0.64, 0.44]
 	var visit: Route.Stretch
 	var edges: Vector4
 	var radius: float
@@ -194,9 +214,7 @@ class DuneProfile:
 		if weight <= 0.0:
 			return base
 		var order := visit.regions.order
-		var slot := 0
-		while slot + 1 < order.size() and west >= edges[slot] + radius:
-			slot += 1
+		var slot := _slot(west)
 		var across := z * crosswind
 		var offset := _relief(order[slot], west, across)
 		if slot + 1 < order.size() and west > edges[slot] - radius:
@@ -209,6 +227,28 @@ class DuneProfile:
 			offset += (13.0 + delta.x * 0.038) * (1.0 - smoothstep(0.0, 63.0, absf(r - 106.0)))
 			offset -= 5.0 * (1.0 - smoothstep(12.0, 88.0, r))
 		return base + weight * offset
+
+	func _slot(west: float) -> int:
+		var slot := 0
+		while slot + 1 < visit.regions.order.size() and west >= edges[slot] + radius:
+			slot += 1
+		return slot
+
+	func region_name(west: float) -> String:
+		# Change the title halfway through the same blend as the sand.
+		var slot := _slot(west)
+		if slot + 1 < visit.regions.order.size() and west >= edges[slot]:
+			slot += 1
+		return REGION_NAMES[visit.regions.order[slot]]
+
+	func ochre(west: float) -> float:
+		var order := visit.regions.order
+		var slot := _slot(west)
+		var value: float = OCHRE[order[slot]]
+		if slot + 1 < order.size() and west > edges[slot] - radius:
+			var blend := smoothstep(-radius, radius, west - edges[slot])
+			value = lerpf(value, OCHRE[order[slot + 1]], blend)
+		return value
 
 	func _relief(zone: int, west: float, z: float) -> float:
 		match zone:
@@ -227,6 +267,7 @@ class DuneProfile:
 class Dunes extends DuneHeight:
 	var joins: Array[Crossing]
 	var profiles: Array[DuneProfile]
+	var corridors: Corridors
 
 	func _init(value: int, edges: Array[Crossing], fields: Array[DuneProfile] = []) -> void:
 		super(value)
@@ -243,5 +284,6 @@ class Dunes extends DuneHeight:
 		for edge in joins:
 			var d := absf(x - edge.x)
 			if d < BLEND:
-				return lerpf(edge.height(x, z), height, smoothstep(8.0, BLEND, d))
-		return height
+				height = lerpf(edge.height(x, z), height, smoothstep(8.0, BLEND, d))
+				break
+		return corridors.grade(x, z, height) if corridors else height

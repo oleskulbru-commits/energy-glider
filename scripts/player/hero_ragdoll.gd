@@ -226,6 +226,8 @@ func _apply_skeleton_pose(source: Skeleton3D) -> void:
 		var worn := source.get_node_or_null(path) as MeshInstance3D
 		var detached := _skeleton.get_node_or_null(path) as MeshInstance3D
 		if worn and detached and worn.get_surface_override_material(0):
+			# The shaders use the fitted frame geometry and the jacket's sleeve UVs.
+			detached.mesh = worn.mesh
 			detached.set_surface_override_material(0, worn.get_surface_override_material(0))
 	# The fitted frame and its curved inserts are additions to the imported rig.
 	var goggles := source.get_node_or_null("mixamorig_Head/Goggles") as MeshInstance3D

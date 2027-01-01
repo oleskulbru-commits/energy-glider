@@ -3,6 +3,7 @@ extends RefCounted
 ## Visual geology below the riding surface. Keep it in a separate batch
 ## from the playable outcrops so it never enters the terrain collision soup.
 const Rocks := preload("res://scripts/test/fractured_rock_formations.gd")
+const Light := preload("res://scripts/test/fractured_light.gd")
 enum { BUTTRESS, SLUMP }
 var _pillars: Array[Transform3D] = []
 var _blocks: Array[Transform3D] = []
@@ -23,7 +24,7 @@ const STRIP := [Vector2(0, -0.2), Vector2(0.08, 0.65), Vector2(0.13, 0.93),
 class DeepRock extends Rocks:
 	# Reuse the canyon cuts and fracture profiles, starting at their second
 	# LOD. No rider ever gets close enough to inspect the highest LOD.
-	func build(kind: int, material: Material) -> ArrayMesh:
+	func build(kind: int, material: Material, lighting: Light) -> ArrayMesh:
 		_wear.frequency = 1.0
 		_wear.fractal_octaves = 2
 		if kind == BUTTRESS:
@@ -32,7 +33,7 @@ class DeepRock extends Rocks:
 		else:
 			_block(Vector3.ZERO, Vector3.ONE, Vector2(0.48, 0.33), 3, 24, 3)
 		_indices = _distant
-		return finish(material, 0.023)
+		return lighting.finish(self, material, 0.023, Light.DEEP + kind)
 
 	func _lods(error_m: float) -> Dictionary:
 		return {error_m: _skyline, error_m * 3.0: _horizon}
@@ -100,7 +101,21 @@ func _cut_face(p: Vector3, direction: Vector3, start: Vector2, phase: float, ton
 			_indices.append_array(PackedInt32Array([a-1, a, b, a-1, b, b-1]))
 
 
-func attach(chunk: Node3D, models: Array[ArrayMesh], material: Material, wall: Material) -> void:
+static func instances(mesh: ArrayMesh, placements: Array[Transform3D], rims: PackedFloat32Array) -> MultiMeshInstance3D:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = mesh
+	batch.instance_count = placements.size()
+	for i in placements.size():
+		batch.set_instance_transform(i, placements[i])
+		batch.set_instance_custom_data(i, Color(rims[i], 1.0, 0.0, 1.0))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = batch
+	return node
+
+
+func attach(chunk: Node3D, models: Array[ArrayMesh], material: Material, wall: Material, lighting: Light) -> void:
 	if not _indices.is_empty():
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
@@ -120,22 +135,13 @@ func attach(chunk: Node3D, models: Array[ArrayMesh], material: Material, wall: M
 		chunk.add_child(face)
 	if models.is_empty():
 		for kind in 2:
-			models.append(DeepRock.new(819 + kind).build(kind, material))
+			models.append(DeepRock.new(819 + kind).build(kind, material, lighting))
 	for kind in 2:
 		var placements := _pillars if kind == BUTTRESS else _blocks
 		if placements.is_empty():
 			continue
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.use_custom_data = true
-		batch.mesh = models[kind]
-		batch.instance_count = placements.size()
-		for i in placements.size():
-			batch.set_instance_transform(i, placements[i])
-			batch.set_instance_custom_data(i, Color(_rims[kind][i], 1.0, 0.0, 1.0))
-		var node := MultiMeshInstance3D.new()
+		var node := instances(models[kind], placements, _rims[kind])
 		node.name = "FaultPillars" if kind == BUTTRESS else "SlippedBlocks"
-		node.multimesh = batch
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.visibility_range_end = 285.0
 		chunk.add_child(node)

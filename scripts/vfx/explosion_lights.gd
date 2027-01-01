@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal ignited(point: Vector3, tint: Color, strength: float)
+
 ## One pool per combat world. The smoke animation can outlive the light by
 ## several seconds, so a light owns its fade independently of the billboard.
 const LIMIT := 4
@@ -110,6 +112,7 @@ func flash(
 		else:
 			return null
 	slot.ignite(point, preset.light_color, strength, radius, chain)
+	ignited.emit(point, preset.light_color, strength)
 	return slot
 
 

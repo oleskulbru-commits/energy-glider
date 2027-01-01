@@ -86,11 +86,32 @@ class Weathered extends Formations:
 		_distant.resize(end)
 
 
+enum Works { LAUNCH = RIMS + 1, LANDING }
+const HARDWARE := {
+	Works.LAUNCH: preload("res://resources/meshes/fractured_wasteland/launch.res"),
+	Works.LANDING: preload("res://resources/meshes/fractured_wasteland/landing.res"),
+}
 const FLAKE := [-1.24, 0.86, 0.10, 1.0, 0.38, 0.96, 0.51, 0.72, 0.64, 0.93,
 		0.81, 0.94, 0.95, 0.81, 1.0, 0.49]
 const SPALL := [-1.18, 0.82, 0.08, 1.0, 0.53, 0.91, 0.84, 0.67, 1.0, 0.32]
 const SHELL := [-1.12, 0.96, 0.44, 1.0, 0.95, 0.56]
 var _fragments := ShaderMaterial.new()
+
+
+func attach(chunk: Node3D, details: Dictionary, collision: PackedVector3Array) -> void:
+	var natural := details.duplicate()
+	for id: int in details:
+		if not HARDWARE.has(id):
+			continue
+		natural.erase(id)
+		var batch := Talus.instances(HARDWARE[id], details[id])
+		batch.name = Works.find_key(id)
+		batch.material_override = _steel
+		batch.visibility_range_end = 240.0
+		batch.visibility_range_end_margin = 15.0
+		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		chunk.add_child(batch)
+	super.attach(chunk, natural, collision)
 
 
 func configure(surface: ShaderMaterial, density: float) -> void:
@@ -105,6 +126,11 @@ func configure(surface: ShaderMaterial, density: float) -> void:
 		_fragments.set_shader_parameter(channel, surface.get_shader_parameter(channel))
 
 
+func set_sun(direction: Vector3) -> void:
+	super.set_sun(direction)
+	_fragments.set_shader_parameter("fault_sun", direction)
+
+
 func set_atmosphere(atmosphere: Color) -> void:
 	super.set_atmosphere(atmosphere)
 	_fragments.set_shader_parameter("atmosphere", atmosphere)
@@ -117,7 +143,7 @@ func gravel() -> ArrayMesh:
 	var end := b._distant.size()
 	b.rock(Vector3(0.72, 0, -0.82), Vector3(0.33, 0.42, 0.17), SHELL, 5, 0.09, -0.33, 0.0, -0.63)
 	b._distant.resize(end)
-	return b.finish(_fragments, 0.045)
+	return _lighting.finish(b, _fragments, 0.045, Light.GRAVEL)
 
 
 func _model(id: int) -> ArrayMesh:
@@ -148,5 +174,5 @@ func _model(id: int) -> ArrayMesh:
 				SPLINTER if id == WEDGE else FLAKE, 13, 0.22, 0.18, 0.0, -0.19)
 		b.rock(Vector3(-0.36, 0.26, -0.50), Vector3(0.41, 0.72, 0.45),
 				FLAKE, 11, -0.12, -0.21, 0.0, 0.24)
-	_models[id] = b.finish(_fragments, 0.084)
+	_models[id] = _lighting.finish(b, _fragments, 0.084, Light.COMBAT + id)
 	return _models[id]

@@ -83,6 +83,8 @@ func _check_combat() -> void:
 		_check(trial.is_run_active() and not board.freeze and not board.is_run_ended(), "Inactive glider")
 		_check(trial.enemies._active.is_empty() and trial.enemies._active_drones.is_empty(), "Enemy carryover")
 		_check_stream(board)
+		if level == 8:
+			_check_enemy_light(board)
 		if level == 1:
 			Input.action_press("move_forward")
 		for tick in 315:
@@ -242,6 +244,29 @@ func _check_plans() -> void:
 func _check_stream(board: GliderPlayer) -> void:
 	var terrain := trial.terrain
 	_check_sand(terrain, 0.0)
+	# Even from the shore, the remote tower needs its Dead Sea return.
+	var last := trial.towers[-1].get_node("OutpostVisual") as UpgradeTower.OutpostVisual
+	var sea := last.ground_light
+	_check(sea.w > 0.9 and sea.z > sea.y and sea.y > sea.x, "Dead Sea tower lost its cool light")
+	var p := board.global_position
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	coat.update_bounce(true)
+	var light := terrain.sample_rider_bounce(p, board.get_bounce_clearance(true))
+	_check(light.x > 0.0 and coat._bounce == light, "Missing lake-bed light at %s" % p)
+	for mat in coat._bounce_surfaces:
+		_check(mat.get_shader_parameter(&"sandstone_bounce") == light, "Wrong rider or rig light at %s" % p)
+	if trial.progress.current_level == 1:
+		_check(light.x > light.z, "Sand on the approach should return warm light")
+	var airborne := terrain.sample_rider_bounce(p + Vector3.UP * 8, 8.0)
+	_check(airborne.x > 0.0 and airborne.x < light.x
+			and terrain.sample_rider_bounce(p + Vector3.UP * 25, 25.0) == Vector4.ZERO,
+			"Lake-bed light must fade during a jump")
+	for finish in [terrain._rock_material, terrain._enamel]:
+		if finish:
+			for key in [&"region_edges", &"region_fade", &"region_order", &"works_sky", &"works_salt",
+					&"bed_tints", &"salt_tints"]:
+				_check(finish.get_shader_parameter(key) == terrain._surface.get_shader_parameter(key),
+						"Salt materials disagree on %s" % key)
 	var field := terrain._height_sampler as Terrain.CourseField
 	_check(terrain._active_chunks.size() == 49 and terrain.course_ready(), "Wrong streamed area")
 	for key in field.cliff_grids:
@@ -253,11 +278,54 @@ func _check_stream(board: GliderPlayer) -> void:
 	for row in n:
 		_check(here[n * row] == west[n * (row + 1) - 1], "Crack at streamed boundary")
 	if trial.progress.current_level == 8:
+		_check(light.z > light.x, "Missing cool Dead Sea bounce")
 		_check(terrain.surface_at(board.global_position).x > 0.8, "Dry Dead Sea checkpoint")
 		if DisplayServer.get_name() != "headless":
 			var mirror := trial.get_node("../BrineSky") as Trial.BrineSky
 			mirror._process(0.0)
 			_check(mirror.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "No Dead Sea reflection")
+
+
+func _check_enemy_light(board: GliderPlayer) -> void:
+	var terrain := trial.terrain
+	var sampler := terrain.get_node("EnemyBounce") as Terrain.EnemyLight
+	var foot := board.global_position
+	foot.y = terrain.sample_height(foot.x, foot.z)
+	var light := terrain.sample_rider_bounce(foot, 0.0)
+	var units: Array[SwarmPill] = []
+	for scene: PackedScene in [preload("res://scenes/enemies/crawler/swarm_pill.tscn"),
+			EnemyStreamSpawner.ChargerPillScene, EnemyStreamSpawner.LeaperPillScene,
+			EnemyStreamSpawner.MachineGunDroneScene, EnemyStreamSpawner.LaserDroneScene,
+			EnemyStreamSpawner.MissileDroneScene]:
+		var unit := scene.instantiate() as SwarmPill
+		trial.add_child(unit)
+		unit.global_position = foot
+		unit.configure(terrain, board)
+		units.append(unit)
+	sampler._physics_process(0.0)
+	for unit in units:
+		var receiver: Terrain.EnemyLight.Receiver = sampler._receivers.get(unit)
+		_check(receiver != null and not receiver.originals.is_empty(), "No brine light on " + unit.name)
+		if receiver:
+			var height := unit.global_position.y - unit._ground_height if unit is CombatDrone else 0.0
+			_check(receiver.light == terrain.sample_rider_bounce(unit.global_position, height)
+					and (receiver.light.z < light.z) == (unit is CombatDrone), "Wrong falloff on " + unit.name)
+			for mesh in receiver.originals:
+				_check(mesh.get_instance_shader_parameter(&"sandstone_bounce") == receiver.light,
+						"Missing brine light on " + mesh.name)
+	var clock := trial.get_node("../DayNightCycle") as DayNightCycle
+	var saved := clock.time_normalized
+	clock.time_normalized = 0.5 + clock.get_day_fraction() * 0.5
+	clock._apply_time_visuals()
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	coat.update_bounce(true)
+	sampler._physics_process(0.0)
+	_check(sampler._receivers.is_empty() and coat._bounce == Vector4.ZERO, "Brine still lighting actors at night")
+	for unit in units:
+		unit.free()
+	clock.time_normalized = saved
+	clock._apply_time_visuals()
+	coat.update_bounce(true)
 
 
 func _ride_jump(index: int) -> void:

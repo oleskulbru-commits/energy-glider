@@ -19,7 +19,7 @@ size = Vector3(1.96, 0.92, 0.52)
 albedo_color = Color(1, 0.83, 0.55, 1)
 emission_enabled = true
 emission = Color(1, 0.78, 0.45, 1)
-emission_energy_multiplier = 8.0
+emission_energy_multiplier = 18.0
 
 [sub_resource type="QuadMesh" id="Lens"]
 material = SubResource("Glass")
@@ -53,7 +53,7 @@ visibility_range_end = 225.0
 position = Vector3(0, 0, -0.36)
 visible = false
 light_color = Color(1, 0.83, 0.59, 1)
-light_energy = 21.0
+light_energy = 58.0
 light_bake_mode = 0
 shadow_enabled = true
 distance_fade_enabled = true

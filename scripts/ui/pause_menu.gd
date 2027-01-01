@@ -2,8 +2,12 @@ class_name PauseMenu
 extends CanvasLayer
 
 const UI := preload("res://scripts/ui/menu_style.gd")
+const Pad := preload("res://scripts/input/controller_input.gd")
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _options := preload("res://scripts/ui/options_panel.gd").new()
+@onready var _guide := preload("res://scripts/ui/controls_guide.gd").new()
+var _controls_button: Button
+var _guide_from_pause := false
 var _report: VBoxContainer
 var _report_scroll: ScrollContainer
 var _layout: PanelContainer
@@ -135,10 +139,35 @@ func open(rig: PlayerRig) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+func show_controls(use_controller := Pad.device >= 0) -> bool:
+	if _options.visible:
+		return false
+	if _guide.visible:
+		close()
+		return true
+	_guide_from_pause = is_open()
+	if not _guide_from_pause:
+		var rig := _find_player_rig()
+		if get_tree().paused or rig == null or not can_open_pause(get_tree(), rig.get_glider()):
+			return false
+		open(rig)
+	_restart.text = "RESTART RUN"
+	_layout.hide()
+	_guide.open(use_controller)
+	return true
+
+
 func close() -> void:
 	if _options.visible:
 		_options.dismiss()
 		return
+	if _guide.visible:
+		_guide.hide()
+		_layout.show()
+		if _guide_from_pause:
+			_menu_audio.play(&"back")
+			_controls_button.grab_focus()
+			return
 	if _fade_dir < 0:
 		return
 	if not is_open() and _fade_dir == 0 and _amount <= 0.0:
@@ -190,7 +219,20 @@ func _hold_music(hold: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _options.visible or not _is_pause_key(event):
+	if _options.visible:
+		return
+	if event.is_action_pressed(&"show_controls"):
+		# Rebinding the shortcut to a click or Accept must leave menus usable.
+		if is_open() and (event.is_action_pressed(&"ui_accept") or
+				(event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT)):
+			return
+		if show_controls(event is InputEventJoypadButton):
+			get_viewport().set_input_as_handled()
+		return
+	if _guide.visible and _guide.handle_navigation(event):
+		get_viewport().set_input_as_handled()
+		return
+	if not _is_pause_key(event):
 		return
 	if is_open() or _fade_dir > 0:
 		close()
@@ -261,8 +303,10 @@ func _build_layout() -> void:
 	_resume_button.text = "RESUME"
 	_main_menu_button.text = "MAIN MENU"
 	_options_button = UI.button(nav,"OPTIONS",_open_options)
+	_controls_button = UI.button(nav, "CONTROLS", show_controls)
 	_restart = UI.button(nav,"RESTART RUN",_restart_run)
 	_menu_audio.watch(_options_button)
+	_menu_audio.watch(_controls_button)
 	_menu_audio.watch(_restart)
 	nav.move_child(_main_menu_button,-1)
 	var details := UI.stack(split,18)
@@ -280,6 +324,8 @@ func _build_layout() -> void:
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_center.add_child(_options)
 	_options.dismissed.connect(_return_to_pause)
+	_center.add_child(_guide)
+	_guide.dismissed.connect(close)
 
 
 func _open_options() -> void:

@@ -155,6 +155,63 @@ func _assert_lights_hidden(vfx: GliderThrusterVfxScript) -> void:
 	_fail_unless(not omni.visible, "Thruster omni should hide when inactive")
 
 
+func _assert_ignition(vfx: GliderThrusterVfxScript) -> void:
+	var heat := vfx.get_orb_mesh().get_node("NozzleHeat") as MeshInstance3D
+	var material := heat.material_override as ShaderMaterial
+	var tube := vfx.get_target_mesh()
+	var inlet := Vector3.UP * tube.mesh.get_aabb().position.y
+	var anchor := tube.transform * inlet
+	var reduced := GameSettings.preferences.get("reduced", false) as bool
+	GameSettings.preferences["reduced"] = false
+	vfx._process(0.4)
+	var idle: Vector4 = material.get_shader_parameter(&"drive")
+	vfx._process(0.2)
+	var later: Vector4 = material.get_shader_parameter(&"drive")
+	_fail_unless(heat.visible and idle.x == 0.0 and idle.y == 0.0 and idle.z > 0.0 and later.w > idle.w,
+		"Idle should keep the pilot animated without an extended jet")
+	_fail_unless(material.resource_local_to_scene and heat.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"Nozzle heat should be per glider and cast no shadow")
+	vfx.debug_simulate_forward_press()
+	vfx._process(0.025)
+	var start: Vector4 = material.get_shader_parameter(&"drive")
+	_fail_unless(start.x < 0.1 and start.y > start.x and tube.scale.y < 0.25, "Light the throat before extending the jet")
+	_fail_unless((tube.transform * inlet).is_equal_approx(anchor), "Extending the jet moved its inlet")
+	vfx._process(0.065)
+	var kick: Vector4 = material.get_shader_parameter(&"drive")
+	vfx._process(0.24)
+	var cruise: Vector4 = material.get_shader_parameter(&"drive")
+	_fail_unless(kick.y > 0.95 and cruise.y == 0.0 and cruise.x == 1.0, "Ignition should settle into cruise")
+	var motion: Vector2 = material.get_shader_parameter(&"cruise")
+	_fail_unless(motion.is_equal_approx(Vector2(later.w, 1.0)),
+		"Cruise motion should be timed from the throttle press on the unpaused nozzle clock")
+	var sleeve := vfx.get_material_override()
+	var original := GliderThrusterVfxScript.CylinderCruiseMaterial
+	_fail_unless(tube.visible and tube.scale.is_equal_approx(Vector3.ONE) and sleeve.emission == original.emission,
+		"Cruise should retain the full-width blue energy cylinder around the core")
+	_assert_torus_sync(vfx, vfx.get_orb_mesh())
+	vfx.debug_simulate_forward_release()
+	vfx._process(0.05)
+	vfx.debug_simulate_forward_press()
+	vfx._process(0.09)
+	var tap: Vector4 = material.get_shader_parameter(&"drive")
+	_fail_unless(tap.y < 0.3, "Rapid throttle taps should not repeat a cold ignition")
+	vfx.debug_simulate_boost_active(true)
+	vfx._process(0.3)
+	_fail_unless(not heat.visible, "Boost and cruise should not double up at full power")
+	vfx.debug_simulate_forward_release()
+	vfx.debug_simulate_boost_active(false)
+	GameSettings.preferences["reduced"] = true
+	vfx.debug_simulate_forward_press()
+	vfx._process(0.09)
+	var gentle: Vector4 = material.get_shader_parameter(&"drive")
+	_fail_unless(gentle.y <= kick.y * 0.25 and is_equal_approx(gentle.x, kick.x),
+		"Reduced effects should soften the pulse without delaying acceleration")
+	motion = material.get_shader_parameter(&"cruise")
+	_fail_unless(motion.is_equal_approx(Vector2(gentle.w - 0.09, 0.25)),
+		"Reduced effects should quarter cruise motion when returning from boost")
+	GameSettings.preferences["reduced"] = reduced
+
+
 func _run_tests() -> void:
 	await process_frame
 
@@ -275,6 +332,7 @@ func _run_tests() -> void:
 	await _await_fade_out(vfx)
 	_assert_idle_orb(vfx, orb)
 
+	_assert_ignition(vfx)
 	skin.queue_free()
 	print("Glider thruster VFX verification passed.")
 	quit(0)

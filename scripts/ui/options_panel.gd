@@ -120,7 +120,7 @@ func show_tab(tab: String) -> void:
 				b.clip_text = true
 				b.add_theme_font_size_override("font_size", 23)
 			UI.label(_page, "CONTROLLER", 32, UI.GOLD)
-			UI.label(_page, "Right trigger for throttle. Steer with the left stick and pull back to brake.", 23, UI.ICE)
+			UI.label(_page, "Right trigger for throttle. The left stick only steers.", 23, UI.ICE)
 			_pad_slider("Steering sensitivity", "pad_steering", 50, 150)
 			_pad_slider("Look sensitivity", "pad_look", 25, 250)
 			_pad_slider("Left stick deadzone", "pad_left_deadzone", 0, 40)
@@ -166,6 +166,8 @@ func show_tab(tab: String) -> void:
 			var sky := _pick("Sky style", ["Failed Terraforming", "Mars V2", "Mars V1", "Classic"],
 					styles.find(Settings.sky_style()))
 			sky.item_selected.connect(func(index: int): _save_option(styles[index], "sky_style"))
+			var lens := _pick("Lens effects", ["Off", "Subtle", "Cinematic"], Settings.lens_effects())
+			lens.item_selected.connect(_save_option.bind("lens_effects"))
 		"Accessibility":
 			_toggle("Camera shake", "shake", true)
 			_toggle("Reduce menu motion", "reduced", false)

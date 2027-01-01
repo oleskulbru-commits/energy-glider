@@ -7,6 +7,7 @@ const DroneLaserBlastScript = preload("res://scripts/enemies/drone_laser_blast.g
 const DroneMgRoundScript = preload("res://scripts/enemies/drone_mg_round.gd")
 
 const CHARGE_TRIGGER_M := 100.0
+const ALIGN_CATCH_UP_MPS := 80.0
 const LOCK_RANGE_M := 125.0
 const SPIN_UP_SEC := 0.35
 const CHARGE_SPEED_MPS := 28.0
@@ -87,7 +88,11 @@ func can_despawn_when_behind() -> bool:
 
 
 func can_fire_weapons() -> bool:
-	return _phase == FlyPhase.CHARGE
+	return _phase == FlyPhase.CHARGE and _stun_left <= 0.0 and _has_clear_aim()
+
+
+func _weapon_origin(_at: Vector3) -> Vector3:
+	return _gun_barrel.global_position if _gun_barrel else global_position
 
 
 func _update_fly_state() -> void:
@@ -99,18 +104,8 @@ func _steer(delta: float) -> void:
 		return
 	match _phase:
 		FlyPhase.ALIGN:
-			global_position = mirror_align_position(
-				global_position,
-				_target.global_position,
-				_hold_x
-			)
 			velocity = Vector3.ZERO
 			_steer_heading_toward(-_lane_forward, FLIGHT_TURN_RATE_DEG, delta)
-			if not _lock_announced and xz_distance_to_target() <= LOCK_RANGE_M:
-				_lock_announced = true
-				EnemyAudio.follow(self, &"drone_lock")
-			if _should_begin_charge():
-				_begin_charge()
 		FlyPhase.CHARGE:
 			_tick_charge_steering(delta)
 			_flight_heading = _charge_heading
@@ -130,6 +125,25 @@ func _steer(delta: float) -> void:
 				queue_free()
 
 
+func _move_flight(delta: float) -> void:
+	if _phase != FlyPhase.ALIGN:
+		super(delta)
+		return
+	# Mirroring can be a substantial sideways move after a blocked pass.
+	# Give it the same lookahead and hull sweep as forward flight.
+	var offset := mirror_align_position(global_position, _target.global_position, _hold_x) - global_position
+	if _flight_field(global_position.x, _terrain):
+		offset = offset.limit_length(ALIGN_CATCH_UP_MPS * delta)
+	_advance_flight(offset + velocity * delta, delta)
+	if _waiting_for_cliffs:
+		return
+	if not _lock_announced and xz_distance_to_target() <= LOCK_RANGE_M and _has_clear_aim():
+		_lock_announced = true
+		EnemyAudio.follow(self, &"drone_lock")
+	if _should_begin_charge():
+		_begin_charge()
+
+
 func _should_begin_charge() -> bool:
 	var player_pos := _target.global_position
 	var aligned := mirror_align_position(global_position, player_pos, _hold_x)
@@ -138,30 +152,30 @@ func _should_begin_charge() -> bool:
 
 
 func _begin_charge() -> void:
-	global_position = mirror_align_position(
-		global_position,
-		_target.global_position,
-		_hold_x
-	)
 	_phase = FlyPhase.CHARGE
 	_charge_heading = charge_heading_xz(global_position, _target.global_position)
 	_charge_clearance_m = terrain_clearance_m(global_position, _terrain)
-	_start_spin()
+	if can_fire_weapons():
+		_start_spin()
 
 
 func _start_spin() -> void:
 	_spin_left = SPIN_UP_SEC
+	if _skin_vfx:
+		_skin_vfx.set_barrel_drive(SPIN_UP_SEC)
 	_mg_cooldown = 0.0
 	EnemyAudio.follow(self, &"gun_spin")
 
 
-func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
+func _cruise_target_y(ground: float) -> float:
 	if _phase == FlyPhase.CHARGE or _phase == FlyPhase.EXIT:
-		var ground := flight_ground_y(global_position, _terrain)
-		var altitude := follow_terrain_y(ground, _charge_clearance_m)
-		if not instant and _terrain and _terrain.formation_clearance_at(global_position.x):
-			altitude = _follow_cliffs(ground, altitude, delta)
-		global_position.y = altitude
+		return follow_terrain_y(ground, _charge_clearance_m)
+	return super(ground)
+
+
+func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
+	if (_phase == FlyPhase.CHARGE or _phase == FlyPhase.EXIT) and not _flight_field(global_position.x, _terrain):
+		global_position.y = _cruise_target_y(flight_ground_y(global_position, _terrain))
 		velocity.y = 0.0
 		return
 	super._snap_to_cruise_height(instant, delta)
@@ -180,7 +194,7 @@ func _tick_charge_steering(delta: float) -> void:
 func _try_pass_damage() -> void:
 	if _pass_damage_dealt or _phase != FlyPhase.CHARGE:
 		return
-	if not player_in_pass_hitbox(global_position, _target.global_position):
+	if not player_in_pass_hitbox(global_position, _target.global_position) or not _has_clear_aim():
 		return
 	_deal_pass_damage()
 
@@ -211,7 +225,9 @@ func _begin_exit() -> void:
 
 
 func _update_weapons(delta: float) -> void:
-	if _phase != FlyPhase.CHARGE or _stun_left > 0.0:
+	if not can_fire_weapons():
+		if _skin_vfx and (_spin_left > 0.0 or _burst_playing):
+			_skin_vfx.set_barrel_drive(0.0)
 		if _spin_left > 0.0:
 			EnemyAudio.stop(self, &"gun_spin")
 			_spin_left = 0.0
@@ -243,6 +259,8 @@ func _update_weapons(delta: float) -> void:
 
 
 func _fire_mg_round() -> void:
+	if _skin_vfx:
+		_skin_vfx.barrel_fired()
 	var aim_dir := straight_fire_direction(_charge_heading, MG_AIM_PITCH_DEG)
 	DroneMgRoundScript.fire(
 		get_tree(),

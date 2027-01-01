@@ -97,6 +97,17 @@ var _base_day_phase_sec := -1.0
 var _base_night_phase_sec := -1.0
 var _day_stretch := 1.0
 var _queued_daylight := 0.0
+var tower_light := preload("res://scripts/world/tower_indirect.gd").new()
+var waterworks_light := preload("res://scripts/world/waterworks_indirect.gd").new()
+var dune_light := preload("res://scripts/world/dune_indirect.gd").new()
+var canyon_light := preload("res://scripts/world/canyon_indirect.gd").new()
+var badlands_light := preload("res://scripts/world/badlands_indirect.gd").new()
+var fractured_daylight := 0.0
+
+
+func _enter_tree() -> void:
+	# The title clock opts out of gameplay groups but still lights its scenery.
+	add_to_group(&"tower_lighting")
 
 
 func extend_daylight(seconds: float) -> void:
@@ -369,6 +380,12 @@ static func dust_sun(env: Environment) -> Vector4:
 	return sky.get_shader_parameter(&"dust_sun") if sky != null else Vector4.ZERO
 
 
+## Skip the whole enemy pass once the terrain palettes have gone dark.
+func has_terrain_bounce() -> bool:
+	return canyon_light.sandstone_fill().x > 0.0 or badlands_light.has_daylight() \
+			or fractured_daylight > 0.0 or waterworks_light.has_daylight() or dune_light.has_daylight()
+
+
 func _apply_time_visuals() -> void:
 	var day_end := get_day_fraction()
 	var sun_dir := sun_position_for_time(time_normalized, day_end, sun_max_elevation_deg)
@@ -425,6 +442,13 @@ func _apply_time_visuals() -> void:
 		horizon = horizon.lerp(blue_hour, smoothstep(0.0, 0.5, clock_night))
 		horizon = horizon.lerp(MIDNIGHT[HORIZON], maxf(local_night, smoothstep(0.5, 1.0, clock_night)))
 		_weather.update_weather(_terraform_sky, _wind_seconds, sun_dir, darkness)
+	tower_light.update_light(sun_dir.y, top, horizon, sunlight, darkness)
+	waterworks_light.update_light(sun_dir.y, top, horizon, sunlight, darkness)
+	dune_light.update_light(sun_dir, top, sunlight, darkness)
+	canyon_light.update_light(sun_dir, top, sunlight, darkness)
+	badlands_light.update_light(sun_dir, top, sunlight, darkness)
+	# Use the actual sun here, before the directional light doubles as the moon.
+	fractured_daylight = smoothstep(-0.008, 0.24, sun_dir.y) * (1.0 - darkness)
 	if _sky_material is ShaderMaterial:
 		var sky := _sky_material as ShaderMaterial
 		sky.set_shader_parameter("zenith_color", top)
@@ -465,6 +489,9 @@ func _apply_time_visuals() -> void:
 			daylight = 1.0 - darkness
 			day_density = 0.00102
 			fog = fog.lerp(horizon, 0.20 * daylight).lerp(Color("a35b43"), 0.37 * daylight)
+		if canyon_light.haze.a > 0.0:
+			var dust := canyon_light.haze
+			fog = fog.lerp(Color(dust, 1.0), dust.a * (1.0 - darkness) * smoothstep(0.0, 0.16, sun_dir.y))
 		_environment.environment.fog_light_color = fog
 		_environment.environment.fog_density = lerpf(0.0022, day_density, daylight)
 

@@ -133,6 +133,15 @@ func _check_render_quality(options: Options) -> void:
 		await _check_sharpen_pixels(view)
 
 	var sky := options._page.get_child(8).get_child(1) as OptionButton
+	var lens := options._page.get_child(9).get_child(1) as OptionButton
+	_check(lens.text == "Subtle" and Settings.lens_effects() == Settings.LensEffects.SUBTLE,
+			"Lens effects must default to Subtle")
+	for mode in [Settings.LensEffects.OFF, Settings.LensEffects.CINEMATIC, Settings.LensEffects.SUBTLE]:
+		lens.item_selected.emit(mode)
+		Settings.load_preferences()
+		_check(Settings.lens_effects() == mode, "Lens setting did not persist")
+		_check(pass_layer.visible and Settings.render_quality() == Settings.NATIVE_TAA,
+				"Lens selection changed the sharpening or render quality preference")
 	_check(sky.text == "Failed Terraforming" and Settings.sky_style() == Settings.SkyStyle.FAILED_TERRAFORMING,
 			"New players should see Failed Terraforming")
 	# Check the saved IDs separately from their order in the picker.

@@ -5,6 +5,7 @@ extends RefCounted
 const Field := preload("res://scripts/test/salt_flats_height.gd")
 const Builder := preload("res://scripts/test/badlands_rock_mesh.gd")
 const Talus := preload("res://scripts/test/badlands_talus.gd")
+const Light := preload("res://scripts/test/salt_flats_light.gd")
 enum { CHIP, CRUST, BUCKLE, KNOB, SPUR, ISLAND, BANK, SPLIT_ISLAND, BROKEN_BANK }
 const NAMES := ["Chips", "Crust", "Buckles", "Knobs", "Spires", "Islands", "Banks",
 	"SplitIslands", "BrokenBanks"]
@@ -170,15 +171,16 @@ static func _model(kind: int) -> Builder:
 	return m
 
 
-func add_groups(chunk: Node3D, groups: Dictionary, material: Material, faces: PackedVector3Array) -> void:
+func add_groups(chunk: Node3D, groups: Dictionary, material: Material, faces: PackedVector3Array,
+		light: Light) -> void:
 	for kind: int in groups:
 		if not _meshes.has(kind):
 			var model := _model(kind)
-			_meshes[kind] = model.finish(material, 0.16 if kind >= SPUR else 0.055)
+			_meshes[kind] = light.finish(model, material, 0.16 if kind >= SPUR else 0.055, kind)
 			if kind >= BUCKLE:
 				_faces[kind] = _meshes[kind].get_faces()
-		var placements: Array[Transform3D] = groups[kind]
-		var batch := Talus.instances(_meshes[kind], placements)
+		var placements: Array[Transform3D] = groups[kind].poses
+		var batch := Talus.instances(_meshes[kind], placements, groups[kind].probes)
 		batch.name = "Salt" + NAMES[kind]
 		batch.visibility_range_end = 0.0 if kind >= SPUR else (600.0 if kind >= BUCKLE else 220.0)
 		if kind >= BUCKLE:

@@ -16,12 +16,14 @@ enum { BED, CROWN }
 var vertices := PackedVector3Array()
 var normals := PackedVector3Array()
 var tones := PackedColorArray()
+var lighting := PackedInt32Array()
 var indices := PackedInt32Array()
 var _anchors := PackedVector2Array()
 var _links := PackedByteArray()
 var _grid := PackedVector3Array()
 var _levels: PackedFloat32Array
 var _panels: Array[PackedVector3Array]
+var _light: Array[PackedColorArray]
 var _columns: Dictionary[int, int] = {}
 var _wear := FastNoiseLite.new()
 var _field: Field
@@ -44,8 +46,9 @@ static func read_panels() -> Array[PackedVector3Array]:
 	return panels
 
 
-func _init(panels: Array[PackedVector3Array]) -> void:
+func _init(panels: Array[PackedVector3Array], courses: Array[PackedColorArray]) -> void:
 	_panels = panels
+	_light = courses
 
 
 # At bake time the near triangles are projected onto two 23 x 13 grids,
@@ -290,6 +293,7 @@ func _profile(p: Vector2, level: float, edge: bool, family: int) -> int:
 	# Interpolate the authored flutes, recesses and undercuts in world
 	# space. Both sides of a chunk seam sample the same pair of columns.
 	var panel := _panels[family]
+	var transfer := _light[family]
 	var columns := panel.size() / ROWS - 1
 	var along := fposmod(0.089 * p.x + 0.071 * p.y + 4.0 * broken + 1.7 * grain, columns)
 	var column := floori(along) * ROWS
@@ -301,6 +305,8 @@ func _profile(p: Vector2, level: float, edge: bool, family: int) -> int:
 	for row in ROWS:
 		var i := column + row
 		var sample := panel[i].lerp(panel[i + ROWS], t)
+		# Match the profile interpolation exactly, including at chunk joins.
+		lighting.append(transfer[i].lerp(transfer[i + ROWS], t).to_abgr32())
 		var distance: float = sample.x * reach + WRAP[row] * overhang
 		var height := toe + sample.y * drop
 		if crest and row > 0 and row < ROWS - 1:

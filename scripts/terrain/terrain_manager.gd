@@ -12,6 +12,7 @@ const COLLISION_FACE_BATCH := 3072 * 3
 # Keep the normal camera layer and opt the sand into ground-only projectors.
 const GROUND_LIGHT_MASK := 1 << 19
 const DistantDunes = preload("res://scripts/terrain/distant_dunes.gd")
+const Skyline := preload("res://scripts/terrain/terrain_skyline.gd")
 const FormationClearance := preload("res://scripts/terrain/formation_clearance.gd")
 const LevelRunScript = preload("res://scripts/game/level_run.gd")
 const RUN_SESSION_PATH := "user://run_session.cfg"
@@ -35,6 +36,7 @@ var _mesh_ready_queue: Array[Dictionary] = []
 var _collision_pending: Array[Dictionary] = []
 var _track_node: Node3D
 var _distant_dunes: DistantDunes
+var _skyline: Skyline
 
 
 func _ready() -> void:
@@ -121,8 +123,36 @@ func ensure_loaded_at(world_pos: Vector3) -> void:
 			_request_chunk(Vector2i(center.x + dx, center.y + dz))
 
 
+func tower_departure_direction(_tower: Vector3) -> Vector2:
+	return Vector2.LEFT
+
+
+## Biome and dominant region at a terrain-local point for the playtest HUD.
+## Plain terrain scenes have no regional layout.
+func biome_location(_point: Vector3) -> PackedStringArray:
+	return PackedStringArray()
+
+
+## Camera cues at a terrain-local point. X is open sand, Y is canyon
+## confinement, Z enables drop detection. No extra surface queries.
+func camera_landscape(_point: Vector3) -> Vector3:
+	return Vector3.ZERO
+
+
 func sample_height(world_x: float, world_z: float) -> float:
 	return _height_sampler.sample_height(world_x, world_z)
+
+
+## Linear ground reflectance and its weight over the default red sand.
+## Outposts are placed before distant chunks load. Use the procedural fields
+## here, independent of the current time and the rider's streaming window.
+func sample_tower_ground(_point: Vector3) -> Vector4:
+	return Vector4.ZERO
+
+
+## Linear diffuse return at the board and a signed bias towards the +Z bank.
+func sample_rider_bounce(_point: Vector3, _clearance: float) -> Vector4:
+	return Vector4.ZERO
 
 
 ## Only regions with solid formations above the rideable terrain opt in.
@@ -154,6 +184,12 @@ func _process(_delta: float) -> void:
 	if Engine.is_editor_hint() or not stream_chunks:
 		return
 	_update_streaming()
+	_finalize_chunks()
+	if _skyline:
+		_skyline.follow(_get_track_position())
+
+
+func _finalize_chunks() -> void:
 	_finalize_meshes()
 	_finalize_collisions()
 
@@ -240,18 +276,26 @@ func _exit_tree() -> void:
 	_pending_chunks.clear()
 
 
-func _build_chunk_async(key: Vector2i) -> void:
+func _dune_worker_field() -> DuneHeight:
 	var sampler := _make_height_sampler()
 	sampler.set_run_origin(run_origin)
 	sampler.home_pad_height = _height_sampler.home_pad_height
+	return sampler
+
+
+func _build_chunk_async(key: Vector2i) -> void:
+	var sampler := _dune_worker_field()
 	var build_result := ChunkBuilder.build(sampler, key.x, key.y)
-	var payload := {
+	call_deferred("_on_chunk_built", _chunk_payload(key, sampler, build_result))
+
+
+func _chunk_payload(key: Vector2i, _sampler: DuneHeight, build_result: Dictionary) -> Dictionary:
+	return {
 		"chunk_key": key,
 		"mesh_arrays": build_result["mesh_arrays"],
 		"crests": ChunkBuilder.crest_points(build_result),
 		"collision_faces": ChunkBuilder.collision_faces(build_result),
 	}
-	call_deferred("_on_chunk_built", payload)
 
 
 func _on_chunk_built(payload: Dictionary) -> void:

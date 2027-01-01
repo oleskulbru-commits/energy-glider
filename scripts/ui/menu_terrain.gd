@@ -5,6 +5,7 @@ extends TerrainManager
 const COLUMNS := LOAD_RADIUS + 1
 const ROWS := LOAD_RADIUS * 2 + 1
 const DuneSurface := preload("res://scripts/materials/dune_surface.gd")
+const LightGrid := preload("res://scripts/terrain/dune_light_grid.gd")
 
 var _job := -1
 var _dune_material: ShaderMaterial
@@ -25,6 +26,8 @@ func _ready() -> void:
 	rider.position.y = sample_height(rider.position.x, rider.position.z) + 0.853
 	var dunes := DuneSurface.new(sand_material, world_seed)
 	_dune_material = dunes.material
+	var clock := get_node("../DayNightCycle") as DayNightCycle
+	clock.dune_light.bind(_dune_material)
 	_distant_dunes = DistantDunes.new(world_seed, dunes.sand, relay_horizon)
 	add_child(_distant_dunes)
 	_distant_dunes.follow(rider.position)
@@ -37,6 +40,7 @@ func _build_patch(index: int) -> void:
 	var field := DuneHeight.new(world_seed, _segments)
 	field.home_pad_height = _height_sampler.home_pad_height
 	var patch := ChunkBuilder.build(field, key.x, key.y)
+	LightGrid.new().bake(patch, field)
 	_patches[index] = { "key": key, "arrays": patch.mesh_arrays, "crests": ChunkBuilder.crest_points(patch) }
 
 

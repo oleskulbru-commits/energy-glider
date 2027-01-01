@@ -46,4 +46,4 @@ func _apply_session_seed() -> void:
 
 
 func course_ready() -> bool:
-	return _pending_chunks.is_empty() and spawn_progress() >= 1.0
+	return _pending_chunks.is_empty() and spawn_progress() >= 1.0 and (not _skyline or _skyline.settled())

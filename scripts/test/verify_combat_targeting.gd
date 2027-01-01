@@ -22,6 +22,18 @@ class AimedLaser extends AutoLaser:
 		return true
 
 
+class MissileScan extends WeaponTargeting.Scan:
+	var blocked: Array[int] = []
+	var probes := 0
+
+	func _visible(i: int) -> bool:
+		return i not in blocked
+
+	func _distance(i: int, shotgun: bool) -> float:
+		probes += 1
+		return super(i, shotgun)
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -49,6 +61,7 @@ func _run() -> void:
 		targets.append(unit)
 	await physics_frame
 	_verify_rocket_ties(targets)
+	_verify_swarm_retarget(targets)
 	_verify_same_tick(world, targets)
 	_verify_search(targets)
 	current_scene = null
@@ -209,6 +222,31 @@ func _verify_rocket_ties(targets: Array) -> void:
 
 func _score(target: Node3D) -> float:
 	return AutoRocket.aim_score(ORIGIN, Vector3.LEFT, WeaponTargeting.lock_point(target, ORIGIN), 45.0)
+
+
+func _verify_swarm_retarget(targets: Array) -> void:
+	# Scattered targets first, then a single dense pack. The second missile
+	# should only test that pack unless another weapon or a wall rules it out.
+	var roster: Array = [targets[0], targets[12], targets[24], targets[36]]
+	roster.append_array(targets.slice(52, 58))
+	var first := MissileScan.new(roster, ORIGIN, Vector3.LEFT)
+	var winner := first.pick(&"rocket", 75.0, false)
+	var next := MissileScan.new(roster, ORIGIN, Vector3.LEFT)
+	next.clusters = first.clusters
+	_check(next.pick(&"rocket", 75.0, false) == winner, "Volley changed a tied rocket lock")
+	_check(next.probes == 6 and first.probes == 10, "Rocket rechecked lower density hitboxes")
+	var taken: Array[Node3D] = [winner]
+	for offset: float in [0.0, -22.0, -60.0]:
+		var muzzle := ORIGIN + Vector3.RIGHT * offset
+		for blocked: Array in [[], [4, 5], [4, 5, 6, 7, 8, 9]]:
+			var reference := MissileScan.new(roster, muzzle, Vector3.LEFT)
+			var shared := MissileScan.new(roster, muzzle, Vector3.LEFT)
+			shared.clusters = first.clusters
+			reference.blocked.assign(blocked)
+			shared.blocked.assign(blocked)
+			var expected := reference._best_single(&"rocket", 75.0, false, null, {}, taken)
+			_check(shared._best_single(&"rocket", 75.0, false, null, {}, taken) == expected,
+					"Shared density changed a missile's own line of sight, range or claims")
 
 
 func _verify_same_tick(world: Node, targets: Array) -> void:

@@ -5,6 +5,10 @@ const CourseField := preload("res://scripts/test/salt_flats_combat_height.gd")
 var plan: Plan
 
 
+func biome_location(point: Vector3) -> PackedStringArray:
+	return PackedStringArray(["Salt Flats", plan.region(-point.x)]) if plan else PackedStringArray()
+
+
 func _prewarm_height_cache() -> void:
 	plan = Plan.new(layout_seed(), preview_offsets(), world_stretch)
 	_waterworks = plan.works
@@ -27,7 +31,21 @@ func _request_initial_chunks() -> void:
 	_surface.set_shader_parameter("region_edges", plan.edges + Vector4.ONE * offset)
 	if plan.geography:
 		_surface.set_shader_parameter("region_order", plan.geography.targets)
-	_surface.set_shader_parameter("region_fade", minf(220.0, plan.edges.x * 0.32))
+	_surface.set_shader_parameter("region_fade", plan.fade)
+
+
+func _region_tint(west: float) -> Vector3:
+	# These are local metres. Only the shader needs the campaign offset.
+	# A repeated final edge in a shortened visit has zero width.
+	var targets := plan.geography.targets if plan.geography else Plan.Route.Regions.DEFAULT_TARGETS
+	var tint: Vector3 = SaltLight.Indirect.REGIONS[0]
+	var previous := tint
+	for i in 4:
+		var next: Vector3 = SaltLight.Indirect.REGIONS[targets[i]]
+		var passed := smoothstep(plan.edges[i] - plan.fade, plan.edges[i] + plan.fade, west)
+		tint += (next - previous) * passed
+		previous = next
+	return tint
 
 
 func reflection_active(p: Vector3) -> bool:

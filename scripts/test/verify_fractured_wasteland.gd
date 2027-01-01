@@ -33,12 +33,16 @@ func _verify_course() -> void:
 	root.add_child(scene)
 	current_scene = scene
 	_course = scene.get_node("SubViewport/Course")
+	# The loading screen only waits for collision near spawn. The fissure
+	# survey also probes the middle tower, several chunks farther west.
+	var ready := false
 	for frame in 1800:
 		await process_frame
-		if not _course.loading.visible:
+		if not _course.loading.visible and _course.terrain._collision_pending.is_empty():
+			ready = true
 			break
-	if _course.loading.visible:
-		_check(false, "Fractured wasteland did not finish loading")
+	if not ready:
+		_check(false, "Fractured Wasteland terrain and collision did not finish loading")
 		return
 	_check_terrain_textures()
 	_check(get_nodes_in_group("upgrade_tower").size() == 3, "Expected three towers")

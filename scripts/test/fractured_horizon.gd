@@ -8,9 +8,6 @@ const Plan := preload("res://scripts/test/procedural_fractured_plan.gd")
 const VIEW_MARGIN_M := 3600.0
 
 var stone := ShaderMaterial.new()
-var _sky_color := Color.BLACK
-var _haze := Color.TRANSPARENT
-var _sun := Vector4.ZERO
 var _view_span: Vector2
 
 
@@ -157,18 +154,6 @@ func _init(world_seed: int, weathering: Texture2D, prepared: Skyline = null) -> 
 func in_view(track_x: float) -> bool:
 	var offset := track_x - position.x
 	return offset >= _view_span.x and offset <= _view_span.y
-
-
-func sync_sky(dunes: TerrainManager.DistantDunes) -> void:
-	if _sky_color != dunes._horizon_color:
-		_sky_color = dunes._horizon_color
-		stone.set_shader_parameter(&"horizon_color", _sky_color)
-	if _haze != dunes._horizon_haze:
-		_haze = dunes._horizon_haze
-		stone.set_shader_parameter(&"horizon_haze", _haze)
-	if _sun != dunes._dust_sun:
-		_sun = dunes._dust_sun
-		stone.set_shader_parameter(&"dust_sun", _sun)
 
 
 func follow(track: Vector3) -> void:

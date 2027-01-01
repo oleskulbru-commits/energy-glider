@@ -14,6 +14,10 @@ func _initialize() -> void:
 	_check_procedural_rocks()
 	_check_model(preload("res://resources/meshes/glider_skin/body.res"), "Rider", true)
 	_check_model(preload("res://resources/meshes/glider_skin/gliderboard.res"), "Board", false)
+	for drone in ["missile", "laser", "gun"]:
+		for part in ["hull", "module"]:
+			var path := "res://resources/meshes/enemies/rebel/%s_%s.res" % [drone, part]
+			_check_model(load(path), drone + " " + part, false)
 	for scene: PackedScene in [
 		preload("res://assets/3dmodels/enemies/crawler/crawler_animated_v001.glb"),
 		preload("res://assets/3dmodels/enemies/leaper/leaper_animated_v001.glb"),

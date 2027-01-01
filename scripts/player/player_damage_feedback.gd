@@ -152,7 +152,9 @@ func _request_shake(tree: SceneTree, amount: int, world_pos: Vector3) -> void:
 		tree,
 		world_pos,
 		shake_strength_for(amount),
-		shake_radius_for(amount)
+		shake_radius_for(amount),
+		false,
+		_health.last_hit_direction if _health else Vector3.ZERO
 	)
 
 

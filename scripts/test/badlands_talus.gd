@@ -6,13 +6,16 @@ const Builder := preload("res://scripts/test/badlands_rock_mesh.gd")
 const SIDES := 9
 
 
-static func build_sandstone(material: Material) -> ArrayMesh:
+static func build_sandstone(material: Material, transfer := PackedByteArray()) -> ArrayMesh:
 	# A worn shoulder and a tilted, chipped crown catch the light even
 	# when the board is low over the sand. Use the cliffs' distant LOD too.
 	var model := Builder.new(971)
 	model.rock(Vector3.ZERO, Vector3.ONE, [-0.64, 0.9, 0.22, 1.0, 0.63, 0.83,
 			0.84, 0.73, 1.0, 0.38], 10, -0.25, 0.21)
-	return model.finish(material, 0.06)
+	model.prepare_surface(0.06)
+	if not transfer.is_empty():
+		model._surface[Mesh.ARRAY_CUSTOM0] = transfer
+	return model.upload(material)
 
 
 # Fragments of the fractured plates use the crust shader's vertex colors.
@@ -100,13 +103,17 @@ static func scatter(
 	return stones
 
 
-static func instances(mesh: ArrayMesh, transforms: Array[Transform3D]) -> MultiMeshInstance3D:
+static func instances(mesh: ArrayMesh, transforms: Array[Transform3D],
+		probes := PackedColorArray()) -> MultiMeshInstance3D:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = not probes.is_empty()
 	batch.mesh = mesh
 	batch.instance_count = transforms.size()
 	for i in transforms.size():
 		batch.set_instance_transform(i, transforms[i])
+	for i in probes.size():
+		batch.set_instance_custom_data(i, probes[i])
 	var node := MultiMeshInstance3D.new()
 	node.name = "Talus"
 	node.multimesh = batch

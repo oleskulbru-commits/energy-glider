@@ -73,8 +73,6 @@ func _release_all_input() -> void:
 	Input.action_release("jump")
 	Input.action_release("steer_left")
 	Input.action_release("steer_right")
-	Input.action_release("strafe_left")
-	Input.action_release("strafe_right")
 
 
 # Controller fixtures sample the dunes directly. Keep their requested seed
@@ -238,8 +236,7 @@ func _run_tests() -> void:
 	await _verify_respawn_animation()
 	await _verify_cruise_drift_align()
 	await _verify_turn_bank_roll()
-	await _verify_strafe_adds_lateral_speed()
-	await _verify_strafe_while_thrusting()
+	await _verify_unbound_lateral_inputs()
 	await _verify_air_steering_weaker()
 	await _verify_touchdown_slope_momentum()
 	await _verify_touchdown_soft()
@@ -271,7 +268,7 @@ func _verify_boost_steering_harder() -> void:
 		is_equal_approx(GliderPlayerScript.AIR_STEER_SCALE, 0.50),
 		"Air steering should be 50%% of ground (got %.2f)" % GliderPlayerScript.AIR_STEER_SCALE
 	)
-	_verify_strafe_ground_force()
+	_verify_straight_thrust()
 
 
 func _verify_steering_upgrade_scale() -> void:
@@ -2471,89 +2468,57 @@ func _verify_turn_bank_roll() -> void:
 	terrain.queue_free()
 
 
-func _verify_strafe_adds_lateral_speed() -> void:
+func _verify_unbound_lateral_inputs() -> void:
 	_release_all_input()
-	var terrain := _spawn_terrain("strafe")
-	await physics_frame
-
+	var terrain := SlopeTerrain.new()
+	terrain.slope = 0.0
+	root.add_child(terrain)
 	var glider := _spawn_glider(terrain)
 	_get_input(glider)
 	glider.global_position = Vector3(0.0, _hover_spawn_y(terrain), 0.0)
-	glider.set("_yaw", 0.0)
-	glider.velocity = Vector3(0.0, 0.0, 6.0)
-	await physics_frame
-
-	var yaw_before := glider.get_yaw()
-	var x_before := glider.velocity.x
-	Input.action_press("strafe_left")
-	for i in 20:
-		await physics_frame
-	Input.action_release("strafe_left")
-
-	_fail_unless(
-		glider.velocity.x > x_before + 0.35,
-		"Strafe left (Q) at yaw 0 should add +X speed (%.2f -> %.2f)" % [x_before, glider.velocity.x]
-	)
-	var yaw_delta := absf(wrapf(glider.get_yaw() - yaw_before, -PI, PI))
-	_fail_unless(
-		yaw_delta < deg_to_rad(1.0),
-		"Strafe should not yaw (delta %.1f deg)" % rad_to_deg(yaw_delta)
-	)
-
-	_release_all_input()
-	glider.queue_free()
-	terrain.queue_free()
-
-
-func _verify_strafe_ground_force() -> void:
-	var ctx := GliderPhysicsScript.Context.new()
-	ctx.ground_normal = Vector3.UP
-	ctx.forward_held = true
-	ctx.board_forward = Vector3(0.0, 0.0, 1.0)
-	ctx.thrust_forward = Vector3(0.0, 0.0, 1.0)
-	ctx.velocity = Vector3(0.0, 0.0, 10.0)
-	ctx.strafe = 0.0
-	var straight := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
-	_fail_unless(
-		absf(straight.x) < 0.5,
-		"Thrust with no strafe should not shove sideways (got %s)" % straight
-	)
-	ctx.strafe = -1.0
-	var slipped := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
-	_fail_unless(
-		slipped.x < -1.0,
-		"Thrust + strafe right (E) should request -X slip (got %s)" % slipped
-	)
-
-
-func _verify_strafe_while_thrusting() -> void:
-	_release_all_input()
-	var terrain := _spawn_terrain("strafe_thrust")
-	await physics_frame
-
-	var glider := _spawn_glider(terrain)
-	_get_input(glider)
-	glider.global_position = Vector3(0.0, _hover_spawn_y(terrain), 0.0)
-	glider.set("_yaw", 0.0)
+	glider._yaw = 0.0
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
 	await physics_frame
 
-	var x_before := glider.velocity.x
-	_hold_forward()
-	Input.action_press("strafe_left")
-	for i in 24:
-		await physics_frame
-	Input.action_release("strafe_left")
-	_release_forward()
-
-	_fail_unless(
-		glider.velocity.x > x_before + 0.35,
-		"Q must slip left while holding W (%.2f -> %.2f)" % [x_before, glider.velocity.x]
-	)
-
+	# Exercise both the cruise force and the airborne velocity constraints.
+	for airborne in [false, true]:
+		if airborne:
+			glider.global_position.y += 20.0
+			glider._detach_from_crest_lip()
+			await physics_frame
+		_hold_forward()
+		for code in [KEY_Q, KEY_E, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			var event: InputEvent
+			if code == KEY_Q or code == KEY_E:
+				event = InputEventKey.new()
+				event.physical_keycode = code
+			else:
+				event = InputEventJoypadButton.new()
+				event.button_index = code
+			event.pressed = true
+			Input.parse_input_event(event)
+			for i in 12:
+				await physics_frame
+			_fail_unless(glider.is_gliding() == airborne, "Expected airborne=%s for %s" % [airborne, event.as_text()])
+			_fail_unless(absf(glider.velocity.x) < 0.05 and absf(glider.get_yaw()) < 0.01,
+					"%s changed heading or lateral speed (airborne %s)" % [event.as_text(), airborne])
+			event.pressed = false
+			Input.parse_input_event(event)
+			await physics_frame
 	_release_all_input()
 	glider.queue_free()
 	terrain.queue_free()
+
+
+func _verify_straight_thrust() -> void:
+	var ctx := GliderPhysicsScript.Context.new()
+	ctx.ground_normal = Vector3.UP
+	ctx.forward_held = true
+	ctx.board_forward = Vector3.BACK
+	ctx.thrust_forward = Vector3.BACK
+	ctx.velocity = Vector3(0.0, 0.0, 10.0)
+	var straight := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
+	_fail_unless(straight.z > 0.0 and absf(straight.x) < 0.5, "Unexpected straight thrust %s" % straight)
 
 
 func _verify_air_steering_weaker() -> void:

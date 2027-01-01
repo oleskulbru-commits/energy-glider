@@ -54,6 +54,28 @@ func _run() -> void:
 	var board := model.get_node("GliderBoard") as MeshInstance3D
 	var mast := model.get_node("SailPivot/MastBase") as MeshInstance3D
 	var panel := mast.get_node("SailDeployRig/Skeleton3D/Solar Panel") as MeshInstance3D
+	var jacket := body.get_active_material(0) as ShaderMaterial
+	_check((body.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0
+			and body.mesh.surface_get_material(0).detail_albedo == Sand.SLEEVE
+			and jacket.get_shader_parameter(&"sleeve_ink") == Sand.SLEEVE,
+			"Keep the shoulder markings attached to the skinned jacket")
+	var rim := goggles.get_active_material(0) as ShaderMaterial
+	_check(rim.get_shader_parameter(&"portrait_finish") != true,
+			"Keep the portrait finish off the gameplay goggle frame")
+	var rim_source := preload("res://assets/materials/rider_goggles.res") as StandardMaterial3D
+	_check(rim.shader == Sand.FRAME and goggles.mesh.get_surface_count() == 1
+			and (goggles.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR) != 0
+			and (goggles.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0,
+			"Pack the frame and its fittings together, separate from the glass")
+	_check(rim.get_shader_parameter(&"base_map") == rim_source.albedo_texture
+			and rim.get_shader_parameter(&"orm_map") == rim_source.roughness_texture
+			and rim.get_shader_parameter(&"normal_map") == rim_source.normal_texture,
+			"Keep the rider's painted colour, roughness and normal maps on the graphite frame")
+	_check(mast.get_active_material(0).shader == Sand.MAST and panel.get_active_material(0).shader == Sand.PANEL,
+			"Keep the mast and the moving film on their own finishes")
+	for film_mesh: Mesh in [panel.mesh, Sand.SailWind.OPEN]:
+		_check((film_mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0,
+				"Keep the sail binding in the same coordinates while deploying")
 	for mesh: MeshInstance3D in [body, board, mast, panel]:
 		var source := mesh.mesh.surface_get_material(0) as StandardMaterial3D
 		var mat := mesh.get_active_material(0) as ShaderMaterial
@@ -106,10 +128,11 @@ func _run() -> void:
 	var death := player.get_node("PlayerDeathSequence") as PlayerDeathSequence
 	death._physics_process(0.5)
 	var detached := death._ragdoll.get_simulation_skeleton().get_node("Body") as MeshInstance3D
-	_check(detached.get_active_material(0) == body.get_active_material(0), "Retain coating on detachment")
+	_check(detached.mesh == body.mesh and detached.get_active_material(0) == jacket,
+			"Retain the shoulder markings and coating on detachment")
 	var frame := death._ragdoll.get_simulation_skeleton().get_node("mixamorig_Head/Goggles") as MeshInstance3D
 	var inserts := frame.get_node("Lenses") as MeshInstance3D
-	_check(frame.transform.is_equal_approx(goggles.transform) and inserts.mesh == lenses.mesh,
+	_check(frame.mesh == goggles.mesh and frame.transform.is_equal_approx(goggles.transform) and inserts.mesh == lenses.mesh,
 			"Keep the fitted lenses clear of the brow on detachment")
 	_check(is_equal_approx(inserts.get_active_material(0).get_shader_parameter("exposure"), after_impact),
 			"Retain sand on the detached rider's lenses")
@@ -192,6 +215,8 @@ func _verify_sail(coat: Sand, mast: MeshInstance3D, panel: MeshInstance3D) -> vo
 func _verify_wind(coat: Sand, hero: Skeleton3D, player: GliderPlayer) -> void:
 	var motion := coat._motion
 	var wisps := hero.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
+	_check(wisps.material_override.get_shader_parameter(&"portrait_finish") != true,
+			"Keep the portrait finish off the gameplay hair")
 	_check(wisps.mesh == Sand.RiderWind.WISPS and wisps.transform != Transform3D.IDENTITY,
 			"Attach loose hair to the head in bind space")
 	_check(motion.jacket == hero.get_node("Body").get_active_material(0)
@@ -261,11 +286,17 @@ func _verify_landing_wave() -> void:
 	_check(is_equal_approx(wave.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.rocket_wave.density)
 			and not wave.get_instance_shader_parameter(&"launch"), "Use the homing missile's impact wave")
 	var strength: float = wave.get_instance_shader_parameter(&"strength")
+	# The outer edge is sampled in batches over the first fifth of the wave.
+	player._update_landing_feedback(0.15)
 	# The irregular edge reaches up to 6% beyond the nominal radius.
 	_check(dune.reach > 2.4 and dune.reach < 2.55, "Lightest heavy landing radius")
+	_check(wave.recovery_pressure() == 0.0, "A gentle uphill landing should not churn the hover spray")
+	player._update_landing_feedback(0.46)
+	_check(not wave.visible, "The light uphill wave should keep its short lifetime")
 	player._state = GliderPlayer.State.GLIDING
 	player.velocity = Vector3(24, -12, 0)
 	player._try_touchdown()
+	player._update_landing_feedback(0.15)
 	_check(dune.reach > 4.0 and dune.reach < 4.25 and wave.get_instance_shader_parameter(&"strength") > strength,
 			"A harder landing should spread farther and lift more sand")
 	if DisplayServer.get_name() != "headless":
@@ -274,18 +305,60 @@ func _verify_landing_wave() -> void:
 				and is_equal_approx(spoke.a, dune.sample_height(spoke.r, spoke.g) - 2.0),
 				"Wave must sample the dune at half and full radius")
 	player.global_position += Vector3(8, 2, 0)
-	player._update_landing_feedback(0.35)
+	player._update_landing_feedback(0.20)
 	_check(wave.global_position.is_equal_approx(Vector3(0, 2, 0)) and wave.visible,
 			"The wave should stay on the dune as the glider moves away")
+	var peak := wave.recovery_pressure()
 	player._update_landing_feedback(0.26)
+	_check(wave.visible and player.get_landing_feedback().timer == 0.0,
+			"Heavy dust should outlast the landing grade without extending it")
+	_check(wave.recovery_pressure() > 0.0 and wave.recovery_pressure() < peak,
+			"Hover wash should taper as the board settles")
+	_check(not wave.overlaps_launch(wave.global_position), "Lingering dust must not block a new takeoff")
+	player._update_landing_feedback(0.45)
+	_check(wave.visible and wave.recovery_pressure() == 0.0, "Airborne dust should outlast pad pressure")
+	player._update_landing_feedback(0.15)
 	_check(not wave.visible, "Expired waves must disappear")
 	player._state = GliderPlayer.State.GLIDING
 	player.global_position = Vector3(0, 2.8, 0)
 	player.velocity = Vector3(10, -6, 0)
 	player._try_touchdown()
 	_check(wave.visible, "The next heavy landing should reuse the wave")
+	# A drop into the canyon wash can hit hard without losing forward speed.
+	dune.slope = 0.0
+	player._smoothed_center_normal = Vector3.UP
+	var threshold := GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT
+	for approach: float in [threshold - 0.1, threshold, 18.9]:
+		player._state = GliderPlayer.State.GLIDING
+		player.velocity = Vector3(30, -approach, 0)
+		player._try_touchdown()
+		_check(wave.visible == (approach >= threshold), "Flat landing ring at %.1f m/s" % approach)
+		_check(player.is_grounded() and is_equal_approx(player.velocity.x, 30.0)
+				and player.get_landing_feedback().label.is_empty(), "Ring changed the flat landing result")
+		player._update_landing_feedback(0.2)
+		if approach >= threshold:
+			_check(wave.visible and wave.get_instance_shader_parameter(&"seconds") > 0.0,
+					"Flat landing wave must expand without a HUD grade")
+		if approach == threshold:
+			player._update_landing_feedback(0.5)
+			_check(wave.visible and wave.recovery_pressure() > 0.0, "Hard flat impact should keep lifting sand")
+			player._update_landing_feedback(0.51)
+			_check(not wave.visible, "Flat landing wave must expire without a HUD grade")
 	player.set_piloted(false)
-	_check(not wave.visible, "Leaving the board must not freeze the wave on the dune")
+	_check(not wave.visible and wave.recovery_pressure() == 0.0, "Leaving the board should stop both landing effects")
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	GameSettings.preferences.reduced = false
+	wave.play_landing(Vector3.ZERO, dune, 18.9, 0.0)
+	wave.advance(0.3)
+	var full_pressure := wave.recovery_pressure()
+	GameSettings.preferences.reduced = true
+	wave.play_landing(Vector3.ZERO, dune, 18.9, 0.0)
+	wave.advance(0.3)
+	_check(full_pressure > 0.0 and is_equal_approx(wave.recovery_pressure(), full_pressure * 0.5),
+			"Reduced effects should halve the recovery spray")
+	GameSettings.preferences.reduced = reduced
+	player.teleport_to(Vector3.RIGHT * 40.0, 0.0)
+	_check(not wave.visible and wave.recovery_pressure() == 0.0, "Teleport carried landing dust to a new surface")
 	# With zero yaw the two spokes along X reach exactly the nominal radius.
 	dune.slope = 2.0
 	for radius: float in [2.4, 4.0]:

@@ -17,6 +17,16 @@
 [ext_resource type="PackedScene" path="res://scenes/world/tower_floodlights.tscn" id="15_lights"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/home_tower/impeller.res" id="16_impeller"]
 [ext_resource type="Texture2D" path="res://resources/meshes/home_tower/deck_wear.res" id="17_wear"]
+[ext_resource type="Script" path="res://scripts/world/solis_lighting.gd" id="18_lighting"]
+[ext_resource type="Shader" path="res://shaders/solis_gate_haze.gdshader" id="19_haze"]
+[ext_resource type="Texture2D" path="res://resources/meshes/home_tower/contact.res" id="20_contact"]
+
+[sub_resource type="ShaderMaterial" id="GateHaze"]
+shader = ExtResource("19_haze")
+
+[sub_resource type="QuadMesh" id="GateAperture"]
+material = SubResource("GateHaze")
+size = Vector2(10.8, 5.2)
 
 [sub_resource type="ShaderMaterial" id="DeckPaint"]
 shader = ExtResource("6_paint")
@@ -75,16 +85,20 @@ rotation = Vector3(0, -0.43633232, 0)
 illuminate_home = true
 
 [node name="OutpostVisual" type="Node3D" parent="."]
+script = ExtResource("18_lighting")
+base_contact = ExtResource("20_contact")
 
 [node name="ServiceWorks" type="MeshInstance3D" parent="OutpostVisual"]
 mesh = ExtResource("2_bay")
 material_override = SubResource("DeckPaint")
 instance_shader_parameters/relay_number = 0
+instance_shader_parameters/solis_bake = true
 gi_mode = 0
 
 [node name="Quarters" type="MeshInstance3D" parent="OutpostVisual"]
 mesh = ExtResource("3_props")
 material_override = SubResource("InteriorPaint")
+instance_shader_parameters/solis_bake = true
 gi_mode = 0
 visibility_range_end = 126.0
 visibility_range_end_margin = 8.0
@@ -163,51 +177,81 @@ shape = ExtResource("5_hull")
 rotation = Vector3(0, -0.43633232, 0)
 shape = ExtResource("12_upper")
 
-[node name="BenchLight" type="OmniLight3D" parent="OutpostVisual"]
-position = Vector3(-2.55, 2.53, 4.54)
-light_color = Color(0.72, 0.86, 1, 1)
-light_energy = 1.05
-omni_range = 3.5
+[node name="GateHaze" type="MeshInstance3D" parent="OutpostVisual"]
+position = Vector3(-7.37, 2.65, 0)
+rotation = Vector3(0, 1.5707963, 0)
+mesh = SubResource("GateAperture")
+cast_shadow = 0
+gi_mode = 0
+visibility_range_end = 24.0
+
+[node name="BenchLight" type="SpotLight3D" parent="OutpostVisual"]
+position = Vector3(-1.94, 2.48, 4.36)
+rotation = Vector3(-1.16, 2.49, 0)
+light_color = Color(0.76, 0.9, 1, 1)
+light_energy = 4.2
+light_specular = 0.58
+spot_range = 4.7
+spot_angle = 67.0
+spot_angle_attenuation = 0.65
 distance_fade_enabled = true
 distance_fade_begin = 47.0
 distance_fade_length = 20.0
 
-[node name="LockerLight" type="OmniLight3D" parent="OutpostVisual"]
-position = Vector3(-1.06, 2.6, -5.41)
-light_color = Color(0.57, 0.78, 1, 1)
-light_energy = 0.7
-omni_range = 2.85
+[node name="LockerLight" type="SpotLight3D" parent="OutpostVisual"]
+position = Vector3(-1.07, 2.7, -5.57)
+rotation = Vector3(-1.24, 0.61, 0)
+light_color = Color(0.72, 0.88, 1, 1)
+light_energy = 3.1
+spot_range = 4.75
+spot_angle = 55.0
 distance_fade_enabled = true
 distance_fade_begin = 47.0
 distance_fade_length = 20.0
 
-[node name="BerthLight" type="OmniLight3D" parent="OutpostVisual"]
-position = Vector3(-3.76, 1.57, -4.97)
-light_color = Color(0.43, 0.66, 1, 1)
-light_energy = 0.38
-omni_range = 2.4
+[node name="BerthLight" type="SpotLight3D" parent="OutpostVisual"]
+position = Vector3(-3.65, 1.71, -4.56)
+rotation = Vector3(-1.35, -0.1, 0)
+light_color = Color(0.68, 0.87, 1, 1)
+light_energy = 3.8
+spot_range = 3.4
+spot_angle = 72.0
 distance_fade_enabled = true
 distance_fade_begin = 20.0
 distance_fade_length = 8.0
 
-[node name="GantryLight" type="SpotLight3D" parent="OutpostVisual"]
-transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, -0.93, 5.72, -2.45)
-light_color = Color(0.42, 0.68, 1, 1)
-light_energy = 3.2
-shadow_enabled = true
-shadow_blur = 1.5
-spot_range = 10.0
-spot_angle = 62.0
-spot_angle_attenuation = 0.72
+[node name="GantryLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-3.34, 5.14, -3.28)
+light_color = Color(0.69, 0.84, 1, 1)
+light_energy = 0.86
+light_specular = 1.6
+omni_range = 7.0
 distance_fade_enabled = true
 distance_fade_begin = 40.0
 distance_fade_length = 18.0
 
-[node name="ThresholdLight" type="OmniLight3D" parent="OutpostVisual"]
-position = Vector3(-6.16, 3.74, 0)
-light_color = Color(0.19, 0.49, 1, 1)
-light_energy = 2.15
-omni_range = 8.7
+[node name="GantryWorkLight" type="OmniLight3D" parent="OutpostVisual"]
+position = Vector3(-3.34, 5.14, 3.28)
+light_color = Color(0.69, 0.84, 1, 1)
+light_energy = 0.86
+light_specular = 1.6
+omni_range = 7.0
+distance_fade_enabled = true
+distance_fade_begin = 40.0
+distance_fade_length = 18.0
+
+[node name="ThresholdLight" type="SpotLight3D" parent="OutpostVisual"]
+position = Vector3(-11.65, 5.03, -2.8)
+rotation = Vector3(-0.52, -1.87, 0)
+light_color = Color(1, 0.78, 0.54, 1)
+light_energy = 0.0
+light_specular = 0.082
+shadow_enabled = true
+shadow_blur = 0.85
+shadow_normal_bias = 0.45
+spot_range = 17.8
+spot_angle = 31.0
+spot_angle_attenuation = 1.25
 distance_fade_enabled = true
 distance_fade_begin = 74.0
 distance_fade_length = 22.0

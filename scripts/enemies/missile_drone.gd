@@ -49,6 +49,11 @@ func _update_weapons(delta: float) -> void:
 		_tick_shield_siege(delta)
 		return
 	if _firing_hail:
+		if not _has_clear_aim():
+			# Keep the cooldown and any rockets already in flight.
+			EnemyAudio.stop(self, &"drone_lock")
+			_cancel_hail()
+			return
 		_tick_stagger(delta)
 		return
 	_cooldown_left = maxf(_cooldown_left - delta, 0.0)
@@ -63,9 +68,16 @@ func _update_weapons(delta: float) -> void:
 
 func reset_garrison_weapons() -> void:
 	_cooldown_left = 0.0
+	_cancel_hail()
+
+
+func _cancel_hail() -> void:
+	if _skin_vfx:
+		_skin_vfx.set_ready_tube(-1)
 	_firing_hail = false
 	_pending_offsets.clear()
 	_stagger_left = 0.0
+	_aim_face_xfade_left = 0.0
 
 
 func _tick_shield_siege(delta: float) -> void:
@@ -96,16 +108,34 @@ func _begin_hail(count_override: int = 0) -> void:
 	_stagger_left = AIM_FACE_XFADE_SEC
 	_hail_rockets_fired = 0
 	_begin_aim_face_xfade()
+	if _skin_vfx:
+		_skin_vfx.set_ready_tube(0)
+
+
+func _next_launch_slot(ground_shot: bool) -> int:
+	var slot := _hail_rockets_fired % SPAWN_SLOT_COUNT
+	return GROUND_BARRELS[slot] if ground_shot else slot
+
+
+func _weapon_origin(_at: Vector3) -> Vector3:
+	var slot := _next_launch_slot(not uses_air_targeting()) if _firing_hail else 0
+	return _get_spawn_slot_transform(slot).origin
 
 
 func _tick_stagger(delta: float) -> void:
 	if _pending_offsets.is_empty():
 		_firing_hail = false
+		if _skin_vfx:
+			_skin_vfx.set_ready_tube(-1)
 		return
 	_stagger_left = maxf(_stagger_left - delta, 0.0)
 	if _stagger_left > 0.0:
 		return
 	_fire_next_rocket()
+	if _skin_vfx:
+		var siege := garrisoned and not _garrison_aggroed
+		var next := _next_launch_slot(not siege and not uses_air_targeting())
+		_skin_vfx.set_ready_tube(next if _firing_hail else -1)
 
 
 func _fire_next_rocket() -> void:
@@ -118,9 +148,7 @@ func _fire_next_rocket() -> void:
 	parent.add_child(rocket)
 	var siege := garrisoned and not _garrison_aggroed
 	var ground_shot := not siege and not uses_air_targeting()
-	var slot_index := _hail_rockets_fired % SPAWN_SLOT_COUNT
-	if ground_shot:
-		slot_index = GROUND_BARRELS[slot_index]
+	var slot_index := _next_launch_slot(ground_shot)
 	var spawn_transform := _get_spawn_slot_transform(slot_index)
 	_hail_rockets_fired += 1
 	if siege:

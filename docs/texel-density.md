@@ -14,7 +14,7 @@ The playable glider, its rig, the service board and the jacket keep their author
 
 - For repeating maps, divide the target density by the texture dimensions to get UV repeats per metre. A 192 px cliff tile repeats every 7.5 m. A 256 × 128 canyon tile repeats every 10 × 5 m.
 - For painted atlases, measure the area-weighted median density after applying skin binds and object transforms. If coverage is uniform, keep UV placement intact and scale the atlas width by target density divided by measured density. Keep the median within 15% of the tier.
-- For drone guns, laser cannons, missiles and the crawler and charger shell, the [enemy atlas bake](../scripts/tools/enemy_atlas.gd) balances individual UV islands. Keep at least 80% of the surface within the same tolerance, or 95% for missiles. Missile fins need two-dimensional coverage on every face.
+- The Rebel drones share a 1792 × 1536 atlas. Their Blender UVs target 102.4 texels per metre. For drone guns, laser cannons and crawler and charger shells, keep at least 80% of the surface within the same tolerance. Missiles need 95% coverage and two-dimensional UVs on every face.
 - Use nearest sampling for all visible surface maps. Use nearest with mipmaps for surfaces that recede into the distance. Match colour, normal, roughness and metallic grids. Eve's face stores extra samples at hair and skin boundaries to prevent bleeding across UV islands. The colour grid is 48 × 48.
 - Keep [material constants](../scripts/materials/texel_density.gd) and [shader constants](../shaders/texel_density.gdshaderinc) together when tuning the world scale.
 
@@ -38,4 +38,8 @@ godot --headless --script res://scripts/tools/bake_alien_shells.gd
 godot --headless --script res://scripts/tools/bake_drone_finishes.gd
 ```
 
-The two enemy bakes write both the meshes in `resources/meshes/enemies` and matching materials in `assets/materials/enemies`. Keep these outputs together. Append `-- --uv-only` to each command to skip the leaper, drone hull and launcher housing. The crawler bake also remaps the fractured shell. The drone bake covers all six rack positions and both flying missile sizes. Run the density check again after either bake.
+The two enemy bakes write both the meshes in `resources/meshes/enemies` and matching materials in `assets/materials/enemies`. Keep these outputs together. Append `-- --uv-only` to each command to skip the leaper, legacy drone hull and launcher housing. The crawler bake also remaps the fractured shell. The original drone bake still supplies both flying missile sizes and legacy meshes.
+
+For the active missile, laser and MG skins, open `Rebel-Drones/Rebel Drones.blend` in the art workspace and run its embedded `export_fleet.py`. From the game project, run `godot --headless --script /path/to/Rebel-Drones/bake_fleet.gd`. The exporter creates three distance meshes for each hull and weapon. The bake aligns them with the existing sockets. The six racked missiles use the original drone bake.
+
+Keep `resources/meshes/enemies/rebel/`, `assets/materials/enemies/rebel_fleet.res` and `shaders/drone_mechanisms.gdshader` together. Only the armour surface uses the texture atlas. The final surface carries part IDs and offsets for the moving mechanisms. Run the density check, `scripts/materials/verify_smooth_normals.gd` and `scripts/enemies/verify_combat_drones.gd` after baking. The alternate EARTH fleet and its Godot snapshot are stored separately in the art workspace under `Earth-Drones/`.

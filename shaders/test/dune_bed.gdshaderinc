@@ -26,7 +26,7 @@ vec4 dune_banks(vec3 location) {
 }
 
 // Reduce the wind detail in compacted material without rescaling the ripples.
-void dune_bed(vec3 location, vec3 n, float distance_m, vec4 banks, float loose,
+void dune_bed(vec3 location, vec3 n, float distance_m, vec4 banks, float loose, float exposure,
 		out vec3 base, out vec3 relief, out float roughness, out float cavity) {
 	vec2 uv = vec2(location.x, -location.z) * sand_scale;
 	base = texture(sand, uv).rgb;
@@ -77,7 +77,7 @@ void dune_bed(vec3 location, vec3 n, float distance_m, vec4 banks, float loose,
 			// Fine sand collects on the lee. Coarse, darker grains and a
 			// few stones remain in sheltered hollows at the foot of a dune.
 			float trough = 0.44 - deposit + 0.90 * hollow + 0.48 * grit + 0.23 * grain;
-			float coarse = smoothstep(0.14, 0.45, trough) * smoothstep(0.92, 0.995, n.y);
+			float coarse = exposure * smoothstep(0.14, 0.45, trough) * smoothstep(0.92, 0.995, n.y);
 			float strength = near_detail * (1.0 - 0.82 * coarse) * smoothstep(0.9, 0.99, n.y);
 			base *= 1.0 + near_detail * (0.35 * grit + 0.36 * grain) + 0.17 * crest * strength;
 			// Exposed basaltic sand is darker and more neutral than the dust.
@@ -100,7 +100,7 @@ void dune_bed(vec3 location, vec3 n, float distance_m, vec4 banks, float loose,
 				base *= 1.0 + slide * (0.092 * ribs - 0.06 * crest + 0.36 * hollow);
 				dark *= 1.0 - 0.31 * slide * smoothstep(0.0, 0.28, hollow + 0.35 * grit);
 			}
-			rock = smoothstep(0.28, 0.89, banks.b + 0.54 * hollow + 0.32 * grit + 0.16 * grain)
+			rock = exposure * smoothstep(0.28, 0.89, banks.b + 0.54 * hollow + 0.32 * grit + 0.16 * grain)
 					* near_detail * smoothstep(0.93, 0.99, n.y);
 			fragments = max(fragments, rock * (1.0 - smoothstep(18.0, 60.0, distance_m)));
 		}

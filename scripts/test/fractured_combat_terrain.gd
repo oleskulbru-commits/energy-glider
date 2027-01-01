@@ -2,6 +2,7 @@ extends "res://scripts/test/procedural_fractured_terrain.gd"
 
 const Course := preload("res://scripts/test/fractured_combat_plan.gd")
 const CourseRocks := preload("res://scripts/test/fractured_combat_outcrops.gd")
+const Shelf := preload("res://scripts/test/fractured_shelf_edge.gd")
 # Cover the 3x3 spawn check even at the corner of a tile. Ground enemies
 # spawn within 200 m, leaving another 200+ m to finish the collision batches.
 const CONTACT_REACH := 424.0
@@ -60,6 +61,11 @@ class CourseField extends Field:
 			side *= lerpf(1.0, margin, fade)
 			shore += margin * (40.0 + wind * 90.0)
 			crossing = (1.0 - smoothstep(shore - 30.0, shore + 115.0, d)) * fade
+		if campaign_band and side > 0.0:
+			# Keep the edge of the dry shelf outside the departure shoulders.
+			# Forks retain their own takeoffs, chasms and landing geometry.
+			var distance := campaign_band.departure_distance(Vector2(x, z))
+			side *= smoothstep(Band.Corridors.HALF_WIDTH, 52.0, distance)
 		return edge * (0.48 + 0.52 * maxf(side, crossing))
 
 	func excavation(point: Vector3, weight: float) -> float:
@@ -175,14 +181,22 @@ class CourseSlabs extends Slabs:
 		return details[Outcrops.FORMATIONS]
 
 
-	func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: PackedInt32Array, top_start: int) -> void:
-		super._place_outcrops(hub, rim, radius, wall, top_start)
+	func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: PackedInt32Array,
+			top_start: int, first_cap: int) -> void:
+		super._place_outcrops(hub, rim, radius, wall, top_start, first_cap)
 		if _colors[hub].r < 0.82 or absf(_slab.p.y) > 380.0:
 			return
+		var band := (_basin as CourseField).layout.crossing(-_slab.p.x)
+		if _slab.kind != Plan.Kind.BROKEN:
+			if _ramp:
+				_gates(_ramp, true, rim, top_start)
+			for incoming in band.ramps:
+				if incoming.target == _slab.p:
+					_gates(incoming, false, rim, top_start)
 		# A separate stream keeps the sequence for landmarks, ramps and
 		# sandfalls intact. Only feed the existing non-colliding batches.
 		_debris.seed = hash(Vector3i(roundi(_slab.p.x), _basin.world_seed + 811, roundi(_slab.p.y)))
-		var region := (_basin as CourseField).layout.crossing(-_slab.p.x).region
+		var region := band.region
 		var patches := clampi(roundi(radius * 0.88), 6, 36)
 		var triangles := (_indices.size() - top_start) / 3
 		for i in patches:
@@ -196,6 +210,40 @@ class CourseSlabs extends Slabs:
 			if minf(_colors[a].a, minf(_colors[b].a, _colors[c].a)) < 0.99:
 				continue
 			_scatter_patch(_vertices[a], _vertices[b], _vertices[c], region)
+
+
+	# Follow two parallel rays to the actual cap outline. The opposite slab
+	# may be offset or have a deep notch, so never place a free-floating post.
+	func _gates(jump: Plan.Ramp, launch: bool, rim: PackedInt32Array, first: int) -> void:
+		var heading := jump.slab.p.direction_to(jump.target)
+		var facing := Vector3(heading.x, 0.0, heading.y)
+		var ray := heading if launch else -heading
+		var lane := 8.0 if launch else 10.0
+		var pair := PackedVector3Array()
+		for side in [-lane, lane]:
+			var start := _slab.p + ray.orthogonal() * float(side)
+			var near := INF
+			for i in range(1, rim.size()):
+				var a := _vertices[rim[i - 1]]
+				var b := _vertices[rim[i]]
+				var hit = Geometry2D.segment_intersects_segment(start, start + ray * 160.0,
+						Vector2(a.x, a.z), Vector2(b.x, b.z))
+				if hit != null:
+					near = minf(near, start.distance_to(hit))
+			if not is_finite(near) or near < 6.0:
+				return
+			# From the ramp the near side of a lower plate disappears
+			# below the camera. Frame its runout, well inside the drop.
+			var inset := 2.6 if launch else minf(near * 0.83, 38.0)
+			var foot := start + ray * (near - inset)
+			var point := Vector3(foot.x, _bed_height(foot, _uplift), foot.y)
+			point.y = _plate_height(point, first)
+			if not is_finite(point.y):
+				return
+			pair.append(point)
+		var id := CourseRocks.Works.LAUNCH if launch else CourseRocks.Works.LANDING
+		for point in pair:
+			_place(id, point, Basis.looking_at(facing), Vector3.ONE)
 
 
 	func _scatter_patch(a: Vector3, b: Vector3, c: Vector3, region: Course.Region) -> void:
@@ -230,8 +278,8 @@ class CourseSlabs extends Slabs:
 				rubble.append(Transform3D(basis * Basis.from_scale(size), p))
 
 
-	func _bed_height(point: Vector2, uplift: float) -> float:
-		var height := super._bed_height(point, uplift)
+	func _bed_height(point: Vector2, uplift: float, surface_index := -1) -> float:
+		var height := super._bed_height(point, uplift, surface_index)
 		# The last plate overlaps the solid sand. Bury the adjacent
 		# chipped rims along the two run-outs so the board's nose can't
 		# catch a vertical step. Leave the jump side of the slab intact.
@@ -268,6 +316,12 @@ class CourseSlabs extends Slabs:
 		super._build_piece(site, corners, blend)
 
 
+func biome_location(point: Vector3) -> PackedStringArray:
+	if not course or course.crossings.is_empty():
+		return PackedStringArray()
+	return PackedStringArray(["Fractures", Course.REGION_NAMES[course.crossing(-point.x).region]])
+
+
 func _prewarm_height_cache() -> void:
 	course = Course.new(layout_seed(), preview_offsets(), world_stretch)
 	plan = course
@@ -285,8 +339,27 @@ func _new_plates() -> PlateBuilder:
 	return CourseSlabs.new()
 
 
+func _finish_shelf(payload: Dictionary, width: int, field: FloorField) -> void:
+	if payload.details.has("remnant"):
+		payload.remnant = payload.details.remnant
+	var shelf := Shelf.new()
+	shelf.weather(payload.mesh_arrays, width)
+	# The western tile owns this wall. It can reconstruct the cut on the
+	# other side even if the other worker has not started yet.
+	var east := ChunkBuilder.verts_per_side_for_chunk(payload.chunk_key.x + 1)
+	if east != width:
+		shelf.seal_cuts(payload.mesh_arrays, payload.uncut, width, east, field)
+
+
 func _plate_details(builder: PlateBuilder) -> Dictionary:
-	var details := super._plate_details(builder)
+	var payload := super._plate_details(builder)
+	if campaign_band:
+		var key := Vector2i(builder.plume_bounds.position / CHUNK_SIZE)
+		if remnants.tiles.has(key):
+			var site := remnants.utilities(key, builder)
+			if site:
+				payload.remnant = site
+	var details: Dictionary = payload.outcrops
 	if details.has(Slabs.Outcrops.FORMATIONS):
 		# A small batch of isolated teeth can have as many indices in a
 		# distant silhouette as in the main surface. Godot rejects that LOD.
@@ -298,7 +371,7 @@ func _plate_details(builder: PlateBuilder) -> Dictionary:
 				rocks._levels.erase(error)
 			else:
 				count = indices.size()
-	return details
+	return payload
 
 
 func _has_cliffs(key: Vector2i) -> bool:
@@ -360,12 +433,6 @@ func _request_initial_chunks() -> void:
 			ridge.stone.set_shader_parameter(channel, _surface.get_shader_parameter(channel))
 
 
-func set_haze(color: Color, density: float) -> void:
-	super.set_haze(color, density)
-	for ridge in _ranges:
-		ridge.stone.set_shader_parameter("atmosphere", _horizon.stone.get_shader_parameter("atmosphere"))
-
-
 func _update_streaming() -> void:
 	super._update_streaming()
 	update_ranges(_get_track_position(), _distant_dunes)
@@ -381,7 +448,7 @@ func update_ranges(track: Vector3, dunes: DistantDunes) -> bool:
 		if ridge.visible:
 			any_visible = true
 			if dunes:
-				ridge.sync_sky(dunes)
+				dunes.sync_mountain(ridge.stone)
 	return any_visible
 
 

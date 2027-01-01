@@ -7,6 +7,10 @@ const CourseScatter := preload("res://scripts/test/badlands_mesa_scatter.gd")
 const CliffBeds := preload("res://scripts/test/badlands_cliff_beds.gd")
 const SandBanks := preload("res://scripts/test/badlands_sand_banks.gd")
 const RampWear := preload("res://scripts/test/badlands_ramp_wear.gd")
+const Contacts := preload("res://scripts/test/rock_contacts.gd")
+const Indirect := preload("res://scripts/world/badlands_indirect.gd")
+const EnemyLight := preload("res://scripts/world/terrain_enemy_light.gd")
+const LIGHT := preload("res://resources/meshes/badlands/lighting.res")
 const WINDOW_SIZE := 7
 # Whole rows at every grid density. Jolt builds the triangle tree when the
 # shape is attached, so keep that work small while the player is moving.
@@ -18,6 +22,7 @@ const CACHE_LIMIT := WINDOW_SIZE * 2 + 1
 const LOOK_AHEAD := 160.0
 const SLOW_FRAME_US := 33333
 var course: Field.Course
+var _indirect: Indirect
 var _panels: Array[PackedVector3Array] = CliffBeds.read_panels()
 var _indices: Dictionary[int, PackedInt32Array] = {}
 var _recent: Dictionary[Vector2i, Node3D] = {}
@@ -25,17 +30,54 @@ var _stream_start: int
 var _yield_ahead := false
 var _last_position := Vector3.ZERO
 var _ahead_key := Vector2i.MAX
-var _ahead_ready: Dictionary = {}
 var _clearance := FormationClearance.new(self)
+
+
+func biome_location(point: Vector3) -> PackedStringArray:
+	if not course:
+		return PackedStringArray()
+	return PackedStringArray(["Badlands", Field.REGION_NAMES[course.region_at(Vector2(point.x, point.z))]])
 
 
 func formation_clearance_at(_world_x: float) -> FormationClearance:
 	return _clearance
 
 
+func sample_tower_ground(point: Vector3) -> Vector4:
+	var weights := course.region_weights(Vector2(point.x, point.z))
+	var mineral := Indirect.mineral_color(weights, 0.0)
+	return Vector4(mineral.x, mineral.y, mineral.z, region_at(point))
+
+
+func sample_rider_bounce(point: Vector3, clearance: float) -> Vector4:
+	if not _indirect or not _indirect.has_daylight():
+		return Vector4.ZERO
+	# Height above the local surface keeps the light on high plateau tops.
+	var weight := region_at(point) * (1.0 - smoothstep(1.0, 16.0, clearance))
+	if campaign_band:
+		weight *= campaign_band.influence(point.x)
+	if weight <= 0.0:
+		return Vector4.ZERO
+	var p := Vector2(point.x, point.z)
+	var shelter := _ground_shelter(p, _world_to_chunk(point))
+	var fill := _indirect.reflected_light(course.region_weights(p), shelter)
+	fill *= weight * lerpf(0.46, 0.12, shelter)
+	return Vector4(fill.x, fill.y, fill.z, 0.0)
+
+
+func _ground_shelter(p: Vector2, key: Vector2i) -> float:
+	var chunk: Node3D = _active_chunks.get(key)
+	if not chunk or not chunk.has_meta(&"bounce_contacts"):
+		return 0.0
+	var grid: PackedByteArray = chunk.get_meta(&"bounce_contacts")
+	var side := ChunkBuilder.verts_per_side_for_chunk(key.x)
+	var cell := (p - Vector2(key) * CHUNK_SIZE) * ((side - 1) / CHUNK_SIZE)
+	return Contacts.sample_cover(grid, side, cell)
+
+
 func prepare_rocks() -> void:
 	if not _rocks is CliffRocks:
-		_rocks = CliffRocks.new()
+		_rocks = CliffRocks.new(LIGHT)
 
 
 func _prewarm_height_cache() -> void:
@@ -53,12 +95,20 @@ func _prewarm_height_cache() -> void:
 
 func _request_initial_chunks() -> void:
 	_setup_ground_material()
+	var configure := campaign_band.configure_ground if campaign_band else Callable()
+	_skyline = Skyline.new(Skyline.BADLANDS, _worker_field, _surface,
+			_skyline_column, configure, _ground_color)
+	add_child(_skyline, false, Node.INTERNAL_MODE_BACK)
 	# Bind the regional palette before the first approach tile is visible,
 	# even if no formation has streamed in yet.
 	if campaign_band:
 		_rock_material = _make_rock_material()
 	# The director moves the board on the first process frame. Let the
 	# first streaming update request the actual checkpoint window.
+
+
+func _skyline_column(column: int) -> bool:
+	return not campaign_band or (column >= campaign_band.first_column and column < campaign_band.end_column)
 
 
 func _build_ground(sampler: Heights, key: Vector2i) -> Dictionary:
@@ -80,19 +130,7 @@ func _build_ground(sampler: Heights, key: Vector2i) -> Dictionary:
 			vertices[row * side + col] = Vector3(x, sampler.graded_height(x, z), z)
 	# The bed and bank fitter extends this copy, never the shared template.
 	var indices := _indices[side].duplicate()
-	var normals := ChunkBuilder._compute_normals_from_indices(vertices, indices)
-	# At a tile edge the triangle fan only covers one side of the slope.
-	# Sample both sides at the same spacing, even where grid density changes.
-	if campaign_band:
-		const SPACING := CHUNK_SIZE / (ChunkBuilder.RENDER_VERTS_FAR - 1)
-		for i in side:
-			for index in [i, side * (side - 1) + i]:
-				var p := vertices[index]
-				normals[index] = sampler.sample_normal(p.x, p.z, SPACING)
-		for i in range(1, side - 1):
-			for index in [side * i, side * (i + 1) - 1]:
-				var p := vertices[index]
-				normals[index] = sampler.sample_normal(p.x, p.z, SPACING)
+	var normals := ChunkBuilder.prepare_ground(sampler, vertices, indices, side, ChunkBuilder.stitch_column(key.x))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -122,7 +160,7 @@ func _scatter_formations(sampler: Heights, key: Vector2i, payload: Dictionary) -
 	var scatter := _new_scatter() as CourseScatter
 	payload.formations = scatter.scatter(sampler, key, world_seed)
 	scatter.scatter_footings(key, world_seed, payload)
-	var beds := CliffBeds.new(_panels)
+	var beds := CliffBeds.new(_panels, LIGHT.courses)
 	payload.walls = scatter.fit_walls(beds)
 	beds.build(sampler as Field, key, world_seed, scatter._clear_at)
 	# The material maps textures in world space. Use the free UV channels
@@ -138,10 +176,28 @@ func _scatter_formations(sampler: Heights, key: Vector2i, payload: Dictionary) -
 	scatter.dress_shoulders(cell, key, world_seed)
 	scatter.regionalize(key, world_seed)
 	RampWear.paint(cell, key, masks, payload.stones)
+	var field := _ground_contacts(payload)
+	# Keep only the original lattice with the tile, before any extra cliff
+	# vertices are appended. Cached and reactivated chunks carry it with them.
+	payload.bounce_contacts = field.contacts
 	beds.append_to_ground(payload)
+	if not beds.indices.is_empty():
+		field.contacts.append_array(beds.lighting.to_byte_array())
+		field.contacts.resize(4 * payload.mesh_arrays[Mesh.ARRAY_VERTEX].size())
+		# Sand fans are raised above the lattice. Keep the same contact
+		# under the bank instead of cutting holes in the shade.
+		for i in range(beds.lighting.size(), beds.vertices.size()):
+			var p := (beds.vertices[i] - field.origin) * field.scale
+			var col := clampi(roundi(p.x), 0, field.last)
+			var row := clampi(roundi(p.z), 0, field.last)
+			var offset := (row * (field.last + 1) + col) * 4
+			field.contacts.encode_u32(4 * (field.points.size() + i), field.contacts.decode_u32(offset))
+	payload.mesh_arrays[Mesh.ARRAY_CUSTOM0] = field.contacts
 	# A tile may have isolated contour samples but no joined triangles.
 	masks.resize(payload.mesh_arrays[Mesh.ARRAY_VERTEX].size())
 	payload.mesh_arrays[Mesh.ARRAY_TEX_UV] = masks
+	if remnants.tiles.has(key):
+		remnants.biodome(payload, sampler, campaign_band.corridors)
 	# Ground and fitted ledges are now final. Each shape belongs to this
 	# worker until the payload is handed off. Rocks use shared shape owners.
 	var faces: PackedVector3Array = payload.collision_faces
@@ -153,14 +209,32 @@ func _scatter_formations(sampler: Heights, key: Vector2i, payload: Dictionary) -
 	payload.collision_shapes = shapes
 
 
+func _ground_contacts(payload: Dictionary) -> Contacts:
+	var field := Contacts.new(payload.mesh_arrays[Mesh.ARRAY_VERTEX])
+	for id: int in payload.formations:
+		var reach := _formation_distance(id)
+		# Loose scree is smaller than the ground lattice. Larger blocks
+		# share a fade with the shelves, ending before either is culled.
+		if reach <= 345.0:
+			continue
+		var channel := 0 if reach > 850.0 else (1 if reach <= 480.0 else 2)
+		field.stamp(payload.formations[id], LIGHT.bounds[id], LIGHT.coverage[id], channel)
+	for wall: Dictionary in payload.walls.values():
+		var id: int = wall.model
+		field.stamp(wall.placements, LIGHT.bounds[id], LIGHT.coverage[id], 0, INF, wall.flags, LIGHT.folded[id])
+	return field
+
+
 func _make_rock_material() -> ShaderMaterial:
 	var material := super._make_rock_material()
+	material.set_shader_parameter(&"skyline_enabled", _skyline != null)
 	# Keep color variation independent of the course and enemy RNGs.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed
 	var phase := Vector2(rng.randf(), rng.randf()) * TAU
 	for layer: ShaderMaterial in [_surface, material]:
 		layer.set_shader_parameter("continuous_beds", true)
+		layer.set_shader_parameter(&"badlands_minerals", PackedVector3Array(Indirect.MINERALS))
 		layer.set_shader_parameter("mineral_phase", phase)
 		var offset := campaign_band.anchor_m if campaign_band else 0.0
 		layer.set_shader_parameter("region_edges", course.region_edges + Vector4.ONE * offset)
@@ -168,6 +242,20 @@ func _make_rock_material() -> ShaderMaterial:
 		layer.set_shader_parameter("region_origin", offset)
 		if course.geography:
 			layer.set_shader_parameter("region_order", course.geography.targets)
+	if is_inside_tree():
+		for clock: DayNightCycle in get_tree().get_nodes_in_group(&"tower_lighting"):
+			if clock.get_viewport() == get_viewport():
+				_indirect = clock.badlands_light
+				_indirect.bind(_surface)
+				_indirect.bind(material)
+				if not campaign_band and not has_node("EnemyBounce"):
+					# This course goes dark before the shared clock's brine
+					# and dune palettes. Clear all receivers at local dusk.
+					var sampler := EnemyLight.new(self, clock)
+					add_child(sampler)
+					sampler.set_active(_indirect.has_daylight())
+					_indirect.daylight_changed.connect(sampler.set_active)
+				break
 	_stone = _rocks.mesh_for(CliffRocks.TALUS, material)
 	return material
 
@@ -251,35 +339,52 @@ func _window() -> Rect2i:
 
 
 func stream_window(window: Rect2i) -> void:
-	_stream_start = Time.get_ticks_usec()
+	_begin_stream_frame(window, _get_track_position())
 	super.stream_window(window)
 
 
 func _update_streaming() -> void:
-	var now := Time.get_ticks_usec()
-	# Give a long frame a chance to recover. Never skip two consecutive
-	# ticks or hold up a requested tile or a paused checkpoint.
-	_yield_ahead = not _yield_ahead and _stream_start > 0 and now - _stream_start > SLOW_FRAME_US
-	_stream_start = now
 	var pos := _get_track_position()
-	var motion := pos - _last_position
-	motion.y = 0
-	_last_position = pos
 	var window := _window()
+	_begin_stream_frame(window, pos)
 	if window == _resident and _distant_dunes != null:
 		_distant_dunes.follow(pos)
-		if not _yield_ahead and not get_tree().paused and _pending_chunks.is_empty() and _collision_pending.is_empty():
-			_prepare_ahead(pos, motion)
 		return
 	_resident = window
 	_request_cliff_window()
 	super._update_streaming()
 
 
+func _begin_stream_frame(window: Rect2i, pos: Vector3) -> void:
+	var now := Time.get_ticks_usec()
+	# Give a long frame a chance to recover. Never skip two consecutive
+	# ticks or hold up a requested tile or a paused checkpoint.
+	_yield_ahead = not _yield_ahead and _stream_start > 0 and now - _stream_start > SLOW_FRAME_US
+	_stream_start = now
+	var motion := pos - _last_position
+	motion.y = 0
+	_last_position = pos
+	if window != _resident:
+		# Normal mesh finalization will accept a newly needed prediction
+		# or discard it after a checkpoint jump.
+		_ahead_key = Vector2i.MAX
+		return
+	if window.size == Vector2i.ONE * WINDOW_SIZE and _ahead_key == Vector2i.MAX \
+			and not _yield_ahead and not get_tree().paused:
+		_prepare_ahead(pos, motion)
+
+
 # Fill one incoming strip, center first, using a single idle worker. Avoid
 # speculating on checkpoint jumps and while the glider is stationary.
 func _prepare_ahead(pos: Vector3, motion: Vector3) -> void:
 	if motion.length_squared() < 0.000001 or motion.length_squared() > 256.0:
+		return
+	# One worker may build the next tile while Jolt finishes the previous
+	# prediction. A staging tile stays in _pending_chunks until fully cooked.
+	if not _collision_pending.is_empty():
+		if _collision_pending.size() != 1 or not _collision_pending[0].has("ahead"):
+			return
+	if _pending_chunks.size() != _collision_pending.size():
 		return
 	var step := _world_to_chunk(pos + motion.normalized() * LOOK_AHEAD) - _world_to_chunk(pos)
 	if step == Vector2i.ZERO:
@@ -293,46 +398,40 @@ func _prepare_ahead(pos: Vector3, motion: Vector3) -> void:
 	var across := Vector2i(step.y, step.x)
 	for offset: int in [0, 1, -1, 2, -2, 3, -3]:
 		var key := middle + across * offset
-		if _has_cliffs(key) and not _recent.has(key) and not _active_chunks.has(key):
+		if _has_cliffs(key) and _skyline_column(key.x) and not _pending_chunks.has(key) \
+				and not _recent.has(key) and not _active_chunks.has(key):
 			_ahead_key = key
 			_request_chunk(key)
 			return
 
 
-func _on_chunk_built(payload: Dictionary) -> void:
-	if payload.chunk_key == _ahead_key:
-		_ahead_ready = payload
-	else:
-		super(payload)
-
-
 func _finalize_meshes() -> void:
-	if _ahead_ready.is_empty():
-		super()
+	if _mesh_ready_queue.is_empty():
 		return
-	# A turn or teleport may have made this a normal request or obsolete.
-	var needed := _resident.has_point(_ahead_key)
-	if _yield_ahead and not needed and not get_tree().paused:
-		return
-	var payload := _ahead_ready
-	_ahead_ready = {}
-	if needed or not _resident.grow(1).has_point(_ahead_key):
+	# Use the normal worker completion path so every task is collected.
+	# Give requested meshes priority and keep only one hidden tile in Jolt.
+	if _ahead_key == Vector2i.MAX or _mesh_ready_queue.size() > 1 \
+			or _mesh_ready_queue[0].chunk_key != _ahead_key:
 		_ahead_key = Vector2i.MAX
-		_mesh_ready_queue.append(payload)
 		super()
 		return
+	if not _collision_pending.is_empty() or (_yield_ahead and not get_tree().paused):
+		return
+	var key := _ahead_key
+	_ahead_key = Vector2i.MAX
+	var payload: Dictionary = _mesh_ready_queue.pop_front()
 	# Jolt cooks the shape only when attached to a world. Keep the staging
 	# chunk invisible and out of queries, including the glider's height grid.
 	var chunk := _finalize_mesh(payload)
-	chunk.set_meta("retired_grid", (_height_sampler as Field).cliff_grids[_ahead_key])
-	_forget_grid(_ahead_key)
+	chunk.set_meta("retired_grid", (_height_sampler as Field).cliff_grids[key])
+	_forget_grid(key)
 	chunk.visible = false
 	var body := chunk.get_node("TerrainCollision") as StaticBody3D
 	body.collision_layer = 0
 	body.collision_mask = 0
 	add_child(chunk)
 	_collision_pending.append({"chunk": chunk, "shapes": payload.collision_shapes, "ahead": true,
-			"mesh_frame": Engine.get_process_frames()})
+			"key": key, "mesh_frame": Engine.get_process_frames()})
 
 
 func _queue_chunk_collision(chunk: Node3D, payload: Dictionary) -> void:
@@ -358,7 +457,7 @@ func _finalize_collisions() -> void:
 		if Time.get_ticks_usec() - _stream_start >= CATCH_UP_US:
 			return
 		if ahead and (entry.mesh_frame == Engine.get_process_frames() \
-				or (_yield_ahead and not _resident.has_point(_ahead_key))):
+				or (_yield_ahead and not _resident.has_point(entry.key))):
 			return
 	if not entry.has("shapes"):
 		# The surrounding dunes use the usual single coarse shape.
@@ -380,8 +479,7 @@ func _finalize_collisions() -> void:
 	chunk.set_meta("collision_pending", false)
 	_collision_pending.pop_front()
 	if ahead:
-		var key := _ahead_key
-		_ahead_key = Vector2i.MAX
+		var key: Vector2i = entry.key
 		_pending_chunks.erase(key)
 		_stash(key, chunk)
 		body.collision_layer = 1
@@ -433,6 +531,7 @@ func _exit_tree() -> void:
 func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk := super._finalize_mesh(payload)
 	if payload.has("walls"):
+		chunk.set_meta(&"bounce_contacts", payload.bounce_contacts)
 		_add_walls(chunk, payload.walls)
 	if _has_cliffs(payload.chunk_key):
 		chunk.tree_exiting.connect(_forget_grid.bind(payload.chunk_key))

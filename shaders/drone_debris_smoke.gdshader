@@ -3,7 +3,7 @@ render_mode blend_mix, cull_disabled, depth_draw_never, skip_vertex_transform, s
 
 #include "res://shaders/vfx_pixels.gdshaderinc"
 #include "res://shaders/vfx_intensity.gdshaderinc"
-uniform sampler2D noise_map : repeat_enable, filter_nearest;
+#include "res://shaders/smoke_billows.gdshaderinc"
 uniform bool smolder = false;
 varying flat vec2 sprite_size;
 varying flat float age;
@@ -26,12 +26,14 @@ void vertex() {
 
 void fragment() {
 	vec2 p = vfx_uv(UV, sprite_size, VFX_SOFT_TEXELS_PER_M) * 2.0 - 1.0;
-	vec2 flow = scroll + p * 0.14;
-	float roll = texture(noise_map, flow).r - 0.5;
-	float grain = texture(noise_map, flow * 3.7 + vec2(roll, -roll) * 0.23).r - 0.5;
-	float soot = clamp(0.55 + roll * 0.93 + grain * 0.56, 0.0, 1.0);
-	float edge = 1.0 - smoothstep(0.08, 1.0, dot(p, p) + (0.5 - soot) * 0.8);
-	NORMAL = normalize(vec3(p.x, -p.y + grain, 0.9));
+	float r2 = dot(p, p);
+	if (r2 >= 1.0) {
+		discard;
+	}
+	vec2 billow = smoke_billow(p, scroll, 0.0);
+	float soot = 0.20 + 0.70 * billow.x;
+	float edge = smoke_mask(r2, billow.x);
+	NORMAL = normalize(vec3(p.x, -p.y + (billow.y - 0.5) * 0.42, 0.9));
 	ALBEDO = mix(vec3(0.17, 0.15, 0.14), vec3(0.026, 0.022, 0.02), soot);
 	EMISSION = vec3(1.4, 0.30, 0.045) * (1.0 - smoothstep(0.0, 0.19, age)) * edge;
 	ALPHA = opacity * edge * soot * 0.87;

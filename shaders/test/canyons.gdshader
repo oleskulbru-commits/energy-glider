@@ -4,6 +4,7 @@ shader_type spatial;
 #include "res://shaders/test/desert_sediment.gdshaderinc"
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
+#include "res://shaders/distant_atmosphere.gdshaderinc"
 
 uniform sampler2D weathering : repeat_enable, filter_nearest;
 uniform sampler2D sediment_mask : repeat_enable, filter_linear;
@@ -17,29 +18,133 @@ uniform bool cliff_overlay = false;
 uniform bool loose_rock = false;
 uniform bool weathered = true;
 // West distances of the three transitions. Zero keeps the short preview.
-uniform vec3 region_edges;
-uniform bool reverse_middle = false;
+uniform vec4 region_edges;
+uniform ivec3 interior_slots = ivec3(0, 1, 2);
 uniform bool distant_headlands = false;
 instance uniform bool overhead_span = false;
+// Columns are sky, west opening and east opening, supplied by this world's clock.
+uniform mat3 canyon_light = mat3(vec3(0.09, 0.15, 0.23), vec3(1.0, 0.51, 0.27), vec3(1.0, 0.51, 0.27));
+uniform int shaft_count = 0;
+uniform vec4 shafts[3]; // Same XZ, hit height and transmission as the dust.
+uniform vec2 sun_slope;
 uniform float exit_skyline_center;
 uniform float entry_skyline_center = -256.0;
 
 varying vec3 p;
 varying vec3 surface_normal;
 varying float local_y;
+varying float lod_coverage;
+varying vec4 indirect;
+varying float bank_shade;
+
+// Each instance shares the bake in local space. Resolve the two ends of
+// the wash in world space so turning a piece also turns its light response.
+vec4 bank_irradiance(vec3 point, vec3 n, vec4 t) {
+	// R sky, G sand, B opposite wall, A open hemisphere.
+	float underside = 1.0 - smoothstep(-0.78, 0.08, n.y);
+	float foot = 1.0 - smoothstep(11.0, 68.0, point.y);
+	float seam = 1.0 - smoothstep(-0.1, loose_rock ? 0.65 : 1.8, local_y);
+	float access = smoothstep(0.03, 0.86, t.a);
+	vec3 warm = mix(canyon_light[1], canyon_light[2], 0.5 + 0.45 * n.x);
+	// Only the projecting lips get the strong return. The vertical beds
+	// should meet the softer fill on the continuous wall behind them.
+	float floor_light = t.g * (0.075 + 0.12 * foot + 0.57 * underside);
+	floor_light *= 1.0 - 0.83 * smoothstep(48.0, 215.0, point.y);
+	vec3 bounce = warm * (floor_light + 0.14 * t.b) * (1.0 - 0.70 * seam);
+	vec3 sky = canyon_light[0] * t.r * (0.09 + 0.29 * max(0.0, n.y));
+	float ambient = mix(0.19, 1.0, access) * (1.0 - 0.43 * seam);
+	return vec4(bounce + sky, ambient);
+}
+
+// Transfer is diffuse irradiance. Apply it to the final textured albedo,
+// leaving direct sun, normal detail and moving shadows to the engine.
+vec4 canyon_irradiance(vec3 point, vec3 n, vec4 masks, vec4 baked, vec3 camera) {
+	vec3 sky = canyon_light[0];
+	vec3 sandstone_fill = (canyon_light[1] + canyon_light[2]) * 0.5;
+	// The top of a rideable crossing shares the wash material and its
+	// lighting. Only the cheeks and soffit need the roof transfer.
+	if (overhead_span && (cliff_overlay || n.y < 0.86)) {
+		vec4 t = baked * baked;
+		float underside = 1.0 - smoothstep(-0.56, 0.45, n.y);
+		float access = min(1.0, t.r * 1.65);
+		vec3 bounce = canyon_light[1] * t.g + canyon_light[2] * t.b + sandstone_fill * (0.38 * t.a);
+		// Both openings recede in a vault. Let blue sky light dominate
+		// there, with just a trace of warm scatter from the banks.
+		float pocket = 1.0 - smoothstep(0.04, 0.36, t.g + t.b + 0.38 * t.a);
+		vec3 skylight = sky * (0.055 + 0.17 * pocket + 0.27 * access) * (1.0 - access);
+		bounce *= mix(0.32, 1.0, underside) * (1.0 - 0.66 * pocket);
+		vec4 roof = vec4(bounce + skylight, mix(0.23, 1.0, access));
+		if (cliff_overlay) {
+			return roof;
+		}
+		return mix(roof, vec4(0.0, 0.0, 0.0, 1.0), smoothstep(0.0, 0.86, n.y));
+	}
+	if (cliff_overlay) {
+		return bank_irradiance(point, n, baked * baked);
+	}
+	if (distant_headlands || masks.r <= 0.0) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	}
+	float shade = 1.0 - masks.a;
+	float mouth = 6.75 * shade * masks.a * masks.a;
+	float low = 1.0 - smoothstep(12.0, 57.0, local_y);
+	float wall = low * (1.0 - smoothstep(0.12, 0.84, n.y));
+	float ambient = 1.0 - 0.79 * shade;
+	vec3 spill = sandstone_fill * (0.082 * mouth + 0.115 * wall * masks.a);
+	spill += sky * (0.29 * shade);
+	// Resolve the broad pool on the wash vertices. Match the dust fade
+	// and keep light off the ground beneath roofs and raised shelves.
+	if (shaft_count > 0 && low > 0.0) {
+		vec2 projected = point.xz - sun_slope * point.y;
+		float pool = 0.0;
+		for (int i = 0; i < shaft_count; i++) {
+			vec4 beam = shafts[i];
+			vec2 d = projected - beam.xy;
+			vec2 slit = vec2(0.48 * d.x, d.y + 0.16 * d.x);
+			float r2 = dot(slit, slit);
+			float cover = smoothstep(-6.0, -0.5, point.y - beam.z);
+			pool += beam.w * cover * (3.45 * exp(-r2 / 73.0) + 0.83 * exp(-r2 / 510.0));
+		}
+		float range_m = distance(camera, point);
+		spill += sandstone_fill * pool * masks.a * low * (1.0 - smoothstep(212.0, 278.0, range_m));
+	}
+	return vec4(spill * masks.r, mix(1.0, ambient, masks.r));
+}
 
 void vertex() {
+	if (overhead_span && !cliff_overlay) {
+		// Tuck the ends into the bank. The two flat surfaces otherwise
+		// occupy the same depth for several metres at each abutment.
+		VERTEX.y -= 0.06 * smoothstep(24.0, 42.0, abs(VERTEX.x));
+	}
 	p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	surface_normal = MODEL_NORMAL_MATRIX * NORMAL;
 	local_y = VERTEX.y * length(MODEL_MATRIX[1].xyz);
+	// Keep silt on elevated washes and tower shelves. Cliff strata and
+	// sunlight still use actual world height, including on the skyline.
+	if (!cliff_overlay && region_edges.x > 0.0) {
+		if (distant_headlands) {
+			local_y -= 64.0 * COLOR.g;
+			COLOR.g = 0.0;
+		} else {
+			local_y = p.y - UV.x;
+			// The high path occupies what used to be a wall. Feather out
+			// the old bank's gravel, scour and contact tone across its tread.
+			if (UV.y > 0.0) {
+				COLOR.gb *= 1.0 - UV.y * (1.0 - smoothstep(11.0, 18.0, abs(p.z - UV2.y)));
+			}
+		}
+	}
+	lod_coverage = 1.0;
 	// The camera and shadow passes must agree on the handoff. Two full
 	// 256 m tiles are always resident, including when looking backwards.
 	if (region_edges.x > 0.0 && !overhead_span) {
 		vec2 eye = MAIN_CAM_INV_VIEW_MATRIX[3].xz;
 		if (cliff_overlay) {
-			// Retract the inset ledges into the walls before their tile retires.
+			// The origin is at the foot of each ledge. Fade the entire rock
+			// together so its top and its contact with the wall stay fixed.
 			float distance_m = distance(eye, MODEL_MATRIX[3].xz);
-			VERTEX *= 1.0 - smoothstep(325.0, 465.0, distance_m);
+			lod_coverage = 1.0 - smoothstep(325.0, 465.0, distance_m);
 		} else {
 			float range_m = distance(eye, p.xz);
 			float mouth = min(abs(p.x - entry_skyline_center), abs(p.x - exit_skyline_center));
@@ -47,22 +152,19 @@ void vertex() {
 			float end = max(p.x - entry_skyline_center, exit_skyline_center - p.x);
 			float strip = (1.0 - smoothstep(512.0, 640.0, abs(p.z))) * (1.0 - smoothstep(1030.0, 1280.0, end));
 			float coverage = max(wings, strip);
-			float below = max(p.y + 80.0, 0.0);
 			if (distant_headlands) {
-				float visible = coverage * smoothstep(315.0, 410.0, range_m);
-				visible *= 1.0 - smoothstep(1850.0, 2450.0, range_m);
-				VERTEX.y -= (1.0 - visible) * below + 1.5;
+				// Only bury the fixed outer skirt. Keep the distant wash solid
+				// underneath the detailed grid before that grid starts fading.
+				VERTEX.y -= (1.0 - coverage) * max(p.y + 80.0, 0.0) + 0.35;
+				p.y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+				lod_coverage = smoothstep(315.0, 390.0, range_m);
 			} else {
-				// Match the coarse triangle before relinquishing the surface.
-				float join = coverage * smoothstep(290.0, 430.0, range_m);
-				VERTEX.y = mix(VERTEX.y, UV.x, join);
-				VERTEX.y -= coverage * smoothstep(431.0, 486.0, range_m) * below;
+				lod_coverage = 1.0 - coverage * smoothstep(415.0, 486.0, range_m);
 			}
-			// Keep the world-space strata level as the two grids converge.
-			p.y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
 		}
 	}
 	// Only the terrain carries the biome blend and gravel mask.
+	vec3 probe = p;
 	if (cliff_overlay) {
 		// MultiMesh stretches the unit face far more vertically than in
 		// depth. Transform its smoothed normals with the inverse scale.
@@ -70,6 +172,41 @@ void vertex() {
 		vec3 scale_sq = vec3(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
 		surface_normal = normalize(axes * (NORMAL / scale_sq));
 		COLOR = vec4(1.0, 0.0, 0.0, 1.0);
+		if (!loose_rock && !overhead_span) {
+			// Local grade and westward slope at this rock's anchor.
+			probe.y -= INSTANCE_CUSTOM.r + INSTANCE_CUSTOM.g * (MODEL_MATRIX[3].x - p.x);
+		}
+	}
+	indirect = canyon_irradiance(probe, surface_normal, COLOR, CUSTOM0, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	bank_shade = 0.0;
+	if (cliff_overlay && !overhead_span) {
+		if (!loose_rock) {
+			local_y = probe.y;
+		}
+		bank_shade = 0.48 * (1.0 - indirect.a);
+	} else if (!cliff_overlay && !overhead_span && !distant_headlands && COLOR.r > 0.0) {
+		// On the terrain CUSTOM0 carries the fitted ground footprints.
+		// Fade the decorative receivers along with their casting meshes.
+		float range_m = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xz, p.xz);
+		float blocked = CUSTOM0.r;
+		if (weathered) {
+			blocked = max(blocked, max(CUSTOM0.g, CUSTOM0.b * (1.0 - smoothstep(285.0, 470.0, range_m))));
+		}
+		float shoulder = COLOR.b * (1.0 - smoothstep(15.0, 42.0, local_y));
+		float contact = blocked * (1.0 - smoothstep(305.0, 430.0, range_m));
+		float ground = smoothstep(0.18, 0.77, surface_normal.y);
+		bank_shade = ground * (0.21 * shoulder + 0.74 * contact * (1.0 - 0.21 * shoulder));
+		// A pillar blocks the side of the sky, not the overhead opening
+		// of a vault. Keep sun shadows live and return a little warm light
+		// from the rock. Let the existing ledge contact win at tight seams.
+		if (CUSTOM0.a > 0.0) {
+			float cover = CUSTOM0.a * (1.0 - smoothstep(300.0, 405.0, range_m));
+			float foot = smoothstep(0.0, 0.52, cover);
+			bank_shade = max(bank_shade, (0.36 + 0.26 * ground) * foot);
+			indirect.a *= 1.0 - 0.62 * cover;
+			indirect.rgb *= 1.0 - 0.86 * cover;
+			indirect.rgb += (canyon_light[1] + canyon_light[2]) * (0.07 * cover * (1.0 - foot));
+		}
 	}
 }
 
@@ -171,10 +308,28 @@ float river_silt(vec2 across, float warp, float feather) {
 }
 
 void fragment() {
+	float skyline_range = distant_headlands ? distance(CAMERA_POSITION_WORLD.xz, p.xz) : 0.0;
+	if (skyline_range >= 2450.0) {
+		discard;
+	}
+	// A fixed screen-door pattern keeps surviving pixels in the opaque
+	// depth and shadow passes. No animated noise or moving silhouettes.
+	if (lod_coverage < 1.0) {
+		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (lod_coverage <= threshold) {
+			discard;
+		}
+	}
 	vec3 n = normalize(surface_normal);
 	// Smoothed normals point straight up on top of a narrow fin. Its
 	// steep side triangles still need exposed rock.
 	vec3 face = mat3(INV_VIEW_MATRIX) * terrain_face(VERTEX, NORMAL);
+	if (!cliff_overlay && UV.y > 0.0) {
+		// Blend with the continuous terrain normal below the tread. A
+		// single steep triangle here would cut a dark line across the sand.
+		float path = UV.y * (1.0 - smoothstep(12.0, 26.0, abs(p.z - UV2.y)));
+		face = mix(face, n, path * (1.0 - smoothstep(28.0, 42.0, local_y)));
+	}
 	float steep = 1.0 - smoothstep(0.50, 0.86, abs(face.y));
 	float up = n.y;
 	// At the mouths, the upper cliffs emerge before the sand gives way
@@ -185,6 +340,7 @@ void fragment() {
 	}
 	// Even with the lowest stain, n.y <= 0.62 gives the rock mask at least
 	// 0.30, past its 0.29 cutoff. Above 26 m the drift cannot expose sand.
+	float bed_y = (loose_rock || overhead_span) ? p.y : local_y;
 	bool solid_rock = cliff_overlay || (region >= 1.0 && (steep >= 1.0 || n.y <= 0.62));
 	GroundSand layer = GroundSand(0.0, vec3(0.0), vec3(0.0), 1.0, 1.0, 0.0);
 	if (!solid_rock || loose_rock || p.y < 26.0 || crossing.x != 0.0) {
@@ -195,22 +351,24 @@ void fragment() {
 	vec3 detail = layer.relief;
 	float roughness = layer.roughness;
 	float ground_ao = layer.cavity;
-	vec3 zones = vec3(0.0);
+	vec4 zones = vec4(0.0);
 	if (region_edges.x > 0.0) {
-		zones = smoothstep(region_edges - vec3(95.0), region_edges + vec3(135.0), vec3(-p.x));
+		zones = smoothstep(region_edges - vec4(95.0), region_edges + vec4(135.0), vec4(-p.x));
 	}
+	vec3 interior = zones.xyz - zones.yzw;
+	float spires = interior[interior_slots.z];
 
 	if (region > 0.0) {
 		float distance_m = distance(CAMERA_POSITION_WORLD, p);
 		float near_detail = sandstone_detail(distance_m);
-		bool riverbed = region_edges.x > 0.0 && !cliff_overlay && !loose_rock && p.y < 48.0;
+		bool riverbed = region_edges.x > 0.0 && !cliff_overlay && !loose_rock && bed_y < 48.0;
 		float floor_mix = riverbed ? region * smoothstep(0.72, 0.98, up)
-				* (1.0 - smoothstep(28.0, 48.0, p.y)) : 0.0;
+				* (1.0 - smoothstep(28.0, 48.0, bed_y)) : 0.0;
 		float wash = weathered ? floor_mix * near_detail : 0.0;
 		vec2 cell = (floor(p.xz * texels_per_metre) + 0.5) / texels_per_metre;
 		vec2 bed = wash > 0.001 ? cell : p.xz;
 		float stain = deposit_mask(bed / 310.0, wash);
-		float high = smoothstep(17.0, 36.0, p.y);
+		float high = smoothstep(17.0, 36.0, bed_y);
 		float rock = smoothstep(0.04, 0.29, 1.0 - n.y + 0.16 * (stain - 0.5));
 		rock = cliff_overlay ? 1.0 : region * max(max(rock, steep), 0.78 * high);
 		float silt = deposit_mask(bed * vec2(0.003, 0.016) + 0.23 * stain, wash);
@@ -228,6 +386,15 @@ void fragment() {
 			float thread = 1.0 - smoothstep(18.0, 72.0, bank_distance);
 			float strength = floor_mix * thread * (0.42 + 0.39 * silt);
 			base *= mix(vec3(1.0), sediment, strength);
+			// A wind-scoured ribbon leads up onto the rock, with broken
+			// edges in the same sediment noise as the two main channels.
+			float path = abs(across.y + 5.0 * (stain - 0.5)) + 7.0 * (silt - 0.5);
+			float pale_track = UV.y * floor_mix * (1.0 - smoothstep(4.0, 17.0, path));
+			base *= 1.0 + vec3(0.34, 0.47, 0.45) * pale_track;
+			rock *= 1.0 - 0.88 * pale_track;
+			// Fine deposits trace both channels across the open pillar field.
+			float pale_silt = 1.0 - smoothstep(3.0, 18.0, bank_distance + 8.0 * (silt - 0.5));
+			base *= 1.0 + spires * floor_mix * (pale_silt * (0.36 + 0.38 * pale) - 0.08);
 			scour = floor_mix * COLOR.g * smoothstep(0.24, 0.48, 0.82 - flow + 0.35 * (silt - 0.5));
 			rock = max(rock, scour);
 
@@ -267,8 +434,10 @@ void fragment() {
 			// Pale sandstone gives way to iron-rich fractures and dark walls.
 			vec3 red = vec3(1.08, 0.84, 0.77);
 			vec3 ochre = vec3(1.25, 0.65, 0.44);
-			vec3 mineral = vec3(1.0 - zones.x) + (reverse_middle ? ochre : red) * (zones.x - zones.y)
-					+ (reverse_middle ? red : ochre) * (zones.y - zones.z) + vec3(0.53, 0.47, 0.59) * zones.z;
+			// Pale, weather-resistant capstone above the amber pedestals.
+			vec3 cap = mix(vec3(1.17, 0.91, 0.71), vec3(1.33, 1.24, 1.09), smoothstep(62.0, 92.0, vein));
+			vec3 mineral = vec3(1.0 - zones.x) + red * interior[interior_slots.x]
+					+ ochre * interior[interior_slots.y] + cap * spires + vec3(0.53, 0.47, 0.59) * zones.w;
 			stone.albedo *= mineral;
 			if (weathered) {
 				eroded_beds(stone, weights, vein, stain, near_detail);
@@ -292,11 +461,33 @@ void fragment() {
 			ground_ao = mix(ground_ao, 1.0, rock);
 		}
 	}
-	ground_ao *= (cliff_overlay || loose_rock) ? 1.0 : mix(0.42, 1.0, COLOR.a);
 	float drift_weight = apply_crossing(p, layer,
 			base, detail, roughness, ground_ao);
-	AO = ground_ao;
+	// The banks cut off most of the daylight at the bottom of the wash.
+	// Use the two opening energies together so the shade holds as the sun
+	// crosses the canyon, and releases at twilight and in local darkness.
+	float day = smoothstep(0.0, 1.0, 0.5 * (canyon_light[1].r + canyon_light[2].r));
+	float shelter = region * day * (1.0 - drift_weight);
+	float rim = smoothstep(52.0, 355.0, p.y);
+	float wash_floor = (1.0 - smoothstep(12.0, 39.0, bed_y)) * smoothstep(0.42, 0.95, up);
+	// Oxide dust on the silt keeps the track warm in blue sky light.
+	vec3 oxide = vec3(1.58, 0.55, 0.31) * dot(base, vec3(0.36, 0.52, 0.12));
+	base = mix(base, oxide, 0.80 * wash_floor * shelter);
+	vec3 bed_light = mix(vec3(0.30, 0.26, 0.30), vec3(0.72, 0.66, 0.66), rim);
+	bed_light = mix(bed_light, vec3(0.72, 0.62, 0.59), wash_floor);
+	if (overhead_span) {
+		bed_light = mix(bed_light, vec3(0.68, 0.59, 0.54), 1.0 - smoothstep(-0.45, 0.3, up));
+	}
+	base *= 1.0 - bank_shade * shelter;
+	vec3 reflected = base * ground_ao * indirect.rgb;
+	base *= mix(vec3(1.0), bed_light, shelter);
+	AO = ground_ao * indirect.a * (1.0 - 0.28 * shelter * (1.0 - rim));
 	ALBEDO = base;
+	EMISSION = reflected * (1.0 - (overhead_span ? 0.23 : 0.46) * shelter);
+	if (distant_headlands) {
+		mountain_horizon(mat3(INV_VIEW_MATRIX) * -VIEW, length(VERTEX),
+				canyon_sun_visibility(skyline_range), ALBEDO, EMISSION);
+	}
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, detail);
 	ROUGHNESS = roughness;
 	SPECULAR = mix(0.18, 0.2, drift_weight);

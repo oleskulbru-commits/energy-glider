@@ -201,6 +201,8 @@ func _large_plate_share(areas: Array[float]) -> float:
 # Check the flanks as well as the two routes, including the new low shelves.
 func _check_plate_caps() -> void:
 	var checked := 0
+	var contacts := 0
+	var field := _terrain._height_sampler as Terrain.Field
 	var low := INF
 	var high := -INF
 	var marked := false
@@ -215,6 +217,22 @@ func _check_plate_caps() -> void:
 		var vertices: PackedVector3Array = mesh[Mesh.ARRAY_VERTEX]
 		var colors: PackedColorArray = mesh[Mesh.ARRAY_COLOR]
 		var uv: PackedVector2Array = mesh[Mesh.ARRAY_TEX_UV]
+		# Verify a sparse sample of the actual render data, including caps
+		# which are only partly over sand. Open drops have no shelf sample.
+		for i in range(0, vertices.size(), 53):
+			if colors[i].g < 0.99:
+				continue
+			var v := vertices[i]
+			var weight := field.badlands_weight(v.x, v.z)
+			var shelf := Vector2.ZERO
+			if mesh[Mesh.ARRAY_TEX_UV2] != null:
+				shelf = mesh[Mesh.ARRAY_TEX_UV2][i]
+			if field.excavation(v, weight) > 0.0:
+				_check(shelf == Vector2.ZERO, "Sand blend over a chasm at %s" % v)
+			elif weight >= 0.48 and weight < 1.0:
+				_check(shelf.is_equal_approx(Vector2(field.sheet(v.x, v.z), weight)),
+					"Incorrect sand height or coverage at %s" % v)
+				contacts += 1
 		var indices: PackedInt32Array = mesh[Mesh.ARRAY_INDEX]
 		for i in range(0, indices.size(), 3):
 			var a := indices[i]
@@ -252,6 +270,7 @@ func _check_plate_caps() -> void:
 				low = minf(low, relief)
 				high = maxf(high, relief)
 	_check(checked > 0, "No plate surfaces to check")
+	_check(contacts > 0, "No sand contacts to check")
 	_check(low < -8.0 and high > 30.0, "Missing sunken basin or pressure ridge")
 	_check(marked and decorated, "Missing launch markings or sandfalls")
 
@@ -391,9 +410,11 @@ func _check_rock_haze() -> void:
 	var haze: Color = _terrain._surface.get_shader_parameter("atmosphere")
 	var horizon := _terrain._horizon
 	_check(horizon.mesh != null and horizon.get_child_count() == 0, "Expected a visual-only skyline mesh")
-	_check(horizon.stone.get_shader_parameter("atmosphere") == haze, "Skyline haze out of sync")
 	_check(not _terrain.surveying or not horizon.visible, "Skyline visible in survey view")
 	var dunes := _terrain._distant_dunes.material_override as ShaderMaterial
+	if horizon.visible:
+		_check(horizon.stone.get_shader_parameter("horizon_color") == dunes.get_shader_parameter("horizon_color"),
+			"Skyline and distant sand have different sky colours")
 	_check(dunes.get_shader_parameter("resident_floor") <= -Terrain.FloorField.CHASM_DEPTH,
 		"Distant dunes can cap a deep fissure")
 	_check(_terrain._outcrops._stone.get_shader_parameter("atmosphere") == haze,
@@ -484,12 +505,27 @@ func _check_miss() -> void:
 func _check_ramps() -> void:
 	var g := _course.glider as Flight.WastelandGlider
 	var ramps := _terrain.plan.ramps
+	var spans := 0
 	_check(ramps.size() == Flight.RAMP_KEYS.size(), "Missing ramp on a fork")
 	for i in ramps.size():
 		var ramp := ramps[i]
 		var direction := ramp.start.direction_to(ramp.target)
 		_press(Flight.RAMP_KEYS[i])
 		await _wait_for_load()
+		var site := ramp.slab.p
+		var key := _terrain._world_to_chunk(Vector3(site.x, 0.0, site.y))
+		var chunk: Node3D = _terrain._active_chunks[key]
+		for span in chunk.find_children("SeveredSpan*", "MeshInstance3D", false, false):
+			var bridge := span as MeshInstance3D
+			var location := Vector2(bridge.position.x, bridge.position.z)
+			if location.distance_to(ramp.lip) < 3.0:
+				spans += 1
+				_check(bridge.mesh.get_aabb().end.y < 0.0, "Broken deck above launch lip")
+				_check(bridge.material_override == _terrain._outcrops._steel, "Missing span finish")
+				var surface := bridge.mesh.surface_get_arrays(0)
+				var light: PackedByteArray = surface[Mesh.ARRAY_CUSTOM0]
+				_check(light.size() == 4 * surface[Mesh.ARRAY_VERTEX].size() and light.count(0) < light.size(),
+					"Missing baked rock light")
 		var start := g.global_position
 		_check(g.is_grounded() and Vector2(start.x, start.z).distance_to(ramp.start) < 1.0, "Unsafe ramp start")
 		# Normal thrust only. The real slope must convert some forward
@@ -510,6 +546,7 @@ func _check_ramps() -> void:
 				break
 		Input.action_release("move_forward")
 		_check(landed, "Missed ramp landing at %s" % ramp.lip)
+	_check(spans > 0, "No collapsed bridges on this crossing")
 
 
 func _cross(fast: bool) -> void:

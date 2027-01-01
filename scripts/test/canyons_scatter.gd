@@ -7,17 +7,44 @@ const Plan := CanyonHeight.Plan
 const Detail := preload("res://scripts/test/canyons_rocks.gd")
 const Headlands := preload("res://scripts/test/canyons_headlands.gd")
 var _boxes: Dictionary[int, AABB]
+var _spire_hulls: Dictionary[int, PackedVector2Array]
+var _outlines: Dictionary[int, Detail.Outline]
 var _low_faces := PackedVector2Array()
+var _aprons: Array[Rect2]
 
 
-func _init(footprints: Array[AABB], boxes: Dictionary[int, AABB]) -> void:
-	super(footprints)
-	_boxes = boxes
+func _init(cliffs: Detail, aprons: Array[Rect2] = []) -> void:
+	super(cliffs.footprints)
+	_aprons = aprons
+	_boxes = cliffs.feature_boxes
+	_spire_hulls = cliffs.spire_hulls
+	_outlines = cliffs.spire_outlines
+
+
+# Filter the final pose, after all placement rolls. This also excludes the
+# rock from the bank bake, its shadow and both collision paths.
+func _add(id: int, placement: Transform3D) -> void:
+	if not _aprons.is_empty() and id < Detail.ROOF:
+		var p := Vector2(placement.origin.x, placement.origin.z)
+		for apron in _aprons:
+			if not apron.grow(50.0).has_point(p):
+				continue
+			if id >= Detail.FIRST:
+				# Fitted beds can lean over a gate from outside the apron.
+				var model: AABB = _boxes[id] if id >= Detail.SPLIT else _footprints[id - Detail.FIRST]
+				var box := placement * model
+				if apron.intersects(Rect2(box.position.x,box.position.z,box.size.x,box.size.z)):
+					return
+			else:
+				var reach := 16.0 if Rocks.is_large(id) else 6.0
+				if apron.grow(reach * maxf(placement.basis.x.length(), placement.basis.z.length())).has_point(p):
+					return
+	super._add(id, placement)
 
 
 func scatter(field: Heights, key: Vector2i, seed_value: int) -> Dictionary:
-	# Finish every collidable rock first. The decorative pass has its own
-	# random sequence and never participates in the collision batches.
+	# Keep loose boulders independent of the bank pass. Low bank pieces
+	# share one collision shell per tile and use their own random sequence.
 	super.scatter(field, key, seed_value)
 	var bounds := Rect2(Vector2(key) * ChunkBuilder.CHUNK_SIZE, Vector2.ONE * ChunkBuilder.CHUNK_SIZE)
 	var plan := (field as CanyonHeight).plan_at(bounds.get_center().y)
@@ -39,7 +66,101 @@ func scatter(field: Heights, key: Vector2i, seed_value: int) -> Dictionary:
 			_rng.seed = hash(Vector3i(key.x, key.y, seed_value + 1931))
 			_slide_debris(bounds, Headlands.EXIT_LEFT_BLOCK, plan.towers[-1].x, -1.0)
 			_slide_debris(bounds, Headlands.EXIT_RIGHT_BLOCK, plan.towers[-1].x, -1.0)
+		_dress_routes(bounds, plan, seed_value)
 	return _batches
+
+
+func _dress_routes(bounds: Rect2, plan: Plan, seed_value: int) -> void:
+	# The ordinary cliff pass stays outside the wash. Only the steep risers
+	# between the two routes get these smaller, non-colliding sandstone beds.
+	for reach in plan.reaches:
+		var g := reach.grade
+		if not g or (not g.bridge and g.ledge_side == 0.0):
+			continue
+		var start := g.bridge.west - 165.0 if g.bridge else g.run_up
+		var finish := g.bridge.west + 165.0 if g.bridge else g.lip + 24.0
+		if finish < -bounds.end.x or start > -bounds.position.x:
+			continue
+		# Replay the same outcrops on both sides of a chunk boundary. Draw
+		# all variations before testing which chunk owns the centre.
+		_rng.seed = hash(Vector2i(roundi(g.start), seed_value + 1999))
+		if g.bridge:
+			for direction: float in [-1.0, 1.0]:
+				var side := -signf(g.bridge.bend) * direction
+				for distance: float in [-17, 1, 20, 38, 56, 79, 98, 121, 142, 158]:
+					var west := g.bridge.west + direction * (distance + _rng.randf_range(-3.0, 3.0))
+					var p := Vector2(-west, plan.route_z(west) + side * 18.5)
+					var slope := (plan.route_z(west + 8.0) - plan.route_z(west - 8.0)) / 16.0
+					_route_face(bounds, plan, p, -side * Vector2(slope, 1).normalized(), 15.0, 5.5, 5.3)
+		else:
+			for distance: float in [56, 36, 23, 8]:
+				var west := g.lip - distance + _rng.randf_range(-1.5, 1.5)
+				var lip := distance < 15.0
+				var p := Vector2(-west, plan.route_z(west) + g.ledge_offset(west))
+				p.y -= g.ledge_side * (9.5 if lip else 11.0)
+				var ahead := plan.route_z(west + 5.0) + g.ledge_offset(west + 5.0)
+				var behind := plan.route_z(west - 5.0) + g.ledge_offset(west - 5.0)
+				var down := -g.ledge_side * Vector2((ahead - behind) / 10.0, 1).normalized()
+				if lip:
+					_route_face(bounds, plan, p, down, 8.0, 3.25, 1.5)
+				else:
+					_route_face(bounds, plan, p, down, 12.0, 4.8, 2.6)
+			# Turn the last two pieces around the end of the shelf on the
+			# outside of the launch, where the rock steps back into the wall.
+			for across: float in [35, 44]:
+				var p := _shelf_end(plan, g, across)
+				var edge := _shelf_end(plan, g, across + 5.0) - _shelf_end(plan, g, across - 5.0)
+				var down := g.ledge_side * Vector2(-edge.y, edge.x).normalized()
+				_route_face(bounds, plan, p, down, 6.0, 3.55, 2.5)
+
+
+func _shelf_end(plan: Plan, g: Plan.Grade, across: float) -> Vector2:
+	var west := g.ledge_end(across) + 3.5
+	return Vector2(-west, plan.route_z(west) + g.ledge_side * across)
+
+
+func _route_face(bounds: Rect2, plan: Plan, p: Vector2, down: Vector2, width: float, depth: float, rake: float) -> void:
+	var variant := _rng.randi_range(3, 5)
+	width *= _rng.randf_range(0.72, 1.32)
+	depth *= _rng.randf_range(0.88, 1.07)
+	var inset := _rng.randf_range(0.2, 1.25)
+	if not bounds.has_point(p):
+		return
+	var box := _footprints[variant]
+	if _field.campaign_band:
+		var radius := Vector2(box.end.x * width, depth * box.end.z + rake).length()
+		if _field.campaign_band.blocks_rock(p, radius):
+			return
+	# Fit the crown below the tread and bury the full curved toe. Skip
+	# shallow ramps and pieces that would intrude into the low route.
+	var along := Vector2(down.y, -down.x)
+	var g := plan.reach_at(-p.x).grade
+	var top := _height(p - down * 4.0)
+	if g.bridge:
+		top = minf(top, g.bridge.DECK)
+	elif -p.x > g.lip:
+		# A backing sample can already be partway up the canyon wall.
+		var lip := Vector2(-g.lip, plan.route_z(g.lip) + g.ledge_offset(g.lip))
+		top = minf(top, _height(lip))
+	top -= inset
+	var bottom := INF
+	for i in range(-4, 5):
+		var toe := Detail.contour(i * 0.25)
+		var at := p + along * toe.x * width + down * toe.y * depth
+		if absf(at.y - plan.route_z(-at.x)) < 10.0:
+			return
+		bottom = minf(bottom, _height(at))
+	var relief := top - bottom
+	if relief < 4.0:
+		return
+	# Lean into the slope. Rotate about the toe so the foot remains buried
+	# and even the highest point of the tilted box stays below the crest.
+	var frame := Basis(Vector3(along.x, 0, along.y), Vector3.UP, Vector3(down.x, 0, down.y))
+	var pitch := minf(0.42, atan2(rake, relief))
+	frame *= Basis(Vector3.RIGHT, -pitch)
+	bottom -= sin(pitch) * depth * box.end.z
+	var scale := Vector3(width, relief / (box.end.y * cos(pitch)), depth)
+	_add(Detail.FIRST + variant, Transform3D(frame * Basis.from_scale(scale), Vector3(p.x, bottom, p.y)))
 
 
 func _scatter_slopes(bounds: Rect2) -> void:
@@ -89,8 +210,9 @@ func _place_landmarks(bounds: Rect2) -> void:
 			continue
 		var reach := plan.reach_at(west)
 		var yaw := atan2(plan.route_z(west + 8.0) - plan.route_z(west - 8.0), 16.0)
+		var widths := reach.wash_widths(west)
 		for side: float in [-1.0, 1.0]:
-			var edge := reach.half_width(west) + _rng.randf_range(-3.0, 11.0)
+			var edge := (widths.x if side < 0.0 else widths.y) + _rng.randf_range(-3.0, 11.0)
 			var p := Vector2(-west, plan.route_z(west) + side * edge)
 			if not bounds.has_point(p) or _rng.randf() > 0.52:
 				continue
@@ -140,6 +262,8 @@ func _mouth_outcrops(bounds: Rect2, plan: Plan, leaving := false) -> void:
 
 
 func _clear(p: Vector2, radius: float) -> bool:
+	if _field.campaign_band and _field.campaign_band.blocks_rock(p, radius):
+		return false
 	return (_field as CanyonHeight).plan_at(p.y).clear_for_rock(p, radius)
 
 
@@ -219,6 +343,8 @@ func _fit(variant: int, origin: Vector3, facing: Vector2, size: Vector3, factor:
 
 
 func _clear_at(p: Vector2, radius: float, _bottom: float) -> bool:
+	if _field.campaign_band and _field.campaign_band.blocks_rock(p, radius):
+		return false
 	# Test the complete rotated footprint, including room for a sloping
 	# bank edge. The loose boulders keep their original clearance rules.
 	var plan := (_field as CanyonHeight).plan_at(p.y)
@@ -234,7 +360,9 @@ func _landforms(bounds: Rect2, plan: Plan) -> void:
 		var reach := plan.reaches[i]
 		if reach.finish < -bounds.end.x or reach.start > -bounds.position.x:
 			continue
-		if not reach.has_fork:
+		if reach is Plan.SpireRun:
+			_spire_faces(bounds, reach)
+		elif not reach.has_fork:
 			# Anchor dressing to the outer walls. A single channel has no divider.
 			for side: float in [-1.0, 1.0]:
 				var style := Detail.COLLAPSE if reach.region == Plan.Region.FRACTURE else Detail.GATE
@@ -276,6 +404,122 @@ func _landforms(bounds: Rect2, plan: Plan) -> void:
 		_bank_piece(bounds, plan, Detail.GATE, west + 92.0, -side, Vector3(1.47, 1.50, 0.74))
 
 
+# The 16 m skyline grid can reduce a narrow stack to a single summit.
+# Wrap it in a single indexed surface per strip using the same placements
+# as the close meshes. The centre of each stack selects exactly one strip.
+func spire_skyline(field: CanyonHeight, bounds: Rect2) -> Array:
+	_field = field
+	for reach in field.plan_at(0.0).reaches:
+		if reach is Plan.SpireRun and reach.finish >= -bounds.end.x and reach.start <= -bounds.position.x:
+			_spire_faces(bounds, reach, true)
+	if _batches.is_empty():
+		return []
+	var vertices := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for id in _batches:
+		var outline := _outlines[id]
+		for pose: Transform3D in _batches[id]:
+			var start := vertices.size()
+			# Tuck the outline just inside the full mesh during the crossfade.
+			pose.basis = pose.basis * Basis.from_scale(Vector3(0.97, 1.0, 0.97))
+			vertices.append_array(pose * outline.points)
+			for i in outline.indices:
+				indices.append(start + i)
+	var colors := PackedColorArray()
+	colors.resize(vertices.size())
+	colors.fill(Color(1.0, 0.0, 0.0))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_NORMAL] = ChunkBuilder._compute_normals_from_indices(vertices, indices)
+	arrays[Mesh.ARRAY_COLOR] = colors
+	return arrays
+
+
+func _spire_faces(bounds: Rect2, reach: Plan.SpireRun, skyline := false) -> void:
+	# The centre tile owns the whole stack, including across a seam. A local
+	# seed keeps its broken beds independent of the bank and combat scatter.
+	var first_cap := posmod(hash(reach.pillars[0]), 3)
+	for i in reach.pillars.size():
+		var stack := reach.pillars[i]
+		var centre := Vector2(-stack.x, stack.y)
+		if not bounds.has_point(centre):
+			continue
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(stack)
+		var yaw := rng.randf_range(-PI, PI)
+		var crown := _height(centre)
+		var rise := crown - 12.0
+		var style := rng.randi_range(0, 2)
+		# The apron starts 8 m outside the pillar. Overlap the same jointed
+		# sandstone used on the banks, keeping the buried feet on that slope.
+		for j in 8:
+			var turn := yaw + j * TAU / 8.0 + rng.randf_range(-0.09, 0.09)
+			var id := Detail.FIRST + 3 + (style + j) % 3
+			var width := stack.z * rng.randf_range(0.38, 0.53)
+			var depth := stack.z * rng.randf_range(0.24, 0.33)
+			var height := rise * rng.randf_range(0.23, 0.58)
+			var size := Vector3(width, height, depth)
+			var bed := _spire_fit(stack, id, turn, stack.z * 0.62, size, rng.randf_range(-3.3, -1.6))
+			bed.origin.y = rng.randf_range(13.0, 17.0)
+			_add(id, bed)
+			_spire_scree(stack, turn + 0.37, rng, skyline)
+
+		# Recess the shoulders into the core, with their buried returns
+		# extending down behind the shorter courses.
+		for j in 4:
+			var turn := yaw + 0.31 + j * TAU / 4.0 + rng.randf_range(-0.2, 0.2)
+			var id := Detail.FIRST + (style + j) % 3
+			var y := 12.0 + rise * rng.randf_range(0.21, 0.28)
+			var height := crown - y - rise * rng.randf_range(0.0, 0.17)
+			var size := Vector3(stack.z * 0.59, height, stack.z * 0.32)
+			var rib := _spire_fit(stack, id, turn, stack.z * 0.48, size, rng.randf_range(0.9, 3.9))
+			rib.origin.y = y
+			_add(id, rib)
+
+		# Neighbouring gates get different landmarks: split tips, a projecting
+		# caprock or a single blade. The same crown survives at long range.
+		var cap: int = [Detail.SPLIT, Detail.OVERHANG, Detail.GATE][(first_cap + i) % 3]
+		var box := _boxes[cap]
+		var height := minf(rise * 0.41, 45.0)
+		var size := Vector3(stack.z * 1.60 / box.size.x, height / box.end.y, stack.z * 1.24 / box.size.z)
+		var inset := 1.5 if cap == Detail.OVERHANG else (5.0 if cap == Detail.SPLIT else 9.0)
+		var turn := signf(yaw) * PI * 0.5 + rng.randf_range(-0.58, 0.58)
+		var top := _spire_fit(stack, cap, turn, stack.z * 0.14, size, inset)
+		top.origin.y = crown - height + minf(14.0, 0.12 * rise)
+		_add(cap, top)
+
+
+func _spire_scree(stack: Vector4, turn: float, rng: RandomNumberGenerator, skyline: bool) -> void:
+	var id := Detail.SLIDE if rng.randf() < 0.46 else Detail.SHINGLE
+	var scale := rng.randf_range(0.44, 0.83) if id == Detail.SLIDE else rng.randf_range(0.88, 1.48)
+	# Advance the same seed, but omit small rubble and ground probes at distance.
+	if skyline:
+		return
+	var pose := _spire_fit(stack, id, turn, stack.z - _boxes[id].end.z * scale, Vector3.ONE * scale, -5.2)
+	# Seat even the downhill corner of the broken slabs in the sand.
+	var low := INF
+	for point in _spire_hulls[id]:
+		var p := pose * Vector3(point.x, 0.0, point.y)
+		low = minf(low, _height(Vector2(p.x, p.z)))
+	pose.origin.y = low - 0.25
+	_add(id, pose)
+
+
+# The core is longer along X. Measure the rotated outline with the same
+# convex profile as the solid stack, then fit only XZ about its centre.
+func _spire_fit(stack: Vector4, id: int, yaw: float, offset: float, size: Vector3, inset: float) -> Transform3D:
+	var basis := Basis(Vector3.UP, yaw)
+	var extent := 0.0
+	for point in _spire_hulls[id]:
+		var p := basis * Vector3(point.x * size.x, 0.0, point.y * size.z + offset)
+		extent = maxf(extent, -Plan.SpireRun.depth_at(absf(p.x) * Plan.SpireRun.LONG_AXIS, absf(p.z), 0.0))
+	var fit := (stack.z - inset) / extent
+	var centre := Vector3(-stack.x, 0.0, stack.y) + basis.z * (offset * fit)
+	return Transform3D(basis * Basis.from_scale(size * Vector3(fit, 1.0, fit)), centre)
+
+
 func _split_crown(bounds: Rect2, plan: Plan, first: Plan.Reach) -> void:
 	# Centre the split crown on the rock between the two channels, allowing
 	# for the wider bank. Its notch faces the approaching player.
@@ -314,9 +558,12 @@ func _rockfalls(bounds: Rect2, plan: Plan) -> void:
 # Outermost edge of either riding line on this side, including the shoulder.
 func _edge(plan: Plan, west: float, side: float) -> float:
 	var reach := plan.reach_at(west)
-	var pair := reach.lines(west)
-	return plan.offset + side * maxf(side * pair.x + reach.half_width(west),
-			side * pair.y + reach.cut_half_width(west))
+	var edge := reach.outer_edge(west, side)
+	var g := reach.grade
+	if g and (g.bridge or g.ledge_side != 0.0):
+		var shoulder := reach.lines(west).x + g.trail_offset(west) + side * g.CUT_MARGIN
+		edge = side * maxf(side * edge, side * shoulder)
+	return plan.offset + edge
 
 
 func _bank_piece(bounds: Rect2, plan: Plan, id: int, west: float, side: float, size: Vector3, turn := 0.0) -> void:

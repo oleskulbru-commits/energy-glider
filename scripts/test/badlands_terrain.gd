@@ -6,6 +6,7 @@ const Heights := preload("res://scripts/test/badlands_height.gd")
 const Talus := preload("res://scripts/test/badlands_talus.gd")
 const Rocks := preload("res://scripts/test/badlands_rocks.gd")
 const Scatter := preload("res://scripts/test/badlands_scatter.gd")
+const Terraforming := preload("res://scripts/world/terraforming_sites.gd")
 const SURFACE := preload("res://shaders/test/badlands.gdshader")
 const SANDSTONE := preload("res://shaders/test/badlands_sandstone.gdshader")
 const SANDSTONE_TILES := {
@@ -28,6 +29,7 @@ var _previous_frame_spare := false
 @export_range(0.75, 1.0, 0.05) var width_scale := 1.0
 
 var _surface := ShaderMaterial.new()
+var remnants := Terraforming.new()
 var weathering_mask: NoiseTexture2D
 var _stone: ArrayMesh
 var _rocks := Rocks.new()
@@ -36,6 +38,12 @@ var _rock_material: ShaderMaterial
 
 func region_at(position: Vector3) -> float:
 	return (_height_sampler as Heights).badlands_weight(position.x, position.z)
+
+
+func sample_tower_ground(point: Vector3) -> Vector4:
+	# The short course has a single exposed sandstone shelf.
+	var mineral: Vector3 = preload("res://scripts/world/badlands_indirect.gd").MINERALS[0]
+	return Vector4(mineral.x, mineral.y, mineral.z, region_at(point))
 
 
 func route_position(point: Vector3) -> Vector3:
@@ -68,21 +76,24 @@ func stream_window(window: Rect2i) -> void:
 				_remove_collision_pending_for_chunk(chunk)
 				_retire_chunk(key, chunk)
 		_request_cliff_window()
+	_finalize_window()
+
+
+func _finalize_window() -> void:
 	if _defer_outer_strip(Engine.get_physics_frames(), get_tree().paused):
 		return
 	# A dense mesh upload can consume most of a frame by itself. Defer
 	# distant collision work to the next frame, never the rider's own tile.
 	var start := Time.get_ticks_usec()
 	_finalize_meshes()
-	if not _collision_pending.is_empty() and Time.get_ticks_usec() - start > 3500 \
-			and not get_tree().paused and _collision_pending[0].has("key"):
-		var center := _world_to_chunk(_get_track_position())
-		for entry in _collision_pending:
-			if entry.has("key") and center.distance_squared_to(entry.key) <= 2:
-				_finalize_collisions()
-				return
+	if not _collision_pending.is_empty() and Time.get_ticks_usec() - start > _mesh_budget_us() \
+			and not get_tree().paused and _only_distant_collisions(_world_to_chunk(_get_track_position())):
 		return
 	_finalize_collisions()
+
+
+func _mesh_budget_us() -> int:
+	return 3500
 
 
 ## At high frame rates the renderer often alternates between physics and
@@ -99,6 +110,10 @@ func _defer_outer_strip(tick: int, paused: bool) -> bool:
 	for payload in _mesh_ready_queue:
 		if center.distance_squared_to(payload.chunk_key) <= 2:
 			return false
+	return _only_distant_collisions(center)
+
+
+func _only_distant_collisions(center: Vector2i) -> bool:
 	for entry in _collision_pending:
 		if not entry.has("key") or center.distance_squared_to(entry.key) <= 2:
 			return false
@@ -231,6 +246,10 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 	ground.material_override = _surface
 	if campaign_band:
 		campaign_band.configure_ground(ground, payload.chunk_key.x)
+		if payload.has("remnant"):
+			var drift := remnants.attach(chunk, payload, _surface)
+			if drift:
+				campaign_band.configure_ground(drift, payload.chunk_key.x)
 	# The fractured course supplies its own plates instead of formations.
 	if payload.has("formations") and _rock_material == null:
 		_rock_material = _make_rock_material()

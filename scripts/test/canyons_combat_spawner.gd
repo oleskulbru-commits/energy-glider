@@ -19,9 +19,9 @@ func _in_channel(origin: Vector3, candidate: Vector3) -> Vector3:
 	var inside := absf(origin.z - plan.route_z(here, true)) < absf(origin.z - plan.route_z(here))
 	var reach := plan.reach_at(west)
 	var center := plan.route_z(west, inside)
-	var width := reach.cut_half_width(west) if inside else reach.half_width(west)
-	if absf(candidate.z - center) > width - 5.0:
-		candidate.z = center + _rng.randf_range(-0.55, 0.55) * width
+	var widths := Vector2.ONE * reach.cut_half_width(west) if inside else reach.wash_widths(west)
+	if candidate.z < center - widths.x + 5.0 or candidate.z > center + widths.y - 5.0:
+		candidate.z = center + _rng.randf_range(-0.55 * widths.x, 0.55 * widths.y)
 	return candidate
 
 

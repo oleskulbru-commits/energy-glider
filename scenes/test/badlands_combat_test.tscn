@@ -135,6 +135,7 @@ terrain_manager_path = NodePath("../TerrainManager")
 collision_mask = 17
 script = ExtResource("13_cliff")
 flat_center_width = 32.0
+tilted_plates = false
 terrain_manager_path = NodePath("../../TerrainManager")
 
 [node name="GliderHUD" parent="SubViewport/Course/PlayerRig" index="6" unique_id=828124853]

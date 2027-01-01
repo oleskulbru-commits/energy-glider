@@ -2,6 +2,7 @@ shader_type sky;
 render_mode use_half_res_pass;
 
 #include "res://shaders/horizon_haze.gdshaderinc"
+#include "res://shaders/star_field.gdshaderinc"
 
 uniform vec4 zenith_color : source_color;
 uniform vec4 horizon_color : source_color;
@@ -9,8 +10,8 @@ uniform vec4 cloud_shade : source_color;
 uniform vec4 cloud_light : source_color;
 uniform vec4 sun_color : source_color;
 uniform vec3 sun_direction;
+uniform float sun_visibility = 1.0;
 uniform float local_night;
-uniform float star_gain = 1.0;
 uniform float wind_seconds;
 uniform sampler2D weather : repeat_enable, filter_linear_mipmap;
 
@@ -49,24 +50,13 @@ vec4 ice_clouds(vec3 ray, float facing) {
 	return vec4(tint * opacity, opacity);
 }
 
-// Keep the same star positions and brightness as the original desert sky.
-float stars(vec3 ray) {
-	vec2 p = ray.xz / (1.0 + ray.y) * 340.0;
-	vec2 cell = floor(p);
-	vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
-	h += dot(h, h.yxz + 33.33);
-	h = fract((h.xxy + h.yzz) * h.zyx);
-	vec2 delta = fract(p) - (0.25 + 0.5 * h.xy);
-	return smoothstep(0.977, 1.0, h.z) * exp(-70.0 * dot(delta, delta));
-}
-
 vec3 solar_glow(vec3 ray, vec3 dust) {
 	// Suspended dust leaves most of the sky warm, but scatters blue light
 	// forward. The long path at dawn and dusk makes this much more visible.
 	vec3 offset = ray - sun_direction;
 	float distance_sq = dot(offset, offset);
 	float low = 1.0 - smoothstep(0.035, 0.36, sun_direction.y);
-	float light = (1.0 - local_night) * smoothstep(-0.10, 0.018, sun_direction.y);
+	float light = sun_visibility * (1.0 - local_night) * smoothstep(-0.10, 0.018, sun_direction.y);
 	float blue = exp(-distance_sq * 21.0) * low * light;
 	vec3 color = mix(dust, vec3(0.027, 0.30, 0.93), blue);
 	vec3 radiance = mix(sun_color.rgb, vec3(0.45, 0.81, 1.0), low);

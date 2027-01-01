@@ -24,15 +24,15 @@ void fragment() {
 	// Broaden and brighten the halo as the windows shrink to a few pixels.
 	float distance_m = length(eye);
 	float distant = smoothstep(150.0, 750.0, distance_m);
-	float glow = 0.065 * exp2(-(h2 / 100.0 + v2 / 38.0) * mix(1.0, 0.82, distant));
-	float core = 0.10 * exp2(-h2 / 80.0 - v2 / 7.5);
+	float glow = 0.08 * exp2(-(h2 / 100.0 + v2 / 38.0) * mix(1.0, 0.82, distant));
+	float core = 0.17 * exp2(-h2 / 80.0 - v2 / 7.5);
 
 	// The glazed wall flares out from 8.52 to 9.51 m. Light its interior,
 	// leaving the projecting steel uprights and railings in silhouette.
 	vec3 surface = eye + dir * scene_t;
 	float glass = 1.0 - smoothstep(8.97, 9.06, length(surface.xz) - 0.214 * surface.y);
 	glass *= 1.0 - smoothstep(1.9, 2.3, abs(surface.y));
-	ALBEDO = vec3(1.0, 0.47, 0.14) * glow + vec3(1.0, 0.59, 0.23) * (core + 0.22 * glass);
+	ALBEDO = vec3(1.0, 0.47, 0.14) * glow + vec3(1.0, 0.59, 0.23) * (core + 0.82 * glass);
 	ALBEDO *= mix(1.0, 1.55, distant);
 	ALPHA = 1.0 - smoothstep(750.0, 2850.0, distance_m);
 }

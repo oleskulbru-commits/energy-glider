@@ -35,7 +35,7 @@ func can_skip() -> bool:
 		and not rig.get_glider().is_run_ended() and not rig.get_glider().freeze
 
 
-func skip_to(index: int, approach_m := APPROACH_M) -> void:
+func skip_to(index: int, approach_m := APPROACH_M, lateral_m := 0.0) -> void:
 	if not can_skip() or index < 0 or index >= ground.transitions.size():
 		return
 	loading = true
@@ -43,7 +43,7 @@ func skip_to(index: int, approach_m := APPROACH_M) -> void:
 	if director.is_awaiting_eon():
 		director._on_eon_collected()
 	var board := rig.get_glider()
-	var target := Vector3.LEFT * (ground.transitions[index] - approach_m)
+	var target := Vector3(approach_m - ground.transitions[index], 0.0, lateral_m)
 	if bosses.has_living_boss():
 		bosses.reset_living_boss()
 	for tower in BossDirector.BOSS_TOWER_INDEXES:
@@ -60,7 +60,7 @@ func skip_to(index: int, approach_m := APPROACH_M) -> void:
 	add_child(overlay)
 	get_tree().paused = true
 	board.freeze = true
-	target.y = ground.sample_height(target.x, 0.0) + GliderPhysics.BASE_HEIGHT + 0.05
+	target.y = ground.sample_height(target.x, target.z) + GliderPhysics.BASE_HEIGHT + 0.05
 	board.teleport_to(target, PlayerRig.SPAWN_YAW_WEST)
 	board.velocity = Vector3.ZERO
 	ground.ensure_loaded_at(target)

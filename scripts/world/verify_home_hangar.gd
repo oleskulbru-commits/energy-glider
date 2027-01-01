@@ -5,7 +5,8 @@ const WORLD := preload("res://scenes/game_world.tscn")
 const UPGRADE := preload("res://scenes/world/upgrade_tower.tscn")
 const BOARD := preload("res://resources/meshes/glider_skin/gliderboard.res")
 const SUIT := preload("res://resources/meshes/glider_skin/body.res")
-const INTERIOR_TEXELS_PER_METRE := preload("res://scripts/materials/texel_density.gd").PROP
+const Density := preload("res://scripts/materials/texel_density.gd")
+const INTERIOR_TEXELS_PER_METRE := Density.PROP
 const AudioTeardown := preload("res://scripts/test/audio_teardown.gd")
 var _failed := false
 
@@ -70,6 +71,69 @@ func _check_finishes(visual: Node3D) -> void:
 	_check(inside and outside, "Use the finer steel inside and the outdoor scale on the apron")
 
 
+func _check_light_bake(visual: Node3D, clock: DayNightCycle) -> void:
+	var shell := visual.get_node("ServiceWorks") as MeshInstance3D
+	var quarters := visual.get_node("Quarters") as MeshInstance3D
+	for mesh: MeshInstance3D in [shell, quarters]:
+		_check(mesh.get_instance_shader_parameter(&"solis_bake") == true, "Enable the bake on " + mesh.name)
+		var data := mesh.mesh.surface_get_arrays(0)
+		var light = data[Mesh.ARRAY_CUSTOM0]
+		var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		if not (light is PackedByteArray and light.size() == points.size() * 4):
+			_check(false, "Missing packed Solis light on " + mesh.name)
+			continue
+		var gate := 0
+		var rear := 0
+		var lamps := 0
+		for i in points.size():
+			var point := points[i]
+			lamps = maxi(lamps, light[i * 4 + 2] + light[i * 4 + 3])
+			if absf(point.z) < 1.0 and absf(point.y) < 0.01:
+				if point.x < -6.0 and point.x > -9.0:
+					gate = maxi(gate, light[i * 4])
+				if point.x > 4.0:
+					rear = maxi(rear, light[i * 4])
+		_check(lamps > 0, "Missing fixture bounce on " + mesh.name)
+		if mesh == shell:
+			_check(gate > rear * 2, "Daylight should fall off along the launch lane")
+	var initial := clock.time_normalized
+	var day := clock.get_day_fraction()
+	var key := visual.get_node("ThresholdLight") as SpotLight3D
+	var haze := visual.get_node("GateHaze") as MeshInstance3D
+	var shadows := 0
+	for child in visual.get_children():
+		if child is Light3D:
+			_check(child.distance_fade_enabled, child.name + " should fade outside the hangar")
+			if child.shadow_enabled:
+				shadows += 1
+	_check(shadows == 1 and key.shadow_enabled, "Reserve the hangar's one shadow map for the open gate")
+	_set_clock(clock, day * 0.1)
+	var launch_energy := key.light_energy
+	_check(key.visible and launch_energy > 0.0, "Cast a shadow through the gate at launch")
+	_check(haze.visible and haze.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			and haze.get_instance_shader_parameter(&"daylight") != Vector3.ZERO, "Backlight the gate dust at launch")
+	var sky: Vector3 = shell.get_instance_shader_parameter(&"gate_sky")
+	var morning: Vector3 = shell.get_instance_shader_parameter(&"gate_ground")
+	_check(quarters.get_instance_shader_parameter(&"gate_sky") == sky, "Match both bays to the deck")
+	_check(sky.length() > 0.0 and morning.length() > 0.0, "Light the gate at launch")
+	_set_clock(clock, day * 0.9)
+	var evening: Vector3 = shell.get_instance_shader_parameter(&"gate_ground")
+	_check(evening.x > morning.x, "The low west sun should warm the apron")
+	_check(key.light_energy < launch_energy, "Reduce the gate light when the west sun reaches the deck")
+	_set_clock(clock, lerpf(day, 1.0, 0.5))
+	_check(not key.visible and not haze.visible and is_zero_approx(key.light_energy), "No gate spill or dust glow at night")
+	for mesh: MeshInstance3D in [shell, quarters]:
+		_check(mesh.get_instance_shader_parameter(&"gate_sky") == Vector3.ZERO
+				and mesh.get_instance_shader_parameter(&"gate_ground") == Vector3.ZERO, "No daylight at midnight")
+	_set_clock(clock, initial)
+
+
+func _set_clock(clock: DayNightCycle, time: float) -> void:
+	clock.time_normalized = time
+	clock._apply_time_visuals()
+	clock.time_changed.emit(time)
+
+
 func _check_model(visual: Node3D) -> void:
 	_check_finishes(visual)
 	var forward := visual.get_node("ForwardImpeller") as MeshInstance3D
@@ -81,7 +145,10 @@ func _check_model(visual: Node3D) -> void:
 		var home := visual.get_node(part) as MeshInstance3D
 		var west := standard.get_node("OutpostVisual/" + part) as MeshInstance3D
 		_check(home.visibility_range_begin == west.visibility_range_begin, part + " LOD changed")
-		_check(home.get_active_material(1) == west.get_active_material(1), part + " alloy changed")
+		_check(home.mesh.surface_get_material(1) == west.mesh.surface_get_material(1), part + " alloy changed")
+		if part == "Approach":
+			_check(home.mesh.surface_get_arrays(2)[Mesh.ARRAY_TEX_UV] == west.mesh.surface_get_arrays(2)[Mesh.ARRAY_TEX_UV],
+					"Match the solar panel grid across the two towers")
 		# Only the lower core is recessed for the hangar. Keep the upper tower at full scale.
 		_check(home.scale.is_equal_approx(Vector3.ONE), part + " scaled at home")
 		_check(is_equal_approx(home.mesh.get_aabb().end.y, west.mesh.get_aabb().end.y),
@@ -129,7 +196,18 @@ func _run() -> void:
 		quit(1)
 		return
 	var home := tower.global_position
-	_check_model(tower.get_node("OutpostVisual"))
+	var visual := tower.get_node("OutpostVisual")
+	var ground := terrain.sample_tower_ground(home)
+	for path in [^"Structure", ^"Approach", ^"Horizon", ^"Relay", ^"ServiceWorks"]:
+		_check(visual.get_node(path).get_instance_shader_parameter(&"tower_ground") == ground,
+				"Missing local ground colour on " + str(path))
+	var contact := visual.get_node("GroundContact") as Decal
+	_check(contact.cull_mask == TerrainManager.GROUND_LIGHT_MASK and contact.distance_fade_enabled,
+			"Project Solis contact only onto nearby terrain")
+	_check(contact.texture_albedo.get_size().is_equal_approx(Vector2(contact.size.x, contact.size.z) * Density.WORLD),
+			"Match the Solis footprint to the sand texel grid")
+	_check_model(visual)
+	_check_light_bake(visual, world.get_node("DayNightCycle"))
 	var spawn := rig.get_spawn_position()
 	_check(tower.is_home and not tower.is_upgrade_stop(), "Home must remain a non-shop hub")
 	_check(terrain.inside_home_hangar(spawn) and spawn.distance_to(home) < 4.0, "Start inside the bay")

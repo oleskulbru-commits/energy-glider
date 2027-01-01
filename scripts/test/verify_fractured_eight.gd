@@ -159,6 +159,82 @@ func _check_weathering(value: int) -> void:
 	_check(base.silhouette(base._horizon) == worn.silhouette(worn._horizon), "Weathering changed the skyline")
 
 
+func _check_lighting() -> void:
+	var light := Terrain.Slabs.LIGHTING
+	_check(field._surface.get_shader_parameter("plate_light") == light.plates, "Plate bake missing")
+	_check(field._outcrops.strata.get_shader_parameter("formation_light") == light.formations,
+		"Formation bake missing")
+	_check(light.plates.size() == 6 and light.plates[0].x > light.plates[3].x
+		and light.plates[3].z > light.plates[0].z, "Missing sky or bank bounce at the undercut")
+	_check(light.formations.size() == 12 and light.formations[5].w > light.formations[11].w
+		and light.formations[4].w > light.formations[1].w, "Flat light on the crown, foot or joints")
+	for i in 4:
+		var mesh := field._outcrops._model(i)
+		_check(mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0] == light.chips[Terrain.CourseRocks.Light.COMBAT + i],
+			"Rock %d lost its baked transfer" % i)
+	for teeth in [false, true]:
+		var points := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT * 2.0, Vector3.RIGHT * 0.3])
+		var uv := PackedVector2Array([Vector2(0, -8), Vector2(37, 2), Vector2(0, -4)])
+		light.shade_cap(points, uv, 0, 2, Transform3D.IDENTITY, teeth)
+		_check(uv[0].x < -0.3 and uv[2].x < 0.0 and uv[2].y == -4.0 and uv[1] == Vector2(37, 2),
+			"Missing formation contact or changed rim coordinates")
+
+
+func _check_receivers(ramp: Terrain.Plan.Ramp) -> void:
+	var clock := trial.get_node("../DayNightCycle") as DayNightCycle
+	var saved_time := clock.time_normalized
+	clock.time_normalized = clock.get_day_fraction() * 0.5
+	clock._apply_time_visuals()
+	var saved_position := board.global_position
+	var saved_yaw := board.get_yaw()
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	var sampler := field.get_node("EnemyBounce") as Terrain.EnemyLight
+	var axis := ramp.lip.direction_to(ramp.start)
+	var p := ramp.lip + axis * 2.0
+	var foot := Vector3(p.x, field.sample_height(p.x, p.y), p.y)
+	var launch := foot + Vector3.UP * GliderPhysics.BASE_HEIGHT
+	board.teleport_to(launch, saved_yaw)
+	var light := field.sample_rider_bounce(launch, GliderPhysics.BASE_HEIGHT)
+	_check(light.x > 0.0 and coat._bounce == light, "Wrong support plane on a warp to a ramp")
+	for mat in coat._bounce_surfaces:
+		_check(mat.get_shader_parameter(&"sandstone_bounce") == light, "Rider or rig missed the rim light")
+	_check(field.sample_rider_bounce(launch + Vector3.UP * 30.0, 30.0) == Vector4.ZERO,
+			"Plate light reached a high jump")
+	var over := field.sample_rider_bounce(launch, Terrain.FloorField.CHASM_DEPTH)
+	var deep := field.sample_rider_bounce(launch - Vector3.UP * 25.0, 175.0)
+	_check(over.x > 0.0 and deep.x < over.x * 0.32, "Rim return failed to fade inside the fissure")
+
+	var units: Array[SwarmPill] = []
+	for scene: PackedScene in [preload("res://scenes/enemies/crawler/swarm_pill.tscn"),
+			EnemyStreamSpawner.ChargerPillScene, EnemyStreamSpawner.LeaperPillScene,
+			EnemyStreamSpawner.MachineGunDroneScene, EnemyStreamSpawner.LaserDroneScene,
+			EnemyStreamSpawner.MissileDroneScene]:
+		var unit := scene.instantiate() as SwarmPill
+		trial.add_child(unit)
+		unit.global_position = foot
+		unit.configure(field, board)
+		units.append(unit)
+		sampler._sample(unit, null)
+		var receiver: Terrain.EnemyLight.Receiver = sampler._receivers.get(unit)
+		_check(receiver != null and not receiver.originals.is_empty(), "No light on " + unit.name)
+		if receiver:
+			for mesh in receiver.originals:
+				_check(mesh.get_instance_shader_parameter(&"sandstone_bounce") == receiver.light,
+						"Wrong Wasteland light on " + mesh.name)
+			if unit is CombatDrone:
+				_check(receiver.light.length() < light.length(), "Drone missed altitude falloff")
+	clock.time_normalized += 0.5
+	clock._apply_time_visuals()
+	coat.update_bounce(true)
+	sampler._physics_process(0.0)
+	_check(sampler._receivers.is_empty() and coat._bounce == Vector4.ZERO, "Daylight persisted at night")
+	for unit in units:
+		unit.free()
+	clock.time_normalized = saved_time
+	clock._apply_time_visuals()
+	board.teleport_to(saved_position, saved_yaw)
+
+
 func _visit(tower: UpgradeTower) -> void:
 	var menu := trial.get_node("../UpgradeTowerMenu") as UpgradeTowerMenu
 	for i in 220:
@@ -206,6 +282,8 @@ func _fall() -> void:
 			point = Vector3(-x, field.lip_height(-x, 0.0) + 1.2, 0.0)
 			break
 	_check(point != Vector3.ZERO, "No deep gap across the first fork")
+	var bottom := Vector3(point.x, field.sample_height(point.x, point.z), point.z)
+	_check(field.sample_rider_bounce(bottom, 0.0) == Vector4.ZERO, "The buried floor returned daylight")
 	board.teleport_to(point, PlayerRig.SPAWN_YAW_WEST)
 	for i in 480:
 		await physics_frame
@@ -213,6 +291,8 @@ func _fall() -> void:
 			break
 	trial.enemies.set_physics_process(true)
 	print("Fall at ", board.global_position, " depth ", board.fall_depth, " m")
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	_check(coat._bounce.length() < 0.06, "The glider carried plate light into the depths")
 	_check(trial._descent.active and board.fall_depth >= Board.FATAL_DROP and trial.awaiting_death_choice, "Fall did not kill the rider")
 	if trial.awaiting_death_choice:
 		trial.request_try_again()
@@ -232,6 +312,8 @@ func _check_routes(index: int) -> void:
 	eye.global_position.x = -band.center + 128.0
 	field.set_track_node(eye)
 	if await _loaded():
+		if index == 1:
+			_check_receivers(band.ramps[0])
 		for fast in [false, true]:
 			var longest := 0
 			var span := 0
@@ -267,7 +349,18 @@ func _combat() -> void:
 		for i in 315:
 			await physics_frame
 		Input.action_release("move_forward")
-		var counts := trial.enemies._ground_counts()
+		# physics_frame runs before the spawner retires last frame's kills.
+		# Take a read-only snapshot without advancing the wave.
+		var counts := Vector3i.ZERO
+		for unit in trial.enemies._active:
+			if not is_instance_valid(unit) or unit.is_queued_for_deletion():
+				continue
+			if unit.is_in_group(&"charger_pill"):
+				counts.y += 1
+			elif unit.is_in_group(&"leaper_pill"):
+				counts.z += 1
+			else:
+				counts.x += 1
 		print("Leg ", level, " at ", board.global_position.round(), " enemies ", counts, " chunks ", field._active_chunks.size())
 		_check(not board.is_run_ended() and board.fall_depth == 0.0, "Unsafe spawn")
 		_check(counts != Vector3i.ZERO, "No combat on leg %d" % level)
@@ -356,6 +449,7 @@ func _run() -> void:
 	board = trial._rig.get_glider() as Board
 	_check_seeds()
 	if await _loaded():
+		_check_lighting()
 		if "--drive" in OS.get_cmdline_user_args():
 			await _drive("--fast" in OS.get_cmdline_user_args())
 		else:

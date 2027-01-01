@@ -69,7 +69,7 @@ func _init(weather_crests := false) -> void:
 			_weather_crest(model, variant)
 			model = _eroded_face(variant, model)
 		# These large cliffs still occupy much of the view across a valley.
-		var mesh := model.finish(null, 0.12 if weather_crests else 0.22)
+		var mesh := _finish_rock(id, model, null, 0.12 if weather_crests else 0.22)
 		_meshes[id] = mesh
 		_shadows[id] = model.silhouette(model.shadow)
 		var footprint := mesh.get_aabb()

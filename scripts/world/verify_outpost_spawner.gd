@@ -5,6 +5,8 @@ const TerrainManagerScript = preload("res://scripts/terrain/terrain_manager.gd")
 const LevelLayoutScript = preload("res://scripts/game/level_layout.gd")
 const SandMaterial = preload("res://assets/materials/sand.tres")
 const GliderScene = preload("res://scenes/player/glider.tscn")
+const Density := preload("res://scripts/materials/texel_density.gd")
+const Visual := preload("res://scripts/world/outpost_visual.gd")
 
 
 func _init() -> void:
@@ -29,6 +31,7 @@ func _run() -> void:
 	tower.terrain_manager_path = tower.get_path_to(terrain)
 	tower.global_position = Vector3(250.0, 0.0, -180.0)
 	tower.snap_to_terrain()
+	_verify_ground_contact(tower, terrain)
 	_fail_unless(
 		absf(tower.global_position.x - 250.0) < 0.01
 		and absf(tower.global_position.z + 180.0) < 0.01,
@@ -83,6 +86,7 @@ func _run() -> void:
 	tower.tower_index = 0
 	_fail_unless(not radar.visible and collider.shape == null, "Clearing the ID should remove the receiver")
 	tower.is_bonus = true
+	_verify_ground_contact(tower, terrain)
 	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == -1, "Bonus flag should show B+")
 	_fail_unless(radar.visible and collider.shape != null, "Bonus flag should enable the receiver")
 	tower.is_bonus = false
@@ -201,6 +205,37 @@ func _run() -> void:
 
 	print("Outpost spawner verification passed.")
 	quit(0)
+
+
+func _verify_ground_contact(tower: UpgradeTower, terrain: TerrainManager) -> void:
+	var visual := tower.get_node("OutpostVisual") as Visual
+	var centers := [Vector3.ZERO]
+	for i in 4:
+		centers.append(Vector3.BACK.rotated(Vector3.UP, Visual.LEG_ROTATION + i * PI / 2.0) * Visual.LEG_RADIUS)
+	for patch in visual.get_children():
+		if not patch is Decal:
+			continue
+		_fail_unless(patch.cull_mask == TerrainManager.GROUND_LIGHT_MASK and patch.distance_fade_enabled,
+				"Tower contacts must fade and only affect the ground")
+		_fail_unless(patch.texture_albedo.get_size().is_equal_approx(Vector2(patch.size.x, patch.size.z) * Density.WORLD),
+				"Tower contacts must match the sand texel grid")
+		for center: Vector3 in centers:
+			if center.is_equal_approx(patch.position):
+				centers.erase(center)
+				break
+	_fail_unless(centers.is_empty(), "Missing contact under the tower or a footplate")
+	var bank := visual.get_node("SandDrifts") as MeshInstance3D
+	_fail_unless(bank.mesh.get_surface_count() == 1 and bank.visibility_range_end <= 100.0
+			and bank.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			"Use a single close-range sand surface with no extra shadow pass")
+	var stations: PackedVector2Array = bank.mesh.get_meta(&"stations")
+	_fail_unless(stations.size() == Visual.STATION_GROUPS.size() * 4, "Invalid foundation sample count")
+	for i in stations.size():
+		var p := stations[i]
+		var heights: Vector4 = bank.get_instance_shader_parameter(Visual.STATION_GROUPS[i >> 2])
+		var ground := terrain.sample_height(bank.global_position.x + p.x, bank.global_position.z + p.y)
+		_fail_unless(absf(bank.global_position.y + heights[i % 4] - ground) < 0.001,
+				"Sand drift detached from the terrain after snapping")
 
 
 func _verify_tower_collision(tower: UpgradeTower) -> void:

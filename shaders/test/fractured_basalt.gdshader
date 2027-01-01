@@ -3,6 +3,7 @@ shader_type spatial;
 #include "res://shaders/test/terrain_normals.gdshaderinc"
 
 #include "res://shaders/test/fractured_haze.gdshaderinc"
+#include "res://shaders/test/fractured_light.gdshaderinc"
 #include "res://shaders/test/fractured_beds.gdshaderinc"
 
 // Basalt tiles are the same scans and world texel density as the cliff walls.
@@ -15,6 +16,7 @@ uniform float density;
 varying vec3 position;
 varying vec3 face;
 varying flat float rim_y;
+varying vec4 indirect;
 
 void vertex() {
 	position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -23,6 +25,7 @@ void vertex() {
 	mat3 m = mat3(MODEL_MATRIX);
 	vec3 scale2 = vec3(dot(m[0],m[0]), dot(m[1],m[1]), dot(m[2],m[2]));
 	face = m * (NORMAL / scale2);
+	indirect = fault_light(CUSTOM0 * CUSTOM0, normalize(face));
 }
 
 void fragment() {
@@ -53,8 +56,9 @@ void fragment() {
 	drifts *= 1.0 - buried;
 	ALBEDO = mix(stone, sand_color * sand_tint.rgb, drifts * 0.56) * shade;
 	ALBEDO *= exp(-drop * 0.018);
-	EMISSION = ALBEDO * buried * (0.13 + 0.76 * smoothstep(-0.4, 0.75, n.y))
-			* smoothstep(0.035, 0.32, atmosphere.r);
+	AO = indirect.a;
+	ALBEDO *= vec3(0.78, 0.88, 1.0) * mix(0.54, 1.0, AO);
+	EMISSION = ALBEDO * fault_fill(indirect, drop);
 	vec2 bump = 2.0 * surface.xy - 1.0;
 	vec3 relief = vec3(bump.x * (w.y + w.z), bump.y * (w.x + w.z), bump.x * w.x + bump.y * w.y);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, relief * 0.61);

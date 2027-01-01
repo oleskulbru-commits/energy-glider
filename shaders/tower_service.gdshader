@@ -1,6 +1,8 @@
 shader_type spatial;
 
 #include "res://shaders/texel_density.gdshaderinc"
+#include "res://shaders/tower_indirect.gdshaderinc"
+#include "res://shaders/tower_dust.gdshaderinc"
 
 // Shared finish for the service bays, radar and its distant silhouette.
 uniform sampler2D steel : source_color, filter_nearest_mipmap, repeat_enable;
@@ -9,12 +11,30 @@ uniform float texels_per_metre = WORLD_TEXELS_PER_M;
 uniform bool has_deck_wear = false;
 uniform sampler2D deck_wear : filter_nearest_mipmap, repeat_disable;
 instance uniform int relay_number = 0;
+uniform bool tower_bake = false;
+// Solis has its own gate and work light transfer.
+instance uniform bool solis_bake = false;
+instance uniform vec3 gate_sky = vec3(0.0);
+instance uniform vec3 gate_ground = vec3(0.0);
+varying vec4 indirect_light;
 varying vec3 local_position;
 varying vec3 local_normal;
 
 void vertex() {
 	local_position = VERTEX;
 	local_normal = NORMAL;
+	indirect_light = vec4(0.0, 0.0, 0.0, 1.0);
+	// The original Solis transfer covers the room and fades out along the
+	// apron. All other exterior corners have a zero gate weight.
+	if (solis_bake && (COLOR.a > 0.5 || dot(CUSTOM0, CUSTOM0) > 0.0)) {
+		// Decode before interpolation. R/G see sky and sand through the gate.
+		// B/A hold only the reflected light from the white and blue fixtures.
+		vec4 bounce = CUSTOM0 * CUSTOM0;
+		indirect_light.rgb = gate_sky * bounce.r * 0.55 + gate_ground * bounce.g * 0.38
+				+ vec3(0.105, 0.18, 0.29) * bounce.b + vec3(0.018, 0.045, 0.11) * bounce.a;
+	} else if (tower_bake) {
+		indirect_light = tower_indirect(solis_bake || relay_number < 0 ? CUSTOM1 : CUSTOM0);
+	}
 	// The two red enamel paints become teal on B+ sites. Keep the bare metals,
 	// white markings, hazard stripes and warm entrance lamps unchanged.
 	if (relay_number < 0 && COLOR.r > 0.4 && COLOR.g < COLOR.r * 0.23) {
@@ -80,4 +100,22 @@ void fragment() {
 		ROUGHNESS = mix(mix(ROUGHNESS, 0.96, wear.r), 0.29, wear.g);
 		METALLIC *= 1.0 - wear.r;
 	}
+	AO = indirect_light.a;
+	// Leave the deck, launch plates and guide strips clear.
+	bool exposed = !solis_bake || (COLOR.a < 0.5 && n.y < 0.5);
+	if (tower_bake && exposed && UV2.x <= 1.0 && ink.r < 0.01 && ink.b < 0.01) {
+		tower_dust(local_position, n, ALBEDO, METALLIC, ROUGHNESS, AO);
+	}
+	if (solis_bake && COLOR.a > 0.5) {
+		// Cut open-sky fill under the roof, with a gradual return across the apron.
+		float shelter = smoothstep(-13.1, -7.9, local_position.x);
+		AO = mix(1.0, 0.024, shelter);
+		ALBEDO *= mix(vec3(1.0), vec3(0.4, 0.54, 0.66), shelter);
+		ROUGHNESS *= mix(1.0, 0.73, shelter);
+		// Cold work tubes and blue guide strips. Keep the sign and amber indicators.
+		if (UV2.x > 1.3 && COLOR.b > 0.9) {
+			EMISSION *= COLOR.r > 0.5 ? vec3(4.0, 5.1, 6.4) : vec3(0.2, 1.65, 1.45);
+		}
+	}
+	EMISSION += ALBEDO * indirect_light.rgb;
 }

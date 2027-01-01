@@ -58,8 +58,6 @@ const CRUISE_MAX_GROUND_SPEED := MAX_GROUND_SPEED * CRUISE_SPEED_SCALE
 const BOOST_MAX_GROUND_SPEED := CRUISE_MAX_GROUND_SPEED * BOOST_SPEED_FACTOR
 const BOOST_MAX_SURF_SPEED := FLAT_MAX_SPEED * BOOST_SPEED_FACTOR
 const CRUISE_GROUND_ACCEL := FLAT_ACCEL
-const STRAFE_SPEED := 8.0
-const STRAFE_BLEND_ACCEL := 14.0
 
 # Air
 const AIR_GRAVITY := 14.5
@@ -159,7 +157,6 @@ class Context:
 	var coast_blend: float = 0.0
 	var hover_at_rest: bool = false
 	var steering: bool = false
-	var strafe: float = 0.0
 	var air_gravity_scale: float = 1.0
 	var ground_drag_scale: float = 1.0
 	var glide_drag_scale: float = 1.0
@@ -269,7 +266,7 @@ static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vec
 	var speed := h.length()
 	var target := target_horizontal_speed(ctx)
 	var rate := horizontal_speed_accel_rate(ctx, speed, target)
-	if rate <= 0.0001 and absf(target - speed) <= 0.05 and absf(ctx.strafe) <= 0.01:
+	if rate <= 0.0001 and absf(target - speed) <= 0.05:
 		return Vector3.ZERO
 
 	var board_h := MathUtil.horizontal(ctx.thrust_forward)
@@ -286,14 +283,7 @@ static func compute_ground_force(ctx: Context, mass: float, delta: float) -> Vec
 	else:
 		desired_dir = board_h.normalized()
 
-	var desired_h := desired_dir * target
-	if absf(ctx.strafe) > 0.01 and desired_dir.length_squared() > 0.0001:
-		var right := ctx.ground_normal.cross(desired_dir)
-		if right.length_squared() > 0.0001:
-			desired_h += right.normalized() * ctx.strafe * STRAFE_SPEED
-			rate = maxf(rate, STRAFE_BLEND_ACCEL)
-
-	var delta_v := desired_h - h
+	var delta_v := desired_dir * target - h
 	var err := delta_v.length()
 	if err < 0.000001:
 		return Vector3.ZERO

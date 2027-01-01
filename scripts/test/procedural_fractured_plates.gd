@@ -2,6 +2,7 @@ extends "res://scripts/test/wasteland_plates.gd"
 
 const Field := preload("res://scripts/test/procedural_fractured_height.gd")
 const Outcrops := preload("res://scripts/test/procedural_fractured_outcrops.gd")
+const LIGHTING: Outcrops.Light = preload(Outcrops.Light.PATH)
 const Plan := preload("res://scripts/test/procedural_fractured_plan.gd")
 # Relative spawn weights by count. Each interval also selects a continuous
 # footprint within that size class, in square metres.
@@ -15,6 +16,7 @@ const RADIUS := 180.0
 const CELL_RANGE := RADIUS * 2.0 + 32.0
 const RIM_OVERLAP := 3.25 # More than the maximum 2.9 m of edge wear.
 var details := {}
+var light_rims := PackedVector3Array()
 var _scatter := RandomNumberGenerator.new()
 var _basin: Field
 var _slab: Plan.Site
@@ -26,10 +28,12 @@ var _uplift := 0.0
 var _exposure := 0.0
 var _beds := 0
 var _ramp: Plan.Ramp
+var _rim_start := 0
 var _grain := Vector2.RIGHT
 var _scar := 0.0
 var _banks: Array[PackedInt32Array] = []
 var _footprints: Array[PackedVector2Array] = []
+var _shelf := PackedVector2Array()
 
 
 func _configure(field: Field) -> void:
@@ -74,7 +78,11 @@ func build(field: FloorField, key: Vector2i) -> Array:
 			var part := Plan.Site.new(site.p + center, Plan.Kind.BROKEN, 2.5)
 			_build_piece(part, piece, field.badlands_weight(part.p.x, part.p.y))
 	_join_banks()
-	return _arrays()
+	var result := _arrays()
+	if not result.is_empty() and not _shelf.is_empty():
+		_shelf.resize(_vertices.size())
+		result[Mesh.ARRAY_TEX_UV2] = _shelf
+	return result
 
 
 func _build_piece(site: Plan.Site, corners: PackedVector2Array, blend: float) -> void:
@@ -104,6 +112,7 @@ func _build_piece(site: Plan.Site, corners: PackedVector2Array, blend: float) ->
 				_ramp = ramp
 				break
 	var step := lerpf(1.1, 3.6, smoothstep(230.0, 550.0, absf(site.p.y)))
+	_rim_start = _indices.size()
 	_emit_plate(site.p, corners, 1.0, _uplift, _rng.randf(), blend, step)
 	if fragment and _rng.randf() < 0.048:
 		var vent := site.p + corners[0].normalized() * (corners[0].length() + site.inset)
@@ -379,6 +388,8 @@ func _taper_join(poly: PackedVector2Array, site: Plan.Site, other: Plan.Site) ->
 # interior geometry. Ease the relief away from takeoff and landing edges.
 func _emit_top(hub: int, rim: PackedInt32Array) -> void:
 	var center := _vertices[hub]
+	var origin := Vector2(center.x, center.z)
+	_record_shelf(hub, origin, _basin.sheet(center.x, center.z), _basin.badlands_weight(center.x, center.z))
 	center.y += _scarp(Vector2(center.x, center.z))
 	_vertices[hub] = center
 	var radius := 0.0
@@ -386,6 +397,9 @@ func _emit_top(hub: int, rim: PackedInt32Array) -> void:
 	var footprint := PackedVector2Array()
 	for index in rim:
 		var lip := _vertices[index + 2]
+		# Keep only exposed lips. The outer plates are buried under dunes.
+		if _colors[hub].r > 0.72:
+			light_rims.append(lip)
 		footprint.append(Vector2(lip.x, lip.z))
 		inner_radius = minf(inner_radius, center.distance_to(_vertices[index]))
 		radius = maxf(radius, center.distance_to(_vertices[index]))
@@ -425,7 +439,7 @@ func _emit_top(hub: int, rim: PackedInt32Array) -> void:
 			# A submerged corner can be 28 m under the dunes. Sample each
 			# ring in place so it can't pull exposed rock below hover range.
 			var p := Vector2(point.x, point.z)
-			point.y = _bed_height(p, _uplift) + _scarp(p)
+			point.y = _bed_height(p, _uplift, _vertices.size()) + _scarp(p)
 			point.y += _relief(point, strength) * smoothstep(0.0, 0.36, 1.0 - t)
 			_vertex(point, Vector3.ZERO, _colors[hub], Vector2(0.0, -to_lip))
 		for i in count:
@@ -450,7 +464,7 @@ func _emit_top(hub: int, rim: PackedInt32Array) -> void:
 		_far_strip(a, p, q)
 		distant_indices.append_array(PackedInt32Array([a, q + 1, b]))
 	_smooth_top(hub, start, first, rim)
-	_place_outcrops(hub, rim, inner_radius, wall, start)
+	_place_outcrops(hub, rim, inner_radius, wall, start, first)
 	if _colors[hub].r > 0.72 and absf(center.z) < 420.0:
 		_scatter_scree(outer, spokes)
 
@@ -577,7 +591,8 @@ func _plate_height(p: Vector3, start: int) -> float:
 	return -INF
 
 
-func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: PackedInt32Array, top_start: int) -> void:
+func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: PackedInt32Array,
+		top_start: int, first_cap: int) -> void:
 	if _colors[hub].r < 0.73:
 		return
 	_scatter.seed = hash(Vector3i(roundi(_slab.p.x), _basin.world_seed + 973, roundi(_slab.p.y)))
@@ -611,10 +626,12 @@ func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: Packe
 		if room > 5.0:
 			var rocks := _formations()
 			var placement := Transform3D(basis, center)
-			if absf(fault.offset(_slab.p)) < 103.0 and room > 9.0 and _scatter.seed % 3 != 0:
+			var teeth := absf(fault.offset(_slab.p)) < 103.0 and room > 9.0 and _scatter.seed % 3 != 0
+			if teeth:
 				rocks.add_teeth(placement, _scatter.seed, _plate_height.bind(top_start))
 			else:
 				rocks.add_site(placement, _scatter.seed, tall, _plate_height.bind(top_start))
+			LIGHTING.shade_cap(_vertices, _uv, hub, first_cap, placement, teeth)
 
 	# Only look for surviving spans between broken plates. Route gaps,
 	# including both dodging lanes and the central detour, must stay open.
@@ -634,6 +651,7 @@ func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: Packe
 	var start := _scatter.randi_range(0, rim.size() - 2)
 	var cascade := false
 	if _ramp:
+		_place_span(rim, top_start)
 		# Find a real break in one shoulder, clear of the flight line.
 		var target := _ramp.lip + _ramp.start.direction_to(_ramp.lip).orthogonal() * 17.0
 		var nearest := INF
@@ -680,10 +698,61 @@ func _place_outcrops(hub: int, rim: PackedInt32Array, radius: float, wall: Packe
 			var roll := _scatter.randf_range(-0.35, 0.35) if lodge else _scatter.randf_range(-0.19, 0.19)
 			var dip := _scatter.randf_range(-0.58, -0.12)
 			var attitude := dir * Basis(Vector3.RIGHT, dip) * Basis(Vector3.BACK, roll)
-			_place(Outcrops.WEDGE if lodge else Outcrops.LEDGE, anchor, attitude, Vector3(w, h, reach))
+			var block := Outcrops.WEDGE if lodge else Outcrops.LEDGE
+			_place(block, anchor, attitude, Vector3(w, h, reach))
+			# Each detached block shares its own wall's light depth.
+			if not details.has(Outcrops.RIMS):
+				details[Outcrops.RIMS] = {Outcrops.LEDGE: PackedFloat32Array(), Outcrops.WEDGE: PackedFloat32Array()}
+			details[Outcrops.RIMS][block].append(ledge.y)
 		if cascade or _scatter.randf() > 0.15 or absf(ledge.z) > 420.0:
 			continue
 		cascade = _sandfall(at)
+
+
+# The takeoff is still rock. Hang the torn deck from two points on the
+# worn rim, below its lower shoulder. Do not consume any scatter draws.
+func _place_span(rim: PackedInt32Array, top_start: int) -> void:
+	var axis := _ramp.start.direction_to(_ramp.lip)
+	var across := Vector2(-axis.y, axis.x)
+	var shoes := PackedVector3Array()
+	for offset in [-4.15, 4.15]:
+		var target := _ramp.lip + across * float(offset)
+		var best := 2.5 * 2.5
+		var shoe := Vector3.INF
+		for i in range(1, rim.size()):
+			var a := _vertices[rim[i - 1] + 2]
+			var b := _vertices[rim[i] + 2]
+			var p := Vector2(a.x, a.z)
+			var edge := Vector2(b.x, b.z) - p
+			var t := clampf((target - p).dot(edge) / maxf(0.0001, edge.length_squared()), 0.0, 1.0)
+			var distance := target.distance_squared_to(p + t * edge)
+			if distance < best:
+				best = distance
+				shoe = a.lerp(b, t)
+		if shoe == Vector3.INF:
+			return # A torn corner left no foundation for one of the piers.
+		shoes.append(shoe)
+	var forward := Vector3.UP.cross(shoes[1] - shoes[0]).normalized()
+	var anchor := (shoes[0] + shoes[1]) * 0.5
+	anchor.y = minf(shoes[0].y, shoes[1].y)
+	var id := Outcrops.BROKEN_SPAN if _slab.kind == Plan.Kind.LEAP else Outcrops.FALLEN_SPAN
+	_place(id, anchor, Basis.looking_at(forward), Vector3.ONE)
+	# Worn tie plates point to the break from the approach. Fit them to
+	# the actual riding triangles and bury any high end in uneven ground.
+	for shoe in shoes:
+		var front := shoe - forward * 2.0
+		var back := shoe - forward * 8.0
+		var center := front.lerp(back, 0.5)
+		# The outer apron is built before the top. Only search those extra
+		# faces if the leading end missed the top, never the previous slab.
+		var height := _plate_height(front, top_start)
+		front.y = height if is_finite(height) else _plate_height(front, _rim_start)
+		back.y = _plate_height(back, top_start)
+		center.y = _plate_height(center, top_start)
+		if not is_finite(center.y) or absf(front.y - center.y) > 1.1 or absf(back.y - center.y) > 1.1:
+			continue
+		center.y = minf(center.y, (front.y + back.y) * 0.5)
+		_place(Outcrops.ANCHOR, center, Basis.looking_at(front - back), Vector3.ONE)
 
 
 func _sandfall(at: int) -> bool:
@@ -951,14 +1020,30 @@ func _crest(point: Vector2, uplift: float) -> Vector3:
 	return Vector3(point.x, _bed_height(point, uplift), point.y)
 
 
-func _bed_height(point: Vector2, uplift: float) -> float:
+func _bed_height(point: Vector2, uplift: float, surface_index := -1) -> float:
 	var weight := _basin.badlands_weight(point.x, point.y)
 	var bed := _basin.sheet(point.x, point.y)
+	if surface_index >= 0:
+		_record_shelf(surface_index, point, bed, weight)
 	var exposure := smoothstep(0.25, 0.65, weight)
 	var height := _basin.crust_height(point.y, bed, weight) + uplift * exposure
 	var tilt := _slab.rise + _slab.slope.dot(point - _slab.p)
 	height += maxf(0.0, tilt) if _slab.kind == Plan.Kind.BROKEN else tilt
 	return height + _throw - 28.0 * (1.0 - exposure)
+
+
+# UV2 carries the local sand elevation and coverage at the top and shoulder.
+# Keep the original geometry, ramp markings and per-plate colour untouched.
+func _record_shelf(index: int, point: Vector2, bed: float, weight: float) -> void:
+	if weight >= 1.0:
+		return
+	if _basin.excavation(Vector3(point.x, bed, point.y), weight) > 0.0:
+		return
+	if _basin.campaign_band:
+		bed = _basin.campaign_band.grade(point.x, point.y, bed)
+	if index + PROFILE > _shelf.size():
+		_shelf.resize(maxi(index + PROFILE, _shelf.size() * 2))
+	_shelf[index] = Vector2(bed, weight)
 
 
 # Sample the same broken bed across the top and the edge. Interpolating
@@ -991,7 +1076,12 @@ func _profile(center: Vector3, crest: Vector3, normal: Vector3, blend: float,
 	var offset_y := _scarp(Vector2(crest.x, crest.z))
 	crest.y += offset_y
 	var edge := Vector2(_vertices[at].x, _vertices[at].z)
-	_vertices[at].y = _bed_height(edge, _uplift) + _scarp(edge)
+	_vertices[at].y = _bed_height(edge, _uplift, at) + _scarp(edge)
+	if at < _shelf.size() and _shelf[at].y > 0.0:
+		# Carry that same elevation down the profile. The shader can now
+		# judge how far the visible side rises above the surrounding sand.
+		for j in range(1, PROFILE):
+			_shelf[at + j] = _shelf[at]
 	for j in range(1, PROFILE):
 		_vertices[at + j].y += offset_y
 	var lip := _vertices[at + 2]

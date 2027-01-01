@@ -1,5 +1,6 @@
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, skip_vertex_transform;
+// Fog adds light even to the black padding of an additive tracer.
+render_mode unshaded, blend_add, fog_disabled, depth_draw_never, cull_disabled, skip_vertex_transform;
 
 instance uniform vec3 tail_world;
 uniform bool scatter = false;

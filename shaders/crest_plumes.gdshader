@@ -55,10 +55,10 @@ void fragment() {
 	// Broken wisps peel off a denser, slower core, then dissipate downwind.
 	vec2 flow = sand_flow_uv(flow_uv);
 	float billow = sand_noise_at(flow * vec2(0.0055, 0.019));
-	vec2 strands_uv = flow * vec2(0.011, 0.064);
-	strands_uv += vec2(-0.0024 * wind.z, 0.13 * billow);
+	vec2 strands_uv = flow * vec2(0.011, 0.046);
+	strands_uv += vec2(-0.0024 * wind.z, 0.08 * billow);
 	float strands = sand_noise_at(strands_uv);
-	float powder = smoothstep(0.33, 0.69, 0.64 * billow + 0.36 * strands);
+	float powder = smoothstep(0.31, 0.71, 0.72 * billow + 0.28 * strands);
 	float taper = smoothstep(0.0, 0.22, min(UV.x, 1.0 - UV.x));
 	float edge = smoothstep(0.0, 0.23, UV.y) * (1.0 - smoothstep(0.44, 1.0, UV.y));
 	NORMAL = -VIEW_MATRIX[1].xyz;

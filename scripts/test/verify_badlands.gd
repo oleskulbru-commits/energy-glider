@@ -37,12 +37,14 @@ func _verify_course() -> void:
 	var glider: GliderPlayer = course.glider
 	var terrain := course.terrain
 	var scale := Vector2(1.0, terrain.width_scale)
+	# The spawn can be ready before the distant arch and both launch
+	# faces. Wait for their physics shapes before casting through them.
 	for frame in 1800:
 		await process_frame
-		if not course.loading.visible:
+		if not course.loading.visible and terrain._mesh_ready_queue.is_empty() and terrain._collision_pending.is_empty():
 			break
-	if course.loading.visible:
-		_check(false, "Badlands course did not finish loading")
+	if course.loading.visible or not terrain._mesh_ready_queue.is_empty() or not terrain._collision_pending.is_empty():
+		_check(false, "Badlands course did not finish loading its collision shapes")
 		return
 
 	_check(get_nodes_in_group("upgrade_tower").size() == 3, "Expected just three towers")

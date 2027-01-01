@@ -1,9 +1,9 @@
 [gd_scene format=3 uid="uid://dpfc3r14weqc3"]
 
-[ext_resource type="PackedScene" uid="uid://bthxxa63biywm" path="res://assets/3dmodels/enemies/drones/Rebel_Drone_Body_v001.glb" id="1_body"]
-[ext_resource type="Material" path="res://assets/materials/enemies/drone_hull.res" id="2_drone_mat"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/enemies/rebel/missile_hull.res" id="hull"]
+[ext_resource type="Material" path="res://assets/materials/enemies/rebel_fleet.res" id="2_drone_mat"]
 [ext_resource type="Material" path="res://assets/materials/enemies/rebel_drone_blue_emissives.tres" id="3_blue_emissives"]
-[ext_resource type="Material" uid="uid://do1m0atj6ifse" path="res://assets/materials/enemies/rebel_drone_thruster.tres" id="4_thruster_mat"]
+[ext_resource type="Material" path="res://assets/materials/enemies/rebel_drone_thruster_blue.tres" id="4_thruster_mat"]
 [ext_resource type="Material" uid="uid://cufp6md5ikht" path="res://assets/materials/enemies/rebel_drone_streak_blue.tres" id="5_streak_blue"]
 [ext_resource type="Script" uid="uid://b34inyxwl88d1" path="res://scripts/enemies/drone_streak_vfx.gd" id="6_streak_vfx"]
 [ext_resource type="PackedScene" path="res://scenes/effects/drone_type_flare.tscn" id="7_type_flare"]
@@ -12,15 +12,18 @@
 top_radius = 0.032226563
 bottom_radius = 0.032226563
 height = 0.37534332
+radial_segments = 12
+rings = 0
 cap_top = false
 cap_bottom = false
 
 [node name="DroneBodySkin" type="Node3D" unique_id=647530971]
 script = ExtResource("6_streak_vfx")
 
-[node name="Body" parent="." unique_id=238682451 instance=ExtResource("1_body")]
+[node name="Body" type="Node3D" parent="." unique_id=238682451]
 
-[node name="Rebel_Drone" parent="Body" index="0" unique_id=253652569]
+[node name="Rebel_Drone" type="MeshInstance3D" parent="Body" unique_id=253652569]
+mesh = ExtResource("hull")
 surface_material_override/0 = ExtResource("2_drone_mat")
 surface_material_override/1 = ExtResource("3_blue_emissives")
 surface_material_override/2 = ExtResource("4_thruster_mat")
@@ -58,6 +61,7 @@ cast_shadow = 0
 mesh = SubResource("CylinderMesh_byvr0")
 
 [node name="HoverStreaks" type="Node3D" parent="Body/Rebel_Drone" index="1" unique_id=1112572797]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.057, 0)
 
 [node name="Streak" type="MeshInstance3D" parent="Body/Rebel_Drone/HoverStreaks" unique_id=551086313]
 transform = Transform3D(-1.17, -1.2545965e-07, 1.9775477e-07, -2.895421e-07, 0.49987432, 0.02936903, -1.83158e-07, 0.011209554, -1.3096707, 0.21035177, -0.028, -0.1744392)
@@ -103,5 +107,7 @@ light_color = Color(0.455, 0.798, 1.6, 1)
 
 [node name="TypeFlare" parent="." unique_id=761038238 instance=ExtResource("7_type_flare")]
 transform = Transform3D(1, 0, 0, 0, -1, 8.742278e-08, 0, -8.742278e-08, -1, 0, 0.08288761, 0.51549256)
-
-[editable path="Body"]
+base_quad_size = Vector2(3.25, 3.25)
+halo_scale = 1.46
+base_emission_energy = 1.37
+halo_emission_energy = 0.49

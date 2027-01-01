@@ -68,8 +68,8 @@ void fragment() {
 	float density = lag == 0.0 ? VFX_FINE_TEXELS_PER_M : VFX_SOFT_TEXELS_PER_M;
 	vec2 p = vfx_uv(UV, sprite_size, density) * 2.0 - 1.0;
 	float r2 = dot(p, p);
-	// The noise can move the smoke edge out by at most 0.28.
-	if (r2 >= 1.16) {
+	// Both the hot fragments and their smoke fade inside the unit circle.
+	if (r2 >= 1.0) {
 		discard;
 	}
 	NORMAL = sand_ambient_normal(VIEW_MATRIX);
@@ -78,10 +78,10 @@ void fragment() {
 		EMISSION = fire_radiance(heat) * heat;
 		ALPHA = fade * smoothstep(0.8, 2.6, -VERTEX.z) * (1.0 - smoothstep(0.5, 1.0, r2));
 	} else {
-		float cloud = sand_noise_at(scroll + p * 0.17);
-		ALBEDO = vec3(0.055, 0.052, 0.047) + vec3(cloud * 0.12);
+		float cloud = sand_noise_at(scroll + p * 0.095);
+		ALBEDO = vec3(0.077, 0.074, 0.069) + vec3(cloud * 0.076);
 		EMISSION = FIRE_ORANGE * heat * exp(-lag * 8.0);
-		float mask = 1.0 - smoothstep(0.06, 0.88, r2 + 0.56 * (cloud - 0.5));
+		float mask = 1.0 - smoothstep(0.13, 0.85, r2 + 0.30 * (cloud - 0.5));
 		ALPHA = fade * mask * soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, 0.25);
 	}
 	if (ALPHA <= 0.0) {

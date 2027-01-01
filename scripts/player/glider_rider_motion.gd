@@ -60,6 +60,7 @@ func _init(glider: GliderPlayer) -> void:
 	_sail = glider.get_node("Visual/GliderSkin/SailAnimController")
 	glider.jumped.connect(_on_jumped)
 	glider.landed.connect(_on_landed)
+	glider.wall_contact.connect(_on_wall_contact)
 
 
 func reset() -> void:
@@ -139,6 +140,18 @@ func _on_landed(approach: float) -> void:
 	_hips_speed.z -= 0.7 * impact * clampf(deck.z.dot(slope) * 2.0, -1.0, 1.0)
 	_hips_speed.x -= 0.55 * impact * clampf(deck.x.dot(slope) * 2.0, -1.0, 1.0)
 	_lean_speed.x += 1.8 * impact
+
+
+func _on_wall_contact(_point: Vector3, normal: Vector3, speed: float, _slide: Vector3, _steel: bool) -> void:
+	if speed <= 0.0:
+		return
+	# Load the boots and carry the upper body into the blow. The chest can
+	# still react while the boost clip owns the legs and the mast hand.
+	var local := _glider.get_deck_world_basis().inverse() * -normal
+	var strength := lerpf(0.16, 1.0, smoothstep(5.0, 36.0, speed))
+	_hips_speed += Vector3(local.x * 0.7, -1.2, local.z) * strength
+	_recoil_speed += Vector3(local.z + maxf(local.y, 0.0), 0, -local.x) * (5.4 * strength)
+	_recoil_speed = _recoil_speed.limit_length(6.0)
 
 
 func step(delta: float, clearance: float) -> void:

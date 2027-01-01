@@ -52,6 +52,11 @@ void fragment() {
 		discard;
 	}
 	float glow = smoothstep(0.25, 0.6, hot);
+	if (!fire_only) {
+		// Give the cold half-tone smoke more body while keeping the flame
+		// and transparent edges of the baked frames intact.
+		ALPHA *= 1.0 + 0.25 * (1.0 - glow) * (1.0 - col.a);
+	}
 
 	// Red clips early in both source clips. Green and blue keep the folds
 	// in the flame visible as it cools. Leave cold smoke out of this grade.

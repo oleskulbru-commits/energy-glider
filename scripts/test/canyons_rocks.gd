@@ -6,9 +6,28 @@ enum { SPLIT = FIRST + VARIANTS, OVERHANG, COLLAPSE, GATE, SLIDE, SHINGLE }
 const ROOF := SHINGLE + 1
 const Plan := preload("res://scripts/test/canyons_plan.gd")
 var feature_boxes: Dictionary[int, AABB] = {}
+var spire_hulls: Dictionary[int, PackedVector2Array] = {}
+var spire_outlines: Dictionary[int, Outline] = {}
+var bank_faces: Dictionary[int, PackedVector3Array] = {}
 
 
-func _init() -> void:
+# Keep just the vertices used by the broad beds and cap. These arrays are
+# shared by the strip workers, which never need to read a mesh back from the GPU.
+class Outline:
+	var points := PackedVector3Array()
+	var indices := PackedInt32Array()
+
+	func _init(model: Builder, coarse: PackedInt32Array) -> void:
+		var remap := {}
+		for i in coarse:
+			if not remap.has(i):
+				remap[i] = points.size()
+				points.append(model._points[i])
+			indices.append(remap[i])
+
+
+func _init(transfer: Array[PackedByteArray] = []) -> void:
+	_irradiance = transfer
 	super()
 	for id in range(SPLIT, SHINGLE + 1):
 		var model := Builder.new(id)
@@ -42,29 +61,56 @@ func _init() -> void:
 				model.rock(Vector3(0, -0.5, 2), Vector3(5, 3, 2), SHARD, 10, -0.31, -0.45)
 			SHINGLE:
 				_slab(model, 2)
+				# Keep the slab, but let the board skim over the loose chips.
+				bank_faces[id] = model.silhouette()
 				for i in 10:
 					var chip := 0.74 + 0.37 * sin(i * 4.7)
 					var p := Vector3(0.94 * i - 4.0, 0.0, 2.6 + sin(i * 2.1))
 					model.rock(p, Vector3(1.0, 0.68, 0.75) * chip, SHARD, 7, 0.1, 0.21)
-		var mesh := model.finish(null, 0.12 if id >= SLIDE else 0.42)
+		if id != SHINGLE:
+			bank_faces[id] = model.silhouette()
+		var mesh := _finish_rock(id, model, null, 0.12 if id >= SLIDE else 0.42)
 		_meshes[id] = mesh
 		feature_boxes[id] = mesh.get_aabb()
+		_cache_footprint(id, model)
+		if id in [SPLIT, OVERHANG, GATE]:
+			spire_outlines[id] = Outline.new(model, model._distant)
 	feature_boxes.make_read_only()
-	for kind in Plan.Roof.values():
-		var span := Builder.new(ROOF + kind)
-		_carve_bridge(span, kind)
-		var mesh := span.finish(null, 0.55)
-		_meshes[ROOF + kind] = mesh
-		_faces[ROOF + kind] = mesh.get_faces()
+	spire_hulls.make_read_only()
+	spire_outlines.make_read_only()
+	bank_faces.make_read_only()
 
 
-func append_roof_collision(id: int, placement: Transform3D, faces: PackedVector3Array) -> void:
-	faces.append_array(placement * _faces[id])
+func _finish_rock(id: int, model: Builder, material: Material, error: float) -> ArrayMesh:
+	if model is CliffBuilder:
+		# Follow the projecting sandstone beds without catching every fissure.
+		bank_faces[id] = model.silhouette(model.skyline)
+	return super._finish_rock(id, model, material, error)
+
+
+func append_geometry(id: int, placement: Transform3D, faces: PackedVector3Array,
+		shadows: PackedVector3Array) -> void:
+	# Loose boulders already have a simplified outline with separate caps
+	# for each rock. Keep gaps between pieces and leave small rubble free.
+	if _shadows.has(id):
+		var outline := placement * _shadows[id]
+		faces.append_array(outline)
+		shadows.append_array(outline)
+
+
+# A box includes the empty corners beside each rounded buttress. Cache the
+# actual outline once so workers can fit the exposed stone right up to the toe.
+func _cache_footprint(id: int, model: Builder) -> void:
+	var footprint := PackedVector2Array()
+	for p in model._points:
+		footprint.append(Vector2(p.x, p.z))
+	spire_hulls[id] = Geometry2D.convex_hull(footprint)
 
 
 ## Horizontal sweep across the wash. The long axis is Z, with a vaulted,
-## broken underside. One mesh per profile, scaled to the two banks on site.
-func _carve_bridge(model: Builder, kind: Plan.Roof) -> void:
+## broken underside. Bake once per profile, then scale to the banks on site.
+static func build_roof(kind: Plan.Roof) -> Builder:
+	var model := Builder.new(ROOF + kind)
 	var profile := PackedVector2Array([
 		Vector2(49, 12), Vector2(40, 7), Vector2(38, 3), Vector2(29, 0),
 		Vector2(15, 1), Vector2(3, -1), Vector2(-8, 2), Vector2(-22, 0),
@@ -98,7 +144,15 @@ func _carve_bridge(model: Builder, kind: Plan.Roof) -> void:
 	if kind == Plan.Roof.VAULT:
 		model.rock(Vector3(-14, 62, 17), Vector3(34, 118, 57), LEDGES, 27, -0.36, 0.12)
 		model.rock(Vector3(14, 58, -34), Vector3(26, 136, 32), BLADE, 24, 0.26, -0.26)
+	model.prepare_surface(0.55)
+	return model
 
 
 func _build_face(variant: int) -> CliffBuilder:
-	return _eroded_face(variant)
+	var model := _eroded_face(variant)
+	_cache_footprint(FIRST + variant, model)
+	# One row per resistant bed, with the same foot and crown as the close face.
+	var outline := PackedInt32Array()
+	Builder._connect(outline, 0, model.profiles[0].size(), model.profiles.size(), true, 8, 6)
+	spire_outlines[FIRST + variant] = Outline.new(model, outline)
+	return model

@@ -3,6 +3,7 @@ extends SceneTree
 const CRAWLER := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const CHARGER := preload("res://scenes/enemies/crawler/charger_pill.tscn")
 const LEAPER := preload("res://scenes/enemies/leaper_pill.tscn")
+const CRAWLER_EDGE := preload("res://scripts/tools/bake_alien_shells.gd").CRAWLER_EDGE
 var _failed := false
 
 
@@ -11,8 +12,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	_check(CRAWLER, 592)
-	_check(CHARGER, roundi(592 * ChargerPill.CRAWLER_VISUAL_SCALE_MULT))
+	_check(CRAWLER, CRAWLER_EDGE)
+	_check(CHARGER, roundi(CRAWLER_EDGE * ChargerPill.CRAWLER_VISUAL_SCALE_MULT))
 	_check(LEAPER, 384)
 	await process_frame
 	await process_frame

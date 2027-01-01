@@ -3,6 +3,8 @@ extends Node3D
 
 const UPGRADE_TOWER_SCENE := preload("res://scenes/world/upgrade_tower.tscn")
 const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner.gd")
+const RIDGE_RADIUS_M := 30.0
+const RIDGE_STEPS := 8
 
 @export var terrain_manager_path: NodePath
 ## Only the campaign needs the hangar. The title screen also subclasses this spawner.
@@ -10,8 +12,8 @@ const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner
 @export var include_home := true
 @export var include_bonus := true
 ## Z-only ridge search. Clamped to hub radius so the westbound line stays inside deposit/night hub.
-@export var ridge_sample_radius_m := 30.0
-@export var ridge_sample_steps := 8
+@export var ridge_sample_radius_m := RIDGE_RADIUS_M
+@export var ridge_sample_steps := RIDGE_STEPS
 
 
 func _ready() -> void:
@@ -106,12 +108,17 @@ func _spawn_one(
 ## LevelProgress advances on planned west X — shifting X made the objective lag behind the mesh.
 ## Hub checks use full XZ distance; Z snap beyond HUB_RADIUS_M would miss deposit/night/hub UI.
 func _pick_ridge_xz(approx: Vector3, terrain: TerrainManager) -> Vector2:
+	return ridge_xz(approx, terrain, ridge_sample_radius_m, ridge_sample_steps)
+
+
+static func ridge_xz(approx: Vector3, terrain: TerrainManager,
+		search_radius := RIDGE_RADIUS_M, samples := RIDGE_STEPS) -> Vector2:
 	var best := Vector2(approx.x, approx.z)
 	if terrain == null:
 		return best
-	var radius := minf(ridge_sample_radius_m, AntennaState.HUB_RADIUS_M)
+	var radius := minf(search_radius, AntennaState.HUB_RADIUS_M)
 	var best_h := terrain.sample_height(approx.x, approx.z)
-	var steps := maxi(ridge_sample_steps, 1)
+	var steps := maxi(samples, 1)
 	for i in steps:
 		var t := 0.0
 		if steps > 1:

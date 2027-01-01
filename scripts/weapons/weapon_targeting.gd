@@ -69,6 +69,8 @@ class Clusters:
 	var _scores: Dictionary[Vector3, int] = {}
 	var _radius: float
 	var _cells: Dictionary[Vector2i, Array] = {}
+	var _positions: Array[Vector3] = []
+	var _ranked: Array[int] = []
 
 	func _init(pills: Array, radius: float) -> void:
 		_radius = radius
@@ -91,6 +93,35 @@ class Clusters:
 		var count := _count(pos)
 		_scores[pos] = count
 		return count
+
+	# When a shared lock dies, several missiles can reacquire on the same tick.
+	# Group by density once, keeping scene order within each score. Only the
+	# order is shared: each missile still checks live claims, range and sight.
+	func rocket_order(pills: Array) -> Array[int]:
+		var positions: Array[Vector3] = []
+		positions.resize(pills.size())
+		for i in pills.size():
+			if not is_instance_valid(pills[i]):
+				return []
+			positions[i] = (pills[i] as Node3D).global_position
+		if positions == _positions:
+			return _ranked
+		_positions = positions
+		var buckets: Array[Array] = []
+		# Scores run from 0 to the cap, plus -1 for a position outside
+		# the original neighborhood snapshot (e.g. an already dead unit).
+		for i in MAX_NEIGHBORS + 2:
+			buckets.append([])
+		for i in pills.size():
+			var pos := positions[i]
+			var score := cached_score(pos)
+			if score < 0:
+				score = measure_score(pos)
+			buckets[MAX_NEIGHBORS - score].append(i)
+		_ranked.clear()
+		for bucket in buckets:
+			_ranked.append_array(bucket)
+		return _ranked
 
 	func _count(pos: Vector3) -> int:
 		var center := Vector2(pos.x, pos.z)
@@ -247,7 +278,14 @@ class Scan:
 				and _distance(active, false) <= range_m and _visible(active)
 			):
 				return current
-		for i in pills.size():
+		# Leave a single scan lazy. Only sort when another rocket already
+		# built the neighborhood table in this physics tick.
+		var order: Array[int] = []
+		if rocket and nearby != null:
+			order = nearby.rocket_order(pills)
+		var ranked := not order.is_empty()
+		for slot in pills.size():
+			var i := order[slot] if ranked else slot
 			var unit := pills[i] as Node3D
 			if not WeaponTargeting.can_target(unit) or exclude.has(unit.get_instance_id()):
 				continue
@@ -260,13 +298,16 @@ class Scan:
 			elif radius > 0.0:
 				# A missile can reuse another shooter's counts before testing its own hitboxes.
 				score = nearby.cached_score(unit.global_position) if nearby else -1
+				if ranked and free and score < best_score:
+					break
 			if score >= 0 and available == free and score < best_score:
 				continue
 			var distance := _distance(i, shotgun)
 			if distance > range_m:
 				continue
 			if score < 0:
-				# Only score reachable locks. All living neighbors still count at the range edge.
+				# On the initial scan, only score reachable locks. All living
+				# neighbors still count at the range edge.
 				if nearby == null:
 					nearby = Clusters.new(pills, radius)
 					clusters[radius] = nearby

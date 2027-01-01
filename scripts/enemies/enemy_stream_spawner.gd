@@ -25,6 +25,11 @@ const DAWN_SPAWN_GRACE_SEC := 2.0
 const CHARGER_MIN_LEVEL := 4
 const CHARGER_CAP_MIN := 4
 const CHARGER_CAP_MAX := 19
+## Let the full 70-frame climb finish where the original 35-frame climb did.
+const CHARGER_CLIMB_SEC := 70.0 / 30.0
+const CHARGER_LEAD_SEC := CHARGER_CLIMB_SEC - 35.0 / 30.0
+## Slightly tighter approaches at speed offset the time spent emerging in a live slot.
+const CHARGER_CRUISE_SPREAD_SCALE := 0.94
 ## Leapers unlock after leaving level 1. Live cap is ~1/3 of crawlers.
 const LEAPER_MIN_LEVEL := 2
 ## Drones unlock after crossing tower 4 (level 5+).
@@ -177,14 +182,24 @@ func _physics_process(delta: float) -> void:
 	if _spawn_cooldown > 0.0:
 		return
 
+	var track := _track_body()
+	if track == null:
+		return
 	var crawler_cap := SwarmPillScript.active_cap_for_level(level)
 	var charger_cap := charger_cap_for_level(level)
 	var leaper_cap := leaper_cap_for_level(level)
 	var alive := _ground_counts()
+	var forward_speed := 0.0
+	var outgoing: ChargerPill
+	if charger_cap > 0:
+		var facing := _facing_xz()
+		forward_speed = _forward_speed(track, facing)
+		if alive.y == charger_cap and forward_speed > 0.0:
+			outgoing = _outgoing_charger(track.global_position, facing, forward_speed)
 	var spawns := ground_spawns_this_tick(
 		alive.x,
 		crawler_cap,
-		alive.y,
+		alive.y - int(outgoing != null),
 		charger_cap,
 		spawns_per_tick_max,
 		alive.z,
@@ -194,17 +209,20 @@ func _physics_process(delta: float) -> void:
 	if spawns == Vector3i.ZERO:
 		return
 
-	var track := _track_body()
-	if track == null:
-		return
-
 	var ahead := SwarmPillScript.ahead_range_for_level(level)
 	var spread := SwarmPillScript.z_spread_for_level(level)
 	var speed := SwarmPillScript.move_speed_for_level(level)
 	for _i in spawns.x:
 		_spawn_one(track, ahead, spread, speed, level, _crawler_scene)
 	for _i in spawns.y:
-		_spawn_one(track, ahead, spread, speed, level, ChargerPillScene)
+		var before := _active.size()
+		var charger_ahead := charger_ahead_range(ahead, forward_speed)
+		var charger_spread := charger_spread_for_speed(spread, forward_speed)
+		_spawn_one(track, charger_ahead, charger_spread, speed, level, ChargerPillScene)
+		# Terrain can reject a spawn. Only hand off the slot after a successful placement.
+		if outgoing != null and _active.size() > before:
+			_active.erase(outgoing)
+			outgoing.queue_free()
 	var leaper_ahead := LeaperPillScript.spawn_ahead_range()
 	for _i in spawns.z:
 		_spawn_one(
@@ -218,6 +236,48 @@ func _physics_process(delta: float) -> void:
 
 	_ground_skip_type = (_ground_skip_type + 1) % 3
 	_spawn_cooldown = spawn_interval_sec
+
+
+static func _forward_speed(track: Node3D, facing: Vector3) -> float:
+	var velocity := Vector3.ZERO
+	if track is RigidBody3D:
+		velocity = track.linear_velocity
+	elif track is CharacterBody3D:
+		velocity = track.velocity
+	return maxf(velocity.dot(facing), 0.0)
+
+
+static func charger_ahead_range(ahead: Vector2, forward_speed: float) -> Vector2:
+	var band := ahead + Vector2.ONE * forward_speed * CHARGER_LEAD_SEC
+	# With speed upgrades even the original climb could finish behind the rider.
+	band.x = maxf(band.x, forward_speed * CHARGER_CLIMB_SEC)
+	band.y = maxf(band.y, band.x)
+	return band
+
+
+static func charger_spread_for_speed(spread: float, forward_speed: float) -> float:
+	var cruise := clampf(forward_speed / GliderPhysics.FLAT_MAX_SPEED, 0.0, 1.0)
+	return spread * lerpf(1.0, CHARGER_CRUISE_SPREAD_SCALE, cruise)
+
+
+# At the cap, start the next climb when a passed charger will cross the
+# normal despawn boundary during the lead time. Keep visible pursuers.
+func _outgoing_charger(origin: Vector3, facing: Vector3, forward_speed: float) -> ChargerPill:
+	var future := origin + facing * forward_speed * CHARGER_LEAD_SEC
+	var margin := SwarmPillScript.BEHIND_MARGIN_M * 0.5
+	for unit in _active:
+		var charger := unit as ChargerPill
+		if charger == null:
+			continue
+		var pos := charger.global_position
+		if pos.x - origin.x < margin or (origin - pos).dot(facing) < margin:
+			continue
+		if not SwarmPillScript.should_despawn_enemy(future, facing, pos + charger.velocity * CHARGER_LEAD_SEC):
+			continue
+		var camera := get_viewport().get_camera_3d()
+		if camera == null or camera.is_position_behind(pos):
+			return charger
+	return null
 
 
 func clear_stream() -> void:
@@ -581,8 +641,8 @@ func _try_spawn_next_drone_slot(level: int) -> void:
 func _spawn_drone_slot(slot: DroneSpawnSlot, track: Node3D, level: int) -> bool:
 	var world := _machine_gun_drone_spawn_position(track, CombatDroneScript.spawn_ahead_m()) \
 			if slot.drone_type == DroneType.MACHINE_GUN else _drone_spawn_position(track)
-	var cliffs := _terrain.formation_clearance_at(world.x) if _terrain else null
-	if cliffs and not cliffs.ready_at(world):
+	world = CombatDroneScript.spawn_site(world, _terrain, track)
+	if not world.is_finite():
 		return false
 	var drone: CombatDroneScript
 	match slot.drone_type:
@@ -592,8 +652,8 @@ func _spawn_drone_slot(slot: DroneSpawnSlot, track: Node3D, level: int) -> bool:
 			drone = _make_machine_gun_drone()
 		_:
 			drone = MissileDroneScene.instantiate()
+	drone.position = to_local(world)
 	add_child(drone)
-	drone.global_position = world
 	drone.configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(level))
 	_apply_enemy_scaling(drone, level)
 	_active_drones.append(drone)

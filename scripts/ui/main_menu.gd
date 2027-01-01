@@ -222,7 +222,7 @@ func apply_preferences() -> void:
 	_set_still()
 	if _sunset == null:
 		return
-	_sunset_quality.apply()
+	_sunset_quality.apply(_sunset.configure_lens())
 	$Background.material.set_shader_parameter("dither_sunset", not _sunset_quality.native)
 	_resize_sunset()
 
@@ -334,11 +334,6 @@ func _cover_game() -> void:
 	_buttons_box.hide()
 	_brand.hide()
 	_vestiges.hide()
-
-
-func _set_theme_linear_volume(linear: float) -> void:
-	_menu_theme.volume_db = linear_to_db(maxf(linear, 0.0001))
-	_ambience.mix_under_theme(linear)
 
 
 func _load_scene(loader: Thread, path: String) -> PackedScene:
@@ -459,11 +454,10 @@ func _finish_launch() -> void:
 	var pause := PauseMenu.find_menu(get_tree())
 	if pause:
 		pause.set_process_input(true)
-	# Keep the theme through loading, even if Start Run was pressed early.
-	_theme_fade_tween.kill()
-	if _menu_theme.playing:
+	# Carry the one-shot through loading, including a launch during its intro.
+	if _menu_theme.playing or _theme_fade_tween.is_running():
 		var music := _world.get_node("GameplayMusic") as GameplayMusic
-		music.fade_out_menu(_menu_theme)
+		music.continue_menu_theme(_menu_theme, _theme_fade_tween)
 	_picker.launch()
 	_ambience.reparent(_world, false)
 	_ambience.bind_world()
@@ -510,14 +504,13 @@ func _on_quit_pressed() -> void:
 
 
 func _play_menu_theme() -> void:
-	var theme := _menu_theme.stream as AudioStreamMP3
-	if theme != null:
-		theme.loop = true
-	_set_theme_linear_volume(0.0)
-	_theme_fade_tween = create_tween()
+	_menu_theme.volume_linear = 0.0
+	# Bind the delay and fade to the audio player so they survive the menu.
+	_theme_fade_tween = _menu_theme.create_tween()
 	_theme_fade_tween.tween_interval(MENU_THEME_DELAY)
 	_theme_fade_tween.tween_callback(_menu_theme.play)
-	_theme_fade_tween.tween_method(_set_theme_linear_volume, 0.0, 1.0, MENU_THEME_FADE_TIME)
+	_theme_fade_tween.tween_property(_menu_theme, "volume_linear", 1.0, MENU_THEME_FADE_TIME)
+	_theme_fade_tween.parallel().tween_method(_ambience.mix_under_theme, 0.0, 1.0, MENU_THEME_FADE_TIME)
 
 
 func _focus_play() -> void:

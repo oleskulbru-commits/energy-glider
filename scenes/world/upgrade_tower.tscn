@@ -2,11 +2,9 @@
 
 [ext_resource type="Script" uid="uid://dq7weather001" path="res://scripts/world/upgrade_tower.gd" id="1_tower"]
 [ext_resource type="Script" uid="uid://dew2v6tfaglt0" path="res://scripts/world/outpost_visual.gd" id="2_visual"]
-[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower.glb" id="3_structure"]
-[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower_mid.glb" id="4_approach"]
-[ext_resource type="PackedScene" path="res://assets/3dmodels/world/upgrade_tower_far.glb" id="5_horizon"]
-[ext_resource type="Material" path="res://assets/materials/tower_steel.tres" id="6_steel"]
-[ext_resource type="Material" path="res://assets/materials/tower_solar.tres" id="7_solar"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/structure.res" id="3_structure"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/approach.res" id="4_approach"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/horizon.res" id="5_horizon"]
 [ext_resource type="PackedScene" path="res://scenes/world/tower_floodlights.tscn" id="8_lights"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/relay.res" id="10_relay"]
 [ext_resource type="Shader" path="res://shaders/tower_service.gdshader" id="11_paint"]
@@ -14,6 +12,9 @@
 [ext_resource type="Texture2D" path="res://assets/materials/textures/upgrade_tower/tower_steel_albedo.png" id="13_alloy"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/bonus_radar.res" id="14_dish"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/bonus_radar_far.res" id="15_dish_far"]
+[ext_resource type="Texture2D" path="res://resources/meshes/upgrade_tower/tower_base.res" id="16_base"]
+[ext_resource type="Texture2D" path="res://resources/meshes/upgrade_tower/tower_shoe.res" id="17_shoe"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/upgrade_tower/sand_drifts.res" id="18_drifts"]
 
 [sub_resource type="ShaderMaterial" id="ServicePaint"]
 shader = ExtResource("11_paint")
@@ -30,6 +31,9 @@ script = ExtResource("1_tower")
 
 [node name="OutpostVisual" type="Node3D" parent="." unique_id=167491216]
 script = ExtResource("2_visual")
+base_contact = ExtResource("16_base")
+shoe_contact = ExtResource("17_shoe")
+drift_mesh = ExtResource("18_drifts")
 
 [node name="TowerCollision" type="StaticBody3D" parent="OutpostVisual" groups=["tower_structure"]]
 collision_layer = 16
@@ -66,24 +70,22 @@ visibility_range_end = 365.0
 visibility_range_end_margin = 15.0
 gi_mode = 0
 
-[node name="Structure" parent="OutpostVisual" instance=ExtResource("3_structure")]
+[node name="Structure" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("3_structure")
 visibility_parent = NodePath("../Approach")
-surface_material_override/1 = ExtResource("6_steel")
-surface_material_override/2 = ExtResource("7_solar")
 
-[node name="Approach" parent="OutpostVisual" instance=ExtResource("4_approach")]
+[node name="Approach" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("4_approach")
 visibility_parent = NodePath("../Horizon")
 cast_shadow = 0
 visibility_range_begin = 225.0
 visibility_range_begin_margin = 8.0
-surface_material_override/1 = ExtResource("6_steel")
-surface_material_override/2 = ExtResource("7_solar")
 
-[node name="Horizon" parent="OutpostVisual" instance=ExtResource("5_horizon")]
+[node name="Horizon" type="MeshInstance3D" parent="OutpostVisual"]
+mesh = ExtResource("5_horizon")
 cast_shadow = 0
 visibility_range_begin = 650.0
 visibility_range_begin_margin = 20.0
-surface_material_override/1 = ExtResource("6_steel")
 
 [node name="Entrance" type="OmniLight3D" parent="OutpostVisual"]
 position = Vector3(7.4, 4.55, -3.45)

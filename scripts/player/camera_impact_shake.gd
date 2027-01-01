@@ -16,7 +16,8 @@ static func request(
 	world_pos: Vector3,
 	strength: float,
 	radius_m: float,
-	explosion := false
+	explosion := false,
+	direction := Vector3.ZERO
 ) -> void:
 	if tree == null or strength < MIN_TRAUMA or radius_m <= 0.0:
 		return
@@ -34,7 +35,7 @@ static func request(
 	var trauma := compute_trauma(strength, player_pos.distance_to(world_pos), radius_m)
 	if trauma < MIN_TRAUMA:
 		return
-	camera.add_impact_trauma(trauma)
+	camera.add_impact_trauma(trauma, world_pos.direction_to(player_pos) if explosion else direction)
 	if explosion and Pad.device >= 0 and rig and rig.is_look_input_enabled() and not tree.paused:
 		# Reuse the distance falloff, independently of the camera shake setting.
 		Pad.pulse(minf(0.18, trauma * 0.4), minf(0.48, trauma), 0.12)

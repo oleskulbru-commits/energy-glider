@@ -52,6 +52,9 @@ func _physics_process(delta: float) -> void:
 
 func _enter_region(next: Campaign.Ground) -> void:
 	_region = next
+	canyon_plan = next.plan if next is Campaign.Canyons else null
+	canyon_origin_x = next.global_position.x if next else 0.0
+	_on_bridge = false
 	set_collision_mask_value(1, next != null)
 	_clear_plate_support()
 	_support = null

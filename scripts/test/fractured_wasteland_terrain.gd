@@ -18,6 +18,16 @@ var _down := PhysicsRayQueryParameters3D.new()
 var _cliff_contact := PhysicsMaterial.new()
 
 
+func sample_tower_ground(point: Vector3) -> Vector4:
+	# Towers stand on intact shelves. Keep a little iron dust on the
+	# approach pads and use the exposed plate bake for the surrounding basalt.
+	var lighting := preload("res://resources/meshes/fractured_wasteland/lighting.res")
+	var plate := lighting.reflected_light(0.0, Vector2.ZERO)
+	var shelf := region_at(point)
+	var ash := Vector3(0.45, 0.30, 0.23).lerp(plate, 0.54 + 0.46 * shelf)
+	return Vector4(ash.x, ash.y, ash.z, 1.0 if campaign_band else shelf)
+
+
 func _new_field() -> Heights:
 	return FloorField.new(world_seed)
 
@@ -71,6 +81,10 @@ func _update_streaming() -> void:
 	var horizon := ArrayMesh.new()
 	horizon.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_distant_dunes.mesh = horizon
+
+
+func _finish_shelf(_payload: Dictionary, _width: int, _field: FloorField) -> void:
+	pass
 
 
 func _build_chunk_async(key: Vector2i) -> void:
@@ -133,6 +147,10 @@ func _build_chunk_async(key: Vector2i) -> void:
 	}
 	if campaign_band:
 		payload.plume_points = crests if not plates.is_empty() else ChunkBuilder.crest_points(result)
+	if not uncut.is_empty():
+		# Only the draw mesh may be retessellated. Physics, lip probes and
+		# plume sites above all depend on the original square grid.
+		_finish_shelf(payload, result.verts_per_side, field)
 	_on_chunk_built.call_deferred(payload)
 
 
@@ -176,6 +194,10 @@ func _finalize_mesh(payload: Dictionary) -> Node3D:
 		mist.position = point + Vector3.UP * (_plume.size.y * 0.5 - 0.8)
 		chunk.add_child(mist)
 	return chunk
+
+
+func camera_landscape(_point: Vector3) -> Vector3:
+	return Vector3(0, 0, 1)
 
 
 func lip_height(x: float, z: float) -> float:

@@ -50,6 +50,7 @@ func _run() -> void:
 	await process_frame
 	_check(_effects._audio.bus == &"SFX", "Rider cues should respect SFX volume")
 	await _verify_towers()
+	await _verify_wall_feedback()
 	await _verify_collect()
 	await _verify_defense()
 	await _verify_healing()
@@ -73,6 +74,23 @@ func _run() -> void:
 	quit(int(_failed))
 
 
+func _verify_wall_feedback() -> void:
+	var steel := _heard.count(&"steel_impact")
+	var at := _board.global_position
+	_board.wall_contact.emit(at, Vector3.RIGHT, 0.0, Vector3.FORWARD * 20.0, false)
+	await process_frame
+	_check(_effects._contacts.grind != null and _effects._contacts.grind.emitting and not _heard.has(&"rock_impact"),
+			"Scrapes should throw sparks without a crash cue")
+	_board.wall_contact.emit(at, Vector3.RIGHT, 30.0, Vector3.ZERO, false)
+	await process_frame
+	_check(_effects._contacts.chips != null and _effects._contacts.chips.emitting and _heard.count(&"rock_impact") == 1,
+			"Heavy stone impact should scatter chips and sound once")
+	_board.wall_contact.emit(at, Vector3.RIGHT, 30.0, Vector3.ZERO, true)
+	await process_frame
+	_check(_heard.count(&"steel_impact") == steel and _heard.count(&"rock_impact") == 1,
+			"Tower contacts should leave the impact cue to tower_impact")
+
+
 func _verify_towers() -> void:
 	var tower := TowerScene.instantiate() as UpgradeTower
 	_world.add_child(tower)
@@ -84,8 +102,8 @@ func _verify_towers() -> void:
 		_board.linear_velocity = Vector3.LEFT * speed
 		for i in ceili(3.0 / speed * Engine.physics_ticks_per_second) + 3:
 			await physics_frame
-		counts.append(_effects._sparks.amount)
-		_check(_effects._sparks.direction.x > 0.5, "Steel sparks should travel out of the surface")
+		counts.append(_effects._contacts.sparks.amount)
+		_check(_effects._contacts.sparks.direction.x > 0.5, "Steel sparks should travel out of the surface")
 		_check(_rig.get_follow_camera().get_impact_trauma() > 0.0, "Tower impact missed the camera")
 	_check(impacts.size() == 2 and impacts[1] > impacts[0] and counts[1] > counts[0],
 		"One hit per contact, scaled by approach speed")

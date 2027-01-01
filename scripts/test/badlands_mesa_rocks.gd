@@ -4,6 +4,7 @@ extends "res://scripts/test/badlands_rocks.gd"
 ## families. Keep the six original slots so the footing pass can still use
 ## its two three-way style selections without changing the seeded layout.
 const Cliffs := preload("res://scripts/test/badlands_cliff_rocks.gd")
+const Lighting := preload("res://scripts/test/badlands_light.gd")
 enum {
 	SPLIT_RIM = Cliffs.FIRST + Cliffs.VARIANTS, PINNACLES, SHELF, BENCH, ROCKSLIDE, TALUS,
 	SLIPPED_CROWN, WIND_SHELF, BROKEN_BUTTRESS, SPLIT_TERRACE,
@@ -106,11 +107,12 @@ static func wall_points(arrays: Array, profile: int) -> PackedVector3Array:
 	return points
 
 
-func _init() -> void:
+func _init(bake: Lighting = null) -> void:
 	loose_radius.resize(ARCH)
 	for id in MODELS.size():
 		var model := MODELS[id]
-		_register(id, model.duplicate() as ArrayMesh)
+		_meshes[id] = bake.lit_mesh(model, id) if bake else model.duplicate() as ArrayMesh
+		_register(id, model)
 	footprints.make_read_only()
 	boxes.make_read_only()
 	roots.make_read_only()
@@ -118,7 +120,6 @@ func _init() -> void:
 
 
 func _register(id: int, mesh: ArrayMesh) -> void:
-	_meshes[id] = mesh
 	var box := mesh.get_aabb()
 	boxes[id] = box
 	# Shallow chips stay below the board. Never turn them into obstacles.

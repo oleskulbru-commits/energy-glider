@@ -87,10 +87,26 @@ class Course:
 			lerpf(towers[5].x, towers[6].x, 0.12),
 			lerpf(towers[6].x, towers[7].x, 0.16))
 
-	# Match region_weights in badlands_regions.gdshaderinc. The HUD uses
-	# the dominant region. Rock batches sample both sides of the transition.
+	# Match region_weights in badlands_regions.gdshaderinc, in visit-local metres.
+	func _regional_west(p: Vector2) -> float:
+		return -p.x + 118.0 * sin(0.0068 * p.y - 0.0012 * p.x)
+
+	# Moving surfaces blend continuously across the same bands as the rock.
+	# Accumulate by mineral, including shortened visits with coincident cuts.
+	func region_weights(p: Vector2) -> Vector4:
+		var west := _regional_west(p)
+		var weights := Vector4.ZERO
+		var next := 0.0
+		for i in range(Region.CROWN - 1, -1, -1):
+			var passed := smoothstep(-radius, radius, west - region_edges[i])
+			var target := geography.targets[i] - 1 if geography else i
+			weights[target] += passed - next
+			next = passed
+		return weights
+
+	# The HUD uses the dominant region. Rock batches sample both sides.
 	func region_at(p: Vector2, roll := 0.5) -> int:
-		var west := -p.x + 118.0 * sin(0.0068 * p.y - 0.0012 * p.x)
+		var west := _regional_west(p)
 		for i in Region.CROWN:
 			var distance := west - region_edges[i]
 			if distance < radius and roll >= smoothstep(-radius, radius, distance):
@@ -379,17 +395,28 @@ func rock_support(p: Vector2, use_grid := true) -> float:
 	if use_grid and cliff_grids.has(key):
 		return _triangle_height(p.x, p.y, key)
 	var step := SIZE / (ChunkBuilder.verts_per_side_for_chunk(key.x) - 1)
-	var origin := Vector2(key) * SIZE
-	var cell := (p - origin) / step
-	var t := cell - cell.floor()
-	var corner := origin + cell.floor() * step
-	if t.x + t.y > 1.0:
-		corner += Vector2.ONE * step
-		step = -step
-		t = Vector2.ONE - t
-	return _support_height(corner.x, corner.y) * (1.0 - t.x - t.y) \
-			+ _support_height(corner.x + step, corner.y) * t.x \
-			+ _support_height(corner.x, corner.y + step) * t.y
+	# Construct corners from integer indices just as the mesh worker does.
+	# Adding a fractional step to a rounded Vector2 can miss the seam.
+	var x0 := key.x * SIZE
+	var z0 := key.y * SIZE
+	var u := (p.x - x0) / step
+	var v := (p.y - z0) / step
+	var col := floori(u)
+	var row := floori(v)
+	u -= col
+	v -= row
+	var direction := 1
+	if u + v > 1.0:
+		col += 1
+		row += 1
+		direction = -1
+		u = 1.0 - u
+		v = 1.0 - v
+	var x := x0 + col * step
+	var z := z0 + row * step
+	return _support_height(x, z) * (1.0 - u - v) \
+			+ _support_height(x0 + (col + direction) * step, z) * u \
+			+ _support_height(x, z0 + (row + direction) * step) * v
 
 
 func _support_height(x: float, z: float) -> float:
@@ -398,7 +425,15 @@ func _support_height(x: float, z: float) -> float:
 		_support_heights[x] = {}
 	var column := _support_heights[x]
 	if not column.has(z):
-		column[z] = graded_height(x, z)
+		# Rocks fitted before the neighbouring grid arrives must use the
+		# same straight edge as the rendered cliff and its collider.
+		var tile := roundi(x / SIZE)
+		if x == tile * SIZE and ChunkBuilder.stitch_column(tile) == 0:
+			var start := floorf(z / ChunkBuilder.SHARED_STEP) * ChunkBuilder.SHARED_STEP
+			var t := (z - start) / ChunkBuilder.SHARED_STEP
+			column[z] = lerpf(graded_height(x, start), graded_height(x, start + ChunkBuilder.SHARED_STEP), t)
+		else:
+			column[z] = graded_height(x, z)
 	return column[z]
 
 

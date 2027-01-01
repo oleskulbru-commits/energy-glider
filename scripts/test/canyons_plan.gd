@@ -8,7 +8,8 @@ const TEST_SEEDS := [7241, 2873, 5419, 8632, 9617]
 const CENTER := 1250.0
 const SPAN := 1536.0
 const TOWER := Vector2(-CENTER, 46.0)
-enum Region { PREVIEW, DESCENT, NARROWS, FRACTURE, ABYSS }
+const Grade := preload("res://scripts/test/canyons_grade.gd")
+enum Region { PREVIEW, DESCENT, NARROWS, FRACTURE, SPIRES, ABYSS }
 enum Roof { BRIDGE, SHELF, SLAB, VAULT }
 
 
@@ -20,6 +21,7 @@ class Span:
 	var length: float
 	var radius: float
 	var soffit: float
+	var crossing: Grade.Bridge
 
 	func _init(style: Roof, at: float, center: float, depth: float, half_span: float, height: float) -> void:
 		kind = style
@@ -31,10 +33,11 @@ class Span:
 
 	func placement() -> Transform3D:
 		var scale := Basis.from_scale(Vector3(length * 0.01, 1.0, radius * 0.01))
-		return Transform3D(scale, Vector3(-west, soffit, z))
+		return Transform3D(Basis.IDENTITY if crossing else scale, Vector3(-west, soffit, z))
 
 
 class Reach:
+	var grade: Grade
 	var region: Region
 	var has_fork := true
 	var span: Span
@@ -169,10 +172,19 @@ class Reach:
 			return lerpf(width, _exit_width, smoothstep(finish - 140.0, finish + 45.0, west))
 		return width
 
+	# Clearances from the main line towards -Z and +Z. A fork's separate
+	# shortcut is outside this strip, even where the two lines overlap.
+	func wash_widths(west: float) -> Vector2:
+		return Vector2.ONE * half_width(west)
+
 	func cut_half_width(west: float) -> float:
 		if arena > 0.0 and west > sweep:
 			return 13.0
 		return lerpf(_slot_half_width, 17.0, smoothstep(0.0, 50.0, absf(west - slot)))
+
+	func outer_edge(west: float, side: float) -> float:
+		var pair := lines(west)
+		return side * maxf(side * pair.x + half_width(west), side * pair.y + cut_half_width(west))
 
 	func bank_distance(west: float, lateral: float, pair: Vector2) -> float:
 		var cut := cut_half_width(west)
@@ -194,10 +206,116 @@ class Reach:
 		return bank_height * weight * shoulder
 
 
+## A broad river fan with detached sandstone stacks. The outside bank is
+## one continuous arc. The shorter channel threads the gates between stacks.
+class SpireRun extends Reach:
+	const LONG_AXIS := 0.76
+	var pillars := PackedVector4Array() # west, lateral centre, foot radius, height
+	var _side: float
+	var _arc: float
+	var _weave: float
+	var _gates: bool
+
+	func _init(rng: RandomNumberGenerator, origin: float, side: float, scale: float,
+			length_m: float, entry: float, exit: float, gates: bool) -> void:
+		# The shared fork solver expects a continuous rock fin.
+		has_fork = false
+		super(rng, origin, side, scale, true, length_m, entry, exit, 0.0, Region.SPIRES)
+		has_fork = true
+		_side = side
+		_gates = gates
+		# Preserve room for the staggered feet at the narrowest course width.
+		_arc = rng.randf_range(212.0, 234.0) * lerpf(0.70, 1.0, scale)
+		_weave = rng.randf_range(44.0, 48.0)
+		_wide_half_width = 50.0 if gates else 42.0
+		_slot_half_width = 18.0 if gates else 15.0
+		fork = (start + finish) * 0.5
+		sweep = fork
+		slot = lerpf(start, finish, 0.25)
+		nose = slot - 28.0
+		preview = nose - 105.0
+		# The pairs alternate across the wash. Leave a window between
+		# successive pairs so a rider can switch lines part way through.
+		for t: float in [0.25, 0.5, 0.75]:
+			var west := lerpf(start, finish, t)
+			var pair := lines(west)
+			if not gates or t != 0.5:
+				var stagger := rng.randf_range(22.0, 25.0) * (0.5 if gates else 1.0)
+				var radius := rng.randf_range(33.0, 36.0) - (6.0 if gates else 0.0)
+				pillars.append(Vector4(west + signf(fork - west) * 14.0, -signf(pair.y) * stagger,
+						radius, rng.randf_range(74.0, 148.0)))
+			var flank := pair.y + signf(pair.y) * 60.0
+			if t == 0.5:
+				flank = side * (90.0 if gates else 101.0)
+			elif gates and t > 0.5:
+				# The outside line is already turning back towards this gate.
+				continue
+			pillars.append(Vector4(west + rng.randf_range(-28.0, 28.0), flank,
+					rng.randf_range(30.0, 37.0), rng.randf_range(126.0, 215.0)))
+
+	func lines(west: float) -> Vector2:
+		if west <= start or west >= finish:
+			return Vector2.ZERO
+		var t := inverse_lerp(start, finish, west)
+		var arc := sin(PI * t)
+		var cut := -sin(TAU * t) if _gates else cos(2.0 * TAU * t)
+		cut *= smoothstep(0.0, 0.25, minf(t, 1.0 - t))
+		return _side * Vector2(_arc * arc * arc, _weave * cut)
+
+	func half_width(west: float) -> float:
+		var edge := _entry_width if west < fork else _exit_width
+		return lerpf(edge, _wide_half_width, smoothstep(-45.0, 152.0, minf(west - start, finish - west)))
+
+	func cut_half_width(_west: float) -> float:
+		return _slot_half_width
+
+	func inner_bank(west: float) -> float:
+		var opening := smoothstep(0.0, 192.0, minf(west - start, finish - west))
+		var spur := 88.0 * (1.0 - smoothstep(0.0, 165.0, absf(west - fork)))
+		return -_side * lerpf(half_width(west), 184.0 - spur, opening)
+
+	func outer_edge(west: float, side: float) -> float:
+		if side == _side:
+			return lines(west).x + side * half_width(west)
+		return inner_bank(west)
+
+	# The light bake and the solid cores use the same water-worn footprint.
+	static func depth_at(dx: float, dz: float, radius: float) -> float:
+		return radius - maxf(dx, dz) - 0.26 * minf(dx, dz)
+
+	# Return the distance inside rock and the height of the stack, or
+	# zero height for the outer walls. Keep the centres of both lines clear.
+	func profile(west: float, lateral: float, pair: Vector2) -> Vector2:
+		var bank := maxf(_side * (lateral - pair.x) - half_width(west), _side * (inner_bank(west) - lateral))
+		if bank >= -8.0:
+			return Vector2(bank, 0.0)
+		for p in pillars:
+			var dx := absf(west - p.x) * LONG_AXIS
+			var dz := absf(lateral - p.y)
+			if maxf(dx, dz) >= p.z + 26.0:
+				continue
+			var depth := depth_at(dx, dz, p.z)
+			if depth > bank:
+				bank = depth
+				if bank > -8.0:
+					return Vector2(depth, p.w)
+		return Vector2(bank, 0.0)
+
+	func bank_distance(west: float, lateral: float, pair: Vector2) -> float:
+		return profile(west, lateral, pair).x
+
+	func bank_rise(west: float, from_wide: float) -> float:
+		var weight := 1.0 - smoothstep(0.0, (finish - start) * 0.5, absf(west - fork))
+		var shoulder := smoothstep(2.0, _wide_half_width, _side * from_wide)
+		return 9.0 * weight * shoulder
+
+
 var reaches: Array[Reach] = []
 var spans: Array[Span] = []
-var region_edges := Vector3.ZERO
-var reverse_middle := false
+var region_edges := Vector4.ZERO
+# For each interior region (Narrows, Fracture, Spires), its slot between
+# the four transitions. A skipped region has two identical endpoints.
+var interior_slots := Vector3i(0, 1, 2)
 var rim_scale := 1.0
 var landmark_west := -INF
 var landmark_side := 0.0
@@ -240,7 +358,8 @@ func _build_course(rng: RandomNumberGenerator, scale: float, tower_offsets: Arra
 	var patterns := RandomNumberGenerator.new()
 	patterns.seed = hash(Vector2i(rng.seed, 3389))
 	if tower_offsets.size() >= 8:
-		region_edges = -Vector3(tower_offsets[1], tower_offsets[3], tower_offsets[5])
+		# Preserve the four-region reference course, with no fifth stretch.
+		region_edges = -Vector4(tower_offsets[1], tower_offsets[3], tower_offsets[5], tower_offsets[5])
 	for i in tower_offsets.size():
 		var west := -tower_offsets[i]
 		if i > 0:

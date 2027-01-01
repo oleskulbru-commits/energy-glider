@@ -71,7 +71,7 @@ func _check_effect_shaders() -> void:
 		"assets/vfx/shaders/drone_hit_spark", "shaders/rifle_tracer", "shaders/drone_mg_tracer",
 		"assets/vfx/shaders/laser_tracer", "assets/vfx/shaders/laser_beam", "assets/vfx/shaders/laser_contact",
 		"shaders/drone_laser_head", "shaders/drone_laser_plasma", "assets/vfx/shaders/leaper_wake",
-		"shaders/glider_boost_flame",
+		"shaders/glider_boost_flame", "shaders/glider_nozzle",
 	]
 	var mixed := ["shaders/rocket_fragments", "shaders/rifle_flash"]
 	for path in ground + soft + fine + mixed:
@@ -97,10 +97,13 @@ func _check_glider_frames() -> void:
 	var prefix := GliderThrusterVfx.CLIP_PREFIX
 	var source := VfxFlipbook.load_texture_sequence(dir, prefix, GliderThrusterVfx.LOOP_COUNT)
 	_check(hover._meshes.size() == 4, "Expected all four underboard jets")
+	var frames: Array[Texture2D] = []
 	for mesh in hover._meshes:
 		var mat := mesh.material_override as StandardMaterial3D
-		_check(mat.albedo_texture == source[0] and mat.emission_texture == source[0],
+		_check(mat.albedo_texture in source and mat.emission_texture == mat.albedo_texture,
 			"Hover jets should reuse full-resolution frames")
+		_check(mat.albedo_texture not in frames, "Hover jet animation phases should be staggered")
+		frames.append(mat.albedo_texture)
 		_check(mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST, "Hover jets should sample nearest")
 	skin.free()
 	var jet := GliderVfxFlipbook.load_texture_sequence(dir, prefix, 1, Vector2(PI * 0.1495, 1.997))

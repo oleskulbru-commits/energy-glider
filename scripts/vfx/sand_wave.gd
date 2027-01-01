@@ -13,6 +13,7 @@ const OUTER_BATCH := 8
 # reaches 0.5, at t = 1 - cbrt(0.5). Finish early even on a long frame.
 const OUTER_DEADLINE := 0.20
 static var _quad: QuadMesh
+var profile := SandParticleVfx.rocket_wave
 var _duration := IMPACT_SEC
 var _terrain: TerrainManager
 var _center: Vector3
@@ -43,22 +44,30 @@ func _init() -> void:
 
 
 func play(ground: Vector3, terrain: TerrainManager, radius: float, phase: float,
-		strength: float, launch := false) -> void:
+		strength: float, launch := false, surface_normal := Vector3.ZERO) -> void:
 	global_position = ground
 	_duration = LAUNCH_SEC if launch else IMPACT_SEC
 	set_instance_shader_parameter(&"launch", launch)
 	set_instance_shader_parameter(&"strength", strength)
-	SandParticleVfx.rocket_wave.apply_to(self)
+	profile.apply_to(self)
 	# The first half of the ring needs only the midpoint. Keep the original
 	# world-space offsets even if the effect is parented to the moving board.
-	_terrain = terrain
+	# A small takeoff ring can use the contact plane for both heights.
+	# Larger waves still sample the terrain along each spoke.
+	var planar := surface_normal.y > 0.0
+	var slope := -Vector2(surface_normal.x, surface_normal.z) / surface_normal.y if planar else Vector2.ZERO
+	_terrain = null if planar else terrain
 	_center = ground
-	_next_outer = 0
+	_next_outer = SPOKES if planar else 0
 	for i in SPOKES:
 		var angle := TAU * float(i) / SPOKES + phase
 		var offset := Vector2(cos(angle), sin(angle)) * radius * (1.0 + 0.06 * sin(angle * 5.0))
-		var mid := terrain.sample_height(ground.x + offset.x * 0.5, ground.z + offset.y * 0.5)
-		_spokes[i] = Color(offset.x, offset.y, mid - ground.y, mid - ground.y)
+		if planar:
+			var rise := slope.dot(offset)
+			_spokes[i] = Color(offset.x, offset.y, rise * 0.5, rise)
+		else:
+			var mid := terrain.sample_height(ground.x + offset.x * 0.5, ground.z + offset.y * 0.5)
+			_spokes[i] = Color(offset.x, offset.y, mid - ground.y, mid - ground.y)
 		multimesh.set_instance_custom_data(i, _spokes[i])
 	reset_physics_interpolation()
 	set_age(0.0)

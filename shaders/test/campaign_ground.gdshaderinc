@@ -120,7 +120,7 @@ GroundSand ground_sand(vec3 pos, vec3 n, float distance_m, float coverage, float
 	}
 	vec3 color, bump;
 	float grain, ao;
-	dune_bed(pos, n, distance_m, banks, mix(loose, 1.0, weight), color, bump, grain, ao);
+	dune_bed(pos, n, distance_m, banks, mix(loose, 1.0, weight), 1.0, color, bump, grain, ao);
 	return GroundSand(distance_m, color, bump, grain, ao, weight);
 }
 

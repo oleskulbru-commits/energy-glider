@@ -28,10 +28,21 @@ const SHARD := [-1.15, 1.02, 0.33, 0.96, 0.76, 0.77, 1.0, 0.46]
 var _meshes: Dictionary[int, ArrayMesh] = {}
 var _faces: Dictionary[int, PackedVector3Array] = {}
 var _shadows: Dictionary[int, PackedVector3Array] = {}
+# Optional per-vertex transfer for biomes that bake this kit.
+var _irradiance: Array[PackedByteArray] = []
 
 
 static func is_large(id: int) -> bool:
 	return id < BOULDER or (id >= PILLAR and id < RUBBLE) or id >= FIN
+
+
+func _finish_rock(id: int, model: Builder, material: Material, error: float) -> ArrayMesh:
+	model.prepare_surface(error)
+	if not _irradiance.is_empty():
+		# Smoothing splits corners. Attach the bake only once the render
+		# vertices are final, leaving all collision and LOD indices intact.
+		model._surface[Mesh.ARRAY_CUSTOM0] = _irradiance[id]
+	return model.upload(material)
 
 
 func mesh_for(id: int, material: Material) -> ArrayMesh:
@@ -55,7 +66,7 @@ func mesh_for(id: int, material: Material) -> ArrayMesh:
 	var error := 0.34 if is_large(id) else 0.11
 	if id >= RUBBLE and id < FIN:
 		error = 0.04
-	var mesh := model.finish(material, error)
+	var mesh := _finish_rock(id, model, material, error)
 	_meshes[id] = mesh
 	if id < RUBBLE or id >= FIN:
 		_faces[id] = mesh.get_faces()

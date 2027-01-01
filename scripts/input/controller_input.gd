@@ -1,7 +1,7 @@
 extends Node
 
 ## One local rider. The most recent deliberate input owns prompts and vibration.
-const LEFT_ACTIONS := [&"steer_left", &"steer_right", &"brake"]
+const LEFT_ACTIONS := [&"steer_left", &"steer_right"]
 const DEFAULTS := {
 	"pad_steering": 100, "pad_look": 100, "pad_left_deadzone": 18, "pad_right_deadzone": 14,
 	"pad_assist": true, "pad_vibration": 75,
@@ -33,6 +33,7 @@ func _ready() -> void:
 	# Window input also sees events consumed by a modal or forwarded into the game viewport.
 	get_window().window_input.connect(_on_input)
 	Input.joy_connection_changed.connect(_connection_changed)
+	_update_button_family()
 
 
 func apply_preferences() -> void:
@@ -76,14 +77,26 @@ func _select(id: int) -> void:
 		return
 	stop_vibration()
 	device = id
+	_update_button_family()
+	get_tree().call_group(&"input_prompts", &"update_input_prompts")
+
+
+func _update_button_family() -> void:
+	# The controller tab and bindings remain visible when navigating with a mouse.
+	var id := device
+	var connected := Input.get_connected_joypads()
+	if id < 0 and not connected.is_empty():
+		id = connected[0]
 	var label := Input.get_joy_name(id).to_lower() if id >= 0 else ""
 	sony = "playstation" in label or "dualshock" in label or "dualsense" in label or "ps4" in label or "ps5" in label
-	get_tree().call_group(&"input_prompts", &"update_input_prompts")
 
 
 func _connection_changed(id: int, connected: bool) -> void:
 	if not connected and device == id:
 		_select(-1)
+	elif device < 0:
+		_update_button_family()
+		get_tree().call_group(&"input_prompts", &"update_input_prompts")
 
 
 func _notification(what: int) -> void:
@@ -144,13 +157,13 @@ static func binding_name(event: InputEvent) -> String:
 	return event.as_text().replace(" - Physical", "").replace(" (Physical)", "").get_slice(" (", 0)
 
 
-static func prompt(action: StringName) -> String:
+static func prompt(action: StringName, for_controller := device >= 0) -> String:
 	var axis: InputEventJoypadMotion
 	for event in InputMap.action_get_events(action):
 		if event is InputEventJoypadMotion:
 			axis = event
-		elif (event is InputEventJoypadButton) == (device >= 0):
+		elif (event is InputEventJoypadButton) == for_controller:
 			return binding_name(event)
-	if device >= 0 and axis:
+	if for_controller and axis:
 		return binding_name(axis)
 	return String(action).capitalize()

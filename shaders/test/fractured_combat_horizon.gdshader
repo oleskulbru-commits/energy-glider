@@ -59,5 +59,6 @@ void fragment() {
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, 2.15 * near_range * bump);
 	ALBEDO = stone;
 	ROUGHNESS = 1.0;
-	FOG = range_fog(mat3(INV_VIEW_MATRIX) * -VIEW, d, rock.y);
+	EMISSION = vec3(0.0);
+	mountain_horizon(mat3(INV_VIEW_MATRIX) * -VIEW, d, ALBEDO, EMISSION);
 }

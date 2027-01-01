@@ -5,6 +5,7 @@
 [ext_resource type="Script" path="res://scripts/enemies/leaper_air_streaks.gd" id="3_streaks"]
 [ext_resource type="Shader" path="res://assets/vfx/shaders/leaper_wake.gdshader" id="4_wake"]
 [ext_resource type="Material" path="res://assets/materials/enemies/leaper_shell.res" id="5_shell"]
+[ext_resource type="AnimationLibrary" path="res://resources/anims/leaper_motion.res" id="6_motion"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wake"]
 shader = ExtResource("4_wake")
@@ -16,6 +17,9 @@ transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
 
 [node name="leaper_moidel" parent="Model/Leaper_Rig/Skeleton3D" index="0"]
 surface_material_override/0 = ExtResource("5_shell")
+
+[node name="AnimationPlayer" parent="Model" index="1"]
+libraries/ = ExtResource("6_motion")
 
 [node name="DigDustAnchor" type="Marker3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, 0)

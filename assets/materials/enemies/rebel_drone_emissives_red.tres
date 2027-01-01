@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://cyrcrl5e4qepf"]
 
 [resource]
 resource_name = "Red_Emissives"
@@ -8,4 +8,4 @@ roughness = 0.5
 emission_enabled = true
 emission = Color(1, 0.08, 0.02, 1)
 emission_energy_multiplier = 7.988815
-texture_filter = 3
+texture_filter = 2

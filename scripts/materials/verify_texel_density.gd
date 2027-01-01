@@ -102,15 +102,20 @@ func _check_surface_shaders() -> void:
 	for shared: ShaderInclude in [
 		preload("res://shaders/glider_dust.gdshaderinc"),
 		preload("res://shaders/glider_sand.gdshaderinc"),
+		preload("res://shaders/tower_dust.gdshaderinc"),
 		preload("res://shaders/test/dune_bed.gdshaderinc"),
 		preload("res://shaders/test/campaign_ground.gdshaderinc"),
 	]:
 		_check_samplers(shared.code, shared.resource_path)
 	for path in [
 		"shaders/test/dunes", "shaders/test/badlands", "shaders/test/badlands_rocks", "shaders/test/badlands_sandstone",
-		"shaders/test/canyons", "shaders/test/fractured_wasteland", "shaders/test/fractured_strata",
-		"shaders/test/fractured_basalt", "shaders/test/salt_deposits", "shaders/test/salt_flats",
-		"shaders/tower_service", "assets/vfx/shaders/eon_shell", "assets/vfx/shaders/eon_flux",
+		"shaders/test/canyons", "shaders/test/canyons_sun_shafts", "shaders/test/canyons_sun_dust",
+		"shaders/enemy_sandstone",
+		"shaders/test/fractured_wasteland", "shaders/test/fractured_strata",
+		"shaders/test/fractured_basalt", "shaders/test/fractured_span", "shaders/test/salt_deposits", "shaders/test/salt_flats",
+		"scripts/test/terraforming/salvage", "scripts/test/terraforming/glass", "scripts/test/terraforming/minerals",
+		"shaders/tower_service", "shaders/tower_hull", "shaders/tower_drifts",
+		"assets/vfx/shaders/eon_shell", "assets/vfx/shaders/eon_flux",
 	]:
 		var shader := load("res://%s.gdshader" % path) as Shader
 		if DisplayServer.get_name() != "headless":

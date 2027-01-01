@@ -1,5 +1,6 @@
 #include "res://shaders/mars_dust.gdshaderinc"
 #include "res://shaders/horizon_haze.gdshaderinc"
+#include "res://shaders/star_field.gdshaderinc"
 
 uniform vec4 zenith_color : source_color;
 uniform vec4 horizon_color : source_color;
@@ -7,11 +8,11 @@ uniform vec4 cloud_shade : source_color;
 uniform vec4 cloud_light : source_color;
 uniform vec4 sun_color : source_color;
 uniform vec3 sun_direction;
+uniform float sun_visibility = 1.0;
 uniform vec3 phobos_direction;
 uniform vec3 deimos_direction;
 uniform float local_night;
 uniform float twilight;
-uniform float star_gain = 1.0;
 uniform float wind_seconds;
 uniform sampler2D weather : repeat_enable, filter_nearest_mipmap;
 uniform vec3 dust_flow = vec3(0.0); // Accumulated ground wind XZ in metres, opacity.
@@ -80,16 +81,6 @@ vec4 ice_clouds(vec3 ray, float facing, sampler2D ice_map) {
 	bottom *= 1.08 + 0.35 * pow(max(0.0, facing), 5.0);
 	return vec4(bottom * low_alpha + top * high_alpha * (1.0 - low_alpha),
 			low_alpha + high_alpha * (1.0 - low_alpha));
-}
-
-float stars(vec3 ray) {
-	vec2 p = ray.xz / (1.0 + ray.y) * 340.0;
-	vec2 cell = floor(p);
-	vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
-	h += dot(h, h.yxz + 33.33);
-	h = fract((h.xxy + h.yzz) * h.zyx);
-	vec2 delta = fract(p) - (0.25 + 0.5 * h.xy);
-	return smoothstep(0.977, 1.0, h.z) * exp(-70.0 * dot(delta, delta));
 }
 
 // A recessed bowl and its raised rim perturb the normal, so their light
@@ -171,9 +162,9 @@ vec3 solar_glow(vec3 ray, vec3 dust) {
 	vec3 offset = ray - sun_direction;
 	float d2 = dot(offset, offset);
 	float low = 1.0 - smoothstep(0.03, 0.35, sun_direction.y);
-	float light = (1.0 - local_night) * smoothstep(-0.115, 0.018, sun_direction.y);
+	float light = sun_visibility * (1.0 - local_night) * smoothstep(-0.115, 0.018, sun_direction.y);
 	vec3 radiance = mix(sun_color.rgb, MARS_LOW_SUN, low);
-	vec3 air = mars_sun_haze(dust, mars_scatter(ray), d2, radiance * light);
+	vec3 air = mars_sun_haze(dust, mars_scatter(ray) * sun_visibility, d2, radiance * light);
 	float disk = 1.0 - smoothstep(0.0102 * 0.0102, 0.0112 * 0.0112, d2);
 	return air + light * vec3(1.0, 0.98, 0.94) * disk * 5.2;
 }

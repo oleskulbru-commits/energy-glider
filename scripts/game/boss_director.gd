@@ -71,6 +71,14 @@ func _bind_director() -> void:
 		return
 	if not _eon.attempt_started.is_connected(reset_living_boss):
 		_eon.attempt_started.connect(reset_living_boss)
+	if not _eon.eon_collected.is_connected(_on_eon_collected):
+		_eon.eon_collected.connect(_on_eon_collected)
+
+
+func _on_eon_collected() -> void:
+	# On a recovery run the dropped E.O.N. can be past a boss trigger.
+	if has_living_boss() and not _theme.playing:
+		_play_theme()
 
 
 func _process(_delta: float) -> void:
@@ -237,7 +245,7 @@ func _tower_by_index(index: int) -> UpgradeTower:
 
 
 func _play_theme() -> void:
-	if _theme == null:
+	if _theme == null or (_eon != null and _eon.is_awaiting_eon()):
 		return
 	_theme_fade_t = -1.0
 	_apply_theme_process_mode()

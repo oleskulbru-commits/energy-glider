@@ -18,6 +18,7 @@ class Leg:
 	var end_m: float
 	var difficulty: float
 	var boss: bool
+	var has_bonus := false
 	var seed_value: int
 
 

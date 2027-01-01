@@ -47,8 +47,8 @@ void fragment() {
 	float swirl = sand_noise_at(p * vec2(0.009, 0.042));
 	p.y += 1.85 * (swirl - 0.5);
 	float body = sand_noise_at(p * vec2(0.022, 0.095));
-	float strand = sand_noise_at(p * vec2(0.053, 0.48));
-	float sheet = smoothstep(0.31, 0.73, 0.46 * swirl + 0.36 * body + 0.18 * strand);
+	float strand = sand_noise_at(p * vec2(0.053, 0.34));
+	float sheet = smoothstep(0.31, 0.73, 0.50 * swirl + 0.38 * body + 0.12 * strand);
 	float taper = smoothstep(0.0, 0.22, min(UV.x, 1.0 - UV.x)) * smoothstep(0.0, 0.76, UV.y);
 	float opacity = weight * taper * (0.036 + 0.36 * sheet) * mix(1.0, 0.81, wall);
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, 0.82);

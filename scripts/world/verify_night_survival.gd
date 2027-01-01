@@ -26,6 +26,7 @@ func _run_tests() -> void:
 	_verify_desert_heat()
 	var saved_preferences := GameSettings.preferences
 	GameSettings.preferences = saved_preferences.duplicate()
+	await _verify_warning_layout()
 	for style in GameSettings.SkyStyle.values():
 		GameSettings.preferences["sky_style"] = style
 		_verify_sky_cycle()
@@ -60,6 +61,36 @@ func _verify_night_gate() -> void:
 		is_equal_approx(NightSurvivalScript.UNPROTECTED_KILL_SEC, 30.0),
 		"Unprotected night kill should be 30 seconds"
 	)
+
+
+func _verify_warning_layout() -> void:
+	var view := SubViewport.new()
+	view.disable_3d = true
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var night := NightSurvivalScript.new()
+	view.add_child(night)
+	var hud := preload("res://scenes/ui/glider_hud.tscn").instantiate() as GliderHUD
+	view.add_child(hud)
+	var panel := hud._night_warning_panel
+	night.night_warning.emit()
+	for width in [1920, 640, 1280]:
+		view.size = Vector2i(width, width * 9 / 16)
+		for percent in [100, 140, 90]:
+			GameSettings.preferences["hud_size"] = percent
+			hud.apply_preferences()
+			await process_frame
+			await process_frame
+			var rect := panel.get_rect()
+			_fail_unless(panel.visible and hud._night_warning_label.get_line_count() == 1
+				and panel.size.is_equal_approx(panel.get_combined_minimum_size()),
+				"Night warning retained empty space at %d px, %d%%" % [width, percent])
+			_fail_unless(rect.position.y >= hud.get_node("TopCenter").get_rect().end.y
+				and absf(rect.get_center().x - width * 0.5) <= 1.0 and rect.size.x < width,
+				"Night warning must fit below the compass at %d px, %d%%" % [width, percent])
+	hud._update_night_warning(3.0)
+	_fail_unless(not panel.visible, "Night warning did not expire")
+	view.free()
 
 
 func _verify_kill_threshold() -> void:

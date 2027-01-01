@@ -20,6 +20,7 @@ var _checkpoint_yaw: float
 
 func _ready() -> void:
 	super._ready()
+	(glider as CliffGlider).canyon_plan = _manager.plan
 	var camera := rig.get_follow_camera()
 	camera.default_pitch_deg = 12.0
 	camera.reset_follow_state()

@@ -63,6 +63,12 @@ var _assets_loaded := false
 
 var _orb_mesh: MeshInstance3D
 var _cylinder_mesh: MeshInstance3D
+var _cylinder_rest: Transform3D
+var _cylinder_inlet: float
+var _heat: MeshInstance3D
+var _heat_material: ShaderMaterial
+var _heat_time := 0.0
+var _ignition := 0.0
 var _torus: CSGShape3D
 var _omni_light: OmniLight3D
 var _base_omni_energy := -1.0
@@ -99,42 +105,64 @@ func _ready() -> void:
 		return
 
 	_glider = _find_glider()
-	_set_active(false)
+	if _orb_mesh:
+		_heat = _orb_mesh.get_node_or_null("NozzleHeat") as MeshInstance3D
+	if _heat:
+		_heat_material = _heat.material_override as ShaderMaterial
+	if _cylinder_mesh and _cylinder_mesh.mesh:
+		_cylinder_rest = _cylinder_mesh.transform
+		_cylinder_inlet = _cylinder_mesh.mesh.get_aabb().position.y
+	_update_visibility_from_fade()
+	_update_nozzle()
 	refresh_idle_orb()
 	set_process(true)
 
 
 func _process(delta: float) -> void:
-	var should_active := _is_thruster_active()
-	if should_active != _active:
-		_set_active(should_active)
-
+	_set_active(_is_thruster_active())
 	_fade.step(delta)
 	_update_visibility_from_fade()
-
-	if _fade.is_dormant() and not _active:
-		_refresh_orb_material()
-		_apply_light_presentation()
-		return
-
-	if _active and not _loop_textures.is_empty():
+	_heat_time += delta
+	if _fade.should_show() and not _loop_textures.is_empty():
 		_elapsed += delta
-		var frame := int(_elapsed * fps) % _loop_textures.size()
-		if frame != _frame_index:
-			_frame_index = frame
-			_apply_cylinder_frame(_frame_index)
-		else:
-			_refresh_cylinder_material()
-			_apply_light_presentation()
-	elif _frame_index >= 0:
-		_refresh_materials()
-	else:
-		_apply_light_presentation()
+		_frame_index = int(_elapsed * fps) % _loop_textures.size()
+		_refresh_cylinder_material()
+	_update_nozzle()
+	_refresh_orb_material()
+	_apply_light_presentation()
+
+
+func _boost_strength() -> float:
+	if _debug_boost_active:
+		return 1.0
+	var boost := _find_boost_vfx()
+	return boost.get_presentation() if boost else 0.0
+
+
+func _update_nozzle() -> void:
+	var pulse := 0.0
+	if _active and _elapsed < 0.30:
+		pulse = _ignition * smoothstep(0.0, 0.085, _elapsed) * (1.0 - smoothstep(0.10, 0.30, _elapsed))
+	var pressure := smoothstep(0.12, 1.0, _fade.value)
+	if _heat_material:
+		var gain := _intensity * (1.0 - _boost_strength())
+		_heat.visible = gain > GliderVfxFadeEnvelopeScript.VISIBILITY_THRESHOLD
+		_heat_material.set_shader_parameter(&"drive", Vector4(pressure, pulse, gain, _heat_time))
+	if _cylinder_mesh and _cylinder_mesh.visible:
+		# Scale the outer flipbook about its inlet so it grows out of the
+		# engine and retracts into the same point when the rider lets go.
+		var length := 0.06 + 0.94 * pressure + 0.14 * pulse
+		var width := 0.50 + 0.50 * pressure
+		var sleeve := _cylinder_rest
+		sleeve.basis = sleeve.basis.scaled_local(Vector3(width, length, width))
+		sleeve.origin += _cylinder_rest.basis.y * (_cylinder_inlet * (1.0 - length))
+		_cylinder_mesh.transform = sleeve
 
 
 func set_thruster_intensity(scale: float) -> void:
 	_intensity = clampf(scale, 0.0, 1.0)
 	_refresh_materials()
+	_update_nozzle()
 
 
 func is_active() -> bool:
@@ -274,8 +302,15 @@ func _is_thruster_active() -> bool:
 
 
 func _set_active(active: bool) -> void:
+	if _active == active:
+		return
 	_active = active
 	if active:
+		# A tap during the release or a handoff from boost is already hot.
+		var motion := 0.25 if GameSettings.preferences.get("reduced", false) else 1.0
+		_ignition = (1.0 - maxf(_fade.value, _boost_strength())) * motion
+		if _heat_material:
+			_heat_material.set_shader_parameter(&"cruise", Vector2(_heat_time, motion))
 		_elapsed = 0.0
 		_frame_index = -1
 		_fade.target = 1.0
@@ -303,15 +338,9 @@ func _is_orb_active_presentation() -> bool:
 
 
 func _orb_presentation() -> float:
-	var idle := idle_orb_presentation * _intensity
 	var boost := _find_boost_vfx()
-	if (
-		boost != null
-		and boost.get_presentation() > GliderVfxFadeEnvelopeScript.VISIBILITY_THRESHOLD
-	):
-		return boost.get_presentation() * _intensity
-	var active_presentation := _presentation()
-	return maxf(idle, active_presentation)
+	var power := boost.get_presentation() if boost else 0.0
+	return maxf(idle_orb_presentation, maxf(_fade.value, power)) * _intensity
 
 
 func _orb_scale_factor() -> float:
@@ -511,12 +540,6 @@ func _refresh_orb_material() -> void:
 	if _orb_mesh == null:
 		return
 	_apply_orb_scale()
-	var boost := _find_boost_vfx()
-	if (
-		boost != null
-		and boost.get_presentation() > GliderVfxFadeEnvelopeScript.VISIBILITY_THRESHOLD
-	):
-		return
 	_apply_orb_presentation(_orb_presentation())
 
 

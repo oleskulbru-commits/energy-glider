@@ -315,7 +315,11 @@ func _should_enable_look_input() -> bool:
 func teleport_in_front_of(tower_pos: Vector3) -> void:
 	if _glider == null:
 		return
-	var spawn_xz := in_front_xz(tower_pos)
+	var direction := Vector2.LEFT
+	if _terrain_manager:
+		direction = _terrain_manager.tower_departure_direction(tower_pos)
+	var spawn_xz := in_front_xz(tower_pos, direction)
+	var yaw := atan2(direction.x, direction.y)
 	var spawn_y := _glider.global_position.y
 	if _terrain_manager != null:
 		spawn_y = (
@@ -326,17 +330,17 @@ func teleport_in_front_of(tower_pos: Vector3) -> void:
 		_terrain_manager.ensure_loaded_at(Vector3(spawn_xz.x, spawn_y, spawn_xz.y))
 	# Carry the approach speed down the route, dropping any vertical motion.
 	var speed := _glider.get_horizontal_speed()
-	_glider.teleport_to(Vector3(spawn_xz.x, spawn_y, spawn_xz.y), SPAWN_YAW_WEST)
-	_glider.velocity = Vector3.LEFT * speed
+	_glider.teleport_to(Vector3(spawn_xz.x, spawn_y, spawn_xz.y), yaw)
+	_glider.velocity = Vector3(direction.x, 0.0, direction.y) * speed
 	if _camera != null:
 		_camera.reset_follow_state()
-		_camera.snap_follow_yaw(SPAWN_YAW_WEST)
+		_camera.snap_follow_yaw(yaw)
 		snap_camera_now()
 	tower_departed.emit()
 
 
-static func in_front_xz(tower_pos: Vector3) -> Vector2:
-	return Vector2(tower_pos.x - SPAWN_WEST_OFFSET_M, tower_pos.z)
+static func in_front_xz(tower_pos: Vector3, direction := Vector2.LEFT) -> Vector2:
+	return Vector2(tower_pos.x, tower_pos.z) + direction * SPAWN_WEST_OFFSET_M
 
 
 func _update_terrain_track_node() -> void:
@@ -349,6 +353,7 @@ func _update_terrain_track_node() -> void:
 func apply_preferences() -> void:
 	if _camera == null:
 		return
+	_camera.reduced_motion = GameSettings.preferences.get("reduced", false)
 	if GameSettings.preferences.has("shake"):
 		_camera.speed_shake_enabled = GameSettings.preferences.shake
 		_camera.impact_shake_enabled = GameSettings.preferences.shake

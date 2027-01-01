@@ -47,16 +47,17 @@ func _run() -> void:
 	var player := pill.get_node_or_null("Visual/Model/AnimationPlayer") as AnimationPlayer
 	_fail_unless(player != null, "Missing crawler AnimationPlayer")
 
-	if player.has_animation("Crawler_ClimbUp"):
-		_fail_unless(anim.is_spawn_active(), "Spawn gate should stay active while ClimbUp plays")
-		_fail_unless(anim.is_processing(), "Climb dust timer did not start")
-		var waited := 0.0
-		while waited < 5.0 and anim.is_spawn_active():
-			await create_timer(0.1).timeout
-			waited += 0.1
-		_fail_unless(not anim.is_spawn_active(), "Spawn gate should unlock after ClimbUp finishes")
-	else:
-		_fail_unless(not anim.is_spawn_active(), "Spawn gate should unlock immediately when ClimbUp is absent")
+	_fail_unless(player.current_animation == &"Crawler_ClimbUp" and anim.is_spawn_active(),
+		"Spawn gate should stay active while ClimbUp plays")
+	_fail_unless(not anim.is_processing() and not footsteps.is_physics_processing(),
+		"Keyed contacts should disable both the climb timer and marker polling")
+	var waited := 0.0
+	while waited < 5.0 and anim.is_spawn_active():
+		await create_timer(0.1).timeout
+		waited += 0.1
+	_fail_unless(not anim.is_spawn_active(), "Spawn gate should unlock after ClimbUp finishes")
+	await physics_frame
+	await process_frame
 
 	_fail_unless(
 		not anim.is_processing(), "Climb dust timer kept ticking after the spawn"

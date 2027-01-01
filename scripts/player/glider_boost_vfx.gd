@@ -79,6 +79,8 @@ var _orb_mesh: MeshInstance3D
 var _flame_mesh: MeshInstance3D
 var _flame_material: ShaderMaterial
 var _flow_time := 0.0
+var _release_extension := 1.0
+var _pulse_strength := 1.0
 var _omni_light: OmniLight3D
 var _base_omni_energy := -1.0
 var _glider: GliderPlayerScript
@@ -124,6 +126,8 @@ func _process(delta: float) -> void:
 
 	_fade.step(delta)
 
+	if _phase == Phase.END and _fade.is_dormant():
+		_begin_phase(Phase.OFF)
 	if _phase != Phase.OFF:
 		_flow_time += delta
 		_advance_playback(delta)
@@ -230,11 +234,15 @@ func _update_boost_edges(boosting: bool) -> void:
 
 func _on_boost_pressed() -> void:
 	if _phase == Phase.OFF or _phase == Phase.END:
+		_pulse_strength = 0.25 if GameSettings.preferences.get("reduced", false) else 1.0
+		_flame_material.set_shader_parameter(&"instability", _pulse_strength)
 		_begin_phase(Phase.START)
 
 
 func _on_boost_released() -> void:
 	if _phase == Phase.START or _phase == Phase.LOOP:
+		# A tap can end before the plume has reached full length.
+		_release_extension = _start_extension(_elapsed) if _phase == Phase.START else 1.0
 		_begin_phase(Phase.END)
 
 
@@ -263,7 +271,8 @@ func _begin_phase(phase: Phase) -> void:
 		_begin_phase(Phase.OFF)
 		return
 
-	_fade.target = 1.0
+	# Retract the flame, shared orb and light together on release.
+	_fade.target = 0.0 if phase == Phase.END else 1.0
 	_set_flame_frame(0)
 	_flame_mesh.visible = true
 	_update_visibility_from_fade()
@@ -341,15 +350,19 @@ func _set_flame_frame(frame: int) -> void:
 	_flame_material.set_shader_parameter(&"boost_frame", _active_textures[frame])
 
 
-func _update_flame(phase: Phase, frame: int, elapsed: float, presentation: float) -> void:
+func _start_extension(elapsed: float) -> float:
+	return 0.14 + 0.86 * smoothstep(0.012, 0.115, elapsed)
+
+
+func _update_flame(phase: Phase, elapsed: float, presentation: float) -> void:
 	var extension := 1.0
 	var pulse := 0.0
 	match phase:
 		Phase.START:
-			extension = 0.42 + 0.58 * smoothstep(2.0, 10.0, frame)
-			pulse = smoothstep(0.08, 0.20, elapsed) * (1.0 - smoothstep(0.21, 0.42, elapsed))
+			extension = _start_extension(elapsed)
+			pulse = _pulse_strength * smoothstep(0.0, 0.07, elapsed) * (1.0 - smoothstep(0.11, 0.275, elapsed))
 		Phase.END:
-			extension = 1.0 - 0.68 * smoothstep(0.0, 8.0, frame)
+			extension = lerpf(_release_extension, 0.07, smoothstep(0.0, 0.155, elapsed))
 	# Keep the flow continuous across clip changes and frozen while the game is paused.
 	_flame_material.set_shader_parameter(&"drive", Vector4(
 		extension, pulse, presentation * VfxIntensity.BOOST_EXHAUST, _flow_time
@@ -390,7 +403,7 @@ func _apply_light_presentation() -> void:
 
 func _refresh_presentation() -> void:
 	if _phase != Phase.OFF:
-		_update_flame(_phase, _frame_index, _elapsed, _presentation())
+		_update_flame(_phase, _elapsed, _presentation())
 	_refresh_orb_material()
 	_apply_light_presentation()
 
@@ -566,17 +579,16 @@ func _update_editor_preview() -> void:
 	var frame := mini(editor_preview_frame, int(_editor_sequence_info()[2]) - 1)
 	_flame_mesh.visible = true
 	_flame_material.set_shader_parameter(&"boost_frame", texture)
-	_update_flame(phase, frame, frame / maxf(fps, 1.0), 1.0)
-	_apply_editor_light_preview()
-
-
-func _apply_editor_light_preview() -> void:
+	var elapsed := frame / maxf(fps, 1.0)
+	var presentation := 1.0
+	if phase == Phase.START:
+		presentation = minf(elapsed / maxf(fade_in_duration, 0.001), 1.0)
+	elif phase == Phase.END:
+		presentation = maxf(1.0 - elapsed / maxf(fade_out_duration, 0.001), 0.0)
+	_flow_time = elapsed
+	_update_flame(phase, elapsed, presentation)
 	_ensure_lights()
-	GliderVfxFlipbookScript.apply_omni_fill(
-		_omni_light,
-		1.0,
-		_base_omni_energy
-	)
+	GliderVfxFlipbookScript.apply_omni_fill(_omni_light, presentation, _base_omni_energy)
 
 
 func _find_glider() -> GliderPlayerScript:

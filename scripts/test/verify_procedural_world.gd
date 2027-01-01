@@ -6,6 +6,7 @@ const Browser := preload("res://scripts/test/procedural_world_test.gd")
 const Run := Browser.Run
 const Spec := Browser.Spec
 const Route := Browser.World.Route
+const Dunes := preload("res://scripts/test/dunes_combat_terrain.gd")
 const Badlands := preload("res://scripts/test/badlands_combat_height.gd")
 const Salt := preload("res://scripts/test/salt_flats_combat_terrain.gd")
 const Fractures := preload("res://scripts/test/fractured_combat_terrain.gd")
@@ -109,6 +110,8 @@ func _check_checkpoints(initial: Browser.World.Plan) -> void:
 			await physics_frame
 		var board := trial._get_glider()
 		_check(not paused and board.global_position.is_finite(), "Could not start playing")
+		if terrain is Dunes:
+			_check_sand_preview(terrain)
 		_check(absf(board.global_position.y - terrain.sample_height(board.global_position.x, board.global_position.z)) < 8.0, "Unsafe spawn")
 		print("Tower ", tower, ", biome ", visit.biome, ", player at ", board.global_position)
 		_press(KEY_M)
@@ -116,6 +119,17 @@ func _check_checkpoints(initial: Browser.World.Plan) -> void:
 			break
 		var browser := current_scene as Browser
 		_check(browser.plan.world_seed == initial.world_seed and browser.focus_tower == tower, "Lost selection on return")
+
+
+func _check_sand_preview(dunes: Dunes) -> void:
+	var tint: Color = dunes._surface.get_shader_parameter("sand_tint")
+	_check(not dunes._drifts.columns.is_empty(), "Dunes visit missing sand drifts")
+	for mode in [1, 2, 0]:
+		_press(KEY_V)
+		_check(dunes._surface.get_shader_parameter("dune_preview") == mode
+				and dunes._shale.get_shader_parameter("dune_preview") == mode,
+				"V should change the sand and shale together")
+		_check(dunes._surface.get_shader_parameter("sand_tint") == tint, "Preview recoloured the sand")
 
 
 func _check_departures() -> void:

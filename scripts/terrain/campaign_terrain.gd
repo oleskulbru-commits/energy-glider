@@ -4,7 +4,10 @@ extends TerrainManager
 ## Each specialist builder works in its own local grid under this node.
 const Recipe := preload("res://scripts/game/campaign_biomes.gd")
 const DuneSurface := preload("res://scripts/materials/dune_surface.gd")
+const DuneLight := preload("res://scripts/world/dune_indirect.gd")
 const Band := preload("res://scripts/terrain/campaign_band.gd")
+const Departures := preload("res://scripts/terrain/campaign_departures.gd")
+const Terraforming := preload("res://scripts/world/terraforming_sites.gd")
 const World := Band.World
 const Biome := World.Spec.Biome
 # The hangar starts just west of x = 0, directly on the z = 0 tile seam.
@@ -28,13 +31,17 @@ const BUILDERS := {
 
 @export var biomes: Recipe
 var plan: World.Plan
+var corridors := Band.Corridors.new()
+var _bonuses: Dictionary[int, Vector2] = {}
 var transitions := PackedFloat64Array()
 var regions: Array[Ground] = []
 var _columns: Dictionary[int, Ground] = {}
 var crossings: Array[Band.Crossing] = []
 var _dune_joins: Array[Band.Crossing] = []
 var _dune_profiles: Array[Band.DuneProfile] = []
+var _drifts := DuneSurface.Drifts.new()
 var _dune_material: ShaderMaterial
+var _dune_light: DuneLight
 var _fault_edges := PackedFloat64Array()
 var _fog_environment: Environment
 var _sky_tint: float
@@ -84,7 +91,9 @@ func _new_world_seed(previous: int) -> int:
 
 
 func _make_height_sampler() -> DuneHeight:
-	return Band.Dunes.new(world_seed, _dune_joins, _dune_profiles)
+	var dunes := Band.Dunes.new(world_seed, _dune_joins, _dune_profiles)
+	dunes.corridors = corridors
+	return dunes
 
 
 func _prewarm_height_cache() -> void:
@@ -92,6 +101,47 @@ func _prewarm_height_cache() -> void:
 	if not _staged:
 		_plan_route()
 	super._prewarm_height_cache()
+	if plan:
+		_plan_departures()
+		if stream_chunks:
+			_plan_terraforming()
+
+
+func _plan_terraforming() -> void:
+	var sequence := Terraforming.Sequence.new()
+	for region in regions:
+		if region is Badlands:
+			region.remnants.plan_biodomes(region.world_stretch, corridors, sequence, region._worker_field())
+		elif region is Fractures:
+			region.remnants.plan_faults(region.world_stretch, region.course, corridors, sequence)
+		elif region is Canyons or region is Salt:
+			region.remnants.plan_waterworks(region.world_stretch, region.plan, corridors, sequence, region._worker_field())
+
+
+func tower_departure_direction(tower: Vector3) -> Vector2:
+	return corridors.directions.get(Vector2(tower.x, tower.z), Vector2.LEFT)
+
+
+func _plan_departures() -> void:
+	# Use the same lane for placement, ground, obstacles and the menu exit.
+	# A dedicated field per visit keeps this survey out of live physics caches.
+	var samplers: Dictionary[Ground, DuneHeight] = {}
+	for region in regions:
+		region.campaign_band.corridors = corridors
+		samplers[region] = region._worker_field()
+	for i in plan.tower_distances.size():
+		var pos := Vector2(-plan.tower_distances[i], 0.0)
+		var region := region_at_x(pos.x)
+		var sampler := samplers[region] if region else _height_sampler
+		var origin := region.position.x if region else 0.0
+		var lane := Departures.numbered(pos, region, self)
+		corridors.add(pos, lane)
+		Departures.check_grade(lane, sampler, origin)
+		if _bonuses.has(i + 1):
+			var request := _bonuses[i + 1]
+			var bonus := Departures.bonus(request, region, i + 1)
+			corridors.add(request, bonus)
+			Departures.check_grade(bonus, sampler, origin)
 
 
 func _plan_route() -> void:
@@ -104,6 +154,8 @@ func _plan_route() -> void:
 
 
 func _prepare_regions() -> void:
+	for bonus in BonusTowerPlanner.plan(world_seed):
+		_bonuses[bonus.source_level] = Vector2(bonus.x_offset, bonus.z_offset)
 	var start := 0.0
 	var entry: Band.Crossing
 	# All visits use the same seed and sand resolution. Generate the seamless
@@ -124,10 +176,13 @@ func _prepare_regions() -> void:
 				if visit.biome == Biome.DUNES or visit.following == Biome.DUNES:
 					_dune_joins.append(departure)
 		if visit.biome == Biome.DUNES:
+			_drifts.add_visit(visit.seed_value, start, visit.origin_m + visit.length_m)
 			if visit.regions:
 				_dune_profiles.append(Band.DuneProfile.new(Band.new(visit, start, finish).layout))
 		else:
 			var band := Band.new(visit, start, finish)
+			for leg in band.layout.legs:
+				leg.has_bonus = _bonuses.has(leg.tower)
 			band.entry = entry
 			band.departure = departure
 			var ground: Ground = BUILDERS[visit.biome].new()
@@ -187,6 +242,58 @@ func region_at_x(x: float) -> Ground:
 	return _columns.get(floori(x / CHUNK_SIZE))
 
 
+func _dune_profile_at(west: float) -> Band.DuneProfile:
+	var profile: Band.DuneProfile
+	for field in _dune_profiles:
+		if field.visit.origin_m <= maxf(0.0, west):
+			profile = field
+	return profile
+
+
+func camera_landscape(point: Vector3) -> Vector3:
+	var region := region_at_x(point.x)
+	return region.camera_landscape(point - region.position) if region else Vector3(1, 0, 0)
+
+
+func biome_location(point: Vector3) -> PackedStringArray:
+	# Follow the actual streamed columns, including the departure apron
+	# beyond each tower. The next objective can already be in another biome.
+	var region := region_at_x(point.x)
+	if region:
+		return region.biome_location(point - region.position)
+	var profile := _dune_profile_at(-point.x)
+	var zone := profile.region_name(-point.x - profile.visit.origin_m) if profile else "Drifts"
+	return PackedStringArray(["Dunes", zone])
+
+
+func sample_tower_ground(point: Vector3) -> Vector4:
+	# Resolve the final site, including a relocated side objective. A player
+	# on a different visit can still see this tower across a boundary.
+	var region := region_at_x(point.x)
+	if region:
+		var local := point - region.position
+		var ground := region.sample_tower_ground(local)
+		ground.w *= region.campaign_band.influence(local.x)
+		return ground
+	var profile := _dune_profile_at(-point.x)
+	return DuneLight.tower_ground(profile.ochre(-point.x - profile.visit.origin_m)) if profile else Vector4.ZERO
+
+
+func sample_rider_bounce(point: Vector3, clearance: float) -> Vector4:
+	var region := region_at_x(point.x)
+	if region:
+		return region.sample_rider_bounce(point - region.position, clearance)
+	if not _dune_light:
+		return Vector4.ZERO
+	var weight := 1.0
+	if home_hangar:
+		# The pad and apron already have their own interior lighting.
+		weight = smoothstep(16.0, 32.0, Vector2(point.x, point.z).distance_to(run_origin))
+		if weight <= 0.0:
+			return Vector4.ZERO
+	return _dune_light.reflected_light(point, clearance, _active_chunks, _world_to_chunk(point), _drifts) * weight
+
+
 func formation_clearance_at(world_x: float) -> FormationClearance:
 	var region := region_at_x(world_x)
 	return region.formation_clearance_at(world_x) if region else null
@@ -211,6 +318,13 @@ func _request_initial_chunks() -> void:
 		var dunes := DuneSurface.new(sand_material, world_seed)
 		sand_material = dunes.sand
 		_dune_material = dunes.material
+		_skyline = Skyline.new(Skyline.DUNES, _dune_worker_field, _dune_material,
+				_is_dune_column, _configure_dunes)
+		add_child(_skyline, false, Node.INTERNAL_MODE_BACK)
+		var clock := get_node_or_null("../DayNightCycle") as DayNightCycle
+		if clock:
+			_dune_light = clock.dune_light
+			_dune_light.bind(_dune_material)
 		if not crossings.is_empty():
 			_bind_deposits(_dune_material)
 			for region in regions:
@@ -242,23 +356,50 @@ func _bind_deposits(surface: ShaderMaterial) -> void:
 	surface.set_shader_parameter("drift_salt_surface", Salt.TILES.salt_surface)
 
 
+# Only the campaign's own sand tiles pass through here. The other four
+# biomes keep their own workers and lighting, including on a second visit.
+func _chunk_payload(key: Vector2i, sampler: DuneHeight, result: Dictionary) -> Dictionary:
+	var payload := super._chunk_payload(key, sampler, result)
+	if _dune_light:
+		var center := -(key.x + 0.5) * CHUNK_SIZE
+		var profile := _dune_profile_at(center)
+		var grid := DuneLight.Grid.new()
+		grid.bake(result, sampler, profile, profile.visit.origin_m if profile else 0.0)
+		payload.dune_light = grid
+	return payload
+
+
 func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk := super._finalize_mesh(payload)
+	var grid: DuneLight.Grid = payload.get("dune_light")
+	if grid:
+		chunk.set_meta(DuneLight.Grid.META, grid)
 	if _dune_material:
 		var surface := chunk.get_child(0) as MeshInstance3D
 		surface.material_override = _dune_material
-		var center: float = (payload.chunk_key.x + 0.5) * CHUNK_SIZE
-		for edge in _dune_joins:
-			if absf(center - edge.x) < CHUNK_SIZE:
-				surface.set_instance_shader_parameter("crossing", edge.parameters())
-				break
+		_configure_dunes(surface, payload.chunk_key.x, grid)
 	return chunk
+
+
+func _configure_dunes(surface: MeshInstance3D, column: int, grid: DuneLight.Grid = null) -> void:
+	_drifts.apply_to(surface, column)
+	var center := (column + 0.5) * CHUNK_SIZE
+	for edge in _dune_joins:
+		if absf(center - edge.x) < CHUNK_SIZE:
+			surface.set_instance_shader_parameter("crossing", edge.parameters())
+			if grid:
+				grid.crossing_x = edge.x
+			break
+
+
+func _is_dune_column(column: int) -> bool:
+	return not _columns.has(column)
 
 
 func _request_chunk(key: Vector2i) -> void:
 	# The resident window below requests all non-dune chunks. Never overlay
 	# them with an ordinary campaign floor, even during a respawn.
-	if not _columns.has(key.x):
+	if _is_dune_column(key.x):
 		super._request_chunk(key)
 
 
@@ -313,10 +454,15 @@ func _update_streaming() -> void:
 	var corner := center - Vector2i(4, 3)
 	var near_region := 0.0
 	var near_fractures := 0.0
-	var canyon_reach := 0.0
+	var canyon: Canyons
+	var nearest_canyon: float = Canyons.SKY_REACH
 	for region in regions:
 		var band := region.campaign_band
 		var outside := maxf(track.x + band.east_m, -track.x - band.west_m)
+		# The silhouette must already exist when approaching across a different
+		# biome, before the first playable column enters the resident window.
+		if region._skyline:
+			region._skyline.follow(track - region.position)
 		var proximity := 1.0 - smoothstep(CHUNK_SIZE, CHUNK_SIZE * 3.0, outside)
 		near_region = maxf(near_region, proximity)
 		var local := corner.x + roundi(band.anchor_m / CHUNK_SIZE)
@@ -326,10 +472,13 @@ func _update_streaming() -> void:
 			region.stream_window(Rect2i(first, corner.y, end - first, 7))
 		elif region._resident.has_area() or not region._pending_chunks.is_empty():
 			region.stream_window(Rect2i())
-		if region is Canyons:
-			# The coarse canyon includes the wash. Keep the distant dune
-			# plane underneath it without lowering a neighbouring biome.
-			canyon_reach = maxf(canyon_reach, minf(-outside - DistantDunes.CELL_M, 1700.0))
+		if region is Canyons and _distant_dunes and outside < Canyons.SKY_REACH:
+			# Two visits can be in sight on a short route. Both need this
+			# frame's atmosphere, even though only one wash fits the far mesh.
+			_distant_dunes.sync_mountain(region._skyline_material)
+			if outside < nearest_canyon:
+				nearest_canyon = outside
+				canyon = region
 		if region is Fractures and _distant_dunes:
 			near_fractures = maxf(near_fractures, proximity)
 			if region.update_ranges(track - region.position, _distant_dunes):
@@ -342,7 +491,8 @@ func _update_streaming() -> void:
 		# chasms or peek through the lake bed. Stay within the loaded grid.
 		var horizon := _distant_dunes.material_override as ShaderMaterial
 		var radius := (CHUNK_SIZE * LOAD_RADIUS - DistantDunes.CELL_M) * near_region
-		horizon.set_shader_parameter("resident_basin", Vector4(track.x, track.z, maxf(radius, canyon_reach), radius))
+		horizon.set_shader_parameter("resident_basin", Vector4(track.x, track.z, radius, radius))
+		horizon.set_shader_parameter("canyon_bounds", canyon.horizon_bounds() if canyon else Vector3.ZERO)
 		horizon.set_shader_parameter("resident_floor", lerpf(-6.0, -Fractures.Slabs.WALL_DEPTH, near_fractures))
 
 
@@ -368,4 +518,12 @@ func _window_progress(window: Rect2i) -> float:
 			var chunk := chunk_at(Vector2i(x, z))
 			if chunk and not chunk.get_meta("collision_pending", true):
 				ready_count += 1
+	# Keep the loading cover up on a cold start or a preview jump. Ordinary
+	# riding never waits for skyline work and collision stays independent.
+	if ready_count == window.get_area():
+		if _skyline and not _skyline.settled():
+			return 0.99
+		for region in regions:
+			if region._skyline and not region._skyline.settled():
+				return 0.99
 	return float(ready_count) / window.get_area()

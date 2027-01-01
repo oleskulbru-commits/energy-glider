@@ -37,6 +37,7 @@ const CONTACT_Y_ABOVE_M := 1.5
 enum LeapState { CHASE, CHARGE, LEAP, RECOVER }
 
 var leap_state: int = LeapState.CHASE
+var leap_clearance := 0.0
 var practice_lane := false
 var practice_in_place := false
 var practice_facing := Vector3(1.0, 0.0, 0.0)
@@ -147,6 +148,10 @@ func _physics_process(delta: float) -> void:
 	if _tick_shield_push(delta):
 		if leap_state == LeapState.LEAP:
 			EnemyAudio.stop(self, &"leaper_fly")
+		if _leaper_anim != null and leap_state != LeapState.RECOVER:
+			_leaper_anim.set_run_speed(0.0)
+			if leap_state == LeapState.CHARGE or leap_state == LeapState.LEAP:
+				_leaper_anim.play_land()
 		motion_mode = MOTION_MODE_GROUNDED
 		leap_state = LeapState.RECOVER
 		_recover_left = RECOVER_SEC
@@ -178,6 +183,8 @@ func _physics_process(delta: float) -> void:
 		_tick_leap(delta)
 		return
 
+	if leap_state == LeapState.CHARGE and _leaper_anim != null:
+		_leaper_anim.set_charge_paused(is_stunned())
 	if is_stunned():
 		velocity = Vector3.ZERO
 		_hit_velocity = Vector3.ZERO
@@ -283,6 +290,7 @@ func _charge_entry_speed() -> float:
 
 func _begin_leap() -> void:
 	leap_state = LeapState.LEAP
+	leap_clearance = 0.0
 	_has_leapt = true
 	_leap_hit = false
 	_leap_t = 0.0
@@ -330,6 +338,7 @@ func _tick_leap(delta: float) -> void:
 
 
 func _on_landed() -> void:
+	leap_clearance = 0.0
 	motion_mode = MOTION_MODE_GROUNDED
 	_snap_to_terrain()
 	EnemyAudio.stop(self, &"leaper_fly")
@@ -339,7 +348,7 @@ func _on_landed() -> void:
 	leap_state = LeapState.RECOVER
 	_recover_left = RECOVER_SEC
 	if _leaper_anim != null:
-		# The state machine can blend back to run before the recovery timer ends.
+		# Keep the final stance planted until chase resumes, including any stun.
 		_leaper_anim.set_run_speed(0.0)
 		_leaper_anim.play_land()
 		_recover_left = maxf(_recover_left, _leaper_anim.recover_duration())
@@ -367,10 +376,6 @@ func _move_grounded(delta: float) -> void:
 	if not velocity.is_zero_approx():
 		move_and_slide()
 	_snap_to_terrain()
-
-
-func spawns_climb_dust() -> bool:
-	return false
 
 
 func get_landing_dust_preset() -> SandParticleVfx.BurstPreset:
@@ -561,7 +566,9 @@ func _leap_position(t: float) -> Vector3:
 	var point := _leap_origin + DroneRocket.arc_position(Vector3.ZERO, offset, t, _leap_loft)
 	if _terrain != null and not practice_in_place:
 		# A sharp crest can still fall between the launch samples.
-		point.y = maxf(point.y, _route_floor(point))
+		var floor_y := _route_floor(point)
+		point.y = maxf(point.y, floor_y)
+		leap_clearance = point.y - floor_y
 	return point
 
 

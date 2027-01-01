@@ -71,11 +71,11 @@ void fragment() {
 	} else {
 		vec2 drift = vec2(phase + TIME * 0.04, phase - TIME * 0.092);
 		float eddy = texture(weathering, uv * 0.24 + drift).r;
-		float billow = texture(weathering, uv * 0.61 + drift * 1.7).r;
+		float billow = texture(weathering, uv * 0.44 + drift * 1.7).r;
 		float cloud = length((uv - 0.5) * vec2(1.0, 0.86) + 0.27 * (eddy - 0.5));
 		ALBEDO = mix(vec3(0.29, 0.12, 0.05), vec3(0.75, 0.42, 0.21), uv.y);
 		ALPHA = strength * (1.0 - smoothstep(0.07, 0.43, cloud))
-				* smoothstep(0.23, 0.81, 0.62 * eddy + 0.38 * billow) * 0.48;
+				* smoothstep(0.20, 0.84, 0.72 * eddy + 0.28 * billow) * 0.48;
 	}
 	ALBEDO *= mix(vec3(0.064, 0.078, 0.16), vec3(1.0), day);
 }

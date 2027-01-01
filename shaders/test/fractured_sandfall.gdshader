@@ -53,12 +53,12 @@ void fragment() {
 	if (UV2.x > 4.5) {
 		vec2 flow = vec2(phase + TIME * 0.036, phase - TIME * 0.084);
 		float eddy = texture(weathering, UV * vec2(0.18, 0.30) + flow).r;
-		float billow = texture(weathering, UV * 0.58 + flow * 1.6).r;
+		float billow = texture(weathering, UV * 0.42 + flow * 1.6).r;
 		float drift = abs(UV.x - 0.5 + (eddy - 0.5) * 0.32);
 		float veil = (1.0 - smoothstep(0.05, 0.46, drift)) * smoothstep(0.0, 0.28, UV.y);
 		veil *= 1.0 - smoothstep(0.31, 1.0, UV.y - 0.19 * (billow - 0.5));
 		ALBEDO = mix(vec3(0.24, 0.082, 0.032), vec3(0.72, 0.42, 0.21), UV.y);
-		ALPHA = amount * veil * smoothstep(0.23, 0.81, 0.62 * eddy + 0.38 * billow) * 0.48;
+		ALPHA = amount * veil * smoothstep(0.20, 0.84, 0.72 * eddy + 0.28 * billow) * 0.48;
 	} else if (UV2.x > 0.5) {
 		ALBEDO = vec3(0.09, 0.031, 0.011) * (0.28 + UV.x);
 		vec2 edge = abs(UV - 0.5);

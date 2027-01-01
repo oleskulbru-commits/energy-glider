@@ -67,6 +67,14 @@ func _physics_process(delta: float) -> void:
 	super._physics_process(delta)
 
 
+func get_bounce_clearance(teleported: bool) -> float:
+	if _over_gap and not teleported:
+		# Hover smoothing lags a missing floor by several seconds. The centre
+		# probe already found the drop. Only nearby banks can still light us.
+		return global_position.y - BOARD_BOTTOM_OFFSET - _bottom
+	return super(teleported)
+
+
 func _get_ground_y(x: float, z: float) -> float:
 	var field := _fracture_field()
 	if not field:

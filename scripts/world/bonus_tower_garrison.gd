@@ -168,13 +168,17 @@ func _spawn_camp(tower: UpgradeTower, camp: Dictionary) -> void:
 	for i in count:
 		var radius := DRONE_RING_RADIUS_M if kind == BonusTowerPlannerScript.KIND_DRONE else _rng.randf_range(RING_RADIUS_MIN_M, RING_RADIUS_MAX_M)
 		var pos := tower.global_position + BonusTowerPlannerScript.ring_offset(i, count, radius)
-		if _terrain != null:
+		if kind == BonusTowerPlannerScript.KIND_DRONE:
+			pos = CombatDroneScript.spawn_site(pos, _terrain, player)
+			if not pos.is_finite():
+				return
+		elif _terrain != null:
 			pos.y = _terrain.sample_height(pos.x, pos.z)
 			var cliffs := _terrain.formation_clearance_at(pos.x)
 			if cliffs:
 				if not cliffs.ready_at(pos):
 					return
-				if kind != BonusTowerPlannerScript.KIND_DRONE and not cliffs.open_ground(pos):
+				if not cliffs.open_ground(pos):
 					pos = _alternate_guard_site(tower.global_position, pos, positions)
 					if not pos.is_finite():
 						return
@@ -229,8 +233,8 @@ func _spawn_ground(pos: Vector3, track: Node3D, charger: bool) -> Node3D:
 func _spawn_drone(pos: Vector3, track: Node3D, laser: bool, level: int) -> Node3D:
 	var scene: PackedScene = LaserDroneScene if laser else MissileDroneScene
 	var drone: CombatDroneScript = scene.instantiate() as CombatDroneScript
+	drone.position = to_local(pos)
 	add_child(drone)
-	drone.global_position = pos
 	drone.configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(maxi(level, CombatDroneScript.DRONE_MIN_LEVEL)))
 	_apply_difficulty(drone)
 	return drone

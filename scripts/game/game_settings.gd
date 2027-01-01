@@ -11,6 +11,7 @@ const NATIVE_UNFILTERED := 3
 const NATIVE_TAA := 4
 # Append only. IDs are stored in player settings independently of the picker order.
 enum SkyStyle { MARS, CLASSIC, MARS_V2, FAILED_TERRAFORMING }
+enum LensEffects { OFF, SUBTLE, CINEMATIC }
 
 static var save_path := SAVE_PATH
 
@@ -83,12 +84,19 @@ static func _load() -> ConfigFile:
 # Runtime preferences are cached so input and camera updates never read disk.
 static var preferences := {}
 static var defaults := {}
-const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "strafe_right",
-		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game"]
+const ACTIONS := ["move_forward", "steer_left", "steer_right",
+		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game", "show_controls"]
 
 
 static func render_quality() -> int:
 	return clampi(preferences.get("quality", NATIVE_TAA), 0, NATIVE_TAA)
+
+
+static func lens_effects() -> LensEffects:
+	match preferences.get("lens_effects"):
+		LensEffects.OFF: return LensEffects.OFF
+		LensEffects.CINEMATIC: return LensEffects.CINEMATIC
+		_: return LensEffects.SUBTLE
 
 
 static func sky_style() -> SkyStyle:

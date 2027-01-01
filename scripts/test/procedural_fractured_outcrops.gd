@@ -6,23 +6,33 @@ const Builder := preload("res://scripts/test/badlands_rock_mesh.gd")
 const Formations := preload("res://scripts/test/fractured_rock_formations.gd")
 const Abyss := preload("res://scripts/test/fractured_abyss.gd")
 const Talus := preload("res://scripts/test/badlands_talus.gd")
-enum { SHINGLE, VEIN, LEDGE, WEDGE, CASCADE, FORMATIONS, ABYSS }
+const Light := preload("res://scripts/test/fractured_light.gd")
+enum { SHINGLE, VEIN, LEDGE, WEDGE, CASCADE, FORMATIONS, ABYSS, BROKEN_SPAN, FALLEN_SPAN, ANCHOR, RIMS }
+const SPANS := {
+	BROKEN_SPAN: preload("res://resources/meshes/fractured_wasteland/broken_span.res"),
+	FALLEN_SPAN: preload("res://resources/meshes/fractured_wasteland/fallen_span.res"),
+}
 const SPLINTER := [-1.0, 1.24, 0.12, 1.0, 0.38, 0.95, 0.46, 0.79,
 	0.52, 0.84, 0.86, 0.67, 1.0, 0.37]
 const SHEET := [-1.48, 0.86, -0.13, 0.91, 0.14, 0.81, 0.29, 1.04,
 	0.52, 1.0, 0.63, 0.92, 0.76, 0.97, 1.0, 0.78]
 
 var strata := ShaderMaterial.new()
+var _lighting := Light.new()
 var _models: Dictionary[int, ArrayMesh] = {}
 var _deep_models: Array[ArrayMesh] = []
 var _wall: ShaderMaterial
 var _stone := ShaderMaterial.new()
 var _cascade := ShaderMaterial.new()
+var _steel := ShaderMaterial.new()
 
 
 func configure(surface: ShaderMaterial, density: float) -> void:
 	_wall = surface
+	_lighting = load(Light.PATH)
+	surface.set_shader_parameter("plate_light", _lighting.plates)
 	strata.shader = preload("res://shaders/test/fractured_strata.gdshader")
+	strata.set_shader_parameter("formation_light", _lighting.formations)
 	for channel: String in ["plate_color", "plate_surface", "sand", "sand_tint", "weathering"]:
 		strata.set_shader_parameter(channel, surface.get_shader_parameter(channel))
 	_stone.shader = preload("res://shaders/test/fractured_basalt.gdshader")
@@ -32,11 +42,21 @@ func configure(surface: ShaderMaterial, density: float) -> void:
 	_cascade.shader = preload("res://shaders/test/fractured_sandfall.gdshader")
 	_cascade.set_shader_parameter("density", density)
 	_cascade.set_shader_parameter("weathering", surface.get_shader_parameter("weathering"))
+	_steel.shader = preload("res://shaders/test/fractured_span.gdshader")
+	_steel.set_shader_parameter("steel", preload("res://assets/materials/tower_steel.tres").albedo_texture)
+	_steel.set_shader_parameter("weathering", surface.get_shader_parameter("weathering"))
+
+
+func set_sun(direction: Vector3) -> void:
+	strata.set_shader_parameter("fault_sun", direction)
+	_stone.set_shader_parameter("fault_sun", direction)
+	_steel.set_shader_parameter("fault_sun", direction)
 
 
 func set_atmosphere(atmosphere: Color) -> void:
 	strata.set_shader_parameter("atmosphere", atmosphere)
 	_stone.set_shader_parameter("atmosphere", atmosphere)
+	_steel.set_shader_parameter("atmosphere", atmosphere)
 	_cascade.set_shader_parameter("day", smoothstep(0.055, 0.42, atmosphere.r))
 
 
@@ -65,14 +85,16 @@ func _model(id: int) -> ArrayMesh:
 			b.rock(Vector3(0, 0.01, 0), Vector3.ONE, SHEET, 12, 0.09, -0.12)
 			b.rock(Vector3(0.36, 0.34, -0.18), Vector3(0.49, 0.94, 0.77),
 				SPLINTER if id == WEDGE else SHEET, 9, 0.28, 0.19, 0.0, -0.14)
-	_models[id] = b.finish(_stone, 0.15)
+	_models[id] = _lighting.finish(b, _stone, 0.15, id)
 	return _models[id]
 
 
 func attach(chunk: Node3D, details: Dictionary, collision: PackedVector3Array) -> void:
 	for id: int in details:
+		if id == RIMS:
+			continue
 		if id == ABYSS:
-			(details[id] as Abyss).attach(chunk, _deep_models, _stone, _wall)
+			(details[id] as Abyss).attach(chunk, _deep_models, _stone, _wall, _lighting)
 			continue
 		if id == FORMATIONS:
 			var rocks: Formations = details[id]
@@ -85,7 +107,31 @@ func attach(chunk: Node3D, details: Dictionary, collision: PackedVector3Array) -
 			collision.append_array(rocks.contact_faces())
 			continue
 		var placements: Array[Transform3D] = details[id]
-		var batch := Talus.instances(_model(id), placements)
+		if id == ANCHOR:
+			var ties := Talus.instances(preload("res://resources/meshes/fractured_wasteland/anchor.res"), placements)
+			ties.name = "SpanAnchors"
+			ties.material_override = _steel
+			ties.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ties.visibility_range_end = 165.0
+			chunk.add_child(ties)
+			continue
+		if SPANS.has(id):
+			# At most one per takeoff. Cull each independently on forked routes.
+			for pose in placements:
+				var span := MeshInstance3D.new()
+				span.name = "SeveredSpan"
+				span.mesh = SPANS[id]
+				span.material_override = _steel
+				span.transform = pose
+				span.visibility_range_end = 320.0
+				span.visibility_range_end_margin = 20.0
+				chunk.add_child(span, true)
+			continue
+		var batch: MultiMeshInstance3D
+		if id == LEDGE or id == WEDGE:
+			batch = Abyss.instances(_model(id), placements, details[RIMS][id])
+		else:
+			batch = Talus.instances(_model(id), placements)
 		batch.name = ["Shingle", "Minerals", "Undercuts", "LodgedDebris", "Sandfalls"][id]
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		batch.visibility_range_end = 285.0 if id == CASCADE else 220.0

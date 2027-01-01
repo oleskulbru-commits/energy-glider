@@ -3,6 +3,8 @@ extends Node
 ## Local effects use the one campaign clock and camera, including on a return trip.
 const Campaign := preload("res://scripts/terrain/campaign_terrain.gd")
 const Shafts := preload("res://scripts/test/canyons_sun_shafts.gd")
+const Indirect := preload("res://scripts/world/canyon_indirect.gd")
+const EnemyLight := preload("res://scripts/world/terrain_enemy_light.gd")
 const Skimmer := preload("res://scripts/test/salt_skimmer.gd")
 const Mirror := preload("res://scripts/test/brine_sky.gd")
 const Fronts := preload("res://scripts/test/salt_fronts.gd")
@@ -13,6 +15,7 @@ const Whirl := preload("res://scripts/test/salt_whirl.gd")
 @onready var sun: DirectionalLight3D = $"../Sun"
 @onready var clock: DayNightCycle = $"../DayNightCycle"
 var _shafts: Shafts
+var _enemy_light: EnemyLight
 var _skimmer: Skimmer
 var _fronts: Fronts
 var _whirl: Whirl
@@ -21,6 +24,9 @@ var _haze := Color.TRANSPARENT
 
 
 func _ready() -> void:
+	# Publish the rider's haze before the clock colours the fog, then terrain
+	# can sample both in the same frame, including on a fast return trip.
+	process_priority = clock.process_priority - 1
 	set_process(false)
 	if ground.stream_chunks:
 		_setup.call_deferred()
@@ -28,6 +34,10 @@ func _ready() -> void:
 
 func _setup() -> void:
 	var rendered := DisplayServer.get_name() != "headless"
+	# Dunes are built by the campaign itself, including all-Dunes routes.
+	_enemy_light = EnemyLight.new(ground, clock)
+	add_child(_enemy_light)
+	_enemy_light.set_active(not ground.on_home_deck(board.global_position))
 	for region in ground.regions:
 		if not _fronts and region is Campaign.Salt:
 			_fronts = Fronts.new()
@@ -63,9 +73,29 @@ func _setup() -> void:
 	set_process(true)
 
 
+## The skimmer already resolved contact, wetness, speed and walkway clearance.
+func brine_spray_strength() -> float:
+	if not _region is Campaign.Salt or not _skimmer or _skimmer._sprays.is_empty():
+		return 0.0
+	var spray := _skimmer._sprays[0]
+	return spray.amount_ratio if spray.emitting else 0.0
+
+
+## Read the openings already resolved by the canyon fog. No additional shadow rays.
+func shaft_exposure(eye: Vector3) -> float:
+	if not _region is Campaign.Canyons or not _shafts or not _shafts.material:
+		return 0.0
+	if not _shafts._env.volumetric_fog_enabled:
+		return 0.0
+	return Indirect.shaft_exposure(_shafts.material, eye)
+
+
 func _process(_delta: float) -> void:
 	var x := board.global_position.x
 	var region := ground.region_at_x(x)
+	var active := not ground.on_home_deck(board.global_position)
+	if _enemy_light and _enemy_light.is_physics_processing() != active:
+		_enemy_light.set_active(active)
 	if region != _region:
 		if _fronts:
 			if region is Campaign.Salt:
@@ -100,4 +130,5 @@ func _process(_delta: float) -> void:
 		haze = Color(Color("a67864"), 0.38 * weight)
 	if haze != _haze:
 		clock.set_horizon_haze(haze)
+		clock.canyon_light.haze = haze if region is Campaign.Canyons else Color.TRANSPARENT
 		_haze = haze

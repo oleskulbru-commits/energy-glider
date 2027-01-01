@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://bftq7m2gapulr" path="res://scripts/enemies/swarm_pill.gd" id="1_pill"]
 [ext_resource type="PackedScene" uid="uid://p2mbw034a5mi" path="res://scenes/enemies/crawler/crawler_skin.tscn" id="2_skin"]
+[ext_resource type="AnimationLibrary" path="res://resources/anims/crawler_motion.res" id="3_motion"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.3
@@ -16,3 +17,14 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.32, 0)
 shape = SubResource("CapsuleShape3D_body")
 
 [node name="Visual" parent="." unique_id=541726104 instance=ExtResource("2_skin")]
+
+[node name="AnimationPlayer" parent="Visual/Model" index="1"]
+libraries/ = ExtResource("3_motion")
+playback_default_blend_time = 0.11
+
+[node name="CrawlerAnimController" parent="Visual" index="6"]
+after_spawn_animation = &""
+dig_dust_interval_sec = 0.0
+
+[editable path="Visual"]
+[editable path="Visual/Model"]

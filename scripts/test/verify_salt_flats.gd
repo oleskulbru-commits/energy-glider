@@ -12,6 +12,12 @@ var reflection: Crossing.BrineSky
 var failed := false
 
 
+class Ridge extends TerrainManager:
+	# Flat brine followed by a ridge 1.5 km west of the mirrored eye.
+	func sample_height(x: float, _z: float) -> float:
+		return 5.0 - x * 0.1 if x < -1450.0 and x > -1550.0 else 8.0
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -46,8 +52,10 @@ func _run() -> void:
 	course = scene.get_node("SubViewport/Course")
 	if await _ready_to_ride():
 		_check_basin()
+		_check_light_samples()
 		_check_landmarks()
 		_check_reflection()
+		_check_enemy_reflections()
 		var reduced: Variant = GameSettings.preferences.get("reduced")
 		_check_weather()
 		# Hard turns only emit chips with full effects enabled.
@@ -114,6 +122,48 @@ func _check_basin() -> void:
 				"Collision disagrees with the board at %s" % origin)
 
 
+func _check_light_samples() -> void:
+	var floor_point := Vector3.UP * Basin.Field.FLOOR_M
+	var salt := Color(1.0, 1.0, 0.0)
+	var mud := Color(1.0, 0.42, 0.56)
+	var shallow := floor_point - Vector3.UP * 0.18
+	var deep := floor_point - Vector3.UP * 0.42
+	_check(is_zero_approx(Basin.SaltLight.bed(floor_point, Color.BLACK, 0.0))
+			and is_equal_approx(Basin.SaltLight.bed(floor_point, mud, 0.0), 1.0)
+			and is_equal_approx(Basin.SaltLight.bed(floor_point, salt, 0.0), 2.0)
+			and is_equal_approx(Basin.SaltLight.bed(shallow, salt, 1.0), 3.0)
+			and is_equal_approx(Basin.SaltLight.bed(deep, salt, 1.0), 4.0),
+			"Sand, silt, salt and the two brine depths need distinct responses")
+	var terrain := course.terrain as Basin
+	var reflected := terrain.sample_rider_bounce(Crossing.PAN, 0.0)
+	_check(reflected.z > reflected.x and reflected.x > 0.0, "No brine light on the single-pan course")
+	_check(terrain.sample_rider_bounce(Vector3.ZERO, 0.0) == Vector4.ZERO, "Shore light outside the lake")
+	# Cross the diagonal from red sand to brine. The midpoint should mix
+	# reflected RGB, without passing through the white crust palette entry.
+	var sand := Color(1.0, 0.0, 1.0)
+	var grid := Basin.SaltLight.bake_grid(PackedVector3Array([floor_point, floor_point, deep, deep]),
+			PackedColorArray([salt, sand, salt, salt]),
+			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, Vector2.RIGHT]),
+			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.DOWN]),
+			PackedVector3Array([Vector3.ONE, Vector3.ONE]))
+	var size := ChunkBuilder.CHUNK_SIZE
+	var warm := Basin.SaltLight.sample_grid(grid, Vector2.RIGHT * size)
+	var cool := Basin.SaltLight.sample_grid(grid, Vector2.DOWN * size)
+	var shade := Basin.SaltLight.sample_grid(grid, Vector2.ONE * size)
+	var shore := Basin.SaltLight.sample_grid(grid, Vector2.ONE * size * 0.5)
+	_check(warm.x > warm.z and cool.z > cool.x and shore.is_equal_approx(warm.lerp(cool, 0.5)),
+			"Wrong light across the sand and brine boundary")
+	_check(shade.z > 0.0 and shade.z < cool.z * 0.25, "Formation cover missing from the light grid")
+	var field := Basin.Field.new(0)
+	var pose := Transform3D(Basis.IDENTITY, Crossing.CHANNEL)
+	var radius := Vector3.ONE * 40.0
+	var tones := Basin.SaltLight.sectors(field, pose, radius)
+	pose.basis = Basis.from_scale(Vector3(-1, 1, 1))
+	var mirrored := Basin.SaltLight.sectors(field, pose, radius)
+	_check(not is_equal_approx(tones.y, tones.z) and mirrored.is_equal_approx(Vector3(tones.x, tones.z, tones.y)),
+			"Rotated salt formations must sample the bed on the correct side")
+
+
 func _check_landmarks() -> void:
 	var terrain := course.terrain as Basin
 	var water := Basin.Field.HIGH_WATER_M
@@ -129,12 +179,22 @@ func _check_landmarks() -> void:
 	var kinds := {}
 	var sites := 0
 	var pieces := 0
+	var max_cover := 0.0
 	var field := terrain._height_sampler as Basin.Field
 	for key: Vector2i in terrain._active_chunks:
 		var chunk: Node3D = terrain._active_chunks[key]
 		# The headless rendering server returns identity for every MultiMesh
 		# transform. Recover the same deterministic placements on the CPU.
 		var groups := Basin.Deposits.scatter(field, key, terrain.world_seed)
+		if not groups.is_empty():
+			var ground := chunk.get_child(0) as MeshInstance3D
+			var drifts: PackedVector2Array = ground.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+			var last := roundi(sqrt(drifts.size())) - 1
+			for i in drifts.size():
+				if drifts[i].y > 0.0:
+					_check(i > last and i < last * (last + 1) and i % (last + 1) not in [0, last],
+							"Formation cover leaked across a streaming seam")
+					max_cover = maxf(max_cover, drifts[i].y)
 		for kind: int in groups:
 			var label: String = "Salt" + Basin.Deposits.NAMES[kind]
 			var group := chunk.get_node_or_null(label) as MultiMeshInstance3D
@@ -142,6 +202,9 @@ func _check_landmarks() -> void:
 			_check(group != null and group.multimesh.instance_count == placements.size(), "Missing " + label)
 			if not group:
 				continue
+			_check(group.multimesh.use_custom_data, "Missing bed probes on " + label)
+			if not kinds.has(kind):
+				_check_transfer(group.multimesh.mesh, label)
 			kinds[kind] = true
 			for placement in placements:
 				_check_clear(placement * group.multimesh.mesh.get_aabb())
@@ -151,12 +214,30 @@ func _check_landmarks() -> void:
 				_check_clear(node.global_transform * node.mesh.get_aabb())
 				_check(node.mesh.get_surface_count() == 1 and node.material_override == terrain._enamel,
 					"Waterworks should share a single material per site")
+				_check_transfer(node.mesh, node.name)
+				if node.name == &"BrokenPier" or node.name == &"PumpStation":
+					_check_waterworks_light(node)
+				else:
+					_check(not node.has_node("SaltBed"), "Gauge inherited a platform footprint")
 				if node.name == &"BrokenPier":
 					_check_deck(node, Basin.Ruins.pier)
 				elif node.name == &"PumpStation":
 					_check_deck(node, Basin.Ruins.pump)
 				sites += 1
 	_check(sites == Basin.Ruins.SITES.size(), "Missing waterworks")
+	_check(max_cover > 0.6, "No contact shade below the salt islands")
+	# This layout has a pool on the positive X side of the pump. Mirror
+	# the placement to check that the tint follows the bank in world space.
+	var flooded := Basin.Field.new(0)
+	var pump := Basin.Ruins.pump.site
+	var pose := Transform3D(Basis.IDENTITY, Vector3(pump.x, 0.0, pump.y))
+	var banks := Basin._pool_light(flooded, pose).wetness
+	pose.basis = Basis.from_scale(Vector3(-1, 1, 1))
+	var mirrored := Basin._pool_light(flooded, pose).wetness
+	_check(banks.z > banks.y and mirrored.is_equal_approx(Vector3(banks.x, banks.z, banks.y)),
+		"Brine tint must follow the wet bank")
+	pose.origin = Crossing.SHORE
+	_check(Basin._pool_light(flooded, pose).wetness.is_zero_approx(), "Blue reflection on a dry bank")
 	_check(kinds.size() == Basin.Deposits.NAMES.size() and pieces > 0, "Incomplete salt clusters")
 	# These sites share the existing terrain body. Check the actual collision
 	# mesh rather than just the visual bounding box.
@@ -168,6 +249,33 @@ func _check_landmarks() -> void:
 		_check(not hit.is_empty() and hit.position.y > terrain.sample_height(p.x, p.y) + 2.0,
 			"Missing solid scenery at %s" % p)
 	print("Salt formations ", pieces, "  landmark batches ", sites)
+
+
+func _check_transfer(mesh: ArrayMesh, label: String) -> void:
+	var arrays := mesh.surface_get_arrays(0)
+	if arrays[Mesh.ARRAY_CUSTOM0] == null:
+		_check(false, "Missing transfer on " + label)
+		return
+	var data: PackedByteArray = arrays[Mesh.ARRAY_CUSTOM0]
+	_check(data.size() == arrays[Mesh.ARRAY_VERTEX].size() * 4, "Missing transfer on " + label)
+	var channels := 0
+	for i in data.size():
+		if data[i] > 0:
+			channels |= 1 << (i % 4)
+		if channels == 15:
+			break
+	_check(channels == 15, "Missing sky or directional bed light on " + label)
+
+
+func _check_waterworks_light(site: MeshInstance3D) -> void:
+	var patch := site.get_node_or_null("SaltBed") as Decal
+	_check(patch != null and patch.cull_mask == TerrainManager.GROUND_LIGHT_MASK and patch.distance_fade_enabled,
+		"Only the nearby lake bed should receive the waterworks footprint")
+	if patch:
+		var center := site.mesh.get_aabb().get_center()
+		_check(patch.position.is_equal_approx(Vector3(center.x, 0, center.z))
+				and (Vector2(patch.size.x, patch.size.z) * Basin.Density.WORLD).is_equal_approx(patch.texture_albedo.get_size()),
+			"Misaligned salt bed under " + site.name)
 
 
 func _check_deck(site: MeshInstance3D, ramp: Basin.Ruins.Ramp) -> void:
@@ -193,6 +301,41 @@ func _check_clear(bounds: AABB) -> void:
 	_check(not plan.grow(40.0).has_point(tower), "Obstructed tower approach")
 
 
+func _check_reflected_sky() -> void:
+	var ridge := Ridge.new()
+	var eye := Vector3(0, 5, 0)
+	for example in [Vector2(-0.06, 0.0), Vector2(-0.10, 0.5), Vector2(-0.16, 1.0), Vector2(0.06, 1.0)]:
+		var sun := Vector3(signf(example.x), absf(example.x), 0).normalized()
+		var light := Crossing.BrineSky._visible_sun(ridge, eye, 8.0, sun)
+		_check(absf(light - example.y) < 0.001, "Incorrect reflected sun at slope %s" % example.x)
+	ridge.free()
+	# The clock swaps materials on the same Sky when the preset changes.
+	var sky := Sky.new()
+	for shader in [DayNightCycle.CLASSIC_SHADER, DayNightCycle.MARS_SHADER,
+			DayNightCycle.MARS_V2_SHADER, DayNightCycle.TERRAFORM_SHADER]:
+		var source := ShaderMaterial.new()
+		source.shader = shader
+		source.set_shader_parameter(&"sun_visibility", 1.0)
+		source.set_shader_parameter(&"show_stars", true)
+		source.set_shader_parameter(&"star_gain", 3.0)
+		sky.sky_material = source
+		reflection._sync_sky(sky)
+		var reflected := reflection._eye.environment.sky.sky_material as ShaderMaterial
+		_check(reflected != source and reflected.shader == shader
+				and reflected.get_shader_parameter(&"show_stars") == false
+				and source.get_shader_parameter(&"show_stars") == true, "Only the brine should omit stars")
+		source.set_shader_parameter(&"sun_direction", Vector3.DOWN)
+		source.set_shader_parameter(&"star_gain", 1.5)
+		reflected.set_shader_parameter(&"sun_visibility", 0.0)
+		reflection._sync_sky(sky)
+		_check(reflected.get_shader_parameter(&"sun_visibility") == 0.0
+				and source.get_shader_parameter(&"sun_visibility") == 1.0, "Sun occlusion leaked between skies")
+		_check(reflected == reflection._eye.environment.sky.sky_material
+				and reflected.get_shader_parameter(&"sun_direction") == Vector3.DOWN
+				and reflected.get_shader_parameter(&"star_gain") == 1.5
+				and reflected.get_shader_parameter(&"show_stars") == false, "Brine lost the live sky or moon brightness")
+
+
 func _check_reflection() -> void:
 	reflection = course.get_node_or_null("BrineSky")
 	if not reflection:
@@ -201,6 +344,20 @@ func _check_reflection() -> void:
 		reflection = Crossing.BrineSky.new(
 			course.terrain as Basin, course.glider, course.towers, course.get_node("Sun"))
 		course.add_child(reflection)
+	_check_reflected_sky()
+	var fog := Environment.new()
+	fog.fog_enabled = true
+	fog.fog_light_color = Color("a67864")
+	fog.fog_density = 0.00102
+	fog.fog_sky_affect = 0.0
+	for tint in [0.12, 0.0]:
+		fog.fog_aerial_perspective = tint
+		reflection._sync_models(fog)
+		var reflected_fog := reflection._eye.environment
+		_check(reflected_fog.fog_enabled and reflected_fog.fog_density == fog.fog_density
+				and reflected_fog.fog_light_color == fog.fog_light_color
+				and reflected_fog.fog_aerial_perspective == fog.fog_aerial_perspective
+				and reflected_fog.fog_sky_affect == fog.fog_sky_affect, "Brine missed a change in scene fog")
 	reflection._process(0.0)
 	_check(reflection.render_target_update_mode == SubViewport.UPDATE_ALWAYS
 		and reflection.size == Vector2i(960, 540) and reflection.world_3d != course.get_world_3d(),
@@ -231,14 +388,85 @@ func _check_reflection() -> void:
 	var dish := site.get_node("OutpostVisual/Radar/Silhouette") as MeshInstance3D
 	var reflected := reflection._models.get(dish) as MeshInstance3D
 	_check(reflected != null and not reflected.visible, "Ordinary towers should have no reflected dish")
+	var hull := reflection._models.get(site.get_node("OutpostVisual/Horizon")) as MeshInstance3D
+	var tint := course.terrain.sample_tower_ground(site.global_position)
+	_check(tint.z > tint.x, "No cool light above the salt pan")
+	for part in [hull, reflected]:
+		_check(part.get_instance_shader_parameter(&"tower_ground") == tint, "Brine lost the tower ground tint")
 	site.is_bonus = true
 	reflection._process(0.0)
+	_check(hull.get_instance_shader_parameter(&"bonus_relay") == true, "Missing dish shade in the brine")
 	_check(reflected != null and reflected.visible and reflected.mesh == dish.mesh
 		and reflected.visibility_range_begin == 0.0 and reflected.global_transform.is_equal_approx(dish.global_transform),
 		"Bonus reflections should use the distant dish even at close range")
+	_check(dish.get_instance_shader_parameter(&"tower_ground") == tint,
+			"Switching from regular to bonus lost the salt tint")
+	# A tower can snap to its final site after the reflection is created.
+	var start := site.global_position
+	site.global_position = Crossing.SHORE
+	site.snap_to_terrain()
+	var shore := course.terrain.sample_tower_ground(site.global_position)
+	_check(shore != tint, "Shore and pan returned the same tower light")
+	for part in [hull, reflected]:
+		_check(part.get_instance_shader_parameter(&"tower_ground") == shore,
+				"Reflected bonus tower retained light from its previous site")
+	site.global_position = start
+	site.snap_to_terrain()
 	site.is_bonus = false
 	reflection._process(0.0)
+	_check(hull.get_instance_shader_parameter(&"bonus_relay") == false, "Stale dish shade in the brine")
 	_check(reflected != null and not reflected.visible, "Stale bonus dish in the brine")
+
+
+func _check_enemy_reflections() -> void:
+	var original_count := reflection._models.size()
+	var eye := reflection._eye.global_transform
+	var actors: Array[SwarmPill] = []
+	var crawler := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
+	for scene: PackedScene in [crawler, EnemyStreamSpawner.ChargerPillScene, EnemyStreamSpawner.LeaperPillScene,
+			EnemyStreamSpawner.MachineGunDroneScene, EnemyStreamSpawner.LaserDroneScene, EnemyStreamSpawner.MissileDroneScene]:
+		var unit := scene.instantiate() as SwarmPill
+		course.add_child(unit)
+		unit._terrain = course.terrain
+		unit.global_position = eye * Vector3(0, 0, -12 - actors.size())
+		unit.reset_physics_interpolation()
+		actors.append(unit)
+	reflection._process(0.12)
+	for unit in actors:
+		var parts: Array = reflection._enemies.get(unit, [])
+		_check(parts.size() == (2 if unit is CombatDrone else 1), "Wrong reflected parts for " + unit.name)
+		for source: MeshInstance3D in parts:
+			var mirror := reflection._models[source]
+			_check(mirror.mesh == source.mesh and mirror.global_transform.is_equal_approx(source.global_transform),
+				"Brine lost enemy position or mesh for " + unit.name)
+			if unit is CombatDrone:
+				_check(mirror.get_active_material(0) == source.get_active_material(0)
+						and mirror.get_instance_shader_parameter(&"mechanism") == source.get_instance_shader_parameter(&"mechanism"),
+						"Brine lost a drone mechanism")
+			else:
+				var shell := mirror.material_override as ShaderMaterial
+				var skin := source.get_active_material(0) as StandardMaterial3D
+				_check(shell and skin and shell.get_shader_parameter(&"base_map") == skin.albedo_texture
+						and mirror.get_skin_reference() != null and mirror.get_skin_reference() == source.get_skin_reference(),
+						"Brine lost the shell texture or live skeleton for " + unit.name)
+	actors[0].hide()
+	actors[1].global_position = eye * Vector3(0, 0, -140)
+	actors[2].global_position = eye * Vector3(0, 0, 18)
+	reflection._process(0.12)
+	_check(reflection._enemies.size() == 3, "Brine retained hidden, distant or offscreen units")
+	for i in Crossing.BrineSky.ENEMY_LIMIT:
+		var unit := crawler.instantiate() as SwarmPill
+		course.add_child(unit)
+		unit._terrain = course.terrain
+		unit.global_position = eye * Vector3(0, 0, -30 - i)
+		actors.append(unit)
+	reflection._process(0.12)
+	_check(reflection._enemies.size() == Crossing.BrineSky.ENEMY_LIMIT and reflection._enemies.has(actors[3])
+			and not reflection._enemies.has(actors.back()), "Brine must prioritise nearby enemies in a large swarm")
+	for unit in actors:
+		unit.free()
+	_check(reflection._models.size() == original_count and reflection._enemies.is_empty(),
+			"Brine retained despawned enemy geometry")
 
 
 func _check_weather() -> void:
@@ -269,12 +497,20 @@ func _check_weather() -> void:
 
 func _check_controls() -> void:
 	var day := course.cycle.time_normalized
+	var finish := (course.terrain as Basin)._enamel
+	var noon: Vector3 = finish.get_shader_parameter(&"works_salt")
+	_check(noon.length() > 0.1, "Daylight missing from the waterworks")
 	_press(KEY_L)
 	_check(course.cycle.time_normalized > day and not course.cycle.is_night(), "Golden hour failed")
 	_press(KEY_L)
 	_check(course.cycle.is_night(), "Blue hour failed")
+	var dusk: Vector3 = finish.get_shader_parameter(&"works_salt")
+	_check(dusk.length() < noon.length() * 0.25, "Salt bounce stayed bright after sunset")
+	for material in [course.terrain._surface, course.terrain._rock_material]:
+		_check(material.get_shader_parameter(&"works_salt") == dusk, "Lake and rock clocks disagree at dusk")
 	_press(KEY_L)
 	_check(is_equal_approx(course.cycle.time_normalized, day), "Daylight failed to wrap")
+	_check(noon.is_equal_approx(finish.get_shader_parameter(&"works_salt")), "Stale waterworks lighting")
 	var checkpoints := [Crossing.SHORE, Crossing.PAN, Crossing.CHANNEL,
 		Crossing.INTAKE, Crossing.ISLAND, Crossing.PIER]
 	for key in [KEY_4, KEY_6, KEY_7, KEY_8, KEY_9, KEY_5]:

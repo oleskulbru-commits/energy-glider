@@ -14,7 +14,6 @@ const BOOST_WAIT_FRAMES := 24
 const BRAKE_BLEND_WAIT_FRAMES := 36
 const TURN_SWAP_WAIT_FRAMES := 240
 const TURN_LEAN_WAIT_FRAMES := 60
-const STRAFE_LEAN_WAIT_FRAMES := 90
 const AIR_STEER_LEAN_SEC := 1.2
 const AIR_BOOST_SETTLE_SEC := 0.4
 const EXPECTED_AIR_STEER_LEAN := 0.35
@@ -469,43 +468,11 @@ func _initialize() -> void:
 	for _i in TURN_LEAN_WAIT_FRAMES:
 		await process_frame
 
-	Input.action_press("strafe_left")
-	for _i in STRAFE_LEAN_WAIT_FRAMES:
-		await process_frame
-
-	if locomotion_playback.get_current_node() != &"move":
-		push_error(
-			"Locomotion should stay on move during strafe (state=%s)"
-			% locomotion_playback.get_current_node()
-		)
-		quit(1)
-		return
-	var strafe_left_blend := _blend_position(tree)
-	if strafe_left_blend.x > -0.15 or strafe_left_blend.y < 0.45:
-		push_error("Locomotion should strafe left on Q press (blend=%s)" % strafe_left_blend)
+	if locomotion_playback.get_current_node() != &"move" or absf(_blend_position(tree).x) > 0.15:
+		push_error("Rider should return to a centered cruise after steering (blend=%s)" % _blend_position(tree))
 		quit(1)
 		return
 
-	Input.action_release("strafe_left")
-	await process_frame
-	Input.action_press("strafe_right")
-	for _i in TURN_SWAP_WAIT_FRAMES:
-		await process_frame
-
-	if locomotion_playback.get_current_node() != &"move":
-		push_error(
-			"Locomotion should stay on move during strafe swap (state=%s)"
-			% locomotion_playback.get_current_node()
-		)
-		quit(1)
-		return
-	var strafe_right_blend := _blend_position(tree)
-	if strafe_right_blend.x < 0.22 or strafe_right_blend.y < 0.45:
-		push_error("Locomotion should strafe right after swap (blend=%s)" % strafe_right_blend)
-		quit(1)
-		return
-
-	Input.action_release("strafe_right")
 	Input.action_release("move_forward")
 	Input.action_release("steer_right")
 	for _i in 12:
@@ -1084,7 +1051,7 @@ func _initialize() -> void:
 		quit(1)
 		return
 	print(
-		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turn/strafe, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne sail deployment and stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
+		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turning and recovery, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne sail deployment and stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
 		player.get_animation_list()
 	)
 	quit(0)

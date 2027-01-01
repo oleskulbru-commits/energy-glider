@@ -4,6 +4,8 @@ shader_type spatial;
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
 #include "res://shaders/test/badlands_regions.gdshaderinc"
+#include "res://shaders/test/badlands_light.gdshaderinc"
+#include "res://shaders/test/terrain_skyline.gdshaderinc"
 
 uniform sampler2D sand : source_color, repeat_enable, filter_nearest_mipmap;
 uniform vec4 sand_tint : source_color;
@@ -14,25 +16,42 @@ varying float height_above_base;
 varying float weathering;
 
 void vertex() {
+	vec4 transfer = CUSTOM0;
 	// Only the combat course's cliff batches carry shoulder flags. UV2
 	// holds the tucked position and COLOR holds its matching baked normal.
 	if (continuous_beds && INSTANCE_CUSTOM.b == 0.5 &&
 			(VERTEX.x < 0.0 ? INSTANCE_CUSTOM.r : INSTANCE_CUSTOM.g) > 0.5) {
 		VERTEX.yz = UV2;
 		NORMAL = normalize(COLOR.rgb * 2.0 - 1.0);
+		transfer = CUSTOM1;
 	}
 	location = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	regions = continuous_beds ? region_weights(location.xz) : vec4(0.0);
+	height_above_base = VERTEX.y * length(MODEL_MATRIX[1].xyz);
+	indirect = vec4(0.0, 0.0, 0.0, 1.0);
 	if (continuous_beds) {
 		// MultiMesh instances stretch each outcrop along three different
 		// axes. Undo that scale before testing which ledges can hold sand.
 		mat3 axes = mat3(MODEL_MATRIX);
 		vec3 scale_sq = vec3(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+		if (skyline_enabled) {
+			// Keep each formation anchored to its own foot as the distant
+			// ridge takes over. Transform world down into the scaled rock.
+			vec3 foot_pos = MODEL_MATRIX[3].xyz;
+			float d = terrain_range(foot_pos.xz - MAIN_CAM_INV_VIEW_MATRIX[3].xz, true);
+			// Preserve the narrow spires above the simpler height field.
+			// Westbound this spans 700–940 m, inside the 1,024 m window.
+			float t = smoothstep(350.0, 470.0, d);
+			vec3 up = vec3(axes[0].y, axes[1].y, axes[2].y) / max(scale_sq, vec3(0.00001));
+			VERTEX -= up * (t * max(location.y - foot_pos.y, 0.0)
+					+ t * t * t * max(0.0, foot_pos.y + 24.0));
+		}
 		face_normal = axes * (NORMAL / max(scale_sq, vec3(0.00001)));
+		float foot = 1.0 - smoothstep(-0.18, 1.55, height_above_base);
+		indirect = rock_irradiance(transfer, regions, normalize(face_normal), foot);
 	} else {
 		face_normal = MODEL_NORMAL_MATRIX * NORMAL;
 	}
-	height_above_base = VERTEX.y * length(MODEL_MATRIX[1].xyz);
 	weathering = fract(dot(MODEL_MATRIX[3].xz, vec2(0.127, 0.173)));
 }
 
@@ -64,6 +83,8 @@ void fragment() {
 		dust = max(dust, trapped);
 	}
 	ALBEDO = mix(stone.albedo, drift, cover) * UV.x;
+	AO = indirect.a;
+	EMISSION = ALBEDO * indirect.rgb;
 	vec3 relief = stone.relief * mix(0.97, 0.33, dust);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, relief);
 	ROUGHNESS = mix(stone.roughness, 0.94, cover);

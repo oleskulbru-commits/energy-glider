@@ -6,7 +6,7 @@ const WIND := Vector2(0.94, -0.341)
 const CROSSWIND := Vector2(0.341, 0.94)
 var _offset: Vector2
 var _scour := FastNoiseLite.new()
-var _record_surface := false
+var _next_weight := 0
 var _weights := PackedColorArray()
 
 
@@ -21,12 +21,13 @@ func _init(seed_value: int, field_seed: int) -> void:
 
 
 func build(key: Vector2i) -> Dictionary:
-	# ChunkBuilder samples once per vertex, in row order.
-	_record_surface = true
-	_weights.clear()
+	# Only the first grid of samples describes vertices. The extra height
+	# probes for shared edge normals must not append material weights.
+	var side := ChunkBuilder.verts_per_side_for_chunk(key.x)
+	_weights.resize(side * side)
+	_next_weight = 0
 	var result := ChunkBuilder.build(self, key.x, key.y)
-	_record_surface = false
-	assert(_weights.size() == result.mesh_arrays[Mesh.ARRAY_VERTEX].size())
+	assert(_next_weight == result.mesh_arrays[Mesh.ARRAY_VERTEX].size())
 	result.mesh_arrays[Mesh.ARRAY_COLOR] = _weights
 	return result
 
@@ -41,11 +42,12 @@ func sample_height(x: float, z: float) -> float:
 	var bank := Vector3.ZERO
 	if reach > 0.0:
 		bank = _crescent(along, across) * reach
-	if _record_surface:
+	if _next_weight < _weights.size():
 		# Slivers of rock are most exposed between the sand banks.
 		var wear := _scour.get_noise_2d(along * 1.28, across * 0.73)
 		var rock := smoothstep(0.06, 0.58, wear) * (1.0 - smoothstep(0.0, 1.6, bank.x))
-		_weights.append(Color(bank.y, bank.z, rock))
+		_weights[_next_weight] = Color(bank.y, bank.z, rock)
+		_next_weight += 1
 	return ground + bank.x
 
 

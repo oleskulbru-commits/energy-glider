@@ -4,6 +4,7 @@ extends SceneTree
 const World := preload("res://scripts/game/world_generator.gd")
 const Campaign := preload("res://resources/campaign_biomes.tres")
 const Band := preload("res://scripts/terrain/campaign_band.gd")
+const Drifts := preload("res://scripts/materials/dune_surface.gd").Drifts
 const Canyon := preload("res://scripts/test/procedural_canyons_plan.gd")
 const Spec := World.Spec
 const TOTAL := World.Schedule.SEGMENT_COUNT
@@ -50,6 +51,7 @@ func _initialize() -> void:
 
 
 func _check_campaign() -> void:
+	_check_dune_visit(7241, 0.0, 1000.0)
 	var orders := {}
 	var allocations := {}
 	var variants := {}
@@ -84,7 +86,7 @@ func _check_campaign() -> void:
 				and visit.seed_value == other.seed_value, "Seed did not reproduce the campaign")
 			var kind := visit.biome
 			var geo := visit.regions
-			var count := 4 if kind in [Spec.Biome.CANYONS, Spec.Biome.FRACTURED_WASTELAND] else 5
+			var count := 4 if kind == Spec.Biome.FRACTURED_WASTELAND else 5
 			_check(visit.previous != kind, "Adjacent duplicate")
 			_check(geo.order == other.regions.order and geo.cuts == other.regions.cuts
 				and geo.variant == other.regions.variant and geo.side == other.regions.side
@@ -116,6 +118,8 @@ func _check_campaign() -> void:
 				_check(geo.landmark_leg < 0 or previous[kind].landmark_leg < 0, "Repeated landmark")
 				returns.append(kind)
 			var end := Band.boundary_after(visit)
+			if kind == Spec.Biome.DUNES:
+				_check_dune_visit(visit.seed_value, start, visit.origin_m + visit.length_m)
 			var band := Band.new(visit, start, end)
 			_check(band.layout.regions == geo, "Lost geography on rebase")
 			for leg in band.layout.legs:
@@ -127,6 +131,16 @@ func _check_campaign() -> void:
 				var sections := World.Route.sections(band.layout, Canyon.MIN_REACH, Canyon.TARGET_REACH,
 					Canyon.BOSS_APPROACH, Canyon.BOSS_EXIT)
 				_check(not sections.is_empty(), "Canyon could not fit its first turn")
+				var canyon := Canyon.new(band.layout)
+				var actual := []
+				for reach in canyon.reaches:
+					var id := int(reach.region) - 1
+					if actual.is_empty() or actual[-1] != id:
+						actual.append(id)
+				var expected := geo.order.slice(0, mini(sections.size(), geo.order.size()))
+				if expected.size() >= 2:
+					expected[-1] = geo.order[-1]
+				_check(actual == expected, "Canyon visit lost its shuffled interiors or fixed exit")
 			start = end
 			if visit.following < 0:
 				continue
@@ -168,6 +182,28 @@ func _check_campaign() -> void:
 		", landmarks ", landmarks)
 	print("Campaign opening in 512 seeds: ", orders.size(), " orders, ", allocations.size(),
 		" allocations, ", variants.size(), " distinct layouts.")
+
+
+func _check_dune_visit(value: int, start: float, finish: float) -> void:
+	var drifts := Drifts.new()
+	var retry := Drifts.new()
+	drifts.add_visit(value, start, finish)
+	retry.add_visit(value, start, finish)
+	_check(drifts.columns == retry.columns, "Dune surfaces changed on retry")
+	var spans := {}
+	for edges in drifts.columns.values():
+		spans[edges] = true
+	var pure := 0.0
+	var covered := 0.0
+	for edges: Vector4 in spans:
+		_check(start < edges.x and edges.x < edges.y and edges.y < edges.z
+				and edges.z < edges.w and edges.w < finish, "Broken sand transition")
+		for col in range(floori(-edges.w / Band.SIZE), ceili(-edges.x / Band.SIZE)):
+			_check(drifts.columns.get(col) == edges, "Drift changed across a chunk boundary")
+		pure += edges.z - edges.y
+		covered += edges.w - edges.x
+	_check(pure > 0.25 * (finish - start) and covered < 0.95 * (finish - start),
+			"Each Dunes visit needs both pure sand and weathered ground")
 
 
 func _check_world(plan: World.Plan) -> void:

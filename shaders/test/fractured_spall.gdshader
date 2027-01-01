@@ -2,6 +2,7 @@ shader_type spatial;
 
 #include "res://shaders/test/terrain_normals.gdshaderinc"
 #include "res://shaders/test/fractured_haze.gdshaderinc"
+#include "res://shaders/test/fractured_light.gdshaderinc"
 #include "res://shaders/test/fractured_beds.gdshaderinc"
 
 uniform sampler2D plate_color : source_color, repeat_enable, filter_nearest_mipmap;
@@ -14,6 +15,8 @@ varying vec3 position;
 varying vec3 face;
 varying float exposure;
 varying flat float basalt;
+varying flat float rim_y;
+varying vec4 indirect;
 
 void vertex() {
 	// Vary the broken edge in place, even for fragments batched together.
@@ -29,6 +32,8 @@ void vertex() {
 	// Dark, freshly exposed stones are more frequent in the fine gravel.
 	basalt = smoothstep(0.17, 0.83, phase.y) * (1.0 - smoothstep(0.09, 0.59, scale2.x));
 	face = m * (NORMAL / max(scale2, vec3(0.000001)));
+	rim_y = INSTANCE_CUSTOM.g > 0.5 ? INSTANCE_CUSTOM.r : MODEL_MATRIX[3].y;
+	indirect = fault_light(CUSTOM0 * CUSTOM0, normalize(face));
 }
 
 void fragment() {
@@ -55,9 +60,13 @@ void fragment() {
 	vec3 fresh = (0.031 + 0.45 * dot(stone, vec3(0.3, 0.55, 0.15))) * vec3(0.91, 0.82, 0.80);
 	stone = mix(stone, fresh, basalt * (1.0 - 0.28 * rind));
 	ALBEDO = stone * mix(0.55, 1.08, exposure) * clamp(UV.x, 0.46, 1.15) * (0.59 + 0.5 * surface.a);
+	float drop = max(0.0, rim_y - position.y);
+	AO = indirect.a;
+	ALBEDO *= vec3(0.78, 0.88, 1.0) * mix(0.54, 1.0, AO) * exp(-0.022 * drop);
+	EMISSION = ALBEDO * fault_fill(indirect, drop);
 	vec3 relief = vec3(w.z * z.x + w.y * top.x, w.x * x.y + w.z * z.y, w.x * x.x + w.y * top.y);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, 1.72 * (relief - 0.5 * (1.0 - w)));
 	ROUGHNESS = surface.b;
 	SPECULAR = 0.12 + 0.12 * ore;
-	FOG = fault_dust(CAMERA_POSITION_WORLD, position, 0.0, weathering);
+	FOG = fault_dust(CAMERA_POSITION_WORLD, position, drop, weathering);
 }

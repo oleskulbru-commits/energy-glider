@@ -14,6 +14,7 @@ const SENSOR_HEIGHT_MM := 36.0 * 9.0 / 16.0
 const PORTRAIT_LENS_MM := 85.0
 const SKELETON := ^"Rider/Model/GliderRoot/Hero_Rig/Skeleton3D"
 const GliderSand := preload("res://scripts/player/glider_sand.gd")
+const LensMaterial := preload("res://scripts/rendering/lens_material.gd")
 
 @onready var _camera: Camera3D = $Camera
 @onready var _wide_rotation := _camera.rotation
@@ -32,6 +33,8 @@ var _portrait_weight := 0.0
 @onready var _wind: WindField = $WindField
 @onready var _sand: WindStreaks = $WindStreaks
 @onready var _clock: DayNightCycle = $DayNightCycle
+@onready var _sun: DirectionalLight3D = $Sun
+var _lens := LensMaterial.new()
 @onready var _dunes: TerrainManager.DistantDunes = $Terrain/DistantDunes
 @onready var _rider: Node3D = $Rider
 @onready var _rest_pose := _rider.transform
@@ -101,13 +104,19 @@ func _ready() -> void:
 	var head := skeleton.get_node("Head") as MeshInstance3D
 	head.mesh = preload("res://resources/meshes/glider_skin/menu_head.res")
 	head.set_surface_override_material(0, null)
+	GliderSand.finish_board($Rider/Model/GliderRoot/GliderBoard)
+	var frame := GliderSand.finish_goggles(_glass.get_parent())
+	frame.set_shader_parameter(&"portrait_finish", true)
 	_motion = GliderSand.dress_rider(skeleton)
 	# The wind material is unique to this rider. Keep its maps and animation.
 	_motion.hair.shader = preload("res://shaders/menu_head.gdshader")
 	# Keep the wind-driven attachment, with finer locks for the close-up.
 	var wisps := skeleton.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
 	wisps.mesh = preload("res://resources/meshes/glider_skin/menu_wisps.res")
-	_sail_motion = GliderSand.rig_sail($Rider/Model/GliderRoot/SailPivot/MastBase)
+	(wisps.material_override as ShaderMaterial).set_shader_parameter(&"portrait_finish", true)
+	var mast := $Rider/Model/GliderRoot/SailPivot/MastBase as MeshInstance3D
+	GliderSand.finish_mast(mast)
+	_sail_motion = GliderSand.rig_sail(mast)
 	# The idle glider only catches ambient wind, seen almost face-on.
 	_sail_motion.bow_amplitude = 0.115
 	_sail_motion.ripple_amplitude = 0.078
@@ -258,9 +267,27 @@ func _idle_glider(t: float) -> void:
 	_rider.transform = pose.translated_local(-BALANCE_POINT)
 
 
+func configure_lens() -> ShaderMaterial:
+	_lens.configure()
+	_lens.set_shader_parameter(&"title_lens", true)
+	return _lens if _lens.enabled else null
+
+
+func _advance_lens(delta: float, wind: Vector3) -> void:
+	# The close-up stays clear until the orbit reveals the sunset. Keep the
+	# title's faint coating independent of anything collected during a run.
+	var wide := smoothstep(0.45, 0.92, _intro_progress)
+	var sun := LensMaterial.sunlight(_camera, _sun.global_basis.z, wide * 1.25)
+	_lens.set_shader_parameter(&"key_light", sun)
+	_lens.set_shader_parameter(&"film", Vector4(0.21 * wide, 0.0, 0.0, 0.0))
+	_lens.set_shader_parameter(&"motion", Vector4(0.17 * wide, 0.0, 0.0, 1.0 if _lens.allow_motion else 0.0))
+	_lens.advance_wind(delta, _camera, wind * wide)
+
+
 func _advance(delta: float) -> void:
 	_wind._physics_process(delta)
-	_motion.advance(delta, _wind.get_wind_at(_rider.global_position))
+	var wind := _wind.get_wind_at(_rider.global_position)
+	_motion.advance(delta, wind)
 	_sail_motion.advance(delta, _motion.get_airflow(), 1.0)
 	# Let the sun settle behind the tower while the clouds keep moving.
 	_clock._wind_seconds += delta
@@ -269,7 +296,9 @@ func _advance(delta: float) -> void:
 	_clock._apply_time_visuals()
 	# The sunset points straight at Eve in the opening. Let the angled key
 	# replace its frontal light until the camera clears her profile.
-	$Sun.light_energy *= 1.0 - 0.95 * _portrait_weight
+	_sun.light_energy *= 1.0 - 0.95 * _portrait_weight
+	if _lens.enabled:
+		_advance_lens(delta, wind)
 	_sand._process(delta)
 	# The fixed menu terrain has no streaming tick to update its horizon.
 	_dunes.follow(_rest_pose.origin)

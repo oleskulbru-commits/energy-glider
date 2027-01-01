@@ -4,6 +4,7 @@ extends Node3D
 const GROUND_OFFSET := 0.05
 const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner.gd")
 const OutpostVisual := preload("res://scripts/world/outpost_visual.gd")
+const SolisLighting := preload("res://scripts/world/solis_lighting.gd")
 
 @export var terrain_manager_path: NodePath
 @export var tower_index := 0:
@@ -56,6 +57,9 @@ func snap_to_terrain() -> void:
 	var world_z := global_position.z
 	var ground_y := terrain.sample_height(world_x, world_z)
 	global_position = Vector3(world_x, ground_y + GROUND_OFFSET, world_z)
+	var visual := get_node_or_null("OutpostVisual")
+	if visual is OutpostVisual or visual is SolisLighting:
+		visual.fit_to_terrain(terrain)
 
 
 func _get_terrain_manager() -> TerrainManager:

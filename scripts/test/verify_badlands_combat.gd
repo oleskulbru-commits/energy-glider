@@ -75,7 +75,132 @@ func _check_region(level: int) -> void:
 	_check(found, "No regional landmarks at tower %d" % level)
 
 
+func _check_receivers(level: int) -> void:
+	var terrain := trial.terrain
+	var board := trial._get_glider()
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	var light := terrain.sample_rider_bounce(board.global_position, board.get_smoothed_clearance())
+	coat.update_bounce()
+	_check(light.x > 0.0, "No reflected light at checkpoint %d" % level)
+	for mat in [coat._gear[0], coat._motion.jacket, coat._motion.hair, coat._sail[0], coat._sail_motion.material]:
+		_check(mat.get_shader_parameter(&"sandstone_bounce") == light, "Rider or sail missed regional light")
+	var sampler := terrain.get_node("EnemyBounce") as Trial.Terrain.EnemyLight
+	var lit := 0
+	for unit in sampler._receivers:
+		var receiver := sampler._receivers[unit]
+		if unit.is_queued_for_deletion() or receiver.originals.is_empty():
+			continue
+		lit += 1
+		for mesh in receiver.originals:
+			_check(mesh.get_instance_shader_parameter(&"sandstone_bounce") == receiver.light,
+					"Missing regional light on " + unit.name)
+	_check(lit > 0, "No enemies picked up light at checkpoint %d" % level)
+
+
+func _check_minerals(daylight: Vector3) -> void:
+	var terrain := trial.terrain
+	var course := terrain.course
+	var minerals := PackedVector3Array(Trial.Terrain.Indirect.MINERALS)
+	for mat: ShaderMaterial in [terrain._surface, terrain._rock_material]:
+		_check(mat.get_shader_parameter(&"badlands_minerals") == minerals, "Different mineral reflectance on rocks")
+	for i in 5:
+		# Towers can be inside a transition. Test unblended pigment at the
+		# centre of each region, then test the mix at the cut itself.
+		var start := course.region_edges[i - 1] if i > 0 else 0.0
+		var end := course.region_edges[i] if i < 4 else course.length_m
+		var p := Vector3(-0.5 * (start + end), 0.0, 0.0)
+		var open := terrain.sample_rider_bounce(p, GliderPhysics.BASE_HEIGHT)
+		var rgb := Vector3(open.x, open.y, open.z)
+		_check(rgb.normalized().is_equal_approx((daylight * minerals[i]).normalized()), "Incorrect regional tint %d" % i)
+		_check(terrain.sample_rider_bounce(p + Vector3.UP * 9.0, 9.0).x < open.x and
+				terrain.sample_rider_bounce(p + Vector3.UP * 20.0, 20.0) == Vector4.ZERO, "Bounce persisted at altitude")
+		if i > 0:
+			# Cancel the lateral wave to sit exactly halfway across this cut.
+			var x := -course.region_edges[i - 1]
+			var weights := course.region_weights(Vector2(x, x * 0.0012 / 0.0068))
+			var mix_color := terrain._indirect.reflected_light(weights, 0.0)
+			_check(mix_color.is_equal_approx(minerals[i - 1].lerp(minerals[i], 0.5) * daylight),
+					"Hard cut across mineral boundary %d" % i)
+	var plum := terrain._indirect.reflected_light(Vector4(0, 0, 1, 0), 1.0)
+	_check(plum.z > plum.y and plum.x < minerals[3].x * daylight.x, "Missing violet shelter in Painted Steps")
+
+
+func _check_light() -> void:
+	var terrain := trial.terrain
+	var rocks := terrain._rocks as Trial.Terrain.CliffRocks
+	for id in rocks.MODELS.size():
+		var source := rocks.MODELS[id]
+		var mesh := rocks._meshes[id]
+		var lit := mesh.surface_get_arrays(0)
+		var original := source.surface_get_arrays(0)
+		for channel in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_COLOR]:
+			_check(lit[channel] == original[channel], "Bake changed rock %d channel %d" % [id, channel])
+		_check(mesh._get_surfaces()[0].lods == source._get_surfaces()[0].lods, "Lost rock LOD %d" % id)
+		var size := source.surface_get_array_len(0) * 4
+		var light: PackedByteArray = lit[Mesh.ARRAY_CUSTOM0]
+		_check(light.size() == size and light.has(255), "Missing transfer on rock %d" % id)
+		if rocks.is_wall(id):
+			var folded: PackedByteArray = lit[Mesh.ARRAY_CUSTOM1]
+			_check(folded.size() == size and folded != light, "Lost tucked lighting on wall %d" % id)
+	for family in terrain._panels.size():
+		var strip: PackedColorArray = terrain.LIGHT.courses[family]
+		var rows := Trial.Terrain.CliffBeds.ROWS
+		_check(strip.size() == terrain._panels[family].size() and strip.slice(0, rows) == strip.slice(-rows),
+				"Open seam in fitted cliff lighting")
+	var clock := trial.get_node("../DayNightCycle") as DayNightCycle
+	var saved := clock.time_normalized
+	var end := clock.get_day_fraction()
+	var sampler := terrain.get_node("EnemyBounce") as Trial.Terrain.EnemyLight
+	var board := trial._get_glider()
+	var coat := board.get_node("SandAccumulation") as GliderPlayer.GliderSandScript
+	for phase: float in [0.04, 0.5, 0.96, 1.025, 1.5]:
+		clock.time_normalized = end * phase if phase <= 1.0 else end + (1.0 - end) * (phase - 1.0)
+		clock._apply_time_visuals()
+		var palette: Basis = terrain._surface.get_shader_parameter(&"badlands_light")
+		_check(palette == terrain._rock_material.get_shader_parameter(&"badlands_light"), "Lighting clocks disagree")
+		if phase == 0.5:
+			_check_minerals(palette.y)
+		sampler._physics_process(0.0)
+		coat.update_bounce()
+		if phase >= 1.0:
+			_check(coat._bounce == Vector4.ZERO and sampler._receivers.is_empty(), "Actors retained daylight at night")
+		if phase < 1.0:
+			_check(palette.y.x > 0.1 and palette.x.z > 0.0, "Missing sunlight or sky fill")
+		elif phase < 1.06:
+			_check(palette.y == Vector3.ZERO and palette.x.z > palette.x.x, "Warm light survived into blue hour")
+		else:
+			_check(palette.x == Vector3.ZERO and palette.y == Vector3.ZERO, "Glowing Badlands at night")
+	clock.time_normalized = saved
+	clock._apply_time_visuals()
+	sampler._physics_process(0.0)
+	coat.update_bounce()
+
+
+func _check_cliff_seams() -> void:
+	var terrain := trial.terrain
+	var field := terrain._new_field() as Trial.Terrain.Field
+	for boundary in [-20, -35]:
+		for x: int in [boundary - 1, boundary]:
+			var key := Vector2i(x, -1)
+			var tile := terrain._build_ground(field, key)
+			var grid: PackedVector3Array = tile.mesh_arrays[Mesh.ARRAY_VERTEX]
+			field.cliff_grids[key] = grid
+			var side: int = tile.verts_per_side
+			var col := 0 if x == boundary else side - 1
+			var worst := 0.0
+			for row in side:
+				var p := grid[row * side + col]
+				var support := field.rock_support(Vector2(p.x, p.z), false)
+				_check(absf(support - p.y) < 0.002, "Unloaded cliff support split at %s" % p)
+				# The last triangle on a fractional grid also samples the seam.
+				if row < side - 1:
+					var q := Vector2(p.x + (0.5 if col == 0 else -0.5), p.z + 0.125)
+					worst = maxf(worst, absf(field.rock_support(q, false) - field.rock_support(q)))
+			_check(worst < 0.002, "Cliff support changed by %f m after loading %s" % [worst, key])
+
+
 func _check_cliffs() -> void:
+	_check_cliff_seams()
 	var terrain := trial.terrain
 	var rocks := terrain._rocks as Trial.Terrain.CliffRocks
 	var original := Cliffs.new()
@@ -136,6 +261,7 @@ func _check_cliffs() -> void:
 			_check(absf(sample.x) <= Trial.Terrain.CliffBeds.TOE + 0.0001,
 				"Sandstone exceeds the reserved rock footprint")
 	var found_beds := false
+	var found_contact := false
 	var found_sand := false
 	var found_fan := false
 	var found_climb := false
@@ -155,6 +281,20 @@ func _check_cliffs() -> void:
 		var arrays := ground.mesh.surface_get_arrays(0)
 		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var lighting: PackedByteArray = arrays[Mesh.ARRAY_CUSTOM0]
+		_check(lighting.size() == vertices.size() * 4, "Missing ground lighting")
+		for i in count:
+			var offset := i * 4
+			if lighting[offset] or lighting[offset + 1] or lighting[offset + 2]:
+				if not found_contact:
+					var p := Vector2(grid[i].x, grid[i].z)
+					var strongest := maxi(lighting[offset], maxi(lighting[offset + 1], lighting[offset + 2]))
+					_check(absf(terrain._ground_shelter(p, key) - strongest / 255.0) < 0.001,
+							"Rider and ground disagree on formation cover")
+				found_contact = true
+				_check(i >= stride and i < count - stride and i % stride not in [0, stride - 1],
+						"Formation shade leaked across a chunk seam")
+			_check(lighting[offset + 3] == 0, "Ground misidentified as cliff")
 		_check(vertices.slice(0, count) == grid, "Sandstone changed the riding surface")
 		var masks: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 		_check(masks.size() == vertices.size(), "Sediment and ramp masks must fit the final mesh")
@@ -201,11 +341,13 @@ func _check_cliffs() -> void:
 						return
 		for i in range(count, vertices.size(), rows):
 			found_beds = true
+			_check((lighting[i * 4 + 3] > 0) == (colors[i].b > 0.5), "Mixed sand fan and ledge lighting")
 			for p: Vector3 in [vertices[i], vertices[i + rows - 1]]:
 				if p.y > surface.rock_support(Vector2(p.x, p.z)):
 					_check(false, "Unseated sandstone layer at %s" % p)
 					return
 	_check(found_beds and found_sand, "Missing connecting rock faces or sand deposits")
+	_check(found_contact, "No contact shadow beneath Badlands formations")
 	_check(found_fan and found_climb and found_cut, "Missing rockfall fans, scoured climbs or jump faces")
 	_check(cap_chunks > 0, "Missing fitted ridge caps")
 	var fitted := false
@@ -323,6 +465,7 @@ func _run() -> void:
 			await physics_frame
 		Input.action_release("move_forward")
 		_check_region(level)
+		_check_receivers(level)
 		var crawlers := 0
 		var leapers := 0
 		var chargers := 0
@@ -351,6 +494,7 @@ func _run() -> void:
 				return
 			_check(health.current == health.get_max() and not board.is_run_ended(), "Retry failed")
 		elif level == 4:
+			_check_light()
 			_check_cliffs()
 			_press(KEY_L)
 			_check(trial.upgrades.owned_weapon_count() == 4, "Combat loadout failed")

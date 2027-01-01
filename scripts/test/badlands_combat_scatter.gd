@@ -36,6 +36,8 @@ func _clear(p: Vector2, radius: float) -> bool:
 
 
 func _clear_at(p: Vector2, radius: float, bottom: float) -> bool:
+	if _field.campaign_band and _field.campaign_band.blocks_rock(p, radius):
+		return false
 	var layout := (_field as Field).course
 	return layout.passes.clear_for_rock(p, radius, bottom) and layout.clear_of_landmarks(p, radius)
 

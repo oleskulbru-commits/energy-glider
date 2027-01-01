@@ -16,6 +16,8 @@ const CALM_HOLD_SEC := 6.0
 
 var _run_player: AudioStreamPlayer
 var _danger: AudioStreamPlayer
+var _menu_theme: AudioStreamPlayer
+var _menu_fade_in: Tween
 var _active: AudioStreamPlayer
 var _fade: Tween
 var _boss_theme_playing := false
@@ -29,8 +31,8 @@ func _ready() -> void:
 	add_to_group("gameplay_music")
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	var eon := $"../EonDirector" as EonDirector
-	# Try Again can skip weapon selection when the player keeps their weapons.
-	eon.attempt_started.connect(start_run_music)
+	eon.eon_collected.connect(_on_eon_collected)
+	eon.attempt_started.connect(stop_run_music)
 	var boss := $"../BossDirector" as BossDirector
 	boss.theme_playing_changed.connect(_on_boss_theme_changed)
 
@@ -92,16 +94,27 @@ func _add_playlist(label: String, tracks: Array[AudioStream], first: int = 0) ->
 	return player
 
 
-func fade_out_menu(theme: AudioStreamPlayer) -> void:
-	# Overlap the two songs without keeping the menu scene alive.
+func continue_menu_theme(theme: AudioStreamPlayer, fade_in: Tween) -> void:
+	# Keep the original playback position. Leave _active empty so combat
+	# cannot start a playlist before the E.O.N. is on board.
+	_menu_theme = theme
+	_menu_fade_in = fade_in
 	theme.reparent(self, false)
 	theme.bus = &"MusicUnderDialogue"
-	var fade := theme.create_tween()
-	fade.tween_property(theme, "volume_linear", 0.0, CROSSFADE_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	fade.tween_callback(theme.queue_free)
+	theme.finished.connect(theme.queue_free)
 
 
-func start_run_music() -> void:
+func _on_eon_collected() -> void:
+	if is_instance_valid(_menu_theme):
+		_menu_fade_in.kill()
+		if _menu_theme.playing:
+			var fade := _menu_theme.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			fade.tween_property(_menu_theme, "volume_linear", 0.0, CROSSFADE_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+			fade.tween_callback(_menu_theme.queue_free)
+		else:
+			_menu_theme.queue_free()
+		_menu_theme = null
+	_menu_fade_in = null
 	_reset_combat()
 	_play(_run_player)
 

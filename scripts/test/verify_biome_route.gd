@@ -14,6 +14,7 @@ var layouts := 0
 
 func _initialize() -> void:
 	_check_itinerary()
+	_check_spire_clearance()
 	for count: int in [1, 2, 4, 8, 12]:
 		_batch(1, count)
 	_batch(33, 8)
@@ -83,6 +84,61 @@ func _batch(first: int, count: int) -> void:
 	print("Towers ", first, "–", first + count - 1, "   distinct layouts ", signatures.size())
 
 
+func _check_spire_clearance() -> void:
+	# Shortest possible reach, both turns, including the narrowest F6 setting.
+	var rng := RandomNumberGenerator.new()
+	for value in 32:
+		for gates in [false, true]:
+			context = "Spires %d, gates %s" % [value, gates]
+			rng.seed = value
+			var side := -1.0 if value % 2 == 0 else 1.0
+			var scale := 0.75 if value % 4 < 2 else 1.0
+			var reach := Canyon.SpireRun.new(rng, 0.0, side, scale, Canyon.MIN_REACH, 48.0, 112.0, gates)
+			var lengths := Vector2.ZERO
+			var previous := Vector2.ZERO
+			for x in range(0, int(Canyon.MIN_REACH) + 1, 2):
+				var pair := reach.lines(x)
+				for z: float in [pair.x, pair.y]:
+					_check(reach.bank_distance(x, z, pair) <= -14.0, "Blocked line at %d" % x)
+				lengths.x += Vector2(2.0, pair.x - previous.x).length()
+				lengths.y += Vector2(2.0, pair.y - previous.y).length()
+				previous = pair
+			_check(lengths.y < lengths.x - 20.0, "Inside shortcut lost its distance advantage")
+			for p in reach.pillars:
+				_check(reach.bank_distance(p.x, p.y, reach.lines(p.x)) > 20, "Missing solid pillar")
+			if not gates:
+				# The alternating stacks must close the straight run through the centre.
+				for z in range(-44, 45, 4):
+					var blocked := false
+					for p in reach.pillars:
+						if reach.bank_distance(p.x, z, reach.lines(p.x)) > 5.0:
+							blocked = true
+							break
+					_check(blocked, "Straight bypass through the weave")
+
+
+func _check_basin(reach: Canyon.Reach, replay: Canyon.Reach, section: Route.Section) -> void:
+	var pinch := 1.0
+	var left := false
+	var right := false
+	for west in range(int(reach.start), int(reach.finish), 12):
+		var widths := reach.wash_widths(west)
+		var pair := reach.lines(west)
+		var low := reach.outer_edge(west, -1.0)
+		var high := reach.outer_edge(west, 1.0)
+		pinch = minf(pinch, (high - low) / (2.0 * reach.half_width(west)))
+		left = left or widths.y < widths.x - 20.0
+		right = right or widths.x < widths.y - 20.0
+		_check(widths == replay.wash_widths(west), "Unstable basin banks")
+		_check(minf(widths.x, widths.y) >= 34.0, "Basin spur blocked the low line")
+		_check(absf(reach.bank_distance(west, low, pair)) < 0.01 and
+				absf(reach.bank_distance(west, high, pair)) < 0.01, "Rock edge disagrees with terrain")
+		if west <= section.leg.start_m + Route.TOWER_DEPARTURE_M:
+			_check(widths == Vector2.ONE * reach.half_width(west), "Spur inside tower departure")
+	_check(left and right and pinch >= 0.60 and pinch <= 0.70, "Missing alternating basin pinches")
+	_check(reach.wash_widths(reach.finish) == Vector2.ONE * reach.half_width(reach.finish), "Blocked basin exit")
+
+
 func _check_layout(seed_value: int, first: int, count: int, sample_floor: bool) -> int:
 	context = "seed %d, first %d, count %d" % [seed_value, first, count]
 	var spec := Spec.new(Spec.Biome.CANYONS, count)
@@ -101,6 +157,14 @@ func _check_layout(seed_value: int, first: int, count: int, sample_floor: bool) 
 	for i in plan.sections.size():
 		var section := plan.sections[i]
 		var reach := plan.reaches[i]
+		if plan.features[i] == Canyon.Feature.BASIN:
+			_check_basin(reach, replay.reaches[i], section)
+		if reach is Canyon.SpireRun:
+			var other := replay.reaches[i] as Canyon.SpireRun
+			_check(other != null and reach.pillars == other.pillars, "Unstable spire placements")
+			if field:
+				for p in reach.pillars:
+					_check(field.sample_height(-p.x, p.y) > 60.0, "Missing stack in collision terrain")
 		features_seen[plan.features[i]] = true
 		regions[reach.region] = true
 		_check(section.start_m == cursor and section.end_m - cursor >= Canyon.MIN_REACH, "Gap or short section")
@@ -109,9 +173,21 @@ func _check_layout(seed_value: int, first: int, count: int, sample_floor: bool) 
 			var incoming := plan.reaches[i - 1]
 			_check(incoming.lines(cursor).is_equal_approx(reach.lines(cursor)) and
 					is_equal_approx(incoming.half_width(cursor), reach.half_width(cursor)), "Discontinuous join")
+			_check(is_equal_approx(incoming.grade.lift(cursor), reach.grade.lift(cursor)), "Step between grades")
 			_check(plan.features[i] != plan.features[i - 1], "Repeated feature")
 			_check(previous != Route.Pace.PRESSURE or section.pace != Route.Pace.PRESSURE, "No recovery")
 		previous = section.pace
+		var g := reach.grade
+		if g.ledge_side != 0.0:
+			var length := g.lip - g.run_up
+			_check(length >= 96.0 and length <= 120.0, "Rock jump approach outside design length")
+			_check(g.jump_checkpoint() > reach.start and g.jump_checkpoint() < g.run_up, "Missing rolling start")
+			_check(g.run_up == replay.reaches[i].grade.run_up, "Unstable ramp length")
+			for at: float in [g.run_up, g.lip - 24.0, g.lip]:
+				var width := reach.outer_edge(at, 1.0) - reach.outer_edge(at, -1.0)
+				_check(width <= 2.0 * reach.half_width(at) + 0.01, "Jump pushed a cliff out")
+				_check(not plan.clear_for_rock(Vector2(-at, plan.route_z(at) + g.ledge_offset(at)), 4.0),
+						"Unprotected jump line")
 		if reach.has_fork:
 			var split := reach.lines(reach.fork)
 			_check(absf(split.x - split.y) > 110.0, "No real alternative at split")
@@ -133,7 +209,7 @@ func _check_layout(seed_value: int, first: int, count: int, sample_floor: bool) 
 			for j in 32:
 				var p := center + Vector2.from_angle(j * TAU / 32.0) * 240.0
 				_check(plan.bank_distance(-p.x, p.y) < -10.0 and not plan.clear_for_rock(p, 5.0), "Blocked arena")
-	_check(regions.size() == mini(4, plan.sections.size()), "Skipped a region")
+	_check(regions.size() == mini(5, plan.sections.size()), "Skipped a region")
 	_check(count == 1 or not fork_sides.is_empty(), "No fork")
 	var distance := 0.0
 	for i in count:
@@ -142,19 +218,81 @@ func _check_layout(seed_value: int, first: int, count: int, sample_floor: bool) 
 		_check(site == Vector2(-distance, 0) and stretch.legs[i].tower == first + i, "Moved a tower")
 		_check(plan.is_arena_tower(distance) == BossDirector.is_boss_tower(first + i), "Wrong tower dressing")
 		_check(plan.route_z(distance) == 0.0 and plan.route_z(distance, true) == 0.0, "Off-axis tower")
+		var elevation := plan.reach_at(distance).grade.lift(distance)
+		if elevation > 0.0:
+			_check(not BossDirector.is_boss_tower(first + i) and i + 1 < count, "Lifted arena or exit")
+			var exit := distance + Route.TOWER_DEPARTURE_M
+			_check(is_equal_approx(plan.reach_at(exit).grade.lift(exit), elevation), "Early drop after tower")
 		for dx: float in [-75.0, -55.0, 0.0, 25.0]:
 			var point := site + Vector2(dx, 0)
 			_check(not plan.clear_for_rock(point, 1), "Unprotected pad")
 			if field:
-				_check(is_equal_approx(field.sample_height(point.x, 0), 8.0), "Uneven pad")
+				_check(is_equal_approx(field.sample_height(point.x, 0), 8.0 + elevation), "Uneven pad")
 	if field:
 		_check_exit_profile(field)
+		if first == 1 and count == 8 and seed_value == 7241:
+			_check_elevation(field)
 		for west in range(360, int(distance), 5):
+			var grade := plan.reach_at(west).grade
 			for inside in [true, false]:
 				var z := plan.route_z(west, inside)
-				_check(plan.bank_distance(west, z) <= -10.0 and field.sample_height(-west, z) < 25.0,
+				var y := field.sample_height(-west, z) - grade.lift(west)
+				_check(plan.bank_distance(west, z) <= -10.0 and y > -10.0 and y < 25.0,
 						"Obstructed line at %d" % west)
+			if grade.ledge_side != 0.0 and west >= grade.run_up and west <= grade.lip + 140.0:
+				var high_z := plan.route_z(west) + grade.ledge_offset(west)
+				var high_y := field.sample_height(-west, high_z) - grade.lift(west)
+				if west <= grade.lip - 5.0:
+					# Probe the actual cut. Its centre can lie just inside the original bank.
+					for side: float in [-5.0, 5.0]:
+						var shoulder := field.sample_height(-west, high_z + side) - grade.lift(west)
+						_check(absf(shoulder - high_y) < 1.5, "Rock wall intrudes on the tread")
+				if west >= grade.lip - 24.0 and west <= grade.lip - 5.0:
+					_check(high_y >= 18.9 and high_y < 22.0, "Lost raised shelf")
+				if west >= grade.lip + 30.0:
+					_check(high_y < 18.0, "Obstructed landing")
+			if grade.bridge:
+				var bridge := grade.bridge
+				var top := bridge.upper_z(west)
+				if absf(west - bridge.west) <= bridge.HALF_SPAN:
+					_check(bridge.on_deck(west, top) and field.sample_height(-west, bridge.wash_z(west)) <= 8.1,
+							"Obstructed bridge or wash")
+				if absf(absf(west - bridge.west) - bridge.HALF_SPAN) <= 3.0:
+					_check(absf(field.sample_height(-west, top) - bridge.DECK) < 0.5, "Bridge misses its banks")
 	return hash(signature)
+
+
+func _check_elevation(field: Terrain.CourseField) -> void:
+	# Check actual terrain on the F6 route to catch missing or misplaced
+	# features even if the plan still reports the right parameters.
+	var plan := field.course
+	# The Abyss used to stay over 240 m wide for 373 m ahead of Tower 7.
+	# Check the two spurs, the space to fight and the original launch bank.
+	var basin := plan.reach_at(10600.0)
+	for west: float in [10600.0, 11240.0]:
+		var width := basin.outer_edge(west, 1.0) - basin.outer_edge(west, -1.0)
+		_check(width > 160.0 and width < 185.0, "Lost the approach spur at %d" % west)
+		var center := plan.route_z(west)
+		_check(field.sample_height(-west, center - 108.0) > field.sample_height(-west, center) + 25.0,
+				"Missing solid sandstone at %d" % west)
+	_check(basin.outer_edge(10800.0, 1.0) - basin.outer_edge(10800.0, -1.0) > 225.0, "Lost combat opening")
+	_check(basin.wash_widths(10980.0).is_equal_approx(Vector2(basin.half_width(10980.0), 34.0)),
+			"Moved the launch bank")
+	for at: float in [4250.0, 5500.0]:
+		var reach := plan.reach_at(at)
+		var width := reach.outer_edge(at, 1.0) - reach.outer_edge(at, -1.0)
+		_check(width > 63.0 and width < 68.0, "Lost tight banks at %d" % at)
+	var trench := field.sample_height(-1500.0, plan.route_z(1500.0, true))
+	_check(trench < 0.0, "Covered shortcut lost its channel")
+	var crest := field.sample_height(-2980.0, plan.route_z(2980.0))
+	_check(crest - field.sample_height(-3500.0, 0.0) > 40.0, "Missing long descent")
+	var pad := field.sample_height(-7000.0, 0.0)
+	_check(pad > 48.0 and pad - field.sample_height(-7700.0, plan.route_z(7700.0)) > 36.0,
+			"Overlook no longer leads downhill")
+	for west: float in [8500.0, 9604.0]:
+		var high := field.sample_height(-west, plan.route_z(west))
+		var low := field.sample_height(-west, plan.route_z(west, true))
+		_check(high - low >= 15.0, "Spire terrace merged into the shortcut")
 
 
 func _check_exit_profile(field: Terrain.CourseField) -> void:

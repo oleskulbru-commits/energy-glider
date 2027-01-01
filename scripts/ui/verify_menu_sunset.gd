@@ -4,6 +4,7 @@ extends SceneTree
 const Menu := preload("res://scenes/ui/main_menu.tscn")
 const Sunset := preload("res://scenes/ui/menu_sunset.tscn")
 const RiderWind := preload("res://scripts/player/rider_wind.gd")
+const GliderSand := preload("res://scripts/player/glider_sand.gd")
 const Density := preload("res://scripts/materials/texel_density.gd")
 var _failed := false
 
@@ -22,12 +23,21 @@ func _check_quality(menu: Control, scene: SubViewport, display: SubViewport) -> 
 	var canvas := display.size_2d_override
 	var material := menu.get_node("Background").material as ShaderMaterial
 	var sharpen := scene.get_node("TaaSharpen") as CanvasLayer
+	var rect := sharpen.get_child(0) as ColorRect
+	var lens := scene._lens as ShaderMaterial
 	_check(scene.size == Vector2i(3840, 2160) and scene.use_taa,
 			"Default menu should start at native 4K with temporal AA")
-	_check(sharpen.visible, "The live menu should use the gameplay sharpening default")
+	_check(sharpen.visible and sharpen.get_child_count() == 1 and rect.material == lens
+			and lens.get_shader_parameter("sharpen") and lens.get_shader_parameter("intensity") == 1.0,
+			"Subtle must share the menu sharpening pass")
 	GameSettings.preferences["taa_sharpen"] = false
 	call_group(&"preferences_listener", &"apply_preferences")
+	_check(sharpen.visible and not lens.get_shader_parameter("sharpen"),
+			"Turning off sharpening should leave the menu lens active")
+	GameSettings.preferences["lens_effects"] = GameSettings.LensEffects.OFF
+	call_group(&"preferences_listener", &"apply_preferences")
 	_check(scene.use_taa and not sharpen.visible, "The menu should support plain TAA")
+	_check(not scene._lens.enabled and rect.material != lens, "Off must detach the lens")
 	GameSettings.preferences.erase("taa_sharpen")
 	for level in [GameSettings.NATIVE_UNFILTERED, 0, 1, 2, GameSettings.NATIVE_TAA]:
 		GameSettings.preferences["quality"] = level
@@ -45,6 +55,12 @@ func _check_quality(menu: Control, scene: SubViewport, display: SubViewport) -> 
 		_check(sharpen.visible == (level == GameSettings.NATIVE_TAA),
 				"Only Native TAA should sharpen the live menu")
 		_check(menu.size == Vector2(canvas), "Changing quality must preserve menu layout")
+	GameSettings.preferences["lens_effects"] = GameSettings.LensEffects.CINEMATIC
+	call_group(&"preferences_listener", &"apply_preferences")
+	_check(rect.material == lens and lens.get_shader_parameter("intensity") > 1.0,
+			"Cinematic should immediately update the live menu")
+	GameSettings.preferences.erase("lens_effects")
+	call_group(&"preferences_listener", &"apply_preferences")
 	for size in [Vector2i(1280, 720), Vector2i(2560, 1440), Vector2i(3840, 2160)]:
 		display.size = size
 		_check(scene.size == size, "Native menu should follow window resize to %s" % size)
@@ -116,6 +132,16 @@ func _check_orbit(menu: Control, scene: SubViewport) -> void:
 			and wisps.mesh != RiderWind.WISPS and wisps.material_override == scene._motion._strands,
 			"Keep the menu's finer strands attached to the rider's wind animation")
 	var frame := rig.get_node("mixamorig_Head/Goggles") as MeshInstance3D
+	_check(frame.get_active_material(0).get_shader_parameter(&"portrait_finish") == true
+			and wisps.material_override.get_shader_parameter(&"portrait_finish") == true,
+			"Match the portrait's painted pixel size on the goggle frame and loose hair")
+	var board := scene.get_node("Rider/Model/GliderRoot/GliderBoard") as MeshInstance3D
+	var mast := scene.get_node("Rider/Model/GliderRoot/SailPivot/MastBase") as MeshInstance3D
+	_check(frame.get_active_material(0).shader == GliderSand.FRAME
+			and board.get_active_material(0).shader == GliderSand.SKIN
+			and mast.get_active_material(0).shader == GliderSand.MAST
+			and scene._motion.jacket.get_shader_parameter(&"sleeve_ink") == GliderSand.SLEEVE,
+			"Use the gameplay gear and shoulder markings in the title orbit")
 	var glass := frame.get_node("Lenses") as MeshInstance3D
 	var coating := glass.material_overlay as ShaderMaterial
 	var reflection := scene.get_node("Reflection") as SubViewport
@@ -171,6 +197,7 @@ func _run() -> void:
 	var saved := GameSettings.preferences.duplicate()
 	GameSettings.preferences.erase("quality")
 	GameSettings.preferences.erase("taa_sharpen")
+	GameSettings.preferences.erase("lens_effects")
 	GameSettings.preferences["sky_style"] = GameSettings.SkyStyle.MARS_V2
 	GameSettings.preferences["reduced"] = true
 	var display := SubViewport.new()
@@ -210,7 +237,11 @@ func _run() -> void:
 			break
 		await create_timer(0.01).timeout
 	_check(scene.has_frame, "The desert must finish generating")
+	var portrait_light: Vector4 = scene._lens.get_shader_parameter("key_light")
+	_check(is_zero_approx(portrait_light.z), "Sun flare leaked into the opening portrait")
 	_check_orbit(menu, scene)
+	# The simulated orbit ran between frames. Let the live sunset sample the wide camera.
+	await process_frame
 	_check(not ResourceLoader.has_cached("res://scenes/world/home_tower.tscn"),
 			"Title towers should not preload the campaign hangar")
 	_check_quality(menu, scene, display)
@@ -239,6 +270,9 @@ func _run() -> void:
 		var sun_dir: Vector3 = scene.get_node("Sun").global_basis.z
 		var sun_x := camera.unproject_position(camera.global_position + sun_dir * 1000.0).x
 		_check(tower_x < sun_x and sun_x - tower_x < resolution.y * 0.035, "Sun must peek past the tower")
+		var flare: Vector4 = scene._lens.get_shader_parameter("key_light")
+		_check(flare.z > 0.0 and absf(flare.x * resolution.x - sun_x) < 1.0,
+				"Menu flare drifted off the sun at %s" % resolution)
 	var rider := scene.get_node("Rider") as Node3D
 	var board := rider.get_node("Model/GliderRoot/GliderBoard") as Node3D
 	for path in [GliderFootIk.LEG_IK_LEFT, GliderFootIk.LEG_IK_RIGHT]:

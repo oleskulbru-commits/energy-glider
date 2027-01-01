@@ -82,13 +82,14 @@ func _check_ride() -> void:
 		await _axis(JOY_AXIS_LEFT_X, 0.8 * direction)
 		await _axis(JOY_AXIS_LEFT_Y, -0.6)
 		_check(not controls.is_brake_held() and controls.throttle() == 1.0, "Diagonal steering slowed the glider")
-		await _axis(JOY_AXIS_LEFT_Y, 0.1)
-		_check(not controls.is_brake_held(), "Stick drift applied the brake")
 		await _axis(JOY_AXIS_LEFT_Y, 0.6)
-		_check(controls.brake_pressure() > 0.0 and controls.brake_pressure() < 1.0
-				and controls.get_steer() * direction > 0.0, "Lost analog braking in a turn")
-		await _axis(JOY_AXIS_LEFT_Y, 0.0)
+		_check(not controls.is_brake_held() and controls.throttle() == 1.0, "Pulling down in a turn applied the brake")
+		await _button(JOY_BUTTON_B, true)
+		_check(controls.brake_pressure() == 1.0 and controls.get_steer() * direction > 0.0,
+				"B should brake while steering with RT held")
+		await _button(JOY_BUTTON_B, false)
 		_check(not controls.is_brake_held() and controls.throttle() == 1.0, "Releasing brake lost RT throttle")
+		await _axis(JOY_AXIS_LEFT_Y, 0.0)
 		await _axis(JOY_AXIS_LEFT_X, direction)
 		_check(controls.get_steer() == direction and controls.throttle() == 1.0, "Lost throttle at full lock")
 	_check(not controls.is_boost_held() and Pad.prompt(&"move_forward") == "RT", "RT should only accelerate")
@@ -106,11 +107,19 @@ func _check_ride() -> void:
 	await _axis(JOY_AXIS_TRIGGER_LEFT, 0.0)
 	await _axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	await _axis(JOY_AXIS_LEFT_Y, 1.0)
-	_check(controls.brake_pressure() == 1.0 and not controls.is_forward_held(), "Pull back for full brake")
+	_check(controls.brake_pressure() == 0.0 and not controls.is_forward_held(), "Stick down changed speed")
 	await _axis(JOY_AXIS_LEFT_Y, 0.0)
+	_check(Pad.prompt(&"brake") == "B", "Wrong controller brake prompt")
+	await _press(JOY_BUTTON_B, &"brake")
 	await _press(JOY_BUTTON_Y, &"cycle_camera")
-	await _press(JOY_BUTTON_LEFT_SHOULDER, &"strafe_left")
-	await _press(JOY_BUTTON_RIGHT_SHOULDER, &"strafe_right")
+	for action in ["strafe_left", "strafe_right"]:
+		_check(not InputMap.has_action(action) and not GameSettings.ACTIONS.has(action),
+				"Retired movement binding still available in Controls: " + action)
+	for shoulder in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+		await _button(shoulder, true)
+		for action in GameSettings.ACTIONS:
+			_check(not Input.is_action_pressed(action), "Shoulder button unexpectedly triggered " + action)
+		await _button(shoulder, false)
 	GameSettings.bind("jump", [["key", KEY_J]])
 	await _press(JOY_BUTTON_A, &"jump")
 	GameSettings.bind("jump", [["pad", JOY_BUTTON_RIGHT_STICK]])
@@ -238,6 +247,12 @@ func _check_menus() -> void:
 	rig.free()
 
 
+func _check_marker(menu: UpgradeTowerMenu, target: Control) -> void:
+	var marker := menu._pad_focus
+	_check(marker.is_visible_in_tree() and marker.get_global_rect().is_equal_approx(target.get_global_rect()),
+			"Controller marker should frame " + str(target.name))
+
+
 func _check_tower() -> void:
 	var menu := preload("res://scenes/ui/upgrade_tower_menu.tscn").instantiate() as UpgradeTowerMenu
 	root.add_child(menu)
@@ -247,26 +262,55 @@ func _check_tower() -> void:
 	root.add_child(state)
 	state.grant_starter(UpgradeCatalog.FAMILY_RIFLE)
 	state._offers[1] = PackedStringArray(["health_common", "damage_common", "steering_common"])
+	state._reroll_tower = tower.tower_index
+	state.rerolls_left = 1
+	var audio := root.get_node("MenuAudio") as MenuAudioPlayer
+	var ticks: Array[StringName] = []
+	var listen := func(cue: StringName, bus: StringName):
+		if cue == &"focus":
+			ticks.append(bus)
+	audio.cue_started.connect(listen)
 	menu.open_for(tower, state, null)
 	for i in 5:
 		await process_frame
+	_check_marker(menu, menu._card_frames[0])
+	_check(ticks.is_empty(), "Opening the tower triggered a navigation tick")
+	await _press(JOY_BUTTON_DPAD_DOWN)
+	_check(ticks.is_empty(), "A blocked move triggered a navigation tick")
 	await _press(JOY_BUTTON_DPAD_RIGHT)
+	_check(ticks == [&"UI"] and audio._tick.playing and not audio._tick.stream_paused,
+			"Moving to a card must play a UI tick during the visit pause")
 	await _press(JOY_BUTTON_A)
+	_check(ticks.size() == 1, "Selecting a card doubled the navigation tick")
 	# The tower disables confirmation while its reward reels spin.
 	for i in 180:
 		if not menu._rolling_rewards:
 			break
 		await process_frame
 	_check(menu._selected_slots == [1] and not menu._keep_button.disabled, "Upgrade selection")
+	await _press(JOY_BUTTON_DPAD_RIGHT)
+	_check_marker(menu, menu._card_frames[2])
+	_check(menu._glows[1].visible and not menu._glows[2].visible, "D-pad focus moved the gold selection")
+	await _press(JOY_BUTTON_DPAD_UP)
+	_check_marker(menu, menu._reroll)
+	_check(ticks.size() == 3, "Missing card or reroll navigation tick")
+	await _press(JOY_BUTTON_DPAD_DOWN)
 	await _press(JOY_BUTTON_DPAD_DOWN)
 	_check(menu._keep_button.has_focus(), "Keep must be reachable")
+	_check_marker(menu, menu._keep_button)
 	await _press(JOY_BUTTON_DPAD_LEFT)
 	_check(menu._wait_button.has_focus(), "Wait until dawn must be reachable")
+	_check_marker(menu, menu._wait_button)
+	_check(ticks.size() == 6, "Expected one tick per move through the tower actions")
 	await _press(JOY_BUTTON_DPAD_RIGHT)
 	await _press(JOY_BUTTON_DPAD_RIGHT)
 	_check(menu._reward_slots[0].has_focus(), "Reward details must be reachable")
+	_check_marker(menu, menu._reward_slots[0])
+	_check(ticks.size() == 8, "Moving onto a reward must play one tick")
+	audio.cue_started.disconnect(listen)
 	root.get_node("ControllerInput")._connection_changed(DEVICE, false)
 	_check(Pad.device == -1, "Disconnect should restore desktop prompts")
+	_check(not menu._pad_focus.visible, "Disconnect should hide the controller marker")
 	menu.free()
 	state.free()
 	tower.free()

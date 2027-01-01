@@ -19,6 +19,12 @@ const GeneratedPlan := preload("res://scripts/test/procedural_canyons_plan.gd")
 var course: GeneratedPlan
 
 
+func biome_location(point: Vector3) -> PackedStringArray:
+	if not plan:
+		return PackedStringArray()
+	return PackedStringArray(["Canyons", GeneratedPlan.REGION_NAMES[plan.reach_at(-point.x).region]])
+
+
 func _layout() -> Route.Stretch:
 	if world_stretch:
 		return world_stretch
@@ -43,7 +49,7 @@ func _layout() -> Route.Stretch:
 
 func prepare_rocks() -> void:
 	if not _rocks is CliffRocks:
-		_rocks = CliffRocks.new()
+		_rocks = CliffRocks.new(BANKS.transfer)
 
 
 func _prewarm_height_cache() -> void:

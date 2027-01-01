@@ -11,12 +11,9 @@ uniform sampler2D mud_surface : repeat_enable, filter_nearest_mipmap;
 
 #include "res://shaders/test/campaign_ground.gdshaderinc"
 uniform float high_water;
+uniform float lake_floor;
 uniform bool weathered_crust = false;
-// Westward distances of the four transitions. The single-pan preview
-// leaves the fade at zero and uses its original local sediment masks.
-#include "res://shaders/test/region_order.gdshaderinc"
-uniform vec4 region_edges;
-uniform float region_fade = 0.0;
+#include "res://shaders/test/salt_light.gdshaderinc"
 uniform sampler2D brine_sky : repeat_disable, filter_nearest;
 uniform mat3 sky_view;
 uniform bool sky_ready = false;
@@ -34,14 +31,19 @@ void vertex() {
 	height_m = world.y;
 	// Use the Dunes vertex mask on exposed sand. COLOR stores lake deposits.
 	dune_wear = dune_banks(world).b * (1.0 - COLOR.r);
-	regions = vec4(0.0);
-	if (region_fade > 0.0) {
-		vec4 passed = smoothstep(region_edges - vec4(region_fade),
-				region_edges + vec4(region_fade), vec4(-world.x));
-		// Mirror Flats, Waterworks, Salt Gardens, Dead Sea. The remaining
-		// weight belongs to the Shoreline, where the dunes are still intact.
-		regions = region_coverage(passed);
-	}
+	regions = salt_regions(-world.x);
+	// The cover grid is already rotated and scaled onto these vertices.
+	// A little of the bank light reaches just beyond each contact shadow.
+	float contact = UV.y * COLOR.r;
+	float fringe = contact * (1.0 - contact);
+	float depth = smoothstep(0.21, 0.41, lake_floor - world.y);
+	float crust = smoothstep(0.12, 0.82, COLOR.g + 0.21 - 1.09 * COLOR.b);
+	float mud = smoothstep(0.0, 0.38, COLOR.g) * (1.0 - smoothstep(0.70, 0.96, COLOR.b));
+	float tone = mix(COLOR.r * mix(mud, 2.0, crust), 3.0 + depth, smoothstep(0.28, 0.66, UV2.x));
+	vec3 bed = salt_bounce(regions) * bed_color(tone);
+	float open = 0.15 + 0.065 * regions.x + 0.11 * regions.w;
+	indirect.rgb = COLOR.r * (bed * (open + 0.36 * fringe) + works_sky * (0.12 + 0.17 * regions.w));
+	indirect.a = 1.0 - contact * (0.78 + 0.14 * regions.z);
 }
 
 // Jitter the individual salt polygons independently of the tiled scans.
@@ -293,10 +295,13 @@ void fragment() {
 	vec3 bump = vec3(slope.x, 0.0, -slope.y);
 	float drift_weight = apply_crossing(pos, layer,
 			base, bump, roughness, ground_ao);
-	AO = ground_ao;
+	float contact = (1.0 - indirect.a) * (1.0 - drift_weight);
+	AO = ground_ao * (1.0 - contact);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, bump);
-	ALBEDO = base;
-	EMISSION = sky_light * (1.0 - drift_weight);
+	ALBEDO = base * (1.0 - 0.54 * contact);
+	// Reflection already owns part of the light budget. Only illuminate
+	// the remaining diffuse base, keeping the reflected sun untouched.
+	EMISSION = (sky_light + base * indirect.rgb * ground_ao * indirect.a) * (1.0 - drift_weight);
 	ROUGHNESS = roughness;
 	SPECULAR = mix(specular, 0.2, drift_weight);
 }

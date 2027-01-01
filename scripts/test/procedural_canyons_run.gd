@@ -2,15 +2,24 @@ extends "res://scripts/test/canyons_combat_run.gd"
 
 const Generator := preload("res://scripts/test/procedural_canyons_terrain.gd")
 const Layout := Generator.GeneratedPlan
+const Board := preload("res://scripts/test/badlands_glider.gd")
 const LENGTHS := [2, 4, 8, 12]
 @onready var generator: Generator = $"../TerrainManager"
 var _last_reach: Terrain.Plan.Reach
 var _last_checkpoint := 0
 var _complete := false
+var _high_entry: Terrain.Plan.Grade
+var _has_jumps := false
+var _has_elevation := false
 
 
 func _boot() -> void:
+	var board := _rig.get_glider() as Board
+	board.canyon_plan = generator.plan
 	if generator.course:
+		for reach in generator.course.reaches:
+			_has_jumps = _has_jumps or reach.grade.ledge_side != 0.0
+			_has_elevation = _has_elevation or not reach.grade.label().is_empty()
 		first_tower_index = generator.course.stretch.legs[0].tower
 		loading.get_node("Label").text = "Generating Canyons"
 	await super._boot()
@@ -59,15 +68,19 @@ func _process(delta: float) -> void:
 	var location := "Canyon exit   ·   Shift+End  Look back"
 	if reach:
 		var feature := layout.features[layout.reaches.find(reach)]
-		location = "%s   ·   %s" % [Layout.REGION_NAMES[reach.region], Layout.FEATURE_NAMES[feature]]
-	var length_key := "    T  Length" if _next_count() != towers.size() else ""
+		var label := reach.grade.label()
+		location = "%s   ·   %s" % [Layout.REGION_NAMES[reach.region], label if label else Layout.FEATURE_NAMES[feature]]
+	var length_key := "   T Length" if _next_count() != towers.size() else ""
+	var previews := "   V Elevation" if _has_elevation else ""
+	if _has_jumps:
+		previews += "   J Jump run"
 	var numbers := "1" if towers.size() == 1 else "1–%d" % mini(towers.size(), 9)
 	if towers.size() >= 10:
 		numbers += ", 0"
 	tips.text = "%s   ·   Seed %d   ·   Tower %d/%d   ·   %.1f km\n" % [
 			location, generator.world_seed, checkpoint, towers.size(), layout.stretch.length_m / 1000.0]
-	tips.text += "N  Seed%s    %s  Towers    [ ]  Prev/next    PgDn  Region    End  Exit    B  Bridge    R  Retry    L  Weapons    H  Hide" % [
-			length_key, numbers]
+	tips.text += "N Seed%s   %s Towers   [ ] Cycle   PgDn Region   End Exit   B Underpass%s   R Retry   L Weapons   H Hide" % [
+			length_key, numbers, previews]
 
 
 func _next_count() -> int:
@@ -89,6 +102,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if generator.world_stretch and event.keycode in [KEY_N, KEY_T]:
 		return
 	match event.keycode:
+		KEY_V:
+			_next_elevation()
+		KEY_J:
+			_next_elevation(true, event.shift_pressed)
 		KEY_END:
 			_preview_exit(event.shift_pressed)
 		KEY_N:
@@ -104,7 +121,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_PAGEDOWN:
 			var west := -_get_glider().global_position.x
 			var target := DUNE_START_M
-			for cut in [terrain.plan.region_edges.x, terrain.plan.region_edges.y, terrain.plan.region_edges.z]:
+			for i in 4:
+				var cut := terrain.plan.region_edges[i]
 				if cut > west + 1.0 and cut < generator.course.stretch.length_m:
 					target = cut + DUNE_START_M
 					break
@@ -113,6 +131,41 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			super._unhandled_key_input(event)
 			return
 	get_viewport().set_input_as_handled()
+
+
+func _next_elevation(jumps_only := false, retry := false) -> void:
+	var here := -_get_glider().global_position.x
+	var first: Terrain.Plan.Grade
+	for reach in generator.course.reaches:
+		var g := reach.grade
+		if jumps_only and g.ledge_side == 0.0:
+			continue
+		if g.label().is_empty() or (g.tower and g.start > g.climb.y):
+			continue
+		if not first:
+			first = g
+		if retry:
+			if g.jump_checkpoint() <= here + 2.0:
+				first = g
+			continue
+		if (g.jump_checkpoint() if jumps_only else g.checkpoint()) > here + 2.0:
+			first = g
+			break
+	if first:
+		if first.bridge or jumps_only or (first.ledge_side != 0.0 and first.rise == 0.0):
+			_high_entry = first
+		_inside_cut = first.channel > 0.0
+		await _start_at_distance(first.jump_checkpoint() if jumps_only else first.checkpoint())
+		_inside_cut = false
+		_high_entry = null
+
+
+func _route_z(west: float) -> float:
+	if _high_entry:
+		if _high_entry.bridge:
+			return _high_entry.bridge.upper_z(west)
+		return super._route_z(west) + _high_entry.ledge_offset(west)
+	return super._route_z(west)
 
 
 func _preview_exit(look_back: bool) -> void:

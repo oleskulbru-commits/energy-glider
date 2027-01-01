@@ -24,7 +24,7 @@ func _init(value: int, biome: int, leg_count: int, previous = null) -> void:
 
 	# Begin on approachable ground. Keep the Crown, Abyss and Dead Sea as
 	# natural exits. Dunes and Fractures can finish in any interior region.
-	var count := 4 if biome in [Biome.CANYONS, Biome.FRACTURED_WASTELAND] else 5
+	var count := 4 if biome == Biome.FRACTURED_WASTELAND else 5
 	var fixed_exit := biome in [Biome.BADLANDS, Biome.CANYONS, Biome.SALT_FLATS]
 	var pool := range(1, count - int(fixed_exit))
 	if rng.randf() < OMIT_CHANCE:
@@ -34,13 +34,9 @@ func _init(value: int, biome: int, leg_count: int, previous = null) -> void:
 	if fixed_exit:
 		order.append(count - 1)
 	if previous and order == previous.order:
-		# A shortened canyon has only one middle region to choose from.
-		if order.size() == 3 and fixed_exit:
-			order[1] = 3 - order[1]
-		else:
-			var swap := order[1]
-			order[1] = order[2]
-			order[2] = swap
+		var swap := order[1]
+		order[1] = order[2]
+		order[2] = swap
 
 	var total := 0.0
 	for i in order.size():

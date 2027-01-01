@@ -20,13 +20,35 @@ Each visit rolls a regional order, relative lengths and one of three terrain var
 | --- | --- | --- |
 | Dunes | Wind direction across the ridges, swales, crescent crests and dune height | Buried impact ring |
 | Badlands | Rust Spires, Pale Basin and Painted Steps between the Bluffs and Crown, with different relief | Twin buttes |
-| Canyons | Narrows and Fracture between Descent and Abyss, with different rim heights and a bias toward bends, forks or rock roofs | Twin peaks on a rim |
+| Canyons | The Narrows, The Fracture and [The Spires](canyons.md#the-spires) shuffle between The Descent and The Abyss. The Spires opens the wash into a banked arc and a weaving shortcut between sandstone stacks. | Twin peaks on a rim |
 | Salt Flats | Mirror Flats, Waterworks and Salt Gardens between Shoreline and Dead Sea, with different basin widths and channel bends | Broken ring of salt fins |
 | Fractures | Spacing between crossings, the order of Uplift, Continental and Shattered, and the height of broken rock away from the routes | Curved ridge of rock fins |
 
 Each visit has a 20% chance to place its landmark if that biome has not already had one. The normal terrain clearances still apply.
 
+Every Dunes visit includes both weathered ground and stretches of pure sand. The seed places the drifts between the biome entrance and its last tower. Gravel, exposed bedrock and loose shale fade away at the edges. Both surfaces share the sand tint, ripples, wind and terrain height. In the [Dunes playtest](../../scenes/test/dunes_combat_test.tscn), press **V** while riding to compare the two surfaces in place. Return to **Blended** to follow the generated pattern.
+
 Every campaign approach to a tower in Fractures has at least one crossing. Short approaches use fewer landings on each fork. Longer ones can fit several crossings with irregular combat platforms between them. Both the shelf and jump routes have ramps and open chasms. Falls remain lethal. The standalone eight-tower F6 course keeps its original layout.
+
+## Light on the Dunes
+
+When Godot streams a Dunes tile, a worker samples the terrain at 8 m and 24 m around each point on an 8 m grid. The bake records the slope, the shape of the crest or hollow and the regional sand colour. It uses four bytes per render vertex. The shader uses the current sun direction to warm exposed crests and cool sheltered slopes. This leaves the original sand textures, nearest filtering and texel density intact.
+
+Eve, the glider and enemies sample the same grid and pick up a paler reflection over loose sand. The light fades at biome boundaries, disappears at night and falls to zero 16 m above the ground. The launch deck keeps its own lighting. Unloading a tile releases its grid.
+
+Run `godot --headless --fixed-fps 60 --script res://scripts/test/verify_dune_lighting.gd` to check the mesh joins, surface change, rider and six enemy types. The campaign crossing test also checks that the terrain and moving models use the same bake on return visits.
+
+## Distant terrain
+
+The [Dunes and Badlands skyline](../../scripts/terrain/terrain_skyline.gd) follows the glider in 256 m by 1,024 m strips. Each strip samples its own biome's height field every 16 m and uses the same world-space material as the playable ground. The spacing controls geometry only. The sand and rock keep their normal texel density and nearest filtering.
+
+The [terrain shader](../../shaders/test/terrain_skyline.gdshaderinc) overlaps the two surfaces before the detailed tiles unload. The skyline recedes into the existing backdrop by 1,120 m in the Dunes and 1,630 m in the Badlands. Keep those limits inside the strip cache and the inner transition inside the playable window, including the camera offset. Only the playable tiles provide collision, shadows and local lighting probes.
+
+### Fog at biome crossings
+
+The rider's location sets the haze for the whole view. The campaign clock applies daylight and local darkness once, then the terrain reads the current fog. The sky tint fades out near Fractured Wasteland crossings so the custom dust inside the fissures meets the neighbouring ground cleanly. Salt Flats reflections follow the same settings.
+
+The Canyons and Fractured Wasteland mountains use scene fog at their actual distance. The [shared atmosphere shader](../../shaders/distant_atmosphere.gdshaderinc) carries the low sun's blue light across the distant dunes and both mountain ranges. The rock fades into the sky between 1,600 and 2,380 m. Writing `FOG` in a mountain shader replaces Godot's scene fog, even if the assignment is conditional.
 
 ## Compare crossings in F6
 
@@ -94,6 +116,12 @@ Tower IDs start at 1. `plan.for_tower(n)` returns the visit containing the appro
 
 Visit distances increase westward. The local tower coordinates in `visit.tower_offsets()` are negative X. Add `origin_x - visit.origin_m` to place them in campaign coordinates. Use `visit.seed_value` and each leg's seed for local layout decisions. Keep the campaign seed for progression.
 
+## Campaign tower departures
+
+The [departure planner](../../scripts/terrain/campaign_departures.gd) chooses the tower site and exit direction before the first chunks stream. Both upgrade menu choices return control 25 m from the tower, carrying the approach speed along that heading. The next 200 m give the player two seconds to steer at maximum boost. Use `terrain.tower_departure_direction(tower.global_position)` for the heading. The board and chase camera share it.
+
+Numbered towers keep their scheduled X coordinates. Bonus towers keep their source level and reward roll. In Badlands and Canyons, the planner checks for a clear path through the wash and can move a bonus along its leg. Fractured Wasteland reserves dry ground between crossings or on the final landing. All five biomes check the centre line and both shoulders 12 m out. Steep sections get a local height profile shared by terrain workers and the glider.
+
 ## Regression checks
 
 From the project root with Godot 4.7 on PATH, run
@@ -103,6 +131,11 @@ godot --headless --script res://scripts/test/verify_world_generator.gd
 godot --headless --fixed-fps 60 --script res://scripts/test/verify_procedural_world.gd
 godot --headless --fixed-fps 60 --script res://scripts/test/verify_campaign_biomes.gd
 godot --headless --fixed-fps 60 --script res://scripts/test/verify_campaign_runs.gd
+godot --headless --fixed-fps 60 --script res://scripts/test/verify_tower_departures.gd
 ```
+
+Run `godot --script res://scripts/test/verify_mountain_fog.gd` with a graphics device. The test isolates fog from rock lighting at 400, 800 and 1,500 m by day and night, then checks the daylight horizon at 2,400 m. To see the original sightline in F6, select **Fractured Wasteland** to **Canyons** and look about 40° to the side from the start.
+
+The [departure test](../../scripts/test/verify_tower_departures.gd) samples every exit in the regression campaigns, then drives selected exits with the real glider and streamed collision. Append `-- 524849132` to compare numbered tower 22 with the bonus on the same leg. Bonus IDs in the log are 1000 plus the source level.
 
 The generator checks 512 seeds for both campaign and standalone routes, including replay, regional variation, tower distances and boss clearances. The procedural world test exercises combat and transfers. The campaign tests drive over all nine joins and exercise the main menu, death, retry and restart buttons. Use an isolated Godot user data directory for the campaign tests.

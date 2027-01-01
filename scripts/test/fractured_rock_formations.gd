@@ -130,6 +130,9 @@ func add_teeth(placement: Transform3D, site_seed: int, ground: Callable) -> void
 
 func _transform_block(first: int, placement: Transform3D) -> void:
 	for i in range(first, _points.size()):
+		# Before tilt and scale, encode distance below the crown in the
+		# fractional part of the basalt flag. Texture projection is world-space.
+		_tones[i].y += 0.25 * (1.0 - clampf(_points[i].y / 0.75, 0.0, 1.0))
 		_points[i] = placement * _points[i]
 
 

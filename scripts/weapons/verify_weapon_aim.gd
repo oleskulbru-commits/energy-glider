@@ -21,7 +21,7 @@ func _run() -> void:
 	_verify_idle_uses_body()
 	_verify_aim_uses_look()
 	_verify_zero_look_falls_back()
-	_verify_aim_chip_border()
+	_verify_aim_hint()
 	_verify_preview_primary_locks()
 	_verify_cluster_range_edge()
 	_verify_aimed_fire_matches_reticle()
@@ -79,24 +79,23 @@ func _verify_zero_look_falls_back() -> void:
 	_fail_unless(facing.is_equal_approx(body), "Aim with no look vector should keep body facing")
 
 
-func _verify_aim_chip_border() -> void:
-	var hud: GliderHUD = HUDScene.instantiate() as GliderHUD
+func _verify_aim_hint() -> void:
+	var hud := HUDScene.instantiate() as GliderHUD
 	root.add_child(hud)
-	var chip := hud.get_node_or_null("%AimChip") as PanelContainer
-	_fail_unless(chip != null, "HUD should include an Aim chip")
-	var panel := chip.get_theme_stylebox("panel") as StyleBoxFlat
-	_fail_unless(panel != null, "Aim chip should use a StyleBoxFlat panel")
-	_fail_unless(panel.border_width_left == GliderHUD.AIM_BORDER_IDLE_PX, "Idle Aim border should be 1 px")
-	_fail_unless(
-		panel.border_color.is_equal_approx(GliderHUD.AIM_BORDER_IDLE),
-		"Idle Aim border should stay sand"
-	)
-	GliderHUD._apply_aim_border_to(panel, true)
-	_fail_unless(panel.border_width_left == GliderHUD.AIM_BORDER_ACTIVE_PX, "Held Aim border should thicken")
-	_fail_unless(
-		panel.border_color.is_equal_approx(GliderHUD.AIM_BORDER_ACTIVE),
-		"Held Aim border should turn green"
-	)
+	var chip := hud.get_node("%AimChip") as Control
+	_fail_unless(chip.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Aim hint must not intercept input")
+	var director := EonDirector.new()
+	hud._director = director
+	hud._update_aim_chip(4.9)
+	_fail_unless(chip.visible, "Show the Aim hint during the opening five seconds")
+	hud._update_aim_chip(0.2)
+	_fail_unless(not chip.visible, "Hide the Aim hint after five seconds")
+	hud._aim_hint_left = 5.0
+	director._run_bootstrapped = true
+	hud._update_aim_chip(0.01)
+	_fail_unless(not chip.visible, "Hide the Aim hint after E.O.N. collection")
+	hud._director = null
+	director.free()
 	var layer := hud.get_node("%AimReticleLayer") as Control
 	_fail_unless(layer.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Reticles must not intercept aim input")
 	_fail_unless(layer.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Keep the lock layer pixel sharp")

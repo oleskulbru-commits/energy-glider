@@ -16,6 +16,7 @@ var _fog_density := -1.0
 var _dust_sun := Vector4.ZERO
 var _dust_sky: ShaderMaterial
 var _dust_flow := Vector3.ZERO
+var _terraform := false
 
 
 func _init(world_seed: int, sand: BaseMaterial3D, relays: ShaderMaterial = null) -> void:
@@ -65,6 +66,24 @@ func set_dust_flow(flow: Vector3) -> void:
 		_dust_sky.set_shader_parameter(&"dust_flow", flow)
 
 
+## Both mountain ranges sample the same air as the distant sand, including
+## when a new strip comes into view while the clock is stopped.
+func sync_mountain(stone: ShaderMaterial) -> void:
+	if not stone or _fog_density < 0.0:
+		return
+	var fog := Color(_fog_color, _fog_density)
+	if stone.get_shader_parameter(&"mountain_fog") != fog:
+		stone.set_shader_parameter(&"mountain_fog", fog)
+	if stone.get_shader_parameter(&"horizon_color") != _horizon_color:
+		stone.set_shader_parameter(&"horizon_color", _horizon_color)
+	if stone.get_shader_parameter(&"horizon_haze") != _horizon_haze:
+		stone.set_shader_parameter(&"horizon_haze", _horizon_haze)
+	if stone.get_shader_parameter(&"dust_sun") != _dust_sun:
+		stone.set_shader_parameter(&"dust_sun", _dust_sun)
+	if stone.get_shader_parameter(&"terraform") != _terraform:
+		stone.set_shader_parameter(&"terraform", _terraform)
+
+
 func _sync_atmosphere() -> void:
 	var env := get_world_3d().environment
 	if env == null or env.sky == null:
@@ -73,8 +92,8 @@ func _sync_atmosphere() -> void:
 	var dust_sky := DayNightCycle.dust_sky(env)
 	if dust_sky != _dust_sky:
 		_dust_sky = dust_sky
-		var terraform := dust_sky != null and dust_sky.shader == DayNightCycle.TERRAFORM_SHADER
-		_material.set_shader_parameter(&"terraform", terraform)
+		_terraform = dust_sky != null and dust_sky.shader == DayNightCycle.TERRAFORM_SHADER
+		_material.set_shader_parameter(&"terraform", _terraform)
 		# A preset switch can happen while WindStreaks is paused.
 		if dust_sky != null:
 			dust_sky.set_shader_parameter(&"dust_flow", _dust_flow)

@@ -47,10 +47,10 @@ float puff_mask(vec2 uv) {
 	// The outline expands, but the turbulence stays at a fixed scale on
 	// the snapped sand grid. Keep the centre dense and the rim irregular.
 	vec2 p = uv - 0.5;
-	float curl = textureLod(sand_noise, cloud_offset.yx + p * sprite_size * 0.10 + vec2(0.37, 0.73), 0.0).r;
+	float curl = textureLod(sand_noise, cloud_offset.yx + p * sprite_size * 0.065 + vec2(0.37, 0.73), 0.0).r;
 	float edge = max(1.0 - 4.0 * dot(p, p), 0.0);
-	edge += edge * (1.0 - edge) * (2.0 * curl - 1.0);
-	float mask = 0.90 * pow(edge, 4.0);
+	edge += edge * (1.0 - edge) * (2.0 * smoothstep(0.15, 0.85, curl) - 1.0);
+	float mask = 0.81 * edge * edge * edge;
 	if (wake_blend >= 1.0) {
 		return mask;
 	}
@@ -62,14 +62,17 @@ void fragment() {
 	// itself takes its color from the same palette as airborne dust.
 	NORMAL = sand_ambient_normal(VIEW_MATRIX);
 	vec2 uv = sand_particle_uv(UV, sprite_size);
-	float opacity = puff_mask(uv) * COLOR.a * density_scale;
+	float mask = puff_mask(uv);
 	if (align_to_motion) {
 		ALBEDO = sand_grain(0.62);
 	} else {
 		vec4 cloud = sand_cloud(cloud_offset, (uv - 0.5) * sprite_size, COLOR.rgb);
 		ALBEDO = cloud.rgb;
-		opacity *= mix(0.22, 1.16, cloud.a);
+		// Fill the shoulders of the authored puff without lifting empty texels.
+		mask += 0.32 * (1.0 - wake_blend) * mask * (1.0 - mask);
+		mask *= mix(0.30, 1.08, cloud.a);
 	}
+	float opacity = mask * COLOR.a * density_scale;
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, align_to_motion ? 0.07 : 0.78);
 	ALPHA = sand_opacity * min(opacity, 1.0);
 	if (ALPHA <= 0.0) {

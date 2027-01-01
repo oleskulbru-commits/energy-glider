@@ -27,20 +27,25 @@ const DAMAGE_FLASH_PEAK_HEAVY := 0.55
 const DAMAGE_FLASH_PEAK_LIGHT := 0.24
 const DAMAGE_FLASH_FADE_HEAVY_SEC := 0.45
 const DAMAGE_FLASH_FADE_LIGHT_SEC := 0.25
-const AIM_BORDER_IDLE := Color(0.85, 0.72, 0.55, 0.35)
-const AIM_BORDER_ACTIVE := Color(0.45, 0.92, 0.55, 1.0)
-const AIM_BORDER_IDLE_PX := 1
-const AIM_BORDER_ACTIVE_PX := 2
 const AIM_LOCK_REARM_SEC := 0.35
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 const BonusTowerReadout := preload("res://scripts/ui/bonus_tower_readout.gd")
 const FlightProjection := preload("res://scripts/ui/flight_projection.gd")
 const Readouts := preload("res://scripts/ui/flight_readouts.gd")
+const PROMPT_FONT_SIZE := 14
+const SHORTCUT_CAPTION := "CONTROLS"
+const AIM_CAPTION := "HOLD TO AIM"
+const PROMPT_HEIGHT := 26.0
+const KEY_SEPARATOR_WIDTH := 15.0
 
 @onready var _radar: BonusTowerReadout = $FlightReadouts/BonusTower
 @onready var _projection: FlightProjection = $FlightProjection
 @onready var _readouts: Readouts = $FlightReadouts
+@onready var _controls_shortcut := Button.new()
+var _controls_keys := PackedStringArray()
+var _aim_keys := PackedStringArray()
+var _key_widths := PackedFloat32Array()
 @onready var _stopped_overlay: PanelContainer = %StoppedOverlay
 @onready var _fail_fade: ColorRect = %FailFade
 @onready var _laser_hit_hue: ColorRect = %LaserHitHue
@@ -70,7 +75,7 @@ const Readouts := preload("res://scripts/ui/flight_readouts.gd")
 @onready var _permanent_rows: GridContainer = %PermanentRows
 @onready var _temporary_rows: VBoxContainer = %TemporaryRows
 const HUD_STYLE := preload("res://scripts/ui/flight_hud_style.gd")
-@onready var _aim_chip: PanelContainer = %AimChip
+@onready var _aim_chip: Control = %AimChip
 @onready var _aim_reticle_layer: Control = %AimReticleLayer
 @onready var _laser_target_reticle: LaserTargetReticleUIScript = %LaserTargetReticle
 
@@ -84,7 +89,6 @@ var _night_survival: NightSurvival
 var _day_night: DayNightCycle
 var _health: PlayerHealth
 var _aim_hint_left := 5.0
-var _aim_panel: StyleBoxFlat
 var _aim_active := false
 var _manual_aim_sec := 0.0
 var _lock_linger := 0.0
@@ -108,6 +112,7 @@ var _death_board_populated := false
 var _laser_hit_hue_tween: Tween
 var _critical_pulse := 0.0
 var _fail_overlay_style: StyleBoxEmpty
+var _location_timer := 0.0
 
 
 const MenuUI := preload("res://scripts/ui/menu_style.gd")
@@ -125,11 +130,9 @@ func _layout_flight_hud() -> void:
 	_boss_health_bar.custom_minimum_size.x = span - 48.0
 	$TopCenter.offset_left = -span * 0.5
 	$TopCenter.offset_right = span * 0.5
-	$TopCenter.offset_top = 35 * unit - 8
+	$TopCenter.offset_top = Readouts.COMPASS_TOP * unit - 8
 	_radar.set_layout(unit, factor)
-	# Keep the aim hint above both weapon rows, including at 140% HUD size.
-	var tray_top := Readouts.INSET.y + (Readouts.WeaponReadout.SLOT.y + 18.0) * factor
-	$BottomLeft.offset_top = -tray_top * unit - 62.0 * factor
+	_position_flight_prompts()
 	# Keep the landing cue just above the battery caption.
 	_sail_chip.offset_right = -38.0 * unit
 	_sail_chip.offset_left = _sail_chip.offset_right - 96.0 * factor
@@ -172,7 +175,22 @@ func apply_preferences() -> void:
 func _ready() -> void:
 	add_to_group("preferences_listener")
 	HUD_STYLE.apply(self)
+	_controls_shortcut.name = "ControlsShortcut"
+	_controls_shortcut.focus_mode = Control.FOCUS_NONE
+	_controls_shortcut.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_controls_shortcut.flat = true
+	for state in ["hover", "pressed", "hover_pressed"]:
+		_controls_shortcut.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	_controls_shortcut.hide()
+	_readouts.add_child(_controls_shortcut)
+	_controls_shortcut.draw.connect(_draw_flight_prompt.bind(_controls_shortcut))
+	_aim_chip.draw.connect(_draw_flight_prompt.bind(_aim_chip))
+	_readouts.weapon_layout_changed.connect(_position_flight_prompts)
+	_connect_controls_shortcut.call_deferred()
 	get_viewport().size_changed.connect(_layout_flight_hud)
+	get_viewport().size_changed.connect(_layout_night_warning)
+	$TopCenter.resized.connect(_layout_night_warning)
+	_night_warning_panel.minimum_size_changed.connect(_layout_night_warning)
 	_upgrade_panel.minimum_size_changed.connect(_layout_upgrade_panel)
 	_upgrade_panel.visibility_changed.connect(_layout_upgrade_panel)
 	_outpost_board.resized.connect(_layout_upgrade_panel)
@@ -272,9 +290,6 @@ func _ready() -> void:
 		var bar := _player.get_node_or_null("PlayerHealthBar") as PlayerHealthBar
 		if bar != null:
 			bar.set_projected(true)
-	if _aim_chip != null:
-		_aim_panel = _make_aim_panel_style()
-		_aim_chip.add_theme_stylebox_override("panel", _aim_panel)
 	if _sail_chip != null:
 		_sail_chip.visible = false
 	_lock_eon_tracker_layout()
@@ -293,12 +308,21 @@ func _connect_weapon_tray() -> void:
 
 func _update_instruments(delta: float) -> void:
 	_readouts.visible = not _player.is_run_ended()
+	if OS.is_debug_build() and _rig and _readouts.visible:
+		_location_timer -= delta
+		if _location_timer <= 0.0:
+			_location_timer = 0.1
+			var terrain := _rig.get_terrain_manager()
+			if terrain:
+				_readouts.set_location(terrain.biome_location(_tracking_position()))
 	# The thruster gets sunlight first. Only the surplus goes to the battery.
-	var solar := _player.is_solar_charging()
-	var charging_battery := solar and _player.get_charge_ratio() >= 1.0
-	_readouts.set_battery(_player.get_battery_ratio(), charging_battery, delta)
+	var target := FlightProjection.ChargeTarget.NONE
+	if _player.is_solar_charging():
+		target = (FlightProjection.ChargeTarget.BATTERY if _player.get_charge_ratio() >= 1.0
+				else FlightProjection.ChargeTarget.BOOST)
+	_readouts.set_battery(_player.get_battery_ratio(), target == FlightProjection.ChargeTarget.BATTERY, delta)
 	if _health != null:
-		_projection.update_flight(_player, _camera, delta, solar and not charging_battery)
+		_projection.update_flight(_player, _camera, delta, target, _readouts.charge_icon_alpha)
 
 
 func _lock_eon_tracker_layout() -> void:
@@ -528,7 +552,21 @@ func _on_night_warning() -> void:
 	if _night_warning_label != null:
 		_night_warning_label.text = NightSurvival.NIGHT_WARNING_TEXT
 	_night_warning_panel.visible = true
+	_layout_night_warning()
 	_night_warning_timer = 3.0
+
+
+func _layout_night_warning() -> void:
+	if not _night_warning_panel.visible:
+		return
+	# Fit one line after the font and HUD scale are known. A wrapping label
+	# can otherwise reserve a full row for every word during its first layout.
+	var panel := _night_warning_panel
+	var screen := get_viewport().get_visible_rect().size
+	panel.reset_size()
+	var fit := minf(1.0, (screen.x - 32.0) / maxf(panel.size.x, 1.0))
+	panel.scale = Vector2.ONE * fit
+	panel.position = Vector2((screen.x - panel.size.x * fit) * 0.5, $TopCenter.get_rect().end.y + 8.0).round()
 
 
 func _clear_night_warning() -> void:
@@ -924,15 +962,88 @@ func _update_landing_feedback() -> void:
 	_sail_label.remove_theme_color_override("font_color")
 
 
+func _connect_controls_shortcut() -> void:
+	var menu := PauseMenu.find_menu(get_tree())
+	if menu != null:
+		_controls_shortcut.pressed.connect(menu.show_controls)
+		_controls_shortcut.show()
+
+
+func _position_flight_prompts() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var unit := minf(screen.x / 1280.0, screen.y / 720.0)
+	var scale_factor := unit * float(GameSettings.preferences.get("hud_size", 100)) / 100.0
+	var button := _controls_shortcut
+	var inset := Readouts.INSET * unit
+	var row_y := screen.y - inset.y
+	if _readouts.weapons_wrap(inset.x, scale_factor):
+		row_y -= Readouts.WeaponReadout.SLOT.y * scale_factor
+	var tray_top := row_y + Readouts.WeaponReadout.ICON_RECT.position.y * scale_factor
+	button.scale = Vector2.ONE * scale_factor
+	button.position = Vector2(inset.x, tray_top - (button.size.y + 6.0) * scale_factor)
+	_aim_chip.scale = button.scale
+	_aim_chip.position = button.position - Vector2(0.0, (PROMPT_HEIGHT + 2.0) * scale_factor)
+
+
+func _draw_flight_prompt(row: Control) -> void:
+	var shortcut := row == _controls_shortcut
+	var keys := _controls_keys if shortcut else _aim_keys
+	var caption := SHORTCUT_CAPTION if shortcut else AIM_CAPTION
+	var active := shortcut and (_controls_shortcut.is_hovered() or _controls_shortcut.is_pressed())
+	var ink := HUD_STYLE.ICE if active else Color("fff1d8e8")
+	var cap := StyleBoxFlat.new()
+	cap.bg_color = Color("12293bef") if active else Color("091426a8")
+	cap.border_color = Color(ink, 0.9 if active else 0.65)
+	cap.set_border_width_all(1)
+	cap.set_corner_radius_all(4)
+	var x := 0.0
+	for i in keys.size():
+		if i > 0:
+			row.draw_line(Vector2(x + 5, 18), Vector2(x + 10, 8), Color(ink, 0.55), 1.0, true)
+			x += KEY_SEPARATOR_WIDTH
+		var width := _key_widths[i]
+		row.draw_style_box(cap, Rect2(x, 3, width, 20))
+		row.draw_string(HUD_STYLE.FONT, Vector2(x, 18), keys[i],
+				HORIZONTAL_ALIGNMENT_CENTER, width, PROMPT_FONT_SIZE, ink,
+				TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
+		x += width
+	var at := Vector2(x + 9.0, 18)
+	row.draw_string_outline(HUD_STYLE.FONT, at, caption, HORIZONTAL_ALIGNMENT_LEFT,
+			-1, PROMPT_FONT_SIZE, 3, Color("09142680"))
+	HUD_STYLE.instrument(row, at, caption, PROMPT_FONT_SIZE, ink)
+
+
+func _prompt_text_width(text: String) -> float:
+	return HUD_STYLE.FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, PROMPT_FONT_SIZE).x
+
+
 func update_input_prompts() -> void:
-	var key := Pad.prompt(&"aim")
-	_aim_chip.get_node("AimRow/AimHint").text = "Hold " + ("right-click" if key == "Right-click" else key)
+	_controls_keys = PackedStringArray([Pad.prompt(&"show_controls", false)])
+	_aim_keys = PackedStringArray([Pad.prompt(&"aim", false)])
+	if Pad.device >= 0 or not Input.get_connected_joypads().is_empty():
+		_controls_keys.append(Pad.prompt(&"show_controls", true))
+		_aim_keys.append(Pad.prompt(&"aim", true))
+	_controls_shortcut.accessibility_name = "Controls  " + " / ".join(_controls_keys)
+	_aim_chip.accessibility_name = "Hold to aim  " + " / ".join(_aim_keys)
+	if _aim_keys[0] == "Right-click":
+		_aim_keys[0] = "RMB"
+	# The two rows share key widths so the captions align even after rebinding.
+	_key_widths.clear()
+	var total := 14.0 + KEY_SEPARATOR_WIDTH * (_controls_keys.size() - 1)
+	for i in _controls_keys.size():
+		var text_width := maxf(_prompt_text_width(_controls_keys[i]), _prompt_text_width(_aim_keys[i]))
+		var width := maxf(30.0, text_width + 12.0)
+		_key_widths.append(width)
+		total += width
+	_controls_shortcut.size = Vector2(total + _prompt_text_width(SHORTCUT_CAPTION), PROMPT_HEIGHT)
+	_aim_chip.size = Vector2(total + _prompt_text_width(AIM_CAPTION), PROMPT_HEIGHT)
+	_controls_shortcut.queue_redraw()
+	_aim_chip.queue_redraw()
+	_position_flight_prompts()
 
 
 func _update_aim_chip(delta: float) -> void:
 	var aiming := _rig != null and _rig.is_weapon_aiming()
-	if _aim_panel != null and aiming != _aim_active:
-		_apply_aim_border(aiming)
 	_aim_hint_left = 0.0 if aiming else maxf(0.0, _aim_hint_left - delta)
 	_aim_chip.visible = _aim_hint_left > 0.0 and _director != null and not _director.has_collected_eon()
 	_aim_active = aiming
@@ -1085,36 +1196,6 @@ func visible_aim_lock_reticle_count() -> int:
 		if marker.visible:
 			n += 1
 	return n
-
-
-func _make_aim_panel_style() -> StyleBoxFlat:
-	var panel := StyleBoxFlat.new()
-	panel.content_margin_left = 12.0
-	panel.content_margin_top = 10.0
-	panel.content_margin_right = 12.0
-	panel.content_margin_bottom = 10.0
-	panel.bg_color = Color("09142798")
-	panel.corner_radius_top_left = 8
-	panel.corner_radius_top_right = 8
-	panel.corner_radius_bottom_right = 8
-	panel.corner_radius_bottom_left = 8
-	_apply_aim_border_to(panel, false)
-	return panel
-
-
-func _apply_aim_border(aiming: bool) -> void:
-	_apply_aim_border_to(_aim_panel, aiming)
-
-
-static func _apply_aim_border_to(panel: StyleBoxFlat, aiming: bool) -> void:
-	if panel == null:
-		return
-	var width := AIM_BORDER_ACTIVE_PX if aiming else AIM_BORDER_IDLE_PX
-	panel.border_width_left = width
-	panel.border_width_top = width
-	panel.border_width_right = width
-	panel.border_width_bottom = width
-	panel.border_color = AIM_BORDER_ACTIVE if aiming else AIM_BORDER_IDLE
 
 
 func _update_upgrades(state: RunUpgradeState) -> void:

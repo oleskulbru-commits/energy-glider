@@ -17,5 +17,6 @@ void fragment() {
 	vec3 stone = mix(vec3(0.155, 0.037, 0.020), vec3(0.56, 0.22, 0.101), layer);
 	ALBEDO = stone * clamp(UV.x, 0.29, 1.1) * (0.47 + 0.88 * erosion);
 	ROUGHNESS = 1.0;
-	FOG = range_fog(mat3(INV_VIEW_MATRIX) * -VIEW, length(VERTEX), rock.y);
+	EMISSION = vec3(0.0);
+	mountain_horizon(mat3(INV_VIEW_MATRIX) * -VIEW, length(VERTEX), ALBEDO, EMISSION);
 }

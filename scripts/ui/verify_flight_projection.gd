@@ -169,30 +169,73 @@ func _verify_energy(hud: GliderHUD, board: GliderPlayer) -> void:
 		"Reduced motion holds the glint at the charge level")
 	gauges.preferences(1.0, false)
 	var readouts := hud._readouts
+	var icon := gauges._charge_icon
+	var corner := readouts._charge_icon
 	readouts.preferences(1.0, false)
-	board._battery = board.BATTERY_MAX * 0.62
+	board._battery = 0.0
+	board._charge = board.CHARGE_MAX * 0.999
+	hud._update_instruments(0.1)
+	_check(gauges._charge == 99 and gauges._mode.is_empty() and not readouts._solar,
+		"Nearly full boost must not signal battery charging early")
 	board._charge = board.CHARGE_MAX
 	hud._update_instruments(0.1)
-	_check(readouts._solar and drive.get_shader_parameter("solar_head") == -1.0,
-		"A full thruster passes solar charging to the battery")
+	_check(gauges._charge == 100 and gauges._mode == "CHARGING" and icon.visible and corner.visible
+			and icon.self_modulate.a == corner.self_modulate.a and readouts._solar
+			and readouts._battery == 0 and drive.get_shader_parameter("solar_head") == -1.0
+			and drive.get_shader_parameter("tint") == gauges.ICE,
+		"Show battery charging beside full boost even before the first bar fills")
+	Input.action_press("brake")
+	var before_brake := corner.self_modulate.a
+	hud._update_instruments(0.1)
+	_check(gauges._mode == "BRAKE" and not icon.visible and readouts._solar
+			and corner.visible and corner.self_modulate.a != before_brake,
+		"Braking hides the rider's icon while the corner battery keeps pulsing")
+	Input.action_release("brake")
+	hud._update_instruments(0.1)
+	_check(icon.visible and icon.self_modulate.a == corner.self_modulate.a,
+		"The rider's icon rejoins the current pulse after braking")
+	cycle.time_normalized = 0.9
+	hud._update_instruments(0.1)
+	_check(gauges._mode.is_empty() and not icon.visible and not corner.visible and not readouts._solar,
+		"Full boost at night is not charging")
+	cycle.time_normalized = 0.2
+	board._battery = board.BATTERY_MAX * 0.62
+	hud._update_instruments(0.1)
+	_check(gauges._mode == "CHARGING" and readouts._solar, "Both indicators return in sunlight")
 	var fill := readouts._battery_fill.material as ShaderMaterial
 	var start: float = fill.get_shader_parameter("pulse_phase")
+	var bright := icon.self_modulate.a
+	var gauge_alpha := gauges.modulate.a
 	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
 	_check(start >= 0.0 and is_equal_approx(fill.get_shader_parameter("pulse_phase"), start + 0.5),
 		"Charging wave advances between percentage changes")
+	_check(icon.visible and icon.self_modulate.a >= 0.8 and icon.self_modulate.a < bright
+			and icon.self_modulate.a == corner.self_modulate.a and gauges.modulate.a == gauge_alpha,
+		"Both charging icons dim together without dimming the gauge")
 	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
-	_check(is_equal_approx(fill.get_shader_parameter("pulse_phase"), start), "Charging wave loops")
+	_check(is_equal_approx(fill.get_shader_parameter("pulse_phase"), start)
+			and is_equal_approx(icon.self_modulate.a, bright) and corner.self_modulate.a == icon.self_modulate.a,
+		"Both icons and the charging wave loop together")
+	gauges.preferences(1.0, true)
 	readouts.preferences(1.0, true)
 	hud._update_instruments(0.5)
-	_check(readouts._solar and fill.get_shader_parameter("pulse_phase") == -1.0,
-		"Reduced motion keeps charging bars steady")
+	_check(readouts._solar and gauges._mode == "CHARGING" and fill.get_shader_parameter("pulse_phase") == -1.0
+			and icon.visible and corner.visible and icon.self_modulate.a == 1.0 and corner.self_modulate.a == 1.0,
+		"Reduced motion keeps both icons and bars steady")
+	gauges.preferences(1.0, false)
 	readouts.preferences(1.0, false)
 	hud._update_instruments(readouts.CHARGE_PULSE_SEC * 0.5)
-	_check(fill.get_shader_parameter("pulse_phase") == 0.5, "Charging wave restarts when motion is enabled")
+	_check(fill.get_shader_parameter("pulse_phase") == 0.5 and icon.self_modulate.a < bright,
+		"Charging wave and icon restart when motion is enabled")
+	board._battery = board.BATTERY_MAX * 0.999
+	hud._update_instruments(0.1)
+	_check(readouts._battery == 99 and gauges._mode == "CHARGING", "Reserve 100% until charging finishes")
 	board._battery = board.BATTERY_MAX
 	hud._update_instruments(0.1)
-	_check(not readouts._solar and drive.get_shader_parameter("solar_head") == -1.0, "Both stores full")
-	_check(fill.get_shader_parameter("pulse_phase") == -1.0, "A full battery stops pulsing immediately")
+	_check(readouts._battery == 100 and not readouts._solar and gauges._mode.is_empty()
+			and drive.get_shader_parameter("solar_head") == -1.0, "Both stores full")
+	_check(fill.get_shader_parameter("pulse_phase") == -1.0 and not icon.visible and not corner.visible,
+		"A full battery stops pulsing immediately")
 	board._day_night = null
 	cycle.free()
 

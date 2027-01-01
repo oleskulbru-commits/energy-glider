@@ -3,6 +3,7 @@ extends SceneTree
 ## godot --headless --max-fps 60 --script res://scripts/test/benchmark_badlands_streaming.gd
 ## Measure terrain work on the CPU independently of combat and rendering.
 ## Use a real frame cap. Accelerated simulation would outrun the workers.
+## Append -- --slow-builds to add 200 ms per worker job on the dense approaches.
 const SCENE := preload("res://scenes/test/badlands_combat_test.tscn")
 const Terrain := preload("res://scripts/test/badlands_combat_terrain.gd")
 
@@ -19,6 +20,8 @@ class Meter extends Terrain:
 	var last_collision_name: StringName
 	var last_end: int
 	var slow_events: Array[String] = []
+	var slow_builds := false
+	var staged_at: Dictionary[Vector2i, int] = {}
 
 	func _get_track_position() -> Vector3:
 		return target
@@ -47,6 +50,8 @@ class Meter extends Terrain:
 
 	func _build_chunk_async(key: Vector2i) -> void:
 		var t := Time.get_ticks_usec()
+		if slow_builds:
+			OS.delay_msec(200)
 		super(key)
 		_record.call_deferred(key, t, Time.get_ticks_usec() - t)
 
@@ -63,12 +68,22 @@ class Meter extends Terrain:
 		last_mesh_key = payload.chunk_key
 		return chunk
 
+	func _stash(key: Vector2i, chunk: Node3D) -> void:
+		if not chunk.visible:
+			staged_at[key] = Time.get_ticks_usec()
+			for child in chunk.get_children():
+				if child is StaticBody3D:
+					assert(child.collision_layer == 0 and child.collision_mask == 0, "Premature terrain collision")
+		super(key, chunk)
+
 	func _finalize_collisions() -> void:
 		if _collision_pending.is_empty():
 			return
 		var entry := _collision_pending[0]
 		var count := _collision_pending.size()
 		var index: int = entry.get("index", 0)
+		if entry.has("ahead") and index == 0:
+			assert(_pending_chunks.get(entry.key) == -1, "Uncollected terrain worker")
 		var t := Time.get_ticks_usec()
 		super()
 		if count != _collision_pending.size() or index != entry.get("index", 0):
@@ -100,12 +115,16 @@ func _wait_for_window(meter: Meter) -> bool:
 				quit(1)
 				return false
 			var chunk: Node3D = meter._active_chunks[key]
-			var body := chunk.get_node("TerrainCollision") as StaticBody3D
-			if not chunk.visible or chunk.get_meta("collision_pending") or body.get_child_count() == 0 \
-					or body.collision_layer != 1 or body.collision_mask != 1:
+			if not chunk.visible or chunk.get_meta("collision_pending") \
+					or chunk.get_node("TerrainCollision").get_child_count() == 0:
 				push_error("Inactive terrain at %s" % key)
 				quit(1)
 				return false
+			for child in chunk.get_children():
+				if child is StaticBody3D and (child.collision_layer != 1 or child.collision_mask != 1):
+					push_error("Inactive collider %s at %s" % [child.name, key])
+					quit(1)
+					return false
 	return true
 
 
@@ -163,6 +182,7 @@ func _run() -> void:
 		meter.collision_us.clear()
 		meter.frame_us.clear()
 		meter.build_us.clear()
+		meter.slow_builds = turn == 1 and OS.get_cmdline_user_args().has("--slow-builds")
 		paused = false
 		# Approach three fresh boundaries at 35 m/s in wall time. Include
 		# any background preparation frames in the main thread timings.
@@ -174,10 +194,22 @@ func _run() -> void:
 				if meter.target.x >= edge:
 					await process_frame
 			var crossing := Time.get_ticks_usec()
+			# Sample the cache before the next frame activates the west column.
+			var window := meter._window()
+			var prepared := 0
+			var last_ready := 0
+			for row in range(window.position.y, window.end.y):
+				var key := Vector2i(window.position.x, row)
+				if meter._recent.has(key) and meter.staged_at.has(key):
+					prepared += 1
+					last_ready = maxi(last_ready, meter.staged_at[key])
 			if not await _wait_for_window(meter):
 				return
 			ride.append(Time.get_ticks_usec() - crossing)
+			print("Prepared ", prepared, "/", window.size.y, " tiles, full strip lead ms ",
+					(crossing - last_ready) / 1000.0 if prepared == window.size.y else 0.0)
 			print("Moving crossing ", step, " ms ", ride[-1] / 1000.0)
+		meter.slow_builds = false
 		_frame_report("Main thread during approach and crossing", meter.frame_us.duplicate())
 		# Abrupt moves give the streamer no advance notice. Then oscillate
 		# across a lateral boundary to exercise cache eviction and reuse.

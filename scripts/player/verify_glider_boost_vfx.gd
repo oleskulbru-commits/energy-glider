@@ -19,6 +19,24 @@ const PHASE_LOOP := GliderBoostVfxScript.Phase.LOOP
 const PHASE_END := GliderBoostVfxScript.Phase.END
 
 
+class Dune extends TerrainManager:
+	var deck := false
+	var probes := 0
+
+	func _ready() -> void:
+		stream_chunks = false
+
+	func sample_height(x: float, _z: float) -> float:
+		probes += 1
+		return 2.0 + 0.25 * x
+
+	func sample_normal(_x: float, _z: float, _epsilon := 1.0) -> Vector3:
+		return Vector3(-0.25, 1.0, 0.0).normalized()
+
+	func on_home_deck(_point: Vector3) -> bool:
+		return deck
+
+
 func _fail_unless(condition: bool, message: String) -> void:
 	if not condition:
 		push_error(message)
@@ -71,27 +89,95 @@ func _assert_flame_transitions(vfx: GliderBoostVfxScript) -> void:
 	other.free()
 
 	# Step a tap and immediate re-boost without relying on the monitor refresh rate.
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	GameSettings.preferences.reduced = false
 	vfx.debug_simulate_boost_only()
-	vfx._process(0.18)
+	vfx._process(0.09)
 	var drive: Vector4 = material.get_shader_parameter(&"drive")
-	_fail_unless(drive.x < 1.0 and drive.y > 0.9, "Ignition should pulse while the flame extends")
-	vfx.debug_simulate_boost_release()
-	vfx._process(0.24)
+	_fail_unless(drive.x > 0.8 and drive.x < 1.0 and drive.y > 0.9, "Ignition should surge in the first 100 ms")
+	_fail_unless(is_equal_approx(material.get_shader_parameter(&"instability"), 1.0),
+		"Full effects should enable the sustained pressure waves")
+	vfx._process(0.22)
 	drive = material.get_shader_parameter(&"drive")
-	_fail_unless(flame.visible and drive.x < 0.5 and drive.y == 0.0, "Release should retract the flame")
+	_fail_unless(drive.x == 1.0 and drive.y == 0.0 and drive.z == 1.0, "Boost should settle at full power")
+	vfx.debug_simulate_boost_release()
+	vfx._process(0.09)
+	drive = material.get_shader_parameter(&"drive")
+	_fail_unless(flame.visible and drive.x < 0.5 and drive.y == 0.0 and drive.z > 0.0 and drive.z < 1.0,
+		"Release should retract the flame and fade the light together")
 	vfx.debug_simulate_boost_only()
 	vfx._process(0.01)
 	_fail_unless(vfx.get_phase() == PHASE_START and vfx.get_frame_index() == 0,
 		"A rapid re-boost should restart the ignition clip")
+	var tap: Vector4 = material.get_shader_parameter(&"drive")
 	vfx.debug_simulate_boost_release()
-	vfx._process(0.4)
+	vfx._process(0.03)
+	drive = material.get_shader_parameter(&"drive")
+	_fail_unless(drive.x <= tap.x, "A tap should never jump to full extension on release")
+	vfx._process(0.15)
 	_fail_unless(not flame.visible and vfx.get_phase() == PHASE_OFF,
 		"The flame should stop drawing when the end clip finishes")
 	vfx._process(vfx.fade_out_duration)
 	_assert_boost_lights_hidden(vfx)
+	GameSettings.preferences.reduced = true
+	vfx.debug_simulate_boost_only()
+	vfx._process(0.09)
+	drive = material.get_shader_parameter(&"drive")
+	_fail_unless(is_equal_approx(drive.y, 0.25), "Reduced effects should soften the ignition pulse")
+	vfx._process(0.30)
+	_fail_unless(vfx.get_phase() == PHASE_LOOP and is_equal_approx(
+		material.get_shader_parameter(&"instability"), 0.25), "Reduced effects should also soften sustained boost")
+	vfx.debug_simulate_boost_release()
+	vfx._process(vfx.fade_out_duration)
+	GameSettings.preferences.reduced = reduced
 
 
-func _assert_rear_view(flame: MeshInstance3D) -> void:
+func _assert_boost_dust() -> void:
+	var dune := Dune.new()
+	root.add_child(dune)
+	var player := preload("res://scenes/player/glider.tscn").instantiate() as GliderPlayer
+	var controls := GliderInput.new()
+	controls.name = "GliderInput"
+	player.add_child(controls)
+	player.terrain_manager_path = dune.get_path()
+	root.add_child(player)
+	player._yaw = PI * 0.5
+	var dust := player.get_node("HoverDust") as HoverDust
+	var wave := dust._boost_wave
+	var start := player.global_position
+	dune.probes = 0
+	dust._physics_process(1.0 / 60.0)
+	var cruise_probes := dune.probes
+	dune.probes = 0
+	player.boost_engaged.emit()
+	dust._physics_process(1.0 / 60.0)
+	_fail_unless(wave.visible and not dust._jump_wave.visible, "Low boost should kick up a single fan")
+	_fail_unless(dune.probes == cruise_probes, "Boost should reuse the spray contact")
+	var origin := wave.global_position
+	_fail_unless(origin.x < -0.8 and is_equal_approx(origin.y, 2.0 + 0.25 * origin.x),
+		"Boost dust should start behind the board on the sloping surface")
+	for i in wave.multimesh.visible_instance_count:
+		_fail_unless(wave._spokes[i].r < 0.0, "All boost dust should travel away from the nozzle")
+	player.global_position += Vector3(3, 5, 0)
+	dust._physics_process(0.1)
+	_fail_unless(wave.visible and wave.global_position.is_equal_approx(origin), "Dust should stay at takeoff")
+	dust._physics_process(0.3)
+	_fail_unless(not wave.visible, "Boost dust should clear within 400 ms")
+	player.boost_engaged.emit()
+	dust._physics_process(1.0 / 60.0)
+	_fail_unless(not wave.visible, "An airborne boost should not raise dust")
+	player.global_position = start
+	dust._physics_process(1.0 / 60.0)
+	_fail_unless(not wave.visible, "An airborne boost should not replay on landing")
+	dune.deck = true
+	player.boost_engaged.emit()
+	dust._physics_process(1.0 / 60.0)
+	_fail_unless(not wave.visible, "The hangar deck should stay clean")
+	player.free()
+	dune.free()
+
+
+func _assert_flame_views(flame: MeshInstance3D, heat: MeshInstance3D) -> void:
 	# Isolate the flame so the bright nozzle orb cannot hide a missing plume.
 	var view := SubViewport.new()
 	view.size = Vector2i(160, 160)
@@ -119,6 +205,28 @@ func _assert_rear_view(flame: MeshInstance3D) -> void:
 			for x in range(60, 100):
 				lit += int(image.get_pixel(x, y).r > 0.35)
 		_fail_unless(lit >= 48, "End-on boost disappeared at %.1f m (%d lit pixels)" % [distance_m, lit])
+
+	# From the side, a plate at the nozzle's 48 mm bore radius must
+	# occlude the hot core. The jet should emerge beyond its upper edge.
+	var wall := MeshInstance3D.new()
+	var plate := QuadMesh.new()
+	plate.size = Vector2(0.16, 0.09)
+	wall.mesh = plate
+	wall.position = Vector3(0.0, 0.045, 0.048)
+	view.add_child(wall)
+	camera.position = Vector3(0.0, 0.07, 1.2)
+	camera.rotation = Vector3.ZERO
+	camera.fov = 8.0
+	for source: MeshInstance3D in [heat, flame]:
+		var mat := source.material_override.duplicate() as ShaderMaterial
+		mat.set_shader_parameter(&"drive", Vector4(1.0, 1.0, 1.0, 0.1))
+		probe.mesh = source.mesh
+		probe.material_override = mat
+		await RenderingServer.frame_post_draw
+		var image := view.get_texture().get_image()
+		_fail_unless(image.get_pixel(80, 32).r > 0.2, "%s missing at nozzle exit" % source.name)
+		for y in range(70, 130, 4):
+			_fail_unless(image.get_pixel(80, y).r < 0.05, "%s leaking through housing" % source.name)
 	view.queue_free()
 
 
@@ -216,6 +324,7 @@ func _assert_torus_matches_orb(thruster_vfx: GliderThrusterVfxScript, orb: MeshI
 
 func _run_tests() -> void:
 	await process_frame
+	_assert_boost_dust()
 
 	var skin: Node3D = GliderSkinScene.instantiate()
 	root.add_child(skin)
@@ -351,7 +460,7 @@ func _run_tests() -> void:
 		"LOOP sequence should keep advancing textures"
 	)
 	if DisplayServer.get_name() != "headless":
-		await _assert_rear_view(mesh)
+		await _assert_flame_views(mesh, orb.get_node("NozzleHeat"))
 
 	vfx.debug_simulate_boost_release()
 	await process_frame

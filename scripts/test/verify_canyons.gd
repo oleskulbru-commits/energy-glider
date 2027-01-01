@@ -57,6 +57,7 @@ func _verify_course() -> void:
 		layouts[Vector2i(plan.route_z(590), plan.route_z(1590))] = true
 		_check_course(plan)
 		if s == Plan.TEST_SEEDS.front():
+			_check_bank_lighting()
 			await _check_controls()
 			await _check_streaming()
 		# Preserve the terrain-only crossing test, including its strict
@@ -165,6 +166,77 @@ func _check_materials() -> void:
 			var image := tile.get_image() if tile else null
 			_check(image != null and image.get_size() == size and image.get_format() == Image.FORMAT_RGBA8
 					and image.get_mipmap_count() == 8, "Incorrect scan dimensions, packing or mipmaps for " + key)
+
+
+func _check_bank_lighting() -> void:
+	var bake := Sandbox.CanyonTerrain.BANKS
+	var terrain := course._manager
+	var source := Detail.new()
+	_check(terrain._stone.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0] == bake.talus,
+			"Loose stones lost their lighting")
+	_check(bake.transfer.size() == Detail.ROOF and bake.coverage.size() == Detail.ROOF
+			and bake.bounds.size() == Detail.ROOF, "Incomplete bank bake")
+	for id in Detail.ROOF:
+		var material := terrain._cliff_surface if id >= Detail.FIRST else terrain._rock_material
+		var mesh := terrain._rocks.mesh_for(id, material)
+		var lit := mesh.surface_get_arrays(0)
+		var raw := source.mesh_for(id, null).surface_get_arrays(0)
+		for channel in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_INDEX, Mesh.ARRAY_TEX_UV]:
+			_check(lit[channel] == raw[channel], "Lighting changed rock %d geometry or UVs" % id)
+		_check(lit[Mesh.ARRAY_CUSTOM0] == bake.transfer[id] and bake.transfer[id].size() == 4 * mesh.surface_get_array_len(0),
+				"Stale bank transfer for rock %d" % id)
+		_check(bake.coverage[id].size() == bake.SIDE * bake.SIDE, "Missing contact grid for rock %d" % id)
+
+	# Check the direction of the traced transfer, not just its byte count.
+	var ledge := source.mesh_for(Detail.OVERHANG, null).surface_get_arrays(0)
+	var light: PackedByteArray = bake.transfer[Detail.OVERHANG]
+	var return_light := 0
+	var sky_light := 0
+	for i in ledge[Mesh.ARRAY_VERTEX].size():
+		if ledge[Mesh.ARRAY_VERTEX][i].y < 20.0:
+			continue
+		var up: float = ledge[Mesh.ARRAY_NORMAL][i].y
+		var sky_minus_sand := light[4 * i] - light[4 * i + 1]
+		if up < -0.5:
+			return_light -= sky_minus_sand
+		elif up > 0.5:
+			sky_light += sky_minus_sand
+	_check(return_light > 0 and sky_light > 0, "Expected sky on top and sand bounce under the ledge")
+
+	# Put a rotated ledge and a suspended copy on the same 4 m grid.
+	var grid := PackedVector3Array()
+	for row in 65:
+		for col in 65:
+			grid.append(Vector3(4 * col - 128, 0, 4 * row - 128))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = grid
+	var pose := Transform3D(Basis(Vector3.UP, 0.72), Vector3(-48, 0, 0))
+	bake.stamp(arrays, {Detail.OVERHANG: [pose, pose.translated(Vector3(96, 45, 0))]})
+	var shade: PackedByteArray = arrays[Mesh.ARRAY_CUSTOM0]
+	_check(shade[(32 * 65 + 20) * 4 + 1] > 128, "No contact shade beneath the ledge")
+	_check(shade[(32 * 65 + 32) * 4 + 1] == 0 and shade[(32 * 65 + 44) * 4 + 1] == 0,
+			"Bank shade leaked onto the route or below a floating shelf")
+	var lanes := PackedVector2Array()
+	lanes.resize(grid.size())
+	# Translating the whole wash up a climb must preserve the contact patch.
+	var raised := arrays.duplicate()
+	var shift := Vector3.UP * 68.0
+	raised[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, shift) * grid
+	var grade := PackedVector2Array()
+	grade.resize(grid.size())
+	grade.fill(Vector2(shift.y, 0))
+	raised[Mesh.ARRAY_TEX_UV] = grade
+	lanes.fill(Vector2(-200, 200))
+	raised[Mesh.ARRAY_TEX_UV2] = lanes
+	bake.stamp(raised, {Detail.OVERHANG: [pose.translated(shift)]})
+	_check(raised[Mesh.ARRAY_CUSTOM0] == shade, "Bank contact changed on the high approach")
+	lanes.fill(Vector2(-8, 8))
+	arrays[Mesh.ARRAY_TEX_UV2] = lanes
+	bake.stamp(arrays, {Detail.OVERHANG: [pose]})
+	shade = arrays[Mesh.ARRAY_CUSTOM0]
+	for row in [30, 34]:
+		_check(shade[(row * 65 + 20) * 4 + 1] == 0, "Contact shade obscured a riding line")
 
 
 func _check_gravel(plan: Plan) -> void:
@@ -310,6 +382,13 @@ func _check_wall(west: float, side: float) -> void:
 			steepest = slope
 	var ray := PhysicsRayQueryParameters3D.create(point + Vector3.UP, point + Vector3.DOWN, 1)
 	var hit := space.intersect_ray(ray)
+	# A projecting rock can be in front of this exact grid triangle (8632).
+	# Verify its ownership and still check the original surface underneath.
+	if not hit.is_empty() and hit.collider.name == &"BankCollision":
+		_check(hit.collider.is_in_group(&"canyon_solid") and hit.position.y >= point.y,
+				"Invalid bank in front of the cliff at %s" % point)
+		ray.exclude = [hit.rid]
+		hit = space.intersect_ray(ray)
 	_check(steepest > 1.0 and not hit.is_empty() and hit.position.distance_to(point) < 0.02,
 			"Cliff collision disagrees with board probe at %s" % point)
 

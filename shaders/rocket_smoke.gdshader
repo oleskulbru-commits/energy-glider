@@ -3,7 +3,7 @@ render_mode blend_mix, cull_disabled, depth_draw_never, skip_vertex_transform, s
 
 #include "res://shaders/vfx_pixels.gdshaderinc"
 #include "res://shaders/vfx_intensity.gdshaderinc"
-uniform sampler2D noise_map : repeat_enable, filter_nearest;
+#include "res://shaders/smoke_billows.gdshaderinc"
 varying flat vec2 sprite_size;
 uniform sampler2D depth_map : hint_depth_texture, repeat_disable, filter_nearest;
 uniform float life;
@@ -16,6 +16,9 @@ varying flat float age;
 varying flat float opacity;
 varying flat vec2 scroll;
 varying flat float heat;
+
+// At most half an 8-bit alpha step per layer, even on a screen-sized puff.
+const float TRAIL_EDGE_ALPHA = 0.5 / 255.0;
 
 // Each adjacent pair gradually hands its opacity to one member. The losing
 // quad collapses before rasterization. Stable IDs keep this independent of
@@ -142,34 +145,36 @@ void fragment() {
 	if (r2 >= 1.0) {
 		discard;
 	}
-	vec2 flow = scroll + p * 0.115;
-	float curl = texture(noise_map, flow).r - 0.5;
-	vec2 warped = flow * 2.2 + vec2(curl, -curl) * 0.11 + vec2(0.0, age * 0.064);
-	float folds = texture(noise_map, warped).r;
-	float detail = texture(noise_map, warped * 3.3).r;
-	float density = clamp(0.52 + curl * 0.85 + (folds - 0.5) * 0.56 + (detail - 0.5) * 0.32, 0.0, 1.0);
+	vec2 billow = smoke_billow(p, scroll, age * 0.064);
+	float density = billow.x;
 	if (!impact && !drone) {
 		density = mix(density, 0.5, 0.18 * smoothstep(0.3, 2.0, age));
 	}
-	float mask = 1.0 - smoothstep(0.08, 0.96, r2 + (0.5 - density) * 0.63);
-	mask *= 1.0 - smoothstep(0.78, 1.0, r2);
+	float mask = smoke_mask(r2, density);
 	float depth = textureLod(depth_map, SCREEN_UV, 0.0).r;
 	vec4 surface = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float gap = VERTEX.z - surface.z / max(surface.w, 0.00001);
+	float body = mix(0.32, 1.0, smoothstep(0.08, 0.72, density));
+	ALPHA = opacity * mask * body * smoothstep(0.0, 0.86, gap);
+	// Overlapping wisps otherwise run Forward+ lighting and shadows on every
+	// layer. Keep hot exhaust intact and let the cutoff fade with each puff.
+	float cutoff = impact ? 0.003 : 0.0;
+	if (!impact && !drone && heat == 0.0) {
+		cutoff = min(TRAIL_EDGE_ALPHA, opacity * 0.125);
+	}
+	if (ALPHA <= cutoff) {
+		discard;
+	}
 	// Shade the dense interior with soot and leave the upper curls sunlit.
-	float shade = clamp(0.54 - 0.32 * p.y - 0.56 * (density - 0.5) + 0.45 * (folds - 0.5), 0.0, 1.0);
-	NORMAL = normalize(vec3(p.x, -p.y + (folds - 0.5) * 0.7, 0.65));
+	float fold = billow.y - 0.5;
+	float shade = clamp(0.54 - 0.32 * p.y - 0.40 * (density - 0.5) + 0.24 * fold, 0.0, 1.0);
+	NORMAL = normalize(vec3(p.x, -p.y + fold * 0.35, 0.65));
 	ALBEDO = mix(vec3(0.042, 0.038, 0.036), vec3(0.295, 0.29, 0.275), shade);
 	if (impact) {
 		ALBEDO *= 0.40;
 	}
 	vec3 glow = drone ? vec3(0.085, 0.49, 1.8) : vec3(1.14, 0.27, 0.045);
 	EMISSION = glow * heat * mask * (1.2 - density);
-	ALPHA = opacity * mask * smoothstep(0.06, 0.72, density) * smoothstep(0.0, 0.86, gap);
-	// Empty parts of a puff do not need the Forward+ light loop.
-	if (ALPHA <= (impact ? 0.003 : 0.0)) {
-		discard;
-	}
 }
 
 void light() {

@@ -10,6 +10,8 @@ const PEAK := 1.00
 
 # The tapered flame is calibrated for a single additive surface.
 const BOOST_EXHAUST := PEAK
+const GLIDER_JUMP_JETS := 0.25
+const GLIDER_JUMP_DUST := 0.50
 
 
 static func exhaust_material(source: StandardMaterial3D, gain: float) -> StandardMaterial3D:

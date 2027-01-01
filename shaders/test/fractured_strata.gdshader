@@ -4,6 +4,7 @@ shader_type spatial;
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
 #include "res://shaders/test/fractured_haze.gdshaderinc"
+#include "res://shaders/test/fractured_light.gdshaderinc"
 #include "res://shaders/test/fractured_beds.gdshaderinc"
 
 uniform sampler2D sand : source_color, repeat_enable, filter_nearest_mipmap;
@@ -12,12 +13,31 @@ uniform sampler2D plate_color : source_color, repeat_enable, filter_nearest_mipm
 uniform sampler2D plate_surface : repeat_enable, filter_nearest_mipmap;
 uniform vec4 sand_tint : source_color;
 uniform bool weathered_beds = false;
+uniform vec4 formation_light[12];
 varying vec3 p;
 varying vec3 surface_normal;
+varying vec4 indirect;
+
+vec4 formation_transfer(int row, float open, float foot) {
+	vec4 crown = mix(formation_light[row], formation_light[row + 3], open);
+	vec4 root = mix(formation_light[row + 6], formation_light[row + 9], open);
+	return mix(crown, root, foot);
+}
 
 void vertex() {
 	p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	surface_normal = MODEL_NORMAL_MATRIX * NORMAL;
+	// Site meshes are unique. Interpolate the traced seams and exposed
+	// beds by normal, recess and relative height above the local plate.
+	vec3 n = normalize(surface_normal);
+	float fresh = step(0.5, UV.y);
+	float foot = 4.0 * (UV.y - fresh);
+	UV.y = fresh;
+	float open = smoothstep(0.40, 1.04, UV.x);
+	vec4 side = formation_transfer(1, open, foot);
+	vec4 end = formation_transfer(n.y < 0.0 ? 0 : 2, open, foot);
+	vec4 transfer = mix(side, end, smoothstep(0.0, n.y < 0.0 ? 0.72 : 0.90, abs(n.y)));
+	indirect = fault_light(transfer, n);
 }
 
 void fragment() {
@@ -63,7 +83,10 @@ void fragment() {
 		stone.roughness = mix(stone.roughness, mix(cap.b, 0.96, dust), top);
 	}
 	// UV.x follows the recess under each lip and the joints between blocks.
-	ALBEDO = stone.albedo * mix(1.0, clamp(UV.x, 0.28, 1.18), 0.87);
+	ALBEDO = stone.albedo * mix(1.0, clamp(UV.x, 0.28, 1.18), 0.71);
+	AO = indirect.a;
+	ALBEDO *= vec3(0.81, 0.91, 1.03) * mix(0.62, 1.0, AO);
+	EMISSION = ALBEDO * indirect.rgb;
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, stone.relief * 0.89);
 	ROUGHNESS = stone.roughness;
 	SPECULAR = 0.16;

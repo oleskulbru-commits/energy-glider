@@ -5,6 +5,7 @@ extends Node
 ## the weapon picker from the title screen into the game viewport.
 signal cue_started(cue: StringName, bus: StringName)
 
+const Pad := preload("res://scripts/input/controller_input.gd")
 const DIR := "res://assets/audio/ui/"
 const CLIPS := {
 	&"focus": preload(DIR + "focus.wav"),
@@ -47,24 +48,25 @@ func _player(label: String) -> AudioStreamPlayer:
 
 func watch(button: BaseButton, pressed_cue: StringName = &"") -> void:
 	button.mouse_entered.connect(_focus.bind(button))
-	button.focus_entered.connect(_keyboard_focus.bind(button))
+	button.focus_entered.connect(navigation_focus.bind(button))
 	if pressed_cue != &"":
 		button.pressed.connect(play.bind(pressed_cue))
 
 
-func _keyboard_focus(button: BaseButton) -> void:
+func navigation_focus(control: Control) -> void:
 	# Opening a menu, clicking and restoring a previous selection also grab focus.
 	for action in NAVIGATION:
 		if Input.is_action_pressed(action):
-			_focus(button)
+			_focus(control, Pad.device >= 0)
 			return
 
 
-func _focus(button: BaseButton) -> void:
-	if button.disabled or not button.is_visible_in_tree() or not button.can_process():
+func _focus(control: Control, pad_step := false) -> void:
+	if (control is BaseButton and control.disabled) or not control.is_visible_in_tree() or not control.can_process():
 		return
 	var now := Time.get_ticks_msec()
-	if now < _next_focus_ms:
+	# Each D-pad step should sound even when two taps fall inside the mouse hover cooldown.
+	if not pad_step and now < _next_focus_ms:
 		return
 	_next_focus_ms = now + FOCUS_INTERVAL_MS
 	_start(_tick, &"focus")

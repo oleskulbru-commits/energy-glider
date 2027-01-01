@@ -15,8 +15,8 @@ const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_con
 
 enum State { GROUNDED, GLIDING }
 
-# Steering — A/D yaw the nose; boost turns a little slower. Q/E strafe.
-# Air yaw, grip, and strafe are AIR_STEER_SCALE of the ground rates.
+# A/D or the left stick turn the nose. Boost turns a little slower.
+# Air yaw and grip are AIR_STEER_SCALE of the ground rates.
 const SAIL_TURN_RATE := 1.05
 const BOOST_TURN_RATE := 0.79
 const TURN_RESPONSE := 3.0
@@ -26,7 +26,6 @@ const AIR_STEER_SCALE := 0.50
 const MIN_STEER_SPEED := 0.5
 const YAW_DAMPING := 3.2
 const MAX_YAW_VELOCITY := 1.8
-const STRAFE_ACCEL := 14.0
 ## Broadside heading change in degrees. The existing contact impulse supplies the skid.
 const HIT_YAW_DEG := 3.5
 const CHARGER_YAW_DEG := 9.5
@@ -39,7 +38,6 @@ static func steering_mul(bonus: float) -> float:
 
 # Visual / terrain
 const BANK_ANGLE := 42.0
-const STRAFE_BANK_ANGLE := 8.0
 ## Seconds to reach full bank while steering (shorter = snappier turn-in).
 const BANK_XFADE_IN_DURATION := 1.35
 ## Seconds to return toward level after releasing steer (longer = softer ease-out).
@@ -141,6 +139,8 @@ signal jumped
 signal landed(approach_speed: float)
 signal ground_contact(inward_speed: float, sliding_speed: float)
 signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+## A nonzero impact is the initial blow. Sliding can continue across many ticks.
+signal wall_contact(point: Vector3, normal: Vector3, impact: float, slide: Vector3, steel: bool)
 
 var _tower_impact_cooldown := 0.0
 
@@ -387,7 +387,6 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_apply_pending_knockback(state)
 	if _state == State.GLIDING:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
-	_apply_strafe(state, delta)
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
 
 
@@ -410,33 +409,6 @@ func _check_tower_impact(state: PhysicsDirectBodyState3D) -> void:
 	if best >= 0:
 		_tower_impact_cooldown = 0.22
 		tower_impact.emit(state.get_contact_collider_position(best), state.get_contact_local_normal(best), speed)
-
-
-func _apply_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
-	if _input == null:
-		return
-	var strafe := _input.get_strafe()
-	if absf(strafe) <= 0.01:
-		return
-	var air := _state == State.GLIDING
-	var axis := Vector3.UP if air else _ground_normal
-	var nose := _flat_yaw_forward()
-	if not air:
-		var slid := nose.slide(axis)
-		if slid.length_squared() > 0.0001:
-			nose = slid.normalized()
-	var right := axis.cross(nose)
-	if right.length_squared() < 0.0001:
-		return
-	var scale := AIR_STEER_SCALE if air else 1.0
-	var slip := right.normalized() * strafe * STRAFE_ACCEL * scale * delta
-	var vel := state.linear_velocity
-	if air:
-		vel.x += slip.x
-		vel.z += slip.z
-	else:
-		vel += slip.slide(axis)
-	state.linear_velocity = vel
 
 
 func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_before: float) -> void:
@@ -1289,11 +1261,13 @@ func _play_touchdown_juice(approach: float, heavy: bool) -> void:
 		_impact_dust.visible = true
 		_impact_dust.restart()
 		_impact_dust.emitting = true
-	if not heavy:
-		return
-	if _landing_wave and _terrain_manager and not deck:
-		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw)
-	if _contact_sparks != null:
+	# A flat landing can sound heavy without incurring an uphill speed penalty.
+	var hard_impact := approach >= GliderPhysicsScript.CONTACT_DAMAGE_SPEED_SOFT
+	if (heavy or hard_impact) and _landing_wave and _terrain_manager and not deck:
+		var support_y := _get_ground_y(global_position.x, global_position.z)
+		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw,
+				support_y, _smoothed_center_normal)
+	if heavy and _contact_sparks != null:
 		_contact_sparks.restart()
 		_contact_sparks.emitting = true
 
@@ -1445,26 +1419,14 @@ func _update_visual_tilt(delta: float) -> void:
 		return
 
 	var steer_axis := get_steer_axis()
-	var strafe_axis := get_strafe_axis()
 	var steering := absf(steer_axis) > 0.01
-	var strafing := absf(strafe_axis) > 0.01
-	var bank_angle := BANK_ANGLE
-	var raw_bank := 0.0
-	if steering:
-		raw_bank = clampf(steer_axis, -1.0, 1.0)
-	elif strafing:
-		raw_bank = -clampf(strafe_axis, -1.0, 1.0)
-		bank_angle = STRAFE_BANK_ANGLE
-	else:
-		raw_bank = (
-			clampf(-_yaw_velocity / MAX_YAW_VELOCITY, -1.0, 1.0) * BANK_RELEASE_BLEND
-		)
-	var bank_xfade := BANK_XFADE_IN_DURATION if (steering or strafing) else BANK_XFADE_OUT_DURATION
+	var raw_bank := steer_axis if steering else clampf(-_yaw_velocity / MAX_YAW_VELOCITY, -1.0, 1.0) * BANK_RELEASE_BLEND
+	var bank_xfade := BANK_XFADE_IN_DURATION if steering else BANK_XFADE_OUT_DURATION
 	var command_rate := 2.0 / maxf(bank_xfade, 0.0001)
 	_bank_command = move_toward(_bank_command, raw_bank, command_rate * delta)
-	var follow_rate := command_rate * (1.15 if (steering or strafing) else 0.85)
+	var follow_rate := command_rate * (1.15 if steering else 0.85)
 	_smoothed_bank = move_toward(_smoothed_bank, _bank_command, follow_rate * delta)
-	var bank := _smoothed_bank * deg_to_rad(bank_angle)
+	var bank := _smoothed_bank * deg_to_rad(BANK_ANGLE)
 	if _state == State.GROUNDED and (_input == null or not _input.is_steering()):
 		var travel := _travel_direction()
 		var travel_flat := Vector3(travel.x, 0.0, travel.z)
@@ -1548,7 +1510,6 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.coast_blend = _coast_blend()
 	ctx.hover_at_rest = _is_hover_at_rest()
 	ctx.steering = _input != null and _input.is_steering()
-	ctx.strafe = _input.get_strafe() if _input != null else 0.0
 	if _state == State.GLIDING:
 		ctx.air_gravity_scale = smoothstep(
 			0.0,
@@ -1699,9 +1660,8 @@ func _clear_landing_feedback() -> void:
 func _update_landing_feedback(delta: float) -> void:
 	if _landing_feedback_timer > 0.0:
 		_landing_feedback_timer = maxf(_landing_feedback_timer - delta, 0.0)
-		if _landing_wave and _landing_wave.visible:
-			var progress := 1.0 - _landing_feedback_timer / LANDING_FEEDBACK_DURATION
-			_landing_wave.set_age(progress * LandingSandWave.IMPACT_SEC)
+	if _landing_wave and _landing_wave.visible:
+		_landing_wave.advance(delta)
 	if _landing_stabilize_timer > 0.0:
 		_landing_stabilize_timer = maxf(_landing_stabilize_timer - delta, 0.0)
 	if _grounded_lock_timer > 0.0:
@@ -1860,12 +1820,6 @@ func get_steer_axis() -> float:
 	return clampf(_input.get_steer(), -1.0, 1.0)
 
 
-func get_strafe_axis() -> float:
-	if _input == null:
-		return 0.0
-	return clampf(_input.get_strafe(), -1.0, 1.0)
-
-
 func get_anim_steer() -> float:
 	return get_steer_axis()
 
@@ -1990,13 +1944,12 @@ func _reset_animation_controllers() -> void:
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	_hit_recovery = 0.0
 	_pending_knockback = Vector3.ZERO
+	if _landing_wave:
+		_landing_wave.hide()
 	if _rider_motion != null:
 		_rider_motion.reset()
 	if _head_look != null:
 		_head_look.reset()
-	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
-	if sand != null:
-		sand.reset_wind()
 	_tower_impact_cooldown = 0.0
 	_yaw = yaw
 	_yaw_velocity = 0.0
@@ -2007,6 +1960,10 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	angular_velocity = Vector3.ZERO
 	var xf := Transform3D(Basis.from_euler(Vector3(0.0, yaw, 0.0)), world_pos)
 	global_transform = xf
+	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
+	if sand != null and sand.is_node_ready():
+		sand.reset_wind()
+		sand.update_bounce(true)
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xf)
 	PhysicsServer3D.body_set_state(
 		get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO
@@ -2049,6 +2006,14 @@ func get_raw_clearance() -> float:
 
 
 func get_smoothed_clearance() -> float:
+	return _smoothed_clearance
+
+
+func get_bounce_clearance(teleported: bool) -> float:
+	if teleported and _terrain_manager:
+		# Both the smoothed probe and the cached support plane belong to the old position.
+		var p := global_position
+		return p.y - BOARD_BOTTOM_OFFSET - _terrain_manager.sample_height(p.x, p.z)
 	return _smoothed_clearance
 
 
