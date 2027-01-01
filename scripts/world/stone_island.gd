@@ -12,6 +12,7 @@ var outline := PackedVector2Array()
 var slopes: Array[Vector2] = []
 var walls := PackedVector3Array()
 var elapsed := -1.0
+var sinking_transfer := false
 const SINK_DELAY := 0.65
 var shaking_stone: MeshInstance3D
 
@@ -34,10 +35,11 @@ func normal(point: Vector2) -> Vector3:
 	var g := slopes[_sector(point-center)]
 	return Vector3(-g.x,1,-g.y).normalized()
 
-func configure(terrain: TerrainManager, at: Vector2, axis: Vector2, deck: float, style: Kind, stone: Material, rng: RandomNumberGenerator) -> void:
+func configure(terrain: TerrainManager, at: Vector2, axis: Vector2, deck: float, style: Kind, stone: Material, rng: RandomNumberGenerator, transfer := false) -> void:
 	ground = terrain
 	center = at
 	kind = style
+	sinking_transfer = transfer and kind==Kind.SINKING
 	grade = deck-1.5
 	position = Vector3(at.x,BOTTOM,at.y)
 	material_override = stone
@@ -50,13 +52,20 @@ func configure(terrain: TerrainManager, at: Vector2, axis: Vector2, deck: float,
 	var lifts := [2.5,-1.8,1.3]
 	for i in SIDES:
 		var g := Vector2.ZERO
-		if kind==Kind.TILTED:
+		if sinking_transfer:
+			# Keep the receiving edge low and give the outgoing jump a little lift.
+			g = axis*0.025
+		elif kind==Kind.TILTED:
 			g = axis*0.19
 		elif kind==Kind.FRACTURED:
 			var k := floori(i/5.0)
 			var a := outline[k*5]
 			var b := outline[((k+1)%3)*5]
 			g = (a.orthogonal()*lifts[(k+1)%3]-b.orthogonal()*lifts[k])/b.cross(a)
+			# Consecutive jumps need a low receiving edge and a rising takeoff
+			# even when the world-space fracture points downhill.
+			if transfer:
+				g = g*0.2+axis*0.025
 		slopes.append(g)
 		var u := outline[i]
 		var v := outline[(i+1)%SIDES]
@@ -136,7 +145,12 @@ func advance(rider: GliderPlayer,delta: float) -> float:
 		elapsed = 0
 	elapsed += delta
 	var t := maxf(0,elapsed-SINK_DELAY)
-	position.y = maxf(BOTTOM,grade-t*6.0)
+	# Give riders time to cross the plate before the full plunge.
+	var drop := t*6.0
+	if sinking_transfer:
+		var slow := minf(t,2.0)
+		drop = slow*0.35+6.0*(t-slow)
+	position.y = minf(position.y,maxf(BOTTOM,grade-drop))
 	var strength := smoothstep(0,0.18,t)*smoothstep(BOTTOM,BOTTOM+2,position.y)
 	shaking_stone.position = Vector3(
 		0.075*sin(t*39)+0.035*sin(t*67),

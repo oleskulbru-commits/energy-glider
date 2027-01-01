@@ -81,7 +81,7 @@ func _verify_toggle_checkmark_from_signal() -> void:
 	menu.open()
 	var picker := menu._tower_picker
 	_fail_unless(picker.get_selected_id() == 0, "Normal start should be the default")
-	_fail_unless(picker.item_count == LevelRunGenerator.SEGMENT_COUNT + 15, "Include all towers and Causeway layouts")
+	_fail_unless(picker.item_count == LevelRunGenerator.SEGMENT_COUNT + 41, "Include all towers and Causeway layouts")
 	_fail_unless(picker.get_item_id(1) == GodModeMenu.CAUSEWAY_START, "Causeway shortcut")
 	picker.select(picker.item_count - 1)
 	_fail_unless(picker.get_selected_id() == LevelRunGenerator.SEGMENT_COUNT, "Last tower should be selectable")

@@ -2,24 +2,51 @@
 
 ## Start here
 
-Godot project in `D:\My Games\Ride_the_dunes\energy-glider`, branch `create-try-again-gameplay`. Start with `git status --short` and preserve the working tree. At handoff, HEAD was `56a05f8`. The latest quicksand and approach effects are still uncommitted in `scripts/world/falling_pillars.gd`, `scripts/world/quicksand_field.gd`, `scripts/world/verify_pillars.gd` and `shaders/quicksand.gdshader`. Earlier HUD and pillar work is in the recent commits.
+Open the Godot 4.7.1 project in `D:\My Games\Ride_the_dunes\energy-glider`. Branch `create-try-again-gameplay`, HEAD `6889c16` at handoff. Run `git status --short` first. Preserve the uncommitted gameplay, physics, menu and wind changes, the untracked scripts and their .uid files, and the intentional quarter-pipe deletions. No commit was requested.
 
-**Latest request complete.** The crossing pillar now sheds sand and builds up a low rumble alongside the camera shake. The user liked the fall and softened quicksand edges. The newest audio and dust have passed automated checks but have not been judged in a live playtest. Wait for feedback before changing them. No further feature is pending.
+**Current focus — Fallen Causeway III, game level 7.** Each of the three Causeways now picks one of six personalities independently from the world seed. Six L7 God Mode starts below LEVEL 7 - CAUSEWAY III select the personality and put the rider at a signature feature. The ordinary level start preserves the approach. The second and third stages topple on approach. Cleared spans and attached arches, bowls or island chains descend together over nine seconds. The collapse starts 85 m past a span in The Crossing, 75 m in The Archipelago, 48 m in The Raceway, 72 m in The Playground, 42 m in The Shattering and 65 m in The Labyrinth. In the three island layouts, selected transfer stones also shake and sink after contact. After 0.65 s they descend slowly for two seconds before plunging. See `scripts/world/verify_third_personalities.gd` for mirrored starts, collapse, moving island jumps and final recovery checks. Live tuning pending.
 
-## Active playtest — falling pillar
+**Fallen Causeway II, game level 6.** One encounter personality is selected from the world seed independently of Causeway I. Six L6 starts under LEVEL 6 - CAUSEWAY II let you playtest the same names. The Crossing includes both mixed impacts. The Archipelago links lanes with island chains. The Raceway has continuous pipe runs. The Playground pairs tilted bowls with banked and curved pipes. The Shattering combines broken pipes, fractured islands and a falling pipe. The Labyrinth links three lanes with four arches and alternate island paths. The original pipe, arch and mixed-impact shortcuts force The Crossing so they always work. See `scripts/world/verify_second_personalities.gd`. Live feedback pending.
 
-Start a normal run and ride west (negative X). In `scenes/game_world.tscn`, FallingPillars is enabled and the three ShiftingLabyrinth previews are inactive. The helpful rideable pillar is intentionally disabled with `rideable_enabled = false`. Keep its implementation available. The active crossing is a fixed playtest encounter. It clears during E.O.N. rescue.
+**Fallen Causeway I, game level 5.** The ordinary start selects an encounter personality from the world seed. God Mode has six L5 starts directly below LEVEL 5 - CAUSEWAY I. The Crossing emphasizes intersections, The Archipelago uses flat island transfers, The Raceway has broad continuous lanes, The Playground emphasizes tilted bowls, The Shattering has fractured transfers, and The Labyrinth combines an island branch with a bowl connector. No new structures or per-route personalities. Counts depend on clearance and available placement sites. Legacy layout buttons still use the original test setup including the sinking island. See `verify_personality_plans.gd` and `verify_personalities.gd` in scripts/world. Live playtesting remains.
 
-| Stage | What happens |
+**Earlier playtest — Fallen Causeway II, game level 6.** In God Mode pick **L6 - FALLING HALF PIPE** and ride forward. The user rejected a smooth, purpose-built tunnel. The pipe now falls intact, snaps on the pillar, throws dust and chips, and settles in two pieces with jagged ends resting on opposite shoulders. The pillar stays open to the sky. The uphill pipe ends at the break. There is no continuous upper deck, collision ceiling or wind across the gap. Approach the accessible half via the dune on the inner side. The user has yet to judge this revision. Wait for their feedback. No new asset is queued.
+
+**Keep the opposite crossing.** The user liked **L6 - FALLING RIM PILLAR**. Here a pillar fractures over both rims of a straight half pipe. Ride underneath in the channel or across the upper stone. This is in stage one of Causeway II. The falling half pipe is in stage two. In The Crossing each occurs once on the continuous outer lane, which can be mirrored. The shortcuts place the rider upstream with the lower route ready. Moving toward the crossing triggers the fall. Select the shortcut again to reset.
+
+## Active playtest — Fallen Causeway
+
+Ride west (negative X). In `scenes/game_world.tscn`, FallenCauseway is active and the old FallingPillars racing encounter is disabled. Leave it disabled. The three Causeways moved to levels 5–7 to allow the full layout size, up to 1,000 m across. Preserve the slow distant rise, solid sides in quicksand, recovery dunes and separate rideable shapes.
+
+| God Mode start | What to try |
 |---|---|
-| Reveal | After 8 m west at over 2 m/s westward, a 528 m tall, 44 m wide pillar rises 2,700 m ahead. The crossing is 2,708 m west of the run origin, between towers 2 and 3. Entering the area late can shorten the reveal. Teleporting directly inside the final 200 m skips spawning. |
-| Rise | A full 60 seconds from ground to upright. The sandy gray silhouette blends into the haze. A separate stone footing reaches below the distant dunes to prevent a floating base. See `shaders/pillar_stone.gdshader` and `shaders/pillar_silhouette.gdshader`. |
-| Approach | Within 420 m of the impact line, the quake grows louder, a lower rubble loop joins it and the camera trembles. Dust spills from pockets along the shaft seams and falls in world space. The SFX reuse `assets/audio/rifts/`. Check audibility, dust visibility and frame rate in play. |
-| Fall | At 200 m along the route the seven-second fall locks in, starting no earlier than full height. Backing away cannot postpone it. Boost should give a narrow escape. The collision avoids trapping a board already inside the landing footprint. |
-| Impact | Approach effects stop. Impact causes a stronger shake, dust plumes and a delayed crash traveling from the impact line at 343 m/s. The stone holds for five seconds, then sinks over 15 seconds with edge spray. |
-| Quicksand | An irregular pool grows along the stone over the first three seconds after impact. It stays after the pillar sinks and clears on reset. No hole, plunge or shortcut. Grounded players slow toward 4 m/s over one second, then 2 m/s after seven seconds. Boost doubles the sustained limits. |
+| LEVEL 5 - CAUSEWAY I | Seeded pillar routes, split bowl, intact bowls and flat, tilted and fractured islands. The sinking island with shake is a playtest override (`TEST_SINKING_ISLAND`). L5 - BOWL CHAIN, DETOUR and CONNECTOR have individual starts. |
+| LEVEL 6 - CAUSEWAY II | Two stages. Pipe and arch counts depend on personality. Pick L6 - HALF PIPE followed by style and 1 or 2. Also try L6 - BROKEN ARCH, OFFSET ARCH and the two new crossings above. |
+| LEVEL 7 - CAUSEWAY III | Three stages with advancing collapse. Try L7 - THE ARCHIPELAGO for sinking jumps and L7 - THE SHATTERING for the fastest collapse. |
 
-The pool uses the ordinary quicksand shader on streamed sand surfaces. Keep the shoreline formulas in `quicksand_field.gd` and `quicksand.gdshader` aligned. The wider feathered fringe is visual only. Bright strands fade before the underlying color and the noise stays fixed to the ground. The user disliked abruptly cut stripes. Keep ordinary sinkholes intact.
+### Decisions and code map
+
+- `scripts/world/fallen_causeway.gd` owns reveals, landings, dunes, surface queries and teleports. `causeway_plan.gd` generates the routes. `causeway_crossing.gd` handles ordinary pillar crossings with a 50/50 roll between a cracked bridge and a displaced fracture. Keep the direct edge contacts, without support posts.
+- For the latest crossings, see `_make_reveal`, `_tip_across`, `_update_rim_pillar` and `_update_overhead_pipe`. Extra stones belong to `preview.stones`, outside the indexed route spans. Identify the continuous lane by the absence of a launch rise. Recovery entries belong to landing spans. Check both mirrored layouts after placement changes.
+- `causeway_half_pipe.gd` owns the channel mesh, collision and flow. The special overhead pipe uses `snap` and `settle`. The ordinary broken variant loses one side for a stretch. Keep the remaining lane rideable. The user dropped quarter pipes, broken rings, spirals, twisted and sinking pipes.
+- The split bowl has BLOCK, LAUNCH and SINK center fragments. Keep the trapped-hole variant removed. The separate bowl detour intentionally replaces missing pillar stone. See `causeway_bowl.gd`, `intact_bowl.gd`, `stone_island.gd` and `broken_arch.gd`.
+- Preserve speed across sloped joints and natural lip takeoffs. Watch for upward suction, extreme launches, immediate grounding and sideways pushes. See `scripts/player/glider_player.gd` and `glider_physics.gd`. Wind should favor the rider before arrival. See `scripts/vfx/wind_tunnel.gd` and `shaders/wind_tunnel.gdshader`.
+- `scripts/ui/god_mode_menu.gd` uses CAUSEWAY_START + 20 for the rim pillar and + 21 for the falling pipe. Keep `scripts/ui/verify_god_mode_menu.gd` in sync with the picker count.
+
+## Causeway verification
+
+The final fracture passed `verify_overhead_pipe.gd` on both mirrored layouts, including the approach, open center, shoulder contacts and riding up from the dune. All eight ordinary half pipes passed. One half-pipe run reported a resource still in use on exit and the rerun exited cleanly. The rim crossing and God Mode menu passed earlier in the session. The full suite was not rerun after the final fracture. Headless checks cannot judge the look of the break, camera framing, sound or feel.
+
+Run from the project root in PowerShell. Check the explicit pass messages and logs for script errors even on exit code zero.
+
+```powershell
+$godot = 'D:/Godot/Godot_v4.7.1-stable_win64_console.exe'
+foreach ($test in 'overhead_pipe','rim_pillar','half_pipes') {
+    & $godot --headless --fixed-fps 60 --log-file ".godot/$test.log" --script "res://scripts/world/verify_$test.gd"
+}
+```
+
+Other relevant checks in `scripts/world` include `verify_causeway.gd`, `verify_causeway_crossings.gd`, `verify_causeway_edges.gd` and `verify_broken_arch.gd`. Preserve the older E.O.N. and HUD decisions below.
 
 ## HUD and gameplay decisions
 
@@ -30,9 +57,9 @@ The pool uses the ordinary quicksand shader on streamed sand surfaces. Keep the 
 - `scripts/ui/flight_projection.gd` and `shaders/flight_gauge.gdshader` draw the thicker HP and boost arcs. Full HP is muted mint, otherwise white. Normal and Wild Regeneration display the actual HP gained that frame as separate fixed green values that rise and fade. Overlap is intentional. The user tried and rejected both counting up and three-second summaries. Tower healing does not produce these numbers.
 - Boost percentage is larger with a shadow. Orange means boosting, green recharging, blue full, white partially charged without recharge, red empty or overheated. In `scripts/player/glider_physics.gd`, headwind penalties clear within one second after exit. Tailwind still holds two seconds and fades at 3 m/s per second.
 
-## Latest verification
+## Earlier E.O.N. and standalone pillar verification
 
-Run from the project root in PowerShell. These checks passed during the session. The pillar suite was rerun after the latest audio and sand changes. It also explicitly enables the archived ramp for a separate test. The wind-tunnel check was run separately, not the entire glider suite.
+Run from the project root in PowerShell. These checks passed in an earlier session. The pillar suite was rerun after the latest audio and sand changes. It also explicitly enables the archived ramp for a separate test. The wind-tunnel check was run separately, not the entire glider suite.
 
 ```powershell
 $godot = 'D:/Godot/Godot_v4.7.1-stable_win64_console.exe'
@@ -98,6 +125,6 @@ Use PowerShell from the project root. A known working command is
 
 Other existing checks include `scripts/world/verify_mirages.gd`, `verify_sandstorm.gd` and `verify_whirlwind_field.gd`. Check logs for script errors even if the process returns success.
 
-Temporary probes verified all three triggers, skipped fields after teleporting ahead, lethal gaps in each field, narrow crossings, island support, open channels, crash timing and respawn. They were not added as permanent tests. Offscreen rendering was checked during earlier stages. A full player-controlled three-level run remains unverified.
+Historical rift probes verified all three triggers, skipped fields after teleporting ahead, lethal gaps in each field, narrow crossings, island support, open channels, crash timing and respawn. They were not added as permanent tests. Offscreen rendering was checked during earlier stages. A full player-controlled three-level run remains unverified.
 
 The user likes to implement one stage at a time, see new effects near the start, playtest and tune before moving on. Keep updates concise. Distinguish measured performance from estimates, and keep preview overrides separate from final gameplay rules.

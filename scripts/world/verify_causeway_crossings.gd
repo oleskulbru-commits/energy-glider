@@ -13,7 +13,7 @@ func _test() -> void:
 	var board: GliderPlayer = course.rider
 	for seed_id in 100:
 		var layout := preload("res://scripts/world/causeway_plan.gd").playtest(seed_id,2)
-		if layout.bridges[12] and not layout.bridges[3]:
+		if layout.personality==course.Style.CROSSING and layout.bridges[12] and not layout.bridges[3]:
 			terrain.world_seed = seed_id
 			break
 	board.set_piloted(true)

@@ -147,6 +147,8 @@ func _test() -> void:
 	_place(board,terrain,-c.entries[0]+2701)
 	c._physics_process(1)
 	_check(c.previews.is_empty(),"No early silhouette")
+	# This fixture exercises the original split bowl and both missing entrance spans.
+	c.forced_layout = 0
 	_place(board,terrain,-c.entries[0]+2700)
 	c._physics_process(2)
 	var first = c.previews[0].spans[0]
@@ -219,7 +221,7 @@ func _test() -> void:
 		_place(board,terrain,-c.boundaries[tier-1]-10)
 		c._physics_process(0.1)
 		_check(c.level==tier and c.sand.ocean_extent.x==0,"Switch after exit")
-		_check(c.islands.is_empty() and c.bowls.is_empty(),"Only Causeway I has the bowl")
+		_check(c.bowls.is_empty(),"Only Causeway I has the split bowl")
 		_place(board,terrain,-entry+104)
 		c._physics_process(0.1)
 		_check(c.spans[0].fallen and c.spans[3].fallen and c.spans[6].fallen,"Entrances ready before climbing")
@@ -428,7 +430,8 @@ func _test() -> void:
 	var landing := Geometry2D.get_closest_point_to_segment(link.mouth,target_span.start,target_span.end)
 	var across: Vector2 = link.mouth.direction_to(landing)
 	await _jump_leg(c,board,Vector2(link.mouth.x+link.extent*0.45,link.route_axis.y*12),link.route_axis,link,"connector entry",32)
-	await _jump_leg(c,board,link.mouth+across*(link.extent-9),across,null,"connector exit",24)
+	# Take off below the high lip for the short hop onto the angled shaft.
+	await _jump_leg(c,board,link.mouth+across*(link.extent-16),across,null,"connector exit",18)
 	await _ride_islands(c,board)
 	for point in c.plan.gaps:
 		var gap: float = c.entry+point.x
@@ -452,10 +455,15 @@ func _test() -> void:
 		_check(board.global_position.x < -gap-40 and board.global_position.y >= c.deck_y-0.3,"Jump across")
 	for tier in [2,3]:
 		paused = true
+		# Exercise every jump landing through the generic level shortcut.
+		for seed_id in 100:
+			if c.Planner.playtest(seed_id,tier).personality==c.Style.CROSSING:
+				terrain.world_seed = seed_id
+				break
 		await menu._start_at_tower(GodModeMenu.CAUSEWAY_START+3+tier)
 		_check_fitted_ends(c)
 		_check(c.level==tier and board.global_position.x==125-c.entry,"God mode level start")
-		_check(c.plan.gaps.size()==(4 if tier==2 else 9),"Higher level gaps")
+		_check(c.plan.gaps.size()==(3 if tier==2 else 8),"Higher level gaps")
 		_check(c.spans[-1].fallen==(tier==2),"Late falls")
 		paused = false
 		for stage in tier:
@@ -524,7 +532,7 @@ func _test() -> void:
 	_check(closest>=-0.1 and closest<2.5,"Solid stone stops glider in quicksand")
 	var tested_recovery := false
 	for dune in c.dunes:
-		if dune.outward.y==0 or absf(dune.origin.y-c.plan.shortcut)>0.1:
+		if dune.outward.y==0 or c.spans.find(dune.owner_span)<c.plan.safe_count:
 			continue
 		tested_recovery = true
 		await _recover(c,board,terrain,dune)

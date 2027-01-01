@@ -33,7 +33,7 @@ func height(point: Vector2) -> float:
 	var d := point-mouth
 	if d.length_squared()>extent*extent:
 		return -INF
-	var top := grade+_profile(d)
+	var top := position.y+_profile(d)
 	if top<=ground.natural_height(point.x,point.y):
 		return -INF
 	return top

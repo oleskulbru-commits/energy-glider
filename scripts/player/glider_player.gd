@@ -230,7 +230,9 @@ var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
 var _downhill_bonus := 0.0
 var _launch_speed := 0.0
-var _flight_damping := 0.0
+const ChannelSurface := preload("res://scripts/world/causeway_half_pipe.gd")
+var _pipe_takeoff: ChannelSurface
+var _channel_normal := Vector3.ZERO
 var _launch_hold := 0.0
 var _great_jump := false
 var _jump_eon_x := -INF
@@ -355,8 +357,12 @@ func _physics_process(delta: float) -> void:
 		return
 	else:
 		_last_supported = global_position
-	if _state == State.GROUNDED and not _try_pipe_launch() and _forward_support_lost():
-		_detach_from_crest_lip()
+	if _state == State.GROUNDED:
+		if _leaving_stone_edge(delta):
+			_detach_from_crest_lip()
+			_jump_landing_grace_timer = GliderPhysicsScript.JUMP_LANDING_GRACE
+		elif _forward_support_lost():
+			_detach_from_crest_lip()
 	if _state == State.GLIDING:
 		_airborne_time += delta
 	else:
@@ -482,7 +488,6 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		return
 
 	var ctx := _physics_ctx
-	_flight_damping = state.total_linear_damp
 	# Remove last step's transport before acceleration, braking and speed caps.
 	if _storm_drift != Vector3.ZERO:
 		state.linear_velocity -= _unblocked_drift(state, _storm_drift)
@@ -513,13 +518,22 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var air_hold_speed := MathUtil.horizontal_speed(state.linear_velocity)
 	ctx.on_bridge = false
 
+	var channel: ChannelSurface
 	if _state == State.GROUNDED:
 		if _terrain_manager and _terrain_manager.causeway and not is_finite(ctx.sand_limit):
 			var travel := MathUtil.horizontal(state.linear_velocity)
 			var pos := state.transform.origin
 			var course = _terrain_manager.causeway
-			var next_y: float = course.bridge_height(pos + travel * delta)
-			if is_finite(next_y):
+			channel = course.channel_at(pos)
+			if channel and course.dune_height(pos.x,pos.z)>channel.height(Vector2(pos.x,pos.z)):
+				channel = null
+			var next_y: float = -INF if channel else course.bridge_height(pos + travel * delta)
+			if channel:
+				_channel_normal = channel.normal(Vector2(pos.x,pos.z))
+				ctx.ground_normal = _channel_normal
+				ctx.downhill = MathUtil.horizontal(_channel_normal).normalized()
+				ctx.slope_grade = _channel_normal.angle_to(Vector3.UP)
+			elif is_finite(next_y):
 				# Follow the crease vertically without steering along the diagonal cut.
 				ctx.on_bridge = true
 				var here: float = course.height_at(pos.x,pos.z,pos.y)
@@ -533,8 +547,11 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_air_hold_horizontal_speed = 0.0
 		_downhill_bonus = GliderPhysicsScript.advance_downhill_bonus(ctx, delta)
 		ctx.downhill_bonus = _downhill_bonus
-		force += GliderPhysicsScript.compute_ground_force(ctx, mass, delta)
-		if not ctx.on_bridge:
+		if channel:
+			_ride_channel(state,ctx,channel,delta)
+		else:
+			force += GliderPhysicsScript.compute_ground_force(ctx, mass, delta)
+		if not channel and not ctx.on_bridge:
 			_apply_hover_forces(state, ctx, mass, delta)
 			force += GliderPhysicsScript.compute_ground_scrape_force(ctx, mass)
 	else:
@@ -555,13 +572,28 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	)
 
 	state.apply_central_force(force)
-	GliderPhysicsScript.apply_velocity_constraints(
-		ctx,
-		state.linear_velocity,
-		constraint_mode,
-		state
-	)
-	_enforce_floor_contact(state)
+	if not channel:
+		_channel_normal = Vector3.ZERO
+		GliderPhysicsScript.apply_velocity_constraints(ctx,state.linear_velocity,constraint_mode,state)
+		_enforce_floor_contact(state)
+	if _pipe_takeoff:
+		if _state!=State.GLIDING or state.linear_velocity.y<=0:
+			_pipe_takeoff = null
+		else:
+			var pos := state.transform.origin
+			var floor_y := _pipe_takeoff.height(Vector2(pos.x,pos.z))
+			# As the board levels out, turn the climb into forward glide
+			# without increasing the speed reached on the wall.
+			if pos.y-floor_y>3.5:
+				var lift := 9.0 if _jumped_into_air else 7.0
+				var limit := lift*sqrt(GliderPhysicsScript.air_gravity_mul(ctx.glide_bonus))
+				var v := state.linear_velocity
+				if v.y>limit:
+					var forward := MathUtil.horizontal(v).normalized()
+					var glide := sqrt(v.length_squared()-limit*limit)
+					state.linear_velocity = forward*glide+Vector3.UP*limit
+					_air_hold_horizontal_speed = glide
+				_pipe_takeoff = null
 	_apply_pending_knockback(state)
 	if is_finite(ctx.sand_limit):
 		var v := state.linear_velocity
@@ -930,13 +962,16 @@ func _apply_wind(state: PhysicsDirectBodyState3D, ctx: GliderPhysicsScript.Conte
 	if speed > 0.1:
 		var best_alignment := -INF
 		for tunnel in get_tree().get_nodes_in_group("wind_tunnels"):
+			var causeway := tunnel.is_in_group("causeway_wind")
+			if causeway:
+				tunnel.prepare_approach(state.transform.origin,planar,delta)
 			var candidate: float = tunnel.flow_at(state.transform.origin, planar)
 			if candidate == 0.0:
 				continue
-			if not tunnel.is_in_group("causeway_wind"):
+			if not causeway:
 				flow = candidate
 				break
-			var alignment := planar.dot(-tunnel.global_basis.x)
+			var alignment := absf(planar.dot(tunnel.global_basis.x))
 			if alignment > best_alignment:
 				best_alignment = alignment
 				flow = candidate
@@ -1029,6 +1064,35 @@ func _corner_clearance_spread() -> float:
 	if _predictive_surface == null:
 		return 0.0
 	return TerrainProbesScript.clearance_spread(_predictive_surface.samples)
+
+
+func _ride_channel(state: PhysicsDirectBodyState3D,ctx: GliderPhysicsScript.Context,
+		channel: ChannelSurface,delta: float) -> void:
+	# Drive in the local tangent plane. Rotating into the bank preserves
+	# speed along the trough and trades cross-pipe speed for climb.
+	var pos := state.transform.origin
+	var point := Vector2(pos.x,pos.z)
+	var up := _channel_normal
+	var tilt := Quaternion(Vector3.UP,up)
+	var planar := MathUtil.horizontal(tilt.inverse()*state.linear_velocity)
+	ctx.velocity = planar
+	ctx.thrust_forward = _flat_yaw_forward()
+	ctx.on_bridge = true
+	var drive := GliderPhysicsScript.compute_ground_force(ctx,1.0,delta)
+	# Gravity resists the ascent and helps the rider carve back down.
+	var gravity := MathUtil.horizontal(tilt.inverse()*Vector3.DOWN)*6.0
+	planar += (drive+gravity)*delta
+	var cap := GliderPhysicsScript.hard_speed_cap(ctx.speed_bonus,ctx.downhill_bonus,ctx.wind_bonus,ctx.launch_speed)
+	var motion := tilt*planar.limit_length(cap)
+	# Correct hover height independently of travel so a low board doesn't
+	# get extra launch velocity. The physical walls still stop side impacts.
+	var clearance := pos.y-channel.height(point)
+	var correction := GliderPhysicsScript.BASE_HEIGHT-clearance
+	var xf := state.transform
+	xf.origin.y += clampf(correction*minf(1.0,delta*16.0),-delta*4,delta*4)
+	state.transform = xf
+	state.linear_velocity = motion
+	ctx.velocity = motion
 
 
 func _apply_hover_forces(
@@ -1700,6 +1764,7 @@ func _try_jump(delta: float) -> void:
 
 
 func _execute_jump() -> void:
+	_track_pipe_takeoff()
 	_jumped_into_air = true
 	_clear_jump_input()
 	_crest_jump_timer = 0.0
@@ -1765,22 +1830,29 @@ static func crest_releases(speed: float, fall_away: float) -> bool:
 	return speed >= CREST_LIP_MIN_SPEED and fall_away > lerpf(0.85, 0.22, fast)
 
 
-func _try_pipe_launch() -> bool:
-	if not _terrain_manager or not _terrain_manager.causeway or _terrain_manager.causeway.pipes.is_empty() or is_braking():
+
+func _leaving_stone_edge(delta: float) -> bool:
+	if not _terrain_manager or not _terrain_manager.causeway:
 		return false
-	var gravity := GliderPhysicsScript.AIR_GRAVITY*0.5*GliderPhysicsScript.air_gravity_mul(_glide_bonus())
-	for ramp in _terrain_manager.causeway.pipes:
-		var impulse: Vector3 = ramp.launch(global_position,velocity,gravity,_flight_damping)
-		if impulse==Vector3.ZERO:
-			continue
-		velocity = impulse
-		# Preserve the wind already earned on the pipe through the transfer.
-		_wind.hold = maxf(_wind.hold,Vector2(global_position.x,global_position.z).distance_to(ramp.target)/get_horizontal_speed())
-		_detach_from_crest_lip()
-		_crest_jump_timer = 0
-		_jump_landing_grace_timer = GliderPhysicsScript.JUMP_LANDING_GRACE
-		return true
-	return false
+	var travel := _horizontal_velocity()
+	var speed := travel.length()
+	if speed<0.1:
+		return false
+	var course = _terrain_manager.causeway
+	var p := global_position
+	var deck: float = course.height_at(p.x,p.z,p.y)
+	if not is_finite(deck) or p.y<deck-1 or p.y-deck>4.0:
+		return false
+	# Release before the nose probes pull towards the sand. At low speed
+	# keep the lookahead short enough to clear the lip during landing grace.
+	var dt := minf(0.12,delta+1.35/speed)
+	var next := p+travel*dt
+	var expected := deck+minf(velocity.y,0.0)*dt
+	var support: float = course.height_at(next.x,next.z,p.y+maxf(velocity.y,0.0)*dt)
+	if support>=expected-1.5 or course.meets_raised_face(next):
+		return false
+	return _terrain_manager.sample_height(next.x,next.z)<expected-1.5
+
 
 func _forward_support_lost() -> bool:
 	if _grounded_lock_timer > 0.0:
@@ -1800,11 +1872,6 @@ func _forward_support_lost() -> bool:
 		var span := travel.normalized() * 3.0
 		var p := global_position
 		var course = _terrain_manager.causeway
-		# A steep pipe can rise beyond the forward probe's height cutoff.
-		if course:
-			for ramp in course.pipes:
-				if absf(ramp.height(Vector2(p.x,p.z))-p.y)<2 and is_finite(ramp.height(Vector2(p.x+span.x,p.z+span.z))):
-					return false
 		if course and is_finite(course.bridge_height(p)) and is_finite(course.bridge_height(p+span)):
 			return false
 		var behind := _sample_height_at(p.x - span.x, p.z - span.z)
@@ -1824,7 +1891,12 @@ func _forward_support_lost() -> bool:
 	return probes.y - probes.z >= CREST_LIP_NOSE_DROP
 
 
+func _track_pipe_takeoff() -> void:
+	if _terrain_manager and _terrain_manager.causeway and _state==State.GROUNDED:
+		_pipe_takeoff = _terrain_manager.causeway.channel_at(global_position)
+
 func _detach_from_crest_lip() -> void:
+	_track_pipe_takeoff()
 	_crest_jump_timer = CREST_JUMP_GRACE
 	_airborne_time = 0.0
 	_state = State.GLIDING
@@ -1833,7 +1905,6 @@ func _detach_from_crest_lip() -> void:
 
 
 func _land() -> void:
-	_wind.hold = minf(_wind.hold,GliderPhysicsScript.WindMomentum.HOLD_TIME)
 	_jumped_into_air = false
 	_crest_jump_timer = 0.0
 	var ctx := _build_touchdown_context()
@@ -1906,7 +1977,10 @@ func _on_impact_dust_finished() -> void:
 
 func _apply_steering(delta: float) -> void:
 	var air := _state == State.GLIDING
+	var carving := not air and _channel_normal!=Vector3.ZERO
 	var axis := Vector3.UP if air or (_physics_ctx != null and _physics_ctx.on_bridge) else _ground_normal
+	if carving:
+		axis = _channel_normal
 	var steer := _input.get_steer()
 	var boost := _is_boost_active()
 	var air_scale := AIR_STEER_SCALE if air else 1.0
@@ -1945,9 +2019,11 @@ func _apply_steering(delta: float) -> void:
 		_yaw_velocity = lerpf(_yaw_velocity, 0.0, yaw_damp * delta)
 	_yaw_velocity = clampf(_yaw_velocity, -MAX_YAW_VELOCITY, MAX_YAW_VELOCITY)
 
-	var planar_vel := _horizontal_velocity() if air else velocity.slide(_ground_normal)
+	var planar_vel := _horizontal_velocity() if air else velocity.slide(axis)
 	var nose := _flat_yaw_forward()
-	if not air:
+	if carving:
+		nose = Quaternion(Vector3.UP,axis)*nose
+	elif not air:
 		var slid := nose.slide(_ground_normal)
 		if slid.length_squared() > 0.0001:
 			nose = slid.normalized()
@@ -2004,6 +2080,8 @@ func _align_air_attitude() -> Vector3:
 
 func get_unbanked_deck_up() -> Vector3:
 	if _state == State.GROUNDED:
+		if _channel_normal!=Vector3.ZERO:
+			return _channel_normal
 		if _predictive_pitch_normal.length_squared() > 0.0001:
 			return _slerp_normal(
 				_ground_normal,
@@ -2020,6 +2098,8 @@ func _build_deck_world_basis(world_up: Vector3, bank: float) -> Basis:
 		up = -up
 
 	var forward := _flat_yaw_forward().slide(up)
+	if _state==State.GROUNDED and _channel_normal!=Vector3.ZERO:
+		forward = Quaternion(Vector3.UP,up)*_flat_yaw_forward()
 	if forward.length_squared() < 0.0001:
 		forward = MathUtil.yaw_forward(_yaw).slide(up)
 	forward = forward.normalized()
@@ -2694,6 +2774,8 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_channel_normal = Vector3.ZERO
+	_pipe_takeoff = null
 	_fall_center = Vector3.INF
 	_last_supported = Vector3.INF
 	_storm_drift = Vector3.ZERO

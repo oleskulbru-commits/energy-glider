@@ -154,8 +154,7 @@ class WindMomentum:
 		if flow != 0.0:
 			# A weakening gust adds less momentum without removing speed already earned.
 			bonus = move_toward(bonus, signf(flow) * MAX_SPEED, ACCEL * absf(flow) * delta)
-			# The last few metres of a pipe must not shorten its flight hold.
-			hold = maxf(hold,HOLD_TIME) if bonus > 0.0 else 0.0
+			hold = HOLD_TIME if bonus > 0.0 else 0.0
 		elif bonus < 0.0:
 			bonus = move_toward(bonus, 0.0, MAX_SPEED * delta / HEADWIND_RECOVERY_SEC)
 		else:

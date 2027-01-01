@@ -11,15 +11,18 @@ var entry := 0.0
 const FLAT_FRACTION := 0.76
 const OCEAN_HALF_WIDTH := 1100.0
 const Planner := preload("res://scripts/world/causeway_plan.gd")
+const Style := Planner.Style
 var plan: Planner.Plan
 var forced_layout := -1
+var forced_personality := -1
 const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
 const Crossing := preload("res://scripts/world/causeway_crossing.gd")
+const HalfPipe := preload("res://scripts/world/causeway_half_pipe.gd")
+const Arch := preload("res://scripts/world/broken_arch.gd")
+var arches: Array[Arch] = []
 const Bowl := preload("res://scripts/world/causeway_bowl.gd")
 const Intact := preload("res://scripts/world/intact_bowl.gd")
 const StoneIsland := preload("res://scripts/world/stone_island.gd")
-const Pipe := preload("res://scripts/world/quarter_pipe.gd")
-var pipes: Array[Pipe] = []
 const TEST_SINKING_ISLAND := true
 var platforms: Array[StoneIsland] = []
 var islands: Array[Intact] = []
@@ -32,6 +35,7 @@ const SHARD_TAIL := 10.0
 var pocket_time := 0.0
 
 class Span extends Pillar:
+	var channel: HalfPipe
 	var crossing: Crossing
 	# Start, end and the two deck offsets measured along the centre shaft.
 	var pieces: Array[Vector4] = []
@@ -64,6 +68,7 @@ class Span extends Pillar:
 		return offset
 	var rise := 0.0
 	var sinking := -1.0
+	var links: Array[MeshInstance3D] = []
 	var fall_clock := -1.0
 	var wind: Tunnel
 	var deck_radius: float
@@ -75,17 +80,26 @@ class Span extends Pillar:
 # Future encounters can rise while the current crossing is still in play.
 # Only the active course owns terrain, wind, particles and collisions.
 class Reveal extends Node3D:
-	var pipes: Array[Pipe] = []
+	var arches: Array[Arch] = []
 	var platforms: Array[StoneIsland] = []
 	var islands: Array[Intact] = []
 	var bowls: Array[Bowl] = []
 	var spans: Array[Span] = []
+	var rim_pipe: Span
+	var rim_pillar: Span
+	var overhead_pipe: Span
+	var lower_pillar: Span
+	var stones: Array[Span] = []
 	var plan: Planner.Plan
 	var top := -INF
 	var elapsed := 0.0
 
 var previews: Dictionary[int,Reveal] = {}
 var spans: Array[Span] = []
+var rim_pipe: Span
+var rim_pillar: Span
+var overhead_pipe: Span
+var lower_pillar: Span
 class Dune:
 	const STEP := 4.0
 	const COLS := 33
@@ -145,6 +159,8 @@ func _reserve_sites() -> void:
 
 func _clear() -> void:
 	super()
+	forced_layout = -1
+	forced_personality = -1
 	previews.clear()
 	_clear_active()
 
@@ -155,7 +171,11 @@ func _clear_active() -> void:
 		remove_child(child)
 		child.queue_free()
 	spans.clear()
-	pipes = []
+	rim_pipe = null
+	rim_pillar = null
+	overhead_pipe = null
+	lower_pillar = null
+	arches = []
 	platforms = []
 	islands = []
 	bowls = []
@@ -195,15 +215,15 @@ func _update_reveals(west: float, delta: float) -> void:
 		var progress: float = (REVEAL_DISTANCE-ahead)/(REVEAL_DISTANCE-RUN_INS[i])
 		preview.elapsed = maxf(preview.elapsed+delta,RISE*progress)
 		var rise := smoothstep(0.0,RISE,preview.elapsed)
-		for ramp in preview.pipes:
-			ramp.set_rise(rise)
+		for arch in preview.arches:
+			arch.set_rise(rise)
 		for platform in preview.platforms:
 			platform.set_rise(rise)
 		for island in preview.islands:
 			island.set_rise(rise)
 		for dish in preview.bowls:
 			dish.set_rise(rise)
-		for p in preview.spans:
+		for p in preview.stones:
 			p.shaft.position.y = lerpf(p.rise_start,preview.top-p.radius,rise)
 			p.footing.position.y = p.shaft.position.y-130
 
@@ -233,6 +253,11 @@ func _physics_process(delta: float) -> void:
 		_build()
 	if not bowls.is_empty():
 		_check_pocket(spans[plan.safe_count],delta)
+	if level>=2:
+		_check_channel_retry(delta)
+	if level==2:
+		_update_rim_pillar(delta)
+		_update_overhead_pipe(delta)
 	for platform in platforms:
 		var rumble := platform.advance(rider,delta)
 		if rumble>0:
@@ -284,14 +309,88 @@ func _physics_process(delta: float) -> void:
 	if sand.ocean_extent.x>0 and sand.ocean_growth<1:
 		sand.spread_ocean(clampf((collapse-3)/7.0,0.001,1.0))
 
+func _tip_across(p: Span, distance: float, contact: float, delta: float) -> bool:
+	if p.fall_clock<0:
+		if distance>135 or (distance>65 and rider.velocity.length()<2):
+			return false
+		p.fall_clock = 0
+	# Finish before fast riders reach the shadow of the stone.
+	p.fall_clock = maxf(p.fall_clock+delta,2.2*(1-smoothstep(32,105,distance)))
+	var t := minf(1,p.fall_clock/2.2)
+	p.shaft.rotation.x = contact*t*t
+	p.cascade.emitting = t<1
+	return t>=1
+
+func _update_overhead_pipe(delta: float) -> void:
+	var p := overhead_pipe
+	if not p or p.fallen or not lower_pillar.fallen:
+		return
+	var pivot := p.start.lerp(p.end,0.5)
+	var distance := pivot.distance_to(Vector2(rider.global_position.x,rider.global_position.z))
+	var pipe := p.channel
+	if pipe.fragments.is_empty():
+		var contact := PI/2-atan2(HalfPipe.THICKNESS,p.length_m/2-pipe.bearing)
+		if not _tip_across(p,distance,contact,delta):
+			return
+		p.footing.hide()
+		pipe.snap(p)
+		for side in [-1,1]:
+			var at := Vector3(0,deck_y+HalfPipe.THICKNESS,p.length_m/2+side*pipe.bearing)
+			var dust := _plume(p,at)
+			dust.emission_box_extents = Vector3(p.radius,2,3)
+			dust.restart()
+			var chips := _plume(p,at)
+			chips.amount = 48
+			chips.mesh = _monolith(1.6,0.8)
+			chips.material_override = stone
+			chips.gravity = Vector3.DOWN*24
+			chips.angular_velocity_min = -300
+			chips.angular_velocity_max = 300
+			chips.restart()
+		p.sound.stream = CRASH
+		p.sound.volume_db = -16
+		p.sound.pitch_scale = 0.7
+		p.sound.play()
+		_rumble(0.22)
+	if pipe.settle(0.72 if distance<26 else delta):
+		p.fallen = true
+		pipe.land(self,p)
+		_dune(p,p.end,p.axis,105,p.deck_radius)
+
+func _update_rim_pillar(delta: float) -> void:
+	var p := rim_pillar
+	if not p or p.fallen or not rim_pipe.fallen:
+		return
+	var joint := p.crossing
+	var pivot := p.start+p.axis*joint.center
+	var distance := pivot.distance_to(Vector2(rider.global_position.x,rider.global_position.z))
+	if joint.parts.is_empty() and not _tip_across(p,distance,PI*0.5-atan2(joint.peak,joint.center),delta):
+		return
+	if joint.parts.is_empty():
+		p.cascade.emitting = false
+		joint.fracture(self,p,false)
+		_rumble(0.22)
+		for z in [joint.center-joint.seat,joint.center+joint.seat]:
+			var dust := _plume(p,Vector3(0,deck_y+joint.rim_height,z))
+			dust.amount = 160
+			dust.restart()
+	if joint.settle(Crossing.SETTLE if distance<20 else delta):
+		joint.finish(self,p)
+		p.fallen = true
+		_dune(p,p.end,p.axis,105,p.deck_radius)
+
 func _late(p: Span) -> bool:
 	return level==3 and terrain.run_origin.x-p.start.x-entry>plan.length_m/3-20
 
 func _sink_behind(p: Span, west: float, delta: float) -> void:
 	if p.sinking<0:
-		if west < terrain.run_origin.x-p.end.x+85:
+		if west < terrain.run_origin.x-p.end.x+plan.collapse_distance:
 			return
 		p.sinking = 0
+		for link in p.links:
+			for child in link.get_children():
+				if child is Tunnel:
+					child.fade_out()
 		if p.crossing:
 			for wind in p.crossing.winds:
 				wind.fade_out()
@@ -305,9 +404,25 @@ func _sink_behind(p: Span, west: float, delta: float) -> void:
 		return
 	p.sinking += delta
 	p.position.y = -p.sink_depth*smoothstep(0,9,p.sinking)
+	if p.channel:
+		p.channel.grade = deck_y+p.position.y
+	# Cross-links share the collapse of their approach. Never pull an
+	# island back up if the rider already set it sinking on contact.
+	for link in p.links:
+		link.position.y = minf(link.position.y,link.get("grade")+p.position.y)
 	if p.sinking>=9:
 		p.rubble.collision_layer = 0
 		p.hide()
+		for link in p.links:
+			if link is Arch:
+				arches.erase(link)
+			elif link is StoneIsland:
+				platforms.erase(link)
+			else:
+				islands.erase(link)
+			link.get_parent().remove_child(link)
+			link.queue_free()
+		p.links.clear()
 
 func _world(w: float,z: float) -> Vector2:
 	return terrain.run_origin+Vector2(-entry-w,z)
@@ -316,7 +431,7 @@ func _make_reveal(index: int) -> Reveal:
 	var preview := Reveal.new()
 	add_child(preview)
 	var origin := terrain.run_origin-Vector2(entries[index],0)
-	var layout := Planner.playtest(terrain.world_seed,index+1,forced_layout)
+	var layout := Planner.playtest(terrain.world_seed,index+1,forced_layout,forced_personality if index==level-1 else -1)
 	preview.plan = layout
 	# Launch slopes rise from the common grade at each junction.
 	for i in layout.lines.size():
@@ -328,7 +443,7 @@ func _make_reveal(index: int) -> Reveal:
 			var radius := layout.widths[i]*0.5
 			for side in [-radius,0.0,radius]:
 				preview.top = maxf(preview.top,terrain.natural_height(v.x,v.y+side)+5)
-	if index==0:
+	if index==0 and layout.personality!=Style.RACEWAY:
 		var center := origin+Vector2(-Bowl.DISTANCE,0)
 		var offset := layout.widths[layout.safe_count]*0.5*FLAT_FRACTION
 		for side in [1,-1]:
@@ -353,74 +468,183 @@ func _make_reveal(index: int) -> Reveal:
 		p.radius = layout.widths[i]*0.5
 		p.deck_radius = p.radius*FLAT_FRACTION
 		p.delay = 5.4*line.x/layout.length_m + 0.12*(i%3)
-		p.position = Vector3(p.start.x,0,p.start.y)
-		p.rotation.y = atan2(p.axis.x,p.axis.y)
-		preview.add_child(p)
 		preview.spans.append(p)
-		p.add_child(p.sound)
-		p.sound.bus = &"SFX"
-		p.add_child(p.base)
-		p.add_child(p.rubble)
-		p.base.collision_layer = 0
-		p.rubble.collision_layer = 0
-		p.rise_start = terrain.natural_height(p.start.x,p.start.y)-p.length_m
-		p.footing = MeshInstance3D.new()
-		var haze := ShaderMaterial.new()
-		haze.shader = preload("res://shaders/pillar_silhouette.gdshader")
-		for part in [p.shaft,p.footing]:
-			p.add_child(part)
-			part.mesh = _monolith(p.length_m if part == p.shaft else 131.0,p.radius)
-			part.material_override = stone
-			part.material_overlay = haze
+		_setup_stone(preview,p)
 	if index==0:
 		_scatter_bowls(preview,origin)
 		_place_platforms(preview,origin)
-	elif index==1:
-		_place_pipes(preview)
+	_fit_joints(preview.spans)
+	if index>=1:
+		for stage in (index+1):
+			var base := stage*9
+			var outer := base+3*layout.outer_lane
+			# After each swap find the center and opposite lanes by position.
+			var middle := base+4
+			var flank := base+7 if outer==base else base+1
+			if layout.personality!=Style.RACEWAY and not is_zero_approx(layout.lines[middle].y):
+				middle = flank
+				flank = base+4
+			_stage_channels(preview,stage,outer,middle,flank)
+			if index==1 and stage==0 and layout.personality==Style.CROSSING:
+				var pipe := preview.spans[outer+1]
+				preview.rim_pipe = pipe
+				var pivot := pipe.channel.route.point_at(0.58)
+				var beam := Span.new()
+				preview.rim_pillar = beam
+				beam.axis = pipe.axis.orthogonal() * (1 if outer==base else -1)
+				beam.length_m = 270
+				beam.start = pivot-beam.axis*135
+				beam.end = pivot+beam.axis*135
+				beam.radius = 13
+				beam.deck_radius = beam.radius*FLAT_FRACTION
+				beam.crossing = Crossing.new(beam,pipe,true,preview.top,pipe.channel.route.depth)
+				_setup_stone(preview,beam)
+			# Branch off the landing stones, away from the jump and recovery toes.
+			var source := preview.spans[outer+2]
+			if index==1 and stage==1 and layout.personality in [Style.CROSSING,Style.SHATTERING]:
+				# Leave the arch at the start and the exit dune at the far end.
+				var pivot := source.start.lerp(source.end,0.63)
+				var pipe := Span.new()
+				preview.overhead_pipe = pipe
+				preview.lower_pillar = source
+				pipe.axis = source.axis.orthogonal() * (1 if outer==base else -1)
+				pipe.length_m = 270
+				pipe.start = pivot-pipe.axis*135
+				pipe.end = pivot+pipe.axis*135
+				pipe.radius = 22
+				pipe.deck_radius = pipe.radius
+				_setup_stone(preview,pipe)
+				pipe.channel = HalfPipe.new(pipe,HalfPipe.Kind.STRAIGHT,preview.top,stage,source.deck_radius)
+				layout.recovery[outer+2] = 0.23
+			var destination := preview.spans[middle+1]
+			var x := destination.end.x+27 if stage==0 else destination.start.x-22
+			var style := layout.personality
+			if style!=Style.RACEWAY or stage==0:
+				_arch_link(preview,source,destination,x,style==Style.SHATTERING or stage==1)
+			if style==Style.LABYRINTH:
+				_arch_link(preview,destination,preview.spans[flank+1],x,stage==0)
+			if style==Style.PLAYGROUND:
+				_bank_pair(preview,preview.spans[outer],stage)
+			if style in [Style.ARCHIPELAGO,Style.LABYRINTH,Style.SHATTERING]:
+				_transfer_chain(preview,preview.spans[outer+1],preview.spans[middle],stage)
+				if style==Style.ARCHIPELAGO:
+					_transfer_chain(preview,preview.spans[middle],preview.spans[flank],stage)
+		# Append after lateral arches so the original playtest slots stay stable.
+		var takeoff := preview.spans[layout.west_arch]
+		var landing := preview.spans[layout.west_arch+1]
+		_add_arch(preview,landing,takeoff.end,landing.start,false)
+		# Cut forward from the far lane to the middle after the second swap.
+		# Both endpoints are on flat landing stones, past the half-pipes.
+		var far := preview.spans[11+3*(2-layout.outer_lane)]
+		var center := preview.spans[14]
+		var side := Vector2(0,signf(center.start.y-far.start.y))
+		var a := far.start+Vector2.LEFT*19+side*far.deck_radius
+		var b := center.end+Vector2.RIGHT*22-side*center.deck_radius
+		_add_arch(preview,center,a,b,false)
 	return preview
 
-func _pipe(preview: Reveal) -> Pipe:
-	var ramp := Pipe.new()
-	preview.add_child(ramp)
-	preview.pipes.append(ramp)
-	return ramp
+func _stage_channels(preview: Reveal,stage: int,outer: int,middle: int,flank: int) -> void:
+	# The four slots are the outer approach, outer continuation, middle and far launch.
+	# A negative entry leaves the stone deck clear for transfers.
+	var types: Array
+	const Pipe := HalfPipe.Kind
+	match preview.plan.personality:
+		Style.ARCHIPELAGO:
+			types = [Pipe.CURVED if stage==0 else Pipe.BANKED,-1,-1,-1]
+		Style.RACEWAY:
+			types = [Pipe.CURVED,Pipe.STRAIGHT,Pipe.STRAIGHT,Pipe.BANKED]
+			_channel(preview,middle-1,Pipe.STRAIGHT,stage)
+			_channel(preview,flank-1,Pipe.CURVED,stage)
+		Style.PLAYGROUND:
+			types = [-1,Pipe.BANKED,Pipe.CURVED,Pipe.BANKED if stage==0 else Pipe.STRAIGHT]
+		Style.SHATTERING:
+			types = [Pipe.BROKEN,-1,-1,Pipe.BROKEN]
+		Style.LABYRINTH:
+			types = [Pipe.CURVED,-1,-1,Pipe.BANKED if stage==0 else Pipe.BROKEN]
+		_:
+			types = [Pipe.CURVED,Pipe.STRAIGHT,Pipe.BANKED,Pipe.BROKEN]
+	var slots := [outer,outer+1,middle,flank]
+	for i in slots.size():
+		if types[i]>=0:
+			_channel(preview,slots[i],types[i],stage)
 
-func _place_pipes(preview: Reveal) -> void:
-	# Each stage has one uninterrupted outer lane. Keep its riding surface
-	# clear and branch from its two shoulders before the recovery dune.
-	var stage := preview.plan.length_m/2
-	for base in [0,9]:
-		var lane := preview.spans[base]
-		if absf(lane.axis.y)>0.01:
-			lane = preview.spans[base+6]
-		var side := signf(lane.start.y-terrain.run_origin.y)
-		var out := Vector2(0,side)
-		var middle := preview.spans[base+4]
-		if absf(middle.start.y-terrain.run_origin.y)>1:
-			middle = preview.spans[base+1 if lane==preview.spans[base+6] else base+7]
-		for style in [Pipe.Kind.CLASSIC,Pipe.Kind.BANKED,Pipe.Kind.TRANSFER,Pipe.Kind.BROKEN]:
-			var ramp := _pipe(preview)
-			var variant := 1 if base==9 else 0
-			if style==Pipe.Kind.CLASSIC or style==Pipe.Kind.BROKEN:
-				var broken: bool = style==Pipe.Kind.BROKEN
-				var west := 197.0 if broken else 79.0
-				var width := 19.0+variant*3
-				var at := lane.start+Vector2.LEFT*west+out*(lane.deck_radius+width)
-				ramp.configure(style,at,Vector2.LEFT,88+variant*5,width,(33 if broken else 43)+variant*3,preview.top,stone)
-				ramp.target = lane.start+Vector2.LEFT*stage*(0.85 if broken else 0.575)
-				ramp.target_y = preview.top
-				continue
-			var transfer: bool = style==Pipe.Kind.TRANSFER
-			var at := lane.start+Vector2.LEFT*stage*(0.18 if transfer else 0.41)-out*lane.deck_radius
-			ramp.configure(style,at,-out,94+variant*6,24+variant*2,49 if transfer else 42,preview.top,stone)
-			# Catch the diagonal flight on the near side of the middle lane.
-			var receive := _pipe(preview)
-			var along := stage*(0.06 if transfer else 0.177)
-			var foot := middle.start+Vector2.LEFT*along+out*middle.deck_radius
-			var deck := preview.top+middle.rise*along/middle.length_m
-			receive.configure(style,foot,out,124,31,42 if transfer else 8,deck,stone,true)
-			ramp.target = foot+out*70
-			ramp.target_y = receive.height(ramp.target)
+func _channel(preview: Reveal,index: int,kind: int,stage: int) -> void:
+	var span := preview.spans[index]
+	span.radius = 27.0+stage*3.0
+	span.deck_radius = span.radius
+	span.channel = HalfPipe.new(span,kind,preview.top,stage%2)
+
+func _arch_link(preview: Reveal,source: Span,destination: Span,x: float,offset: bool) -> void:
+	var dir := Vector2(0,signf(destination.start.y-source.start.y))
+	var a := Vector2(x,source.start.y)+dir*source.deck_radius
+	var b := Vector2(x,destination.start.y)-dir*destination.deck_radius
+	_add_arch(preview,source,a,b,offset)
+
+func _add_arch(preview: Reveal,source: Span,a: Vector2,b: Vector2,offset: bool) -> void:
+	var arch := Arch.new()
+	preview.add_child(arch)
+	preview.arches.append(arch)
+	source.links.append(arch)
+	arch.configure(a,b,preview.top,offset,stone)
+
+func _bank_pair(preview: Reveal,lane: Span,stage: int) -> void:
+	var outward := lane.axis.orthogonal()
+	if outward.y*(lane.start.y-terrain.run_origin.y)<0:
+		outward = -outward
+	for i in 2:
+		var dish := Intact.new()
+		preview.add_child(dish)
+		preview.islands.append(dish)
+		lane.links.append(dish)
+		dish.route_axis = lane.axis
+		dish.link = i
+		var along := lane.length_m/2+(i-0.5)*(180+stage*10)
+		var center := lane.start+lane.axis*along+outward*(lane.radius+60)
+		dish.configure(terrain,center,outward,50,Intact.Kind.TILTED,preview.top,stone)
+
+func _transfer_chain(preview: Reveal,source: Span,target: Span,stage: int) -> void:
+	# Cross between straight decks well beyond the diagonal joints and before the jump.
+	var axis := source.start.direction_to(target.start)
+	var distance := source.start.distance_to(target.start)
+	var count := 3 if distance<374 else roundi((distance-50)/90)
+	var step := clampf((distance-136)/(count-1),82,97)
+	var margin := (distance-step*(count-1))/2
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([terrain.world_seed,"lateral islands",stage,source.start.y])
+	for i in count:
+		var at := source.start+source.axis*65+axis*(margin+i*step)
+		var kind := StoneIsland.Kind.FLAT
+		var style := preview.plan.personality
+		var fragile := i%2==0 if style==Style.ARCHIPELAGO else i==count/2
+		if is_finite(preview.plan.collapse_distance) and fragile:
+			kind = StoneIsland.Kind.SINKING
+		elif style==Style.SHATTERING:
+			kind = StoneIsland.Kind.FRACTURED
+		elif preview.plan.personality==Style.ARCHIPELAGO and i==count-1:
+			kind = StoneIsland.Kind.TILTED
+		_island(preview,at,axis,kind,rng,true)
+		source.links.append(preview.platforms.back())
+
+func _setup_stone(preview: Reveal,p: Span) -> void:
+	preview.stones.append(p)
+	p.position = Vector3(p.start.x,0,p.start.y)
+	p.rotation.y = atan2(p.axis.x,p.axis.y)
+	preview.add_child(p)
+	p.add_child(p.sound)
+	p.sound.bus = &"SFX"
+	p.add_child(p.base)
+	p.add_child(p.rubble)
+	p.base.collision_layer = 0
+	p.rubble.collision_layer = 0
+	p.rise_start = terrain.natural_height(p.start.x,p.start.y)-p.length_m
+	p.footing = MeshInstance3D.new()
+	var haze := ShaderMaterial.new()
+	haze.shader = preload("res://shaders/pillar_silhouette.gdshader")
+	for part in [p.shaft,p.footing]:
+		p.add_child(part)
+		part.mesh = _monolith(p.length_m if part == p.shaft else 131.0,p.radius)
+		part.material_override = stone
+		part.material_overlay = haze
 
 func _platform_clear(preview: Reveal,origin: Vector2,point: Vector2) -> bool:
 	var layout := preview.plan
@@ -446,9 +670,73 @@ func _platform_clear(preview: Reveal,origin: Vector2,point: Vector2) -> bool:
 				return false
 	return true
 
+func _island(preview: Reveal,at: Vector2,axis: Vector2,kind: int,rng: RandomNumberGenerator,transfer := false) -> void:
+	var platform := StoneIsland.new()
+	preview.add_child(platform)
+	preview.platforms.append(platform)
+	platform.configure(terrain,at,axis,preview.top,kind,stone,rng,transfer)
+
+# Find a short lateral chain with a real landing on another lane. Check
+# the entire chain before committing anything, including recovery toes.
+func _island_links(preview: Reveal,origin: Vector2,rng: RandomNumberGenerator) -> void:
+	var layout := preview.plan
+	for side in [-1,1]:
+		var linked := false
+		var sites := range(int(layout.length_m)-130,288,-8)
+		if layout.personality==Style.LABYRINTH and side==signf(layout.paths[1][0].y):
+			sites.push_front(int(Planner.LAB_BRANCH))
+		for west in sites:
+			if west>layout.lines[layout.safe_count+1].z:
+				continue
+			var road: Vector2 = origin+Vector2.LEFT*west
+			for i in layout.safe_count:
+				var target := preview.spans[i]
+				if layout.crossings.has(i) or road.x>target.start.x-20 or road.x<target.end.x+20:
+					continue
+				var at := target.start.lerp(target.end,inverse_lerp(target.start.x,target.end.x,road.x))
+				var reach: float = side*(at.y-origin.y)
+				if reach<190 or reach>475:
+					continue
+				var axis := Vector2(0,side)
+				var first := road+axis*78
+				var last := at-axis*(maxf(75,target.radius+46)/absf(target.axis.x))
+				var run := (last-first).dot(axis)
+				var steps := roundi(run/91)
+				if steps<1 or run/steps<81 or run/steps>99:
+					continue
+				var points: Array[Vector2] = []
+				for j in steps+1:
+					var point := first.lerp(last,float(j)/steps)
+					if not _platform_clear(preview,origin,point):
+						break
+					points.append(point)
+				if points.size()!=steps+1:
+					continue
+				for point in points:
+					_island(preview,point,axis,StoneIsland.Kind.FLAT,rng)
+				linked = true
+				break
+			if linked:
+				break
+
 func _place_platforms(preview: Reveal,origin: Vector2) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([terrain.world_seed,"stone islands"])
+	var layout := preview.plan
+	var style := layout.personality
+	var flat := StoneIsland.Kind.FLAT
+	var bank := StoneIsland.Kind.TILTED
+	var split := StoneIsland.Kind.FRACTURED
+	if layout.island_chain:
+		for index in [0,layout.detour]:
+			var launch := preview.spans[index]
+			var landing := preview.spans[index+1]
+			var count := 2 if index==0 else 1
+			for j in count:
+				var at := launch.end.lerp(landing.start,(j+0.5)/count)
+				_island(preview,at,launch.axis,split if style==Style.SHATTERING else flat,rng,true)
+	if style in [Style.LABYRINTH,Style.ARCHIPELAGO]:
+		_island_links(preview,origin,rng)
 	# Sample both shoulders of real riding lines so every island has a takeoff.
 	var candidates: Array[Vector2] = []
 	var axes: Array[Vector2] = []
@@ -461,12 +749,18 @@ func _place_platforms(preview: Reveal,origin: Vector2) -> void:
 				if _platform_clear(preview,origin,point):
 					candidates.append(point)
 					axes.append(p.axis)
-	var kinds := [StoneIsland.Kind.FLAT,StoneIsland.Kind.TILTED,StoneIsland.Kind.FRACTURED]
-	kinds = kinds+kinds
-	if TEST_SINKING_ISLAND:
+	var kinds := [flat,bank,split,flat,bank,split]
+	match style:
+		Style.CROSSING: kinds = [flat,bank,flat,split]
+		Style.ARCHIPELAGO: kinds = [flat,bank,flat,split,flat,bank,flat,bank,flat,split,flat,bank]
+		Style.RACEWAY: kinds = [flat,bank]
+		Style.PLAYGROUND: kinds = [bank,bank,flat,bank,bank]
+		Style.SHATTERING: kinds = [split,split,bank,split,flat,split,split]
+		Style.LABYRINTH: kinds = [flat,bank,flat,bank,flat,split]
+	if TEST_SINKING_ISLAND and style<0:
 		kinds.append(StoneIsland.Kind.SINKING)
 	for j in kinds.size():
-		var target := origin+Vector2(-preview.plan.length_m*(0.2+0.1*j),320 if j%2 else -320)
+		var target := origin+Vector2(-layout.length_m*(0.2+0.7*j/kinds.size()),320 if j%2 else -320)
 		var best := -1
 		var cost := INF
 		for i in candidates.size():
@@ -480,10 +774,7 @@ func _place_platforms(preview: Reveal,origin: Vector2) -> void:
 				cost = score
 		if best<0:
 			break
-		var platform := StoneIsland.new()
-		preview.add_child(platform)
-		preview.platforms.append(platform)
-		platform.configure(terrain,candidates[best],axes[best],preview.top,kinds[j],stone,rng)
+		_island(preview,candidates[best],axes[best],kinds[j],rng)
 
 func _scatter_bowls(preview: Reveal,origin: Vector2) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -491,7 +782,7 @@ func _scatter_bowls(preview: Reveal,origin: Vector2) -> void:
 	var layout := preview.plan
 	# Tilt away from the lane so both access lips stay low. The first
 	# pair share a line across their banks, the other bypasses a missing span.
-	for lane in 2:
+	for lane in (0 if layout.uninterrupted or layout.island_chain else 2):
 		var index := 0 if lane==0 else layout.detour
 		var first := preview.spans[index]
 		var last := preview.spans[index+1]
@@ -518,11 +809,18 @@ func _scatter_bowls(preview: Reveal,origin: Vector2) -> void:
 		link.route_axis = Vector2(0,signf(layout.connector.y))
 		link.link = 3
 		link.configure(terrain,center,Vector2.LEFT,layout.connector_radius,Intact.Kind.TILTED,preview.top,stone)
+	var slots := 2
+	match layout.personality:
+		Style.RACEWAY: slots = 0
+		Style.CROSSING,Style.SHATTERING,Style.LABYRINTH: slots = 1
+		Style.PLAYGROUND: slots = 4
 	for side in [-1,1]:
-		for slot in range(1,3):
-			var kind: int = [1,2,0][slot] if side<0 else [1,0,2][slot]
+		for slot in range(1,slots+1):
+			var kind: int = [1,2,0][slot%3] if side<0 else [1,0,2][slot%3]
+			if layout.personality==Style.PLAYGROUND and slot!=2:
+				kind = Intact.Kind.TILTED
 			var size := rng.randf_range(50,63)
-			var west := layout.length_m*(0.135+slot*0.32)+rng.randf_range(-10,10)+(55 if side>0 else 0)
+			var west := layout.length_m*(0.135+slot*0.64/slots)+rng.randf_range(-10,10)+(55 if side>0 else 0)
 			var point := origin+Vector2(-west,side*920)
 			var outward := Vector2(0,side)
 			# Approach from outside until the rim is a short jump from the
@@ -559,9 +857,9 @@ func _build() -> void:
 	previews.erase(index)
 	plan = preview.plan
 	deck_y = preview.top
-	pipes = preview.pipes
-	for ramp in pipes:
-		ramp.activate(terrain)
+	arches = preview.arches
+	for arch in arches:
+		arch.activate(terrain)
 	platforms = preview.platforms
 	for platform in platforms:
 		platform.activate()
@@ -572,21 +870,16 @@ func _build() -> void:
 	for dish in bowls:
 		dish.set_rise(1)
 	spans.assign(preview.spans)
-	for a in spans:
-		for b in spans:
-			if a.end.distance_squared_to(b.start)>0.0001:
-				continue
-			var normal := (a.axis+b.axis).normalized()
-			a.joined_end = true
-			b.joined_start = true
-			a.cuts.y = -Vector2(a.axis.y,-a.axis.x).dot(normal)/a.axis.dot(normal)
-			b.cuts.x = -Vector2(b.axis.y,-b.axis.x).dot(normal)/b.axis.dot(normal)
 	for i in plan.crossings:
 		var upper := spans[i]
 		var lower := spans[plan.crossings[i]]
 		upper.crossing = Crossing.new(upper,lower,plan.bridges[i],deck_y)
 		upper.delay = maxf(upper.delay,lower.delay+0.75)
-	for p in spans:
+	rim_pipe = preview.rim_pipe
+	rim_pillar = preview.rim_pillar
+	overhead_pipe = preview.overhead_pipe
+	lower_pillar = preview.lower_pillar
+	for p in preview.stones:
 		p.shaft.position.y = deck_y-p.radius
 		p.footing.position.y = p.shaft.position.y-130
 		p.cascade = _make_cascade(p)
@@ -594,12 +887,24 @@ func _build() -> void:
 
 	terrain.causeway = self
 
-func prepare_god_start(layout := -1, difficulty := 1) -> void:
+func _fit_joints(parts: Array[Span]) -> void:
+	for a in parts:
+		for b in parts:
+			if a.end.distance_squared_to(b.start)>0.0001:
+				continue
+			var normal := (a.axis+b.axis).normalized()
+			a.joined_end = true
+			b.joined_start = true
+			a.cuts.y = -Vector2(a.axis.y,-a.axis.x).dot(normal)/a.axis.dot(normal)
+			b.cuts.x = -Vector2(b.axis.y,-b.axis.x).dot(normal)/b.axis.dot(normal)
+
+func prepare_god_start(layout := -1, difficulty := 1, personality := -1) -> void:
 	if not spans.is_empty() or not previews.is_empty():
 		_reset()
 	level = difficulty
 	entry = entries[level-1]
 	forced_layout = layout
+	forced_personality = personality
 	_silence(true)
 	if spans.is_empty():
 		_build()
@@ -615,17 +920,39 @@ func prepare_god_start(layout := -1, difficulty := 1) -> void:
 		if not p.fallen:
 			_land(p, true)
 	sand.spread_ocean(1.0)
+	if personality>=0 and difficulty>=2:
+		var outer := plan.outer_lane*3
+		var approach := spans[outer]
+		if personality==Style.LABYRINTH:
+			_start_on_stone(arches[0].start-arches[0].axis*10,atan2(arches[0].axis.x,arches[0].axis.y))
+		elif personality==Style.ARCHIPELAGO:
+			var at := approach.end+Vector2.LEFT*65
+			var dir := at.direction_to(platforms[0].center)
+			_start_on_stone(at,atan2(dir.x,dir.y))
+		elif approach.channel:
+			_enter_channel(approach)
+		else:
+			_start_on_stone(approach.start+approach.axis*10,atan2(approach.axis.x,approach.axis.y))
+		return
+	if personality>=0 and layout<0 and difficulty==1:
+		# Face the opening transfer on the flank, or the first junction in the middle.
+		var lane := spans[plan.safe_count if personality in [Style.LABYRINTH,Style.RACEWAY] else 0]
+		_start_on_stone(lane.start+lane.axis*10,atan2(lane.axis.x,lane.axis.y))
+		return
 	rig.teleport_westbound(_world(-125,0))
 
 
 func prepare_bowl_start(detour: bool, connector := false) -> void:
-	prepare_god_start(0 if connector else -1)
+	prepare_god_start(0 if connector else -1,1,Style.PLAYGROUND)
 	var lane := spans[plan.detour if detour else 0]
 	var at := lane.start+lane.axis*10
 	var heading := atan2(lane.axis.x,lane.axis.y)
 	if connector and plan.connector_target>=0:
 		at = _world(plan.connector.x-46,0)
 		heading = atan2(-0.35,signf(plan.connector.y))
+	_start_on_stone(at,heading)
+
+func _start_on_stone(at: Vector2,heading: float) -> void:
 	var pos := Vector3(at.x,maxf(deck_y,terrain.sample_height(at.x,at.y))+0.8,at.y)
 	terrain.ensure_loaded_at(pos)
 	rider.teleport_to(pos,heading)
@@ -635,20 +962,60 @@ func prepare_bowl_start(detour: bool, connector := false) -> void:
 	camera.snap_follow_yaw(heading)
 	rig.snap_camera_now()
 
-func prepare_pipe_start(style: int) -> void:
-	prepare_god_start(-1,2)
-	for ramp in pipes:
-		if ramp.receiving or ramp.kind!=style:
-			continue
-		var at := ramp.toe+ramp.axis*4
-		var heading := atan2(ramp.axis.x,ramp.axis.y)
-		var pos := Vector3(at.x,ramp.grade+0.8,at.y)
-		terrain.ensure_loaded_at(pos)
-		rider.teleport_to(pos,heading)
-		rider.settle_grounded()
-		rig.get_follow_camera().snap_follow_yaw(heading)
-		rig.snap_camera_now()
-		return
+func prepare_arch_start(index: int) -> void:
+	prepare_god_start(-1,2,Style.CROSSING)
+	var arch := arches[index]
+	var at := arch.start-arch.axis*10
+	var heading := atan2(arch.axis.x,arch.axis.y)
+	var pos := Vector3(at.x,deck_y+0.8,at.y)
+	terrain.ensure_loaded_at(pos)
+	rider.teleport_to(pos,heading)
+	rider.settle_grounded()
+	rig.get_follow_camera().snap_follow_yaw(heading)
+	rig.snap_camera_now()
+
+func prepare_channel_start(choice: int) -> void:
+	prepare_god_start(-1,2,Style.CROSSING)
+	var base := 9*floori(choice/4.0)
+	for i in range(base,base+9):
+		var p := spans[i]
+		if p.channel and p.channel.kind==choice%4:
+			_enter_channel(p)
+			return
+
+func prepare_overhead_start() -> void:
+	prepare_god_start(-1,2,Style.CROSSING)
+	var approach := spans[spans.find(lower_pillar)-1]
+	_enter_channel(approach,1.0-36.0/approach.length_m)
+
+func prepare_rim_start() -> void:
+	prepare_god_start(-1,2,Style.CROSSING)
+	var approach := spans[spans.find(rim_pipe)-1]
+	var at := approach.channel.route.point_at(1.0-30.0/approach.length_m)
+	var dir := at.direction_to(rim_pipe.channel.route.point_at(0.58))
+	_start_on_stone(at,atan2(dir.x,dir.y))
+
+func _enter_channel(p: Span, fraction := 0.06) -> void:
+	var at := p.channel.route.point_at(fraction)
+	var heading := atan2(p.axis.x,p.axis.y)
+	var pos := Vector3(at.x,maxf(p.channel.height(at),terrain.sample_height(at.x,at.y))+0.8,at.y)
+	terrain.ensure_loaded_at(pos)
+	rider.teleport_to(pos,heading)
+	rider.settle_grounded()
+	rig.get_follow_camera().snap_follow_yaw(heading)
+	rig.snap_camera_now()
+
+func _check_channel_retry(delta: float) -> void:
+	var pos := rider.global_position
+	if rider.is_grounded() and pos.y<deck_y-2:
+		for p in spans:
+			if p.fallen and p.sinking<0 and p.channel and p.channel.in_break(Vector2(pos.x,pos.z)):
+				pocket_time += delta
+				if pocket_time>=2.5:
+					_enter_channel(p)
+					pocket_time = 0
+				return
+	pocket_time = 0
 
 func _check_pocket(p: Span,delta: float) -> void:
 	var pos := rider.global_position
@@ -667,6 +1034,10 @@ func _break_centre(p: Span) -> void:
 	# Diamond and Crossover share the raised shard in the layout picker.
 	if forced_layout>=0:
 		p.break_kind = [Break.BLOCK,Break.BLOCK,Break.LAUNCH,Break.SINK][forced_layout]
+	elif plan.personality==Style.PLAYGROUND:
+		p.break_kind = Break.LAUNCH
+	elif plan.personality==Style.SHATTERING:
+		p.break_kind = Break.SINK
 	else:
 		p.break_kind = hash([terrain.world_seed,"bowl"])%Break.size()
 	var length := p.length_m
@@ -839,6 +1210,8 @@ func _land(p: Span, silent := false) -> void:
 		p.footing.hide()
 	if not bowls.is_empty() and p==spans[plan.safe_count]:
 		_break_centre(p)
+	elif p.channel:
+		p.channel.land(self,p)
 	elif p.crossing:
 		if p.crossing.parts.is_empty():
 			p.crossing.fracture(self,p,silent)
@@ -865,6 +1238,9 @@ func _land(p: Span, silent := false) -> void:
 		_dune(p,p.end,Vector2.LEFT,94)
 	if plan.recovery.has(index):
 		var middle := p.start.lerp(p.end,plan.recovery[index])
+		if p.channel:
+			# Bring riders back at the flat joint, clear of the raised walls.
+			middle = p.start
 		var side: float = plan.ramp_sides[index]
 		# Carry the crest over the solid edge even on diagonal spans.
 		if p.crossing:
@@ -933,7 +1309,7 @@ func _dune(span: Span, at: Vector2, direction: Vector2, distance: int, lip := 0.
 			var drift := sin(point.x*0.083+point.y*0.052)
 			var shoulder := absf(across+drift*3.0)
 			var width := (44.0 if recovery else 58.0)+4.0*sin(along*0.06+at.y)
-			if recovery:
+			if recovery and not span.channel:
 				width = minf(width,at.distance_to(span.start)-6.0)
 			var sides := 1.0-smoothstep(14.0,width,shoulder)
 			var toe := distance+6.0*sin(across*0.075+at.x)
@@ -999,8 +1375,16 @@ func dune_height(x: float,z: float) -> float:
 func height_at(x: float,z: float, sample_y := INF) -> float:
 	var point := Vector2(x,z)
 	var highest := -INF
-	for ramp in pipes:
-		highest = maxf(highest,ramp.height(point))
+	if rim_pillar and rim_pillar.fallen:
+		highest = rim_pillar.crossing.height(point,sample_y)
+	if overhead_pipe and overhead_pipe.fallen:
+		var top := overhead_pipe.channel.height(point)
+		if top<=sample_y+2:
+			highest = maxf(highest,top)
+	for arch in arches:
+		var y := arch.height(point)
+		if y<=sample_y+2:
+			highest = maxf(highest,y)
 	for platform in platforms:
 		highest = maxf(highest,platform.height(point))
 	for island in islands:
@@ -1009,6 +1393,9 @@ func height_at(x: float,z: float, sample_y := INF) -> float:
 		highest = maxf(highest,dish.height(point))
 	for p in spans:
 		if not p.fallen or p.sinking>=9:
+			continue
+		if p.channel:
+			highest = maxf(highest,p.channel.height(point))
 			continue
 		if p.crossing:
 			highest = maxf(highest,p.crossing.height(point,sample_y-p.position.y)+p.position.y)
@@ -1029,19 +1416,54 @@ func height_at(x: float,z: float, sample_y := INF) -> float:
 				highest = maxf(highest,deck_y+p.position.y+p.rise*z_local/p.length_m)
 	return highest
 
+func meets_raised_face(point: Vector3) -> bool:
+	if bowls.is_empty():
+		return false
+	var p := spans[plan.safe_count]
+	if p.break_kind!=Break.BLOCK or p.pieces.size()<2 or absf(point.z-p.start.y)>p.deck_radius:
+		return false
+	# This interval has no rideable top, but is filled by the rotated end cap.
+	var along := p.start.x-point.x
+	return along>=p.pieces[0].y and along<=p.pieces[1].x
+
+func channel_at(pos: Vector3) -> HalfPipe:
+	if level>=2:
+		if overhead_pipe and overhead_pipe.fallen and absf(pos.y-overhead_pipe.channel.height(Vector2(pos.x,pos.z)))<5:
+			return overhead_pipe.channel
+		for span in spans:
+			if span.channel and span.fallen and span.sinking<9:
+				var y := span.channel.height(Vector2(pos.x,pos.z))
+				if absf(pos.y-y)<5.0:
+					return span.channel
+	return null
+
 func bridge_height(pos: Vector3) -> float:
 	if not plan:
 		return -INF
 	var point := Vector2(pos.x,pos.z)
-	for ramp in pipes:
-		var surface := ramp.height(point)
-		if absf(pos.y-surface)<2:
-			return surface
+	for arch in arches:
+		var y := arch.height(point)
+		if absf(pos.y-y)<2 and dune_height(point.x,point.y)<=y:
+			return y
+	if level>=2:
+		if overhead_pipe and overhead_pipe.fallen:
+			var roof := overhead_pipe.channel.height(point)
+			if absf(pos.y-roof)<2 and dune_height(pos.x,pos.z)<=roof:
+				return roof
+		if rim_pillar and rim_pillar.fallen:
+			var upper := rim_pillar.crossing.height(point,pos.y)
+			if absf(pos.y-upper)<2 and dune_height(pos.x,pos.z)<=upper:
+				return upper
+		for span in spans:
+			if span.channel and span.fallen and span.sinking<9:
+				var top := span.channel.height(point)
+				if absf(pos.y-top)<2 and dune_height(point.x,point.y)<=top:
+					return top
 	for i in plan.bridges:
 		if not plan.bridges[i] or i>=spans.size():
 			continue
 		var p = spans[i]
-		if not p.fallen or not p.crossing:
+		if not p.fallen or not p.crossing or p.sinking>=9:
 			continue
 		var h: float = p.crossing.height(point,pos.y-p.position.y)+p.position.y
 		if h < pos.y-2 or dune_height(point.x,point.y)>h:
@@ -1055,9 +1477,13 @@ func deck_normal(x: float,z: float) -> Vector3:
 		return Vector3.ZERO
 	if dune_height(x,z)>h:
 		return Vector3.ZERO
-	for ramp in pipes:
-		if ramp.height(Vector2(x,z))==h:
-			return ramp.normal(Vector2(x,z))
+	if rim_pillar and rim_pillar.fallen and rim_pillar.crossing.height(Vector2(x,z),rider.global_position.y)==h:
+		return rim_pillar.crossing.normal(Vector2(x,z))
+	if overhead_pipe and overhead_pipe.fallen and overhead_pipe.channel.height(Vector2(x,z))==h:
+		return overhead_pipe.channel.normal(Vector2(x,z))
+	for arch in arches:
+		if arch.height(Vector2(x,z))==h:
+			return arch.normal(Vector2(x,z))
 	for platform in platforms:
 		if platform.height(Vector2(x,z))==h:
 			return platform.normal(Vector2(x,z))
@@ -1068,6 +1494,10 @@ func deck_normal(x: float,z: float) -> Vector3:
 		if is_finite(dish.height(Vector2(x,z))):
 			return dish.normal(Vector2(x,z))
 	for p in spans:
+		if p.sinking>=9:
+			continue
+		if p.fallen and p.channel and p.channel.height(Vector2(x,z))==h:
+			return p.channel.normal(Vector2(x,z))
 		if p.crossing and p.fallen and p.crossing.height(Vector2(x,z),rider.global_position.y-p.position.y)+p.position.y==h:
 			return p.crossing.normal(Vector2(x,z))
 		if not p.pieces.is_empty() and absf(z-p.start.y)<=p.deck_radius:

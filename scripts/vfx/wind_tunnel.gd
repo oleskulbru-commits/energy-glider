@@ -56,14 +56,56 @@ class Route:
 	func deck_height_at(t: float, rise: float) -> float:
 		return rise*t
 
+	func cross_height(_t: float,_x: float) -> float:
+		return 0.0
+
+	func has_deck(_t: float,_x: float) -> bool:
+		return true
+
 
 var _length: float
 var _deck_radius := 0.0
+var _deck_route: Route
 var _size_multiplier := 1.0
 var _centers := PackedVector2Array()
 var _fronts := Vector2(1.0 + FEATHER, 0.0)
 var sand_route: Route
 var sand_opacity := 1.0
+var _flow_sign := 1.0
+var _committed := false
+var _flow_blend := 0.0
+
+
+func prepare_approach(world_pos: Vector3,travel: Vector3,delta: float) -> void:
+	# Causeway only. Read the tangent near the approaching end, including
+	# riders entering a curved tunnel across its side or from above.
+	var point := to_local(world_pos)
+	var d := -point.x
+	var rows := _centers.size()-1
+	var sample := clampf(d/_length,0,1)*rows
+	var row := mini(int(sample),rows-1)
+	var center := _centers[row].lerp(_centers[row+1],sample-row)
+	var lateral := point.z-center.y
+	var t := sample/rows
+	var above := point.y-center.x-_deck_route.cross_height(t,lateral)
+	var inside := d>=0 and d<=_length and above>=0 and Vector2(above,lateral).length()<=_deck_radius and _deck_route.has_deck(t,lateral)
+	if not inside:
+		_committed = false
+	if not _committed and travel.length_squared()>1.0:
+		var direction := global_basis.inverse()*travel.normalized()
+		var tangent := Vector3(-_length/rows,0,_centers[row+1].y-_centers[row].y).normalized()
+		var alignment := direction.dot(tangent)
+		var to_deck := Vector3(d-clampf(d,0,_length),0,-lateral)
+		var distance := to_deck.length()
+		# Select early, while the route is distant. Ignore passing traffic
+		# and keep the chosen direction through steering and braking.
+		if absf(alignment)>=MIN_ALIGNMENT and (inside or (distance<520 and to_deck.dot(direction)>distance*0.35)):
+			_flow_sign = signf(alignment)
+			_committed = inside
+	var target := 1.0 if _flow_sign<0 else 0.0
+	if target!=_flow_blend:
+		_flow_blend = move_toward(_flow_blend,target,delta/0.55)
+		material_override.set_shader_parameter("reverse_blend",smoothstep(0,1,_flow_blend))
 
 
 func update_gust(route: Route, seconds: float) -> void:
@@ -110,6 +152,10 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var sample := d / _length * rows
 	var row := mini(int(sample), rows - 1)
 	var center := _centers[row].lerp(_centers[row + 1], sample - row)
+	if _deck_route:
+		if not _deck_route.has_deck(t,point.z-center.y):
+			return 0.0
+		center.x += _deck_route.cross_height(t,point.z-center.y)
 	if _deck_radius > 0 and point.y < center.x:
 		return 0.0
 	if Vector2(point.y, point.z).distance_to(center) > radius_at(d):
@@ -117,11 +163,12 @@ func flow_at(world_pos: Vector3, travel: Vector3) -> float:
 	var direction := Vector3(travel.x, 0.0, travel.z).normalized()
 	var tangent := Vector3(-_length / rows, 0, _centers[row + 1].y - _centers[row].y)
 	var alignment := direction.dot(global_basis * tangent.normalized())
-	return signf(alignment) * strength if absf(alignment) >= MIN_ALIGNMENT else 0.0
+	return _flow_sign * signf(alignment) * strength if absf(alignment) >= MIN_ALIGNMENT else 0.0
 
 
 func build(terrain: TerrainManager, route: Route, deck_y := 0.0, deck_radius := 0.0, rise := 0.0) -> void:
 	_deck_radius = deck_radius
+	_deck_route = route if deck_radius>0 else null
 	if deck_radius == 0:
 		sand_route = route
 		add_to_group("sand_tunnels")
@@ -152,8 +199,11 @@ func build(terrain: TerrainManager, route: Route, deck_y := 0.0, deck_radius := 
 			var radial := Vector3(0, cos(angle), sin(angle))
 			surface.set_normal(radial)
 			surface.set_uv(Vector2(distance, turn))
-			surface.add_vertex(Vector3(-distance, height, lateral) + radius * radial)
+			var bank := route.cross_height(t,radius*radial.z)
+			surface.add_vertex(Vector3(-distance, height+bank, lateral) + radius * radial)
 			if row > 0 and side > 0:
+				if deck_radius>0 and not route.has_deck((row-0.5)/rows,radius*sin(angle-PI/(2.0*SIDES))):
+					continue
 				var i := row * (SIDES + 1) + side
 				var prev := i - SIDES - 1
 				for index in [prev - 1, prev, i, prev - 1, i, i - 1]:

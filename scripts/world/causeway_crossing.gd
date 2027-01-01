@@ -4,6 +4,7 @@ extends RefCounted
 const Tunnel := preload("res://scripts/vfx/wind_tunnel.gd")
 const SHIFT := 8.0
 const CLEARANCE := 8.0
+var rim_height := 0.0
 var seat := 0.0
 const SETTLE := 0.65
 var bridge: bool
@@ -25,7 +26,8 @@ var lower_axis: Vector2
 var lower_radius: float
 var cuts: Vector2
 
-func _init(span, lower, elevated: bool, grade: float) -> void:
+func _init(span, lower, elevated: bool, grade: float, bearing_height := 0.0) -> void:
+	rim_height = bearing_height
 	bridge = elevated
 	cuts = span.cuts
 	floor_y = grade
@@ -43,7 +45,7 @@ func _init(span, lower, elevated: bool, grade: float) -> void:
 	if bridge:
 		# Measure to the two edges of the flat riding face along the upper shaft.
 		seat = lower.deck_radius/absf(cross)
-		peak = 2.0*radius+CLEARANCE
+		peak = 2.0*radius+rim_height+CLEARANCE
 	else:
 		gap = lower_radius/absf(cross)
 
@@ -61,9 +63,9 @@ func _skew_weight(z: float) -> float:
 func _soffit(z: float) -> float:
 	var distance := absf(z-center)
 	if distance<=seat:
-		return CLEARANCE*(1.0-distance/seat)
+		return rim_height+CLEARANCE*(1.0-distance/seat)
 	var run := (center if z<center else length_m-center)-seat
-	return -2.0*radius*(distance-seat)/run
+	return lerpf(rim_height,-2.0*radius,(distance-seat)/run)
 
 func _along(d: Vector2) -> float:
 	var z := d.dot(forward)

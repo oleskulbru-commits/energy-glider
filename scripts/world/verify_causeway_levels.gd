@@ -10,7 +10,8 @@ func _init() -> void:
 		var total := 0
 		for seed_index in 400:
 			var p := Planner.playtest(seed_index,level,seed_index%4)
-			if p.bridges.is_empty() or (level>1 and p.bridges.size()!=level):
+			var racing: bool = level>=2 and p.personality==Planner.Style.RACEWAY
+			if (level==1 and p.bridges.is_empty()) or (level>1 and p.bridges.size()!=(0 if racing else level)):
 				push_error("Missing crossing")
 				quit(1)
 				return

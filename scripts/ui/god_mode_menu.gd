@@ -18,6 +18,9 @@ const SUPPORT := [&"glider_speed", &"glide", &"steering", &"hp_regen", &"health"
 var _elapsed := 0.0
 const MAX_WEAPONS := UpgradeCatalog.MAX_OWNED_WEAPONS
 const CAUSEWAY_START := LevelRunGenerator.SEGMENT_COUNT + 1
+const PERSONALITY_START := CAUSEWAY_START+24
+const SECOND_PERSONALITY_START := PERSONALITY_START+6
+const THIRD_PERSONALITY_START := SECOND_PERSONALITY_START+6
 const CausewayPlan := preload("res://scripts/world/causeway_plan.gd")
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
@@ -38,13 +41,26 @@ func _ready() -> void:
 	_style_action(_tower_picker, false)
 	_tower_picker.add_item("NORMAL START", 0)
 	_tower_picker.add_item("LEVEL 5 - CAUSEWAY I", CAUSEWAY_START)
+	for i in CausewayPlan.PERSONALITIES.size():
+		_tower_picker.add_item("L5 - "+CausewayPlan.PERSONALITIES[i].to_upper(),PERSONALITY_START+i)
 	_tower_picker.add_item("L5 - BOWL CHAIN", CAUSEWAY_START+7)
 	_tower_picker.add_item("L5 - BOWL DETOUR", CAUSEWAY_START+8)
 	_tower_picker.add_item("L5 - BOWL CONNECTOR", CAUSEWAY_START+9)
 	_tower_picker.add_item("LEVEL 6 - CAUSEWAY II", CAUSEWAY_START+5)
-	for style in 4:
-		_tower_picker.add_item("L6 - PIPE "+preload("res://scripts/world/quarter_pipe.gd").NAMES[style],CAUSEWAY_START+10+style)
+	for i in CausewayPlan.PERSONALITIES.size():
+		_tower_picker.add_item("L6 - "+CausewayPlan.PERSONALITIES[i].to_upper(),SECOND_PERSONALITY_START+i)
+	for i in 8:
+		var style: String = preload("res://scripts/world/causeway_half_pipe.gd").NAMES[i%4]
+		_tower_picker.add_item("L6 - HALF PIPE %s %d" % [style,1+floori(i/4.0)],CAUSEWAY_START+10+i)
+	_tower_picker.add_item("L6 - BROKEN ARCH",CAUSEWAY_START+18)
+	_tower_picker.add_item("L6 - OFFSET ARCH",CAUSEWAY_START+19)
+	_tower_picker.add_item("L6 - WESTBOUND ARCH",CAUSEWAY_START+22)
+	_tower_picker.add_item("L6 - DIAGONAL ARCH",CAUSEWAY_START+23)
+	_tower_picker.add_item("L6 - FALLING RIM PILLAR",CAUSEWAY_START+20)
+	_tower_picker.add_item("L6 - FALLING HALF PIPE",CAUSEWAY_START+21)
 	_tower_picker.add_item("LEVEL 7 - CAUSEWAY III", CAUSEWAY_START+6)
+	for i in CausewayPlan.PERSONALITIES.size():
+		_tower_picker.add_item("L7 - "+CausewayPlan.PERSONALITIES[i].to_upper(),THIRD_PERSONALITY_START+i)
 	for i in CausewayPlan.NAMES.size():
 		_tower_picker.add_item("L5 - "+CausewayPlan.NAMES[i].to_upper(),CAUSEWAY_START+1+i)
 	for index in range(1, LevelRunGenerator.SEGMENT_COUNT + 1):
@@ -367,8 +383,22 @@ func _start_at_tower(index: int) -> void:
 		var course := get_tree().get_first_node_in_group("fallen_causeway")
 		if course:
 			var choice := index-CAUSEWAY_START
-			if choice in [10,11,12,13]:
-				course.prepare_pipe_start(choice-10)
+			if index>=THIRD_PERSONALITY_START and index<THIRD_PERSONALITY_START+CausewayPlan.PERSONALITIES.size():
+				course.prepare_god_start(-1,3,index-THIRD_PERSONALITY_START)
+			elif index>=SECOND_PERSONALITY_START and index<THIRD_PERSONALITY_START:
+				course.prepare_god_start(-1,2,index-SECOND_PERSONALITY_START)
+			elif index>=PERSONALITY_START and index<SECOND_PERSONALITY_START:
+				course.prepare_god_start(-1,1,index-PERSONALITY_START)
+			elif choice in [22,23]:
+				course.prepare_arch_start(choice-20)
+			elif choice==21:
+				course.prepare_overhead_start()
+			elif choice==20:
+				course.prepare_rim_start()
+			elif choice in [18,19]:
+				course.prepare_arch_start(choice-18)
+			elif choice>=10:
+				course.prepare_channel_start(choice-10)
 			elif choice in [7,8,9]:
 				course.prepare_bowl_start(choice==8,choice==9)
 			else:
