@@ -5,6 +5,7 @@ extends RefCounted
 const Density := preload("res://scripts/materials/texel_density.gd")
 enum { DOME, UTILITY, CANYON, SALT }
 const Drifts := preload("res://scripts/test/terraforming/drifts.gd")
+const Wind := preload("res://scripts/test/terraforming/remnant_wind.gd")
 const GRAIN := preload("res://scripts/test/terraforming/grain.tres")
 const SAND := "Windblown sand"
 const MINERALS := "Mineral deposits"
@@ -45,6 +46,7 @@ var saline := false
 var waterline := 8.6
 var offsets := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 var gates := PackedVector3Array()
+var failures := PackedVector3Array()
 var style: int
 var seed_value: int
 var parts: Dictionary[String, Array] = {}
@@ -72,9 +74,15 @@ func _mineral_material() -> ShaderMaterial:
 
 func attach(parent: Node3D, ground: ShaderMaterial) -> MeshInstance3D:
 	parent.transform = bed.frame
+	# Independent of layout choice and the geometry generator's random stream.
+	var weather := hash([seed_value, family, style, "abrasion"])
+	var age := lerpf(0.33, 0.92, float(weather & 1023) / 1023.0)
+	var wind := Vector2.from_angle(0.93 + 0.84 * float((weather >> 10) & 1023) / 1023.0)
 	var paint := ShaderMaterial.new()
 	paint.shader = preload("res://scripts/test/terraforming/salvage.gdshader")
-	paint.set_shader_parameter("age", [0.18, 0.56, 0.91][style])
+	paint.set_shader_parameter("age", age)
+	paint.set_shader_parameter("scour_axis", wind)
+	paint.set_shader_parameter("reservoir", family == CANYON)
 	paint.set_shader_parameter("finish", preload("res://assets/materials/textures/upgrade_tower/tower_steel_albedo.png"))
 	paint.set_shader_parameter("orm", preload("res://assets/materials/textures/upgrade_tower/tower_steel_orm.png"))
 	paint.set_shader_parameter("grain", GRAIN)
@@ -100,7 +108,7 @@ func attach(parent: Node3D, ground: ShaderMaterial) -> MeshInstance3D:
 		elif title == GLASS:
 			var glazing := ShaderMaterial.new()
 			glazing.shader = preload("res://scripts/test/terraforming/glass.gdshader")
-			glazing.set_shader_parameter("age", style * 0.45)
+			glazing.set_shader_parameter("age", age)
 			glazing.set_shader_parameter("dirt", GRAIN)
 			part.material_override = glazing
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -108,6 +116,8 @@ func attach(parent: Node3D, ground: ShaderMaterial) -> MeshInstance3D:
 			materials.append(part.material_override)
 		parent.add_child(part)
 	_light(parent,materials)
+	if not failures.is_empty():
+		parent.add_child(Wind.new(failures, weather, saline, paint))
 	for mark in markings:
 		var letters := Label3D.new()
 		letters.font = preload("res://assets/fonts/Rajdhani-Bold.ttf")

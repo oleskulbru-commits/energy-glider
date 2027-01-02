@@ -1,7 +1,7 @@
 extends Node3D
 
 ## F6 only. 1–4 switch sites, V cycles variations, Space changes angles.
-## R rerolls waterworks detail on the same terrain. RMB + WASD/QE flies.
+## R rerolls site detail on the same terrain. RMB + WASD/QE flies.
 enum Landmark { BIODOME, UTILITIES, CANYONS, SALT_FLATS }
 const BIOMES := [
 	preload("res://scripts/test/badlands_combat_terrain.gd"),
@@ -33,13 +33,15 @@ const VIEWS := [
 	 [Vector3(-11, 4, 49), Vector3(0, 9, 18), 58.0]],
 	[[Vector3(1.3, 6.4, 13.2), Vector3(1.4, -5.15, 0), 62.0],
 	 [Vector3(4.5, -0.15, 8), Vector3(-3.5, -5.46, 0.4), 54.0],
-	 [Vector3(-1.25, 3.7, 13.75), Vector3(2, -4.75, 0), 63.0]],
+	 [Vector3(-1.25, 3.7, 13.75), Vector3(2, -4.75, 0), 63.0],
+	 [Vector3(1, 7.6, 18), Vector3(1, -2.65, 0), 66.0]],
 	[[Vector3(26, 13, 124), Vector3(0, 24, 0), 53.0],
 	 [Vector3(3, 4, 53), Vector3(54, 16, -5), 47.0],
 	 [Vector3(59, 72, 88), Vector3(-4, 17, 0), 58.0]],
 	[[Vector3(-76, 64, 121), Vector3(0, 0, 0), 54.0],
 	 [Vector3(-5, 3.5, 54), Vector3(23, 2.0, 28), 59.0],
-	 [Vector3(15, 158, 29), Vector3(0, 0, 0), 72.0]]
+	 [Vector3(15, 158, 29), Vector3(0, 0, 0), 72.0],
+	 [Vector3(-9, 8, 83), Vector3(-38, 2.5, 32), 49.0]]
 ]
 
 @export_enum("Collapsed Biodome", "Severed Utilities", "Canyon Waterworks", "Evaporation Fields") var site := 0
@@ -138,6 +140,8 @@ func _visit(index: int) -> void:
 	while not terrain.course_ready():
 		await get_tree().process_frame
 	await get_tree().physics_frame
+	if site == Landmark.SALT_FLATS:
+		terrain.add_child(preload("res://scripts/test/brine_sky.gd").new(terrain, null, [], sun))
 	_snapshot_ground()
 	set_variation(variation, false)
 	ready_to_view = true
@@ -171,13 +175,16 @@ func set_variation(number: int, show_label := true) -> void:
 	landmark.name = VARIATIONS[site][variation - 1]
 	landmark.position = SITES[site]
 	add_child(landmark)
-	var water_site := site in [Landmark.CANYONS, Landmark.SALT_FLATS]
-	var layout := Site.new(variation - 1, detail_seed if water_site else 0)
+	var layout := Site.new(variation - 1, detail_seed)
 	layout.bed.frame.origin = landmark.position
 	layout.bed.frame.basis = Basis(Vector3.UP, HEADINGS[site])
 	layout.bed.tiles = ground_tiles
 	BUILDERS[site].new().build(layout)
 	layout.attach(landmark, terrain.get("_surface"))
+	if site == Landmark.CANYONS:
+		terrain.track_reservoir(landmark, layout.waterline)
+	elif site == Landmark.SALT_FLATS:
+		terrain.track_pond(landmark)
 	if show_label:
 		if fade:
 			fade.kill()
@@ -207,7 +214,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				frame(0)
 			else:
 				_visit(index)
-		if event.keycode == KEY_R and site in [Landmark.CANYONS, Landmark.SALT_FLATS]:
+		if event.keycode == KEY_R:
 			detail_seed += 1
 			set_variation(variation)
 		if event.keycode == KEY_V:

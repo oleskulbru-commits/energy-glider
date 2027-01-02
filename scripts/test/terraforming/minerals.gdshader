@@ -2,6 +2,8 @@ shader_type spatial;
 
 #include "res://scripts/test/terraforming/surface.gdshaderinc"
 #include "res://scripts/test/terraforming/indirect.gdshaderinc"
+#include "res://shaders/test/brine_reflection.gdshaderinc"
+#include "res://shaders/test/old_shore.gdshaderinc"
 
 uniform sampler2D grain : repeat_enable, filter_nearest_mipmap;
 uniform sampler2D crust : source_color, repeat_enable, filter_nearest_mipmap;
@@ -63,6 +65,8 @@ void fragment() {
 	float chalk_mix = crystal ? 1.0 : 0.0;
 	float rough = 0.88;
 	float occlusion = 1.0;
+	float wet = 0.0;
+	vec3 sky_light = vec3(0.0);
 	if (UV2.x >= 2.5) {
 		// UV2.y is distance in metres to the nearest bank. Concentric washes
 		// of different salts cling to the foreshore as each cell dries out.
@@ -79,6 +83,23 @@ void fragment() {
 		base = mix(base, chalk, chalk_mix);
 		base *= 0.69 + 0.31 * smoothstep(-0.15, 0.59, d);
 		rough = mix(0.39, 0.9, max(rim, bloom));
+		// Each cell retains a different amount of water. Keep the chalk
+		// shelves dry and break the mirror around emergent mud islands.
+		float fill = clamp((UV2.x - 3.0) / 0.36, 0.0, 1.0);
+		wet = smoothstep(0.16, 0.57, fill + 0.70 * (0.48 - broad) + 0.38 * (0.48 - scar));
+		wet *= (1.0 - rim) * smoothstep(0.0, 0.18, deposit);
+		base = mix(base, base * vec3(0.24, 0.39, 0.44), wet);
+		rough = mix(rough, 0.29, wet);
+		if (sky_ready && wet > 0.0 && -VERTEX.z < 210.0) {
+			vec3 world = (MODEL_MATRIX * vec4(pos, 1.0)).xyz;
+			vec2 cell = (floor(world.xz * rate) + 0.5) / rate;
+			float weight;
+			vec3 mirror = reflected_sky(cell, world.y, CAMERA_POSITION_WORLD, grit,
+					max(length(dFdx(world.xz)), length(dFdy(world.xz))), weight);
+			weight *= wet * (1.0 - smoothstep(89.0, 210.0, -VERTEX.z));
+			sky_light = mirror * weight;
+			base *= 1.0 - weight;
+		}
 	} else if (UV2.x >= 1.5) {
 		base *= 0.44 + 0.69 * chalk + 0.25 * grit;
 		occlusion = UV2.y;
@@ -91,7 +112,7 @@ void fragment() {
 		float y = pos.y + (scar - 0.5) * 1.23;
 		float level = waterline;
 		float below = 1.0 - smoothstep(level - 0.3, level, y);
-		float bloom = saline ? brine_rims(pos.y,level,grit) : 1.0 - smoothstep(0.0,0.66,abs(y - level));
+		float bloom = saline ? brine_rims(pos.y,level,grit) : old_shore(pos.y - level, scar);
 		float rust = smoothstep(0.48, 0.67, 0.57*runs + 0.26*drip + 0.17*scar);
 		base *= 0.13 + 0.78*scar + 0.61*mud.a + 0.19*grit;
 		float streak = smoothstep(0.38,0.68,runs + (grit - 0.5) * 0.26);
@@ -119,12 +140,13 @@ void fragment() {
 		occlusion = UV2.y;
 	}
 	vec4 surface = mix(clay, crystals, chalk_mix);
-	NORMAL = mapped_normal(NORMAL, VERTEX, metres, (surface.rg - 0.5) * (cast_wall ? 0.85 : 1.12));
+	NORMAL = mapped_normal(NORMAL, VERTEX, metres, (surface.rg - 0.5) * (cast_wall ? 0.85 : 1.12) * (1.0 - wet));
+	SPECULAR = 0.5 * (1.0 - wet);
 	rough += (surface.b - 0.75) * 0.36;
 	occlusion *= surface.a;
 	ALBEDO = base * occlusion;
 	ROUGHNESS = clamp(rough + (grit - 0.5) * 0.22, 0.23, 1.0);
 	vec4 indirect = remnant_light(probe_position, n);
 	AO = occlusion * indirect.a;
-	EMISSION = indirect.rgb * ALBEDO;
+	EMISSION = indirect.rgb * ALBEDO + sky_light;
 }

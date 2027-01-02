@@ -62,7 +62,7 @@ func _export(family: int, style: int, name: String) -> void:
 		positions.append_array(part[Mesh.ARRAY_VERTEX])
 		for i in range(0,ids.size(),3):
 			var k := ids[i]
-			if title == Site.MINERALS and tags[k].x == 3.0:
+			if title == Site.MINERALS and tags[k].x >= 2.5:
 				continue
 			for j in 3:
 				faces.append(ids[i+j]+offset)

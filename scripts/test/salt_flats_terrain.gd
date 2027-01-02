@@ -29,6 +29,7 @@ var _enamel: ShaderMaterial
 var _waterworks := Ruins.showcase()
 var _rock_sites: Array = Deposits.SITES
 var _indirect: SaltLight.Indirect
+var ponds: Array[ShaderMaterial] = []
 
 
 class SiteLight:
@@ -151,8 +152,19 @@ func _add_formations(chunk: Node3D, batches: Dictionary, collision_faces: Packed
 	_deposits.add_groups(chunk, batches, _rock_material, collision_faces, LIGHTING)
 
 
+func track_pond(works: Node3D) -> void:
+	var shelf := works.get_node("Mineral deposits") as MeshInstance3D
+	var material := shelf.material_override as ShaderMaterial
+	works.tree_entered.connect(func(): ponds.append(material))
+	works.tree_exiting.connect(func(): ponds.erase(material))
+	if works.is_inside_tree():
+		ponds.append(material)
+
+
 func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk := super._finalize_mesh(payload)
+	if chunk.has_node("Terraforming"):
+		track_pond(chunk.get_node("Terraforming"))
 	if not payload.light_grid.is_empty():
 		chunk.set_meta(&"salt_light", payload.light_grid)
 	for placement: Ruins.Site in payload.ruins:

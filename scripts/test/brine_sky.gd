@@ -56,6 +56,8 @@ func _init(terrain: Basin, glider: GliderPlayer, towers: Array[UpgradeTower], su
 	_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	_light.shadow_enabled = false
 	add_child(_light)
+	if not glider:
+		return # Free camera in the terraforming workshop.
 
 	# Only the solid skin belongs in the mirror. The sockets also contain
 	# billboards for exhaust and lights that would flare below the board.
@@ -283,7 +285,7 @@ func _sync_sun(eye: Vector3, level: float, delta: float) -> void:
 	if reset or _sun_timer <= 0.0:
 		_sun_timer = SUN_SAMPLE_INTERVAL
 		_last_eye = eye
-		var terrain := _glider.get_terrain_manager()
+		var terrain := _glider.get_terrain_manager() if _glider else _terrain
 		var sun: Variant = _source_sky.get_shader_parameter(&"sun_direction")
 		_sun_target = _visible_sun(terrain, eye, level, sun) if terrain and sun is Vector3 else 1.0
 	if not reset and _sun_visibility == _sun_target:
@@ -327,6 +329,8 @@ func _process(delta: float) -> void:
 		active = _terrain.reflection_active(camera.global_position - _terrain.global_position)
 	render_target_update_mode = UPDATE_ALWAYS if active else UPDATE_DISABLED
 	_surface.set_shader_parameter(&"sky_ready", active)
+	for pond in _terrain.ponds:
+		pond.set_shader_parameter(&"sky_ready", active)
 	if not active:
 		_last_eye = Vector3.INF
 		if not _enemies.is_empty():
@@ -337,7 +341,7 @@ func _process(delta: float) -> void:
 	_sync_sky(env.sky)
 	# A few centimetres of bed relief are visible under the board. Keep the
 	# mirror on the salt when the glider jumps or climbs a steel ramp.
-	var board := _glider.get_global_transform_interpolated().origin
+	var board := _glider.get_global_transform_interpolated().origin if _glider else camera.global_position
 	var level := minf(Field.FLOOR_M, _terrain.sample_height(board.x - _terrain.global_position.x, board.z))
 	var pose := camera.get_camera_transform()
 	pose.origin.y = 2.0 * level - pose.origin.y
@@ -351,8 +355,13 @@ func _process(delta: float) -> void:
 	var aspect := float(size.x) / size.y
 	var tangent := maxf(1.0 / projection.y.y, 1.0 / (aspect * projection.x.x)) * 1.04
 	_eye.fov = rad_to_deg(2.0 * atan(tangent))
-	_sync_enemies(delta, tangent, aspect, level)
+	if _glider:
+		_sync_enemies(delta, tangent, aspect, level)
 	_sync_models(env)
 	var axes := pose.basis.transposed().scaled(Vector3(0.5 / (aspect * tangent), -0.5 / tangent, -1.0))
 	_surface.set_shader_parameter(&"sky_view", axes)
+	for pond in _terrain.ponds:
+		pond.set_shader_parameter(&"brine_sky", get_texture())
+		pond.set_shader_parameter(&"sky_view", axes)
+		pond.set_shader_parameter(&"brine_wind", _surface.get_shader_parameter(&"brine_wind"))
 

@@ -95,6 +95,10 @@ func _run() -> void:
 	for kind: String in returns:
 		var first: Array = returns[kind]
 		_check(not first[0]._active_chunks.has(first[1]), "%s tile never unloaded" % kind)
+		if first[0] is Campaign.Salt:
+			_check(first[0].ponds.is_empty(), "Pond reflection retained after unloading")
+		elif first[0] is Campaign.Canyons:
+			_check(first[0]._reservoirs.is_empty(), "Reservoir retained after unloading")
 		var again := await _visit(track, first[0], first[1], kind)
 		_check(again == first[2], "%s changed after eviction" % kind)
 	_check(await AudioTeardown.new().unload_scene(self), "Campaign teardown")
@@ -128,6 +132,12 @@ func _visit(track: Node3D, terrain: Campaign.Ground, key: Vector2i, kind: String
 	if not site or not site.has_node(batch):
 		return []
 	var mesh := site.get_node(batch) as MeshInstance3D
+	var wind := site.get_node_or_null("Wind at the break") as Site.Wind
+	_check(wind != null and not wind.sockets.is_empty(), "Missing wind sockets on " + kind)
+	var fittings := site.get_node("Service steel" if water else kind) as MeshInstance3D
+	var finish := fittings.material_override as ShaderMaterial
+	var age: float = finish.get_shader_parameter(&"age")
+	_check(age >= 0.32 and age <= 0.93, "Weathering out of range on " + kind)
 	_check(site.get_meta("variation") == order.style, "Mismatched landmark style")
 	_check(site.find_children("*", "CollisionObject3D", true, false).is_empty(), "Unexpected collision")
 	for child in site.get_children():
@@ -147,7 +157,13 @@ func _visit(track: Node3D, terrain: Campaign.Ground, key: Vector2i, kind: String
 		_check(minerals.get_shader_parameter("saline") == saline, "Wrong mineral surface")
 		_check(site.has_node("Service steel"), "Missing waterworks fittings")
 		_check(Vector2(site.position.x, site.position.z).is_equal_approx(order.target), "Wrong owner tile")
-		if not saline:
+		if saline:
+			_check(terrain.ponds.count(minerals) == 1, "Missing or duplicate brine registration")
+		else:
+			var mark := site.global_position + Vector3.UP * float(minerals.get_shader_parameter(&"waterline"))
+			var levels: PackedVector3Array = terrain._surface.get_shader_parameter(&"former_reservoirs")
+			_check(levels.has(mark) and terrain._reservoirs.size() == terrain._surface.get_shader_parameter(&"reservoir_count"),
+					"Missing or misplaced reservoir on canyon bank")
 			var labels := site.find_children("*", "Label3D", true, false)
 			_check(not labels.is_empty(), "Missing Canyon sign")
 			for sign in labels:
@@ -165,7 +181,7 @@ func _visit(track: Node3D, terrain: Campaign.Ground, key: Vector2i, kind: String
 		_check(absf(clearance) < 0.1, "Evaporation field detached from pan")
 	else:
 		_check(absf(clearance) < 4.5 and site.has_node("Windblown sand"), "Ungrounded landmark")
-	return [site.global_transform, mesh.mesh.get_aabb(), site.get_meta("variation"),
+	return [site.global_transform, mesh.mesh.get_aabb(), site.get_meta("variation"), age,
 			hash(mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])]
 
 

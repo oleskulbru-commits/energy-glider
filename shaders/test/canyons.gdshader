@@ -3,6 +3,7 @@ shader_type spatial;
 #include "res://shaders/test/terrain_normals.gdshaderinc"
 #include "res://shaders/test/terrain_shadows.gdshaderinc"
 #include "res://shaders/test/desert_sediment.gdshaderinc"
+#include "res://shaders/test/old_shore.gdshaderinc"
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
 #include "res://shaders/distant_atmosphere.gdshaderinc"
@@ -27,6 +28,8 @@ instance uniform bool overhead_span = false;
 uniform mat3 canyon_light = mat3(vec3(0.09, 0.15, 0.23), vec3(1.0, 0.51, 0.27), vec3(1.0, 0.51, 0.27));
 uniform int shaft_count = 0;
 uniform vec4 shafts[3]; // Same XZ, hit height and transmission as the dust.
+uniform int reservoir_count = 0;
+uniform vec3 former_reservoirs[3]; // World-space centres at high water.
 uniform vec2 sun_slope;
 uniform float exit_skyline_center;
 uniform float entry_skyline_center = -256.0;
@@ -457,6 +460,19 @@ void fragment() {
 				stone.albedo *= 1.0 - 0.28 * COLOR.g;
 			}
 			base = mix(base, stone.albedo, rock);
+			// The downstream face is on +X. Leave the wash beyond the dam
+			// dry, even where its elevation matches the old lake level.
+			for (int i = 0; i < reservoir_count; i++) {
+				vec3 delta = p - former_reservoirs[i];
+				if (!overhead_span && delta.y < 2.0 && delta.x < 72.0 && delta.x > -324.0) {
+					float reach = (1.0 - smoothstep(168.0, 324.0, length(delta.xz)))
+							* (1.0 - smoothstep(22.0, 72.0, delta.x));
+					float bank = reach * steep * rock;
+					float etch = old_shore(delta.y, 0.68 * stain + 0.32 * stone.erosion);
+					base *= 1.0 - 0.16 * bank * (1.0 - smoothstep(-4.0, 0.0, delta.y));
+					base = mix(base, base * 1.46 + vec3(0.20, 0.14, 0.096), bank * etch * (0.38 + 0.49 * silt));
+				}
+			}
 			detail = mix(detail, stone.relief * 0.89, rock);
 			roughness = mix(roughness, stone.roughness, rock);
 			ground_ao = mix(ground_ao, 1.0, rock);

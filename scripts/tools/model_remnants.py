@@ -593,6 +593,129 @@ def brine_pumps():
     m.finish()
 
 
+def stranded_equipment():
+    # Pump substation. Front faces the lane. The cover has been stripped
+    # from one bay, exposing the three copper bars and their porcelain feet.
+    m = Part("switchhouse", 0, 138)
+    m.hull([(-1.7,3.24,2.24,0.47),(0.47,3.24,2.24,0.47),
+            (0.93,2.85,2.03,0.39)],SHALE,0.09)
+    m.hull([(0.85,2.65,1.87,0.42),(1.7,2.94,2.05,0.55),
+            (5.27,2.94,2.05,0.55),(5.77,2.52,1.82,0.31)],SEA,0.08)
+    m.hull([(5.61,3.14,2.21,0.49),(5.88,3.14,2.21,0.49),
+            (6.08,2.93,2.04,0.52)],IVORY,0.055)
+    for s in (-1,1):
+        x = s*1.19
+        m.plate([(x-1,1.66),(x+1,1.66),(x+1,4.79),(x+0.73,5.08),
+                 (x-0.74,5.08),(x-1,4.8)],2,2.17,INK,0.052)
+        m.cross([(-1.27,1.66),(1.27,1.66),(1.27,5.28),(-1.27,5.28)],
+                s*2.88,s*3.07,IVORY,0.04)
+        for k in range(5):
+            y = 2.05+0.34*k
+            m.cross([(-0.97,y),(0.97,y),(0.97,y+0.17),(-0.97,y+0.17)],
+                    s*3.04,s*3.15,DARK)
+        for j in range(3):
+            x = s*1.21+0.56*(j-1)
+            m.turn((x,6,0),[(0,0.22),(0.45,0.22),(0.56,0.14),(1.4,0.14)],DARK,8)
+            for k in range(3):
+                m.turn((x,6.41+0.26*k,0),[(0,0.11),(0.16,0.26),(0.2,0.26)],IVORY,8)
+            if s>0:
+                m.turn((x,1.89,2.33),[(0,0.09),(2.78,0.09)],COPPER,8,kind=2)
+                for y in (2.07,4.45):
+                    m.turn((x,y,2.05),[(0,0.18),(0.37,0.18)],IVORY,8,"z")
+    for j in range(7):
+        y = 2.11+0.33*j
+        m.cross([(2.11,y),(2.47,y-0.15),(2.48,y),(2.14,y+0.18)],-2.07,-0.31,IRON)
+    m.plate([(-2.09,4.53),(-0.31,4.53),(-0.31,4.85),(-2.09,4.85)],2.09,2.29,GOLD)
+    m.finish()
+
+    # A split double-walled brine line. Split along the axis, then curl
+    # individual leaves away from the dark open pipe at the broken flange.
+    m = Part("split_pipe", 10, 138)
+    m.turn((0,0,0),[(-0.68,0.64),(-0.59,0.81),(-0.41,0.81),(-0.36,0.63),
+                    (0.12,0.58),(0.12,0.45),(-0.68,0.45)],DARK,14,"z",True,kind=2)
+    m.turn((0,0,0),[(-0.59,0.45),(-0.56,0.45)],INK,14,"z")
+    for i in range(14):
+        a,b = TAU*i/14, TAU*(i+0.98)/14
+        def leaf(z,r):
+            return [(q*cos(u),q*sin(u),z) for u,q in
+                    ((a,r),(b,r),(b,r-0.065),(a,r-0.065))]
+        m.solid([leaf(-0.38,0.65),leaf(0,0.64),leaf(0.22+0.24*(1+sin(3*a)),
+                 0.72+0.23*cos(a*2.5))], OXIDE if i%3 else COPPER)
+    m.finish()
+
+    # Intergrown halite. The terraces share a buried foot and build up on
+    # one side of a fitting. Finish 2 selects mineral projection in Godot.
+    m = Part("halite", 16, 138)
+    rng = Random(24190)
+    for i in range(14):
+        a = i*2.4
+        r = 1.7*(i/14)**0.5
+        x,z = r*cos(a), r*sin(a)
+        w = rng.uniform(0.34,0.78)
+        h = 3.87-1.52*r+rng.uniform(-0.5,0.61)
+        m.hull([(-0.74,w,w,0.06,x,z),(h-0.19,w,w,0.07,x*1.34,z*1.34),
+                (h,w*0.79,w*0.79,0.05,x*1.35,z*1.35)],
+               rng.choice(("bdafa1","eee4cc","ecddd1","cfcebf")),kind=2)
+    m.finish()
+
+
+def failed_access():
+    # Six metre hanging service gallery. The first end is the fixed hinge.
+    m = Part("gallery_drop", 25, 138)
+    for s in (-1,1):
+        z = s*1.14
+        m.plate([(-0.3,-0.38),(5.97,-0.38),(6.29,0.12),(-0.3,0.12)],
+                z-0.13,z+0.13,OXIDE,0.028)
+        for i in range(3):
+            x = 2.6*i+0.22
+            m.plate([(x-0.06,0),(x+0.06,0),(x+0.06,1.43),(x-0.06,1.43)],
+                    z-0.067,z+0.067,IRON,kind=2)
+        m.plate([(0.14,1.34),(5.51,1.34),(5.83,1.5),(0.14,1.5)],
+                z-0.08,z+0.08,GOLD,0.02)
+        m.turn((0,-0.04,z),[(-0.19,0.35),(0.19,0.35)],DARK,10,"z",kind=2)
+    for i in range(12):
+        if i in (6,10):
+            continue
+        x = i*0.49
+        m.plate([(x,-0.04),(x+0.42,-0.04),(x+0.42,0.11),(x,0.11)],
+                -1.21,1.21,SEA if i%4 else IRON)
+    m.finish()
+
+    # Broken casting with a ragged lip, dark inner aggregate and a remnant
+    # of the coping. Designed to sit in the rubble below the breach.
+    m = Part("dam_fall", 38, 138)
+    edge = [(-5,-1.4),(-3.1,-2.1),(3.9,-2.1),(4.4,-1.1),(4.19,-0.2),
+            (5.2,0.5),(4.8,2.5),(-4.9,2.5),(-4.5,1.6),(-5.6,0.2)]
+    m.solid([[(x,y,-2.8) for x,y in edge],[(x*1.04,y,1.22) for x,y in edge],
+             [(x*0.87,y-0.14,2.15+0.37*cos(2*x+y)) for x,y in edge]],SAND,kind=1)
+    m.plate([(-4.7,2.27),(4.69,2.27),(4.72,2.98),(-5.3,2.98)],-2.94,1.39,SHALE,0.077)
+    m.finish()
+
+    # The hoist's double cheeks and sheave show above a fractured lip.
+    m = Part("hoist", 48, 138)
+    for s in (-1,1):
+        x = s*0.66
+        m.cross([(-1.55,-0.27),(1.55,-0.27),(1.36,0.45),(0.43,1.69),
+                 (-0.46,1.69),(-1.38,0.46)],x-0.13,x+0.13,GOLD,0.055)
+        m.turn((x,0.97,0),[(-0.26,0.37),(0.26,0.37)],IRON,12,"x",kind=2)
+        m.turn((x,0.97,0),[(-0.32,0.23),(0.32,0.23)],INK,8,"x")
+    m.turn((0,0.97,0),[(-0.55,0.74),(-0.42,0.74),(-0.28,0.55),
+                        (0.28,0.55),(0.42,0.74),(0.55,0.74)],DARK,16,"x",kind=2)
+    m.finish()
+
+    # Decommissioned agricultural coolant manifold with a recessed dark
+    # pressure gauge, ceramic end caps and four brass drip valves.
+    m = Part("irrigator", 55, 138)
+    m.turn((0,0,0),[(-2.38,0.26),(-2.15,0.49),(2.15,0.49),(2.38,0.26)],"638967",12,"x")
+    for s in (-1,1):
+        m.turn((s*1.96,0,0),[(-0.13,0.53),(0.13,0.53)],IVORY,12,"x")
+    m.turn((0,0,0),[(0.24,0.41),(0.62,0.41),(0.68,0.35)],GOLD,12,"z")
+    m.turn((0,0,0),[(0.65,0.28),(0.71,0.28)],GLAZE,12,"z")
+    for x in (-1.5,-0.71,0.71,1.5):
+        m.turn((x,0,0),[(-0.85,0.16),(-0.7,0.09),(-0.52,0.16),(-0.41,0.16)],COPPER,8)
+    m.finish()
+
+
 def contact_ao(mesh):
     # The site probes cannot resolve a bolt or a folded jacket. Bake one
     # short-range diffuse visibility per split corner in the same UV2 channel
@@ -671,6 +794,8 @@ if __name__ == "__main__":
         torn_utilities()
         reclamation()
         brine_pumps()
+        stranded_equipment()
+        failed_access()
         bpy.context.preferences.filepaths.save_version = 0
         bpy.context.preferences.filepaths.file_preview_type = "NONE"
         bpy.ops.wm.save_as_mainfile(filepath=str(TEMP / "Remnants.blend"))

@@ -39,6 +39,12 @@ func build(layout: Site) -> void:
 		transform = seat
 		catwalk(sign_z, (5.6 if left else 3.4) - 0.51 * version)
 		pendants(sign_z)
+		if left == (version != 1):
+			_service_lift(sign_z)
+		else:
+			var hinge := Vector3(1.2,-2.1,2.84*sign_z)
+			fitting(&"gallery_drop",hinge,Basis(NEAR,-1.47)*Basis(EAST,0.23*sign_z))
+			cable(hinge+UP*2,hinge+Vector3(0.6,-5.27,0.72),0.62,0.087,RUST,1.46)
 	transform = Transform3D.IDENTITY
 	for i in 3:
 		var a := left_anchor+Vector3(1.7+i*0.38,-2.84,2.21+i*0.10)
@@ -51,6 +57,40 @@ func build(layout: Site) -> void:
 			cable(a, b, 3.8 + 0.89 * i + roll(-0.57, 0.57), 0.113,
 				GOLD if i == 1 else BLACK, roll(-2, 1))
 	finish("Exposed service vaults")
+
+
+func _service_lift(side: float) -> void:
+	# One wall carries the shaft. Keep its outline clear of the pipes
+	# and leave the entire centre of the jump unsupported.
+	var head := Vector3(0.36,8.44-version*0.81,-3.35*side)
+	var foot := head-UP*(head.y+14.0)
+	var forward := Basis(UP,PI*0.5)
+	fitting(&"hoist",head,forward)
+	box(head,Vector3(3.36,0.41,2.08),DARK)
+	site.failures.append(transform*(head+EAST*1.11))
+	for s: float in [-1,1]:
+		var row := head+NEAR*s*0.79
+		var base := Vector3(0.32,-13.9,row.z)
+		beam(row,base,0.24,0.26,STEEL)
+		beam(row+EAST,base+EAST,0.155,0.21,YELLOW)
+		beam(Vector3(-2.23,2.3,row.z),row,0.27,0.25,RUST)
+		for j in 6:
+			var a := base+UP*(3.3*j)
+			beam(a,a+EAST,0.21,0.19,DARK)
+			beam(a,a+UP*3.3+EAST,0.1,0.16,STEEL)
+	# A skewed lift cage and dark recessed service entrance below the vault.
+	var cage := Vector3(1.06,-9.04,head.z)
+	var tilt := Basis(NEAR,-0.29)*Basis(UP,0.11)
+	box(cage,Vector3(2.43,0.34,2.52),GOLD,tilt)
+	for s: float in [-1,1]:
+		var p := cage+tilt.z*s*1.15
+		beam(p,p+tilt.y*2.71,0.21,0.23,RUST)
+		beam(p+tilt.y*1.08-tilt.x,p+tilt.y*1.08+tilt.x,0.12,0.16,GOLD)
+	rod(head+UP*0.98+EAST*0.61,cage+tilt.y*2.73,0.061,BLACK,6)
+	beam(cage+tilt.y*2.7-tilt.z*1.2,cage+tilt.y*2.7+tilt.z*1.2,0.23,0.26,STEEL)
+	box(foot+UP*3.62-EAST*0.85,Vector3(1.85,7.82,2.28),BLACK,Basis.IDENTITY,STONE)
+	for j in 5:
+		beam(foot+UP*(1.31*j)-NEAR,foot+UP*(1.31*j)+NEAR,0.22,0.25,RUST)
 
 
 func abutment(left: bool) -> void:

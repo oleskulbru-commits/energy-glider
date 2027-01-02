@@ -11,6 +11,8 @@ const Density := Site.Density
 
 func _initialize() -> void:
 	var failed := not _check_ground_contacts()
+	if not _check_cable():
+		failed = true
 	for family in Preview.BUILDERS.size():
 		for style in 3:
 			var site := Site.new(style, 2873)
@@ -19,10 +21,47 @@ func _initialize() -> void:
 				site.anchors = PackedVector3Array([Vector3(-12,-4,0.5),Vector3(12,-6,-1)])
 			Preview.BUILDERS[family].new().build(site)
 			var label: String = Preview.VARIATIONS[family][style]
+			if site.failures.is_empty():
+				push_error("Missing failure location on " + label)
+				failed = true
+			if family == Site.SALT and not _check_ponds(site, label):
+				failed = true
 			for title in site.parts:
 				if title != Site.SAND and not _measure(site.parts[title], title, label):
 					failed = true
 	quit(1 if failed else 0)
+
+
+func _check_cable() -> bool:
+	var kit := Kit.new()
+	kit.cable(Vector3.ZERO, Vector3(8, -1, 12), 3.4, 0.11)
+	var moving := false
+	# Collars are the two end rings. The cap shares the last ring's centre.
+	for i in kit.vertices.size():
+		var weight := 1.0 - kit.colors[i].a
+		var p := kit.vertices[i]
+		if p.length() < 0.12 or p.distance_to(Vector3(8, -1, 12)) < 0.12:
+			if not is_zero_approx(weight):
+				push_error("Cable motion detached a collar")
+				return false
+		moving = moving or weight > 0.5
+	if not moving:
+		push_error("No wind weights in cable")
+	return moving
+
+
+func _check_ponds(site: Site, label: String) -> bool:
+	var levels := {}
+	for tag: Vector2 in site.parts[Site.MINERALS][Mesh.ARRAY_TEX_UV2]:
+		if tag.x >= 2.5:
+			if tag.x < Surface.PAN or tag.x > Surface.PAN + 0.361:
+				push_error("Invalid brine level on " + label)
+				return false
+			levels[tag.x] = true
+	if levels.size() < 2:
+		push_error("Expected distinct brine levels on " + label)
+		return false
+	return true
 
 
 func _measure(part: Array, title: String, label: String) -> bool:

@@ -21,7 +21,33 @@ func build(layout: Site) -> void:
 			0: _terraces(s)
 			1: _feeders(s)
 			2: _reservoir(s)
+	_substation()
 	complete()
+
+
+func _substation() -> void:
+	var socket: Vector2 = [Vector2(-35.6, 62), Vector2(54.5, 54), Vector2(37.8, 4.3)][version]
+	var foot := ground(socket.x, socket.y) + UP * 0.58
+	var facing := Basis(UP, 0.98 if version == 0 else -1.08)
+	# The switchgear stands on a dry plinth. A short salt-encrusted
+	# service causeway leads back to the inner berm, clear of the lane.
+	var inland := RIGHT if version == 0 else -RIGHT
+	_bank(foot - inland * 1.6, foot + inland * [11.6, 11.4, 7.65][version], 5.5, 0.74)
+	stone.box(foot + facing * Vector3(0,-0.63,0.88), Vector3(7.28,1.38,7.96), SHALE, facing)
+	stone.box(foot + facing * Vector3(0,0.08,0.88), Vector3(7.58,0.25,8.2), CEMENT, facing)
+	fitting(&"switchhouse",foot,facing)
+	site.failures.append(foot + facing * Vector3(1.74, 5.75, 2.06))
+	var saddle := foot+facing*Vector3(0,0.55,3.34)
+	stone.box(saddle,Vector3(3.7,1.45,2.31),SHALE,facing)
+	fitting(&"pump",saddle+UP*0.71,facing)
+	stone.fitting(&"halite",foot+facing*Vector3(2.22,0,2.5),facing)
+	var outlet := saddle+UP*1.59-facing.x*1.36
+	var bend := outlet-facing.x*2.58
+	sweep([outlet,bend,bend-facing.x*0.53-UP*0.47,bend-facing.x*0.53-UP*3.1],
+			[0.29,0.29,0.29,0.29],OXIDE,10,PAINT)
+	for side: float in [-1.0,1.0]:
+		var lead := foot+facing*Vector3(1.21*side,7.36,0)
+		cable(lead,foot+facing*Vector3(3.22*side,-0.2,-2.95),1.16,0.082,BLACK,1.52*side)
 
 
 func _terraces(s: float) -> void:
@@ -113,7 +139,15 @@ func _reservoir(s: float) -> void:
 		if distance >= 3:
 			for drain_z in [-2.54,1.5]:
 				var spout := wall+UP*(height-2)*0.5 + basis*Vector3(-s*1.89,0.6,drain_z)
-				fitting(&"scupper",spout,basis*Basis(UP,-s*PI*0.5))
+				var key := hash([site.seed_value,i,s,drain_z]) % 7
+				var socket := basis*Basis(UP,-s*PI*0.5)
+				if key == 0:
+					rod(spout,spout+socket.z*0.18,0.58,BLACK,10)
+				else:
+					fitting(&"scupper",spout,socket)
+				if key in [1,2]:
+					var q := spout+socket.z*0.91
+					stone.fitting(&"halite",ground(q.x,q.z),socket)
 		var heel := wall-RIGHT*s*2.62
 		var inland := Basis(UP,-s*PI*0.5)
 		if i in [2,15]:
@@ -154,6 +188,10 @@ func _bed(center: Vector3, span: Vector2, yaw: float, tint: Color, eroded := fal
 	var nz := ceili(span.y/2.6)
 	var stride := nx+1
 	var level := roll(0.05,0.21)
+	# Store the remaining liquid head in the fractional material ID.
+	var fill := 0.15 + 0.85 * float(hash([site.seed_value,center]) % 997) / 996.0
+	if eroded and span.y > 150.0:
+		fill = 0.91
 	for row in nz+1:
 		for col in nx+1:
 			var uv := Vector2(float(col)/nx,float(row)/nz)
@@ -177,7 +215,7 @@ func _bed(center: Vector3, span: Vector2, yaw: float, tint: Color, eroded := fal
 			var pigment := tint.lerp(SALT,clampf(0.1+grain*0.51,0,0.6))
 			pigment.a = clampf(0.5+(p.y-floor_y)*1.7,0.0,1.0)
 			p.y = maxf(p.y, floor_y+0.063)
-			stone.point(p,UP,delta,pigment,PAN,d)
+			stone.point(p,UP,delta,pigment,PAN+0.36*fill,d)
 			if row and col:
 				var k := stone.vertices.size()-1
 				stone.square(k-stride-1,k-1,k,k-stride)
@@ -257,16 +295,24 @@ func _sluice(p: Vector3, s: float, scale: float, id: int, yaw := 0.0) -> void:
 	var w := 5.82*scale
 	var h := 6.72*scale
 	var lift := roll(-0.84, 1.19)
+	# One failed lift per bank. Keep the concrete feet and jammed gate.
+	var row := (site.gates.size()-1)%3
+	var failed := row == hash([site.seed_value,s,"sluice"]) % 3
 	for edge: float in [-1.0,1.0]:
 		var heel := RIGHT*w*edge
 		stone.fitting(&"sluice_foot",heel)
 		solid_box(heel+UP*0.83,Vector3(2.74,4.43,6.3))
 		solid_box(heel+UP*3.08,Vector3(3.11,0.4,6.63))
-		box(heel+UP*h*0.5,Vector3(0.76,h,1.3),RUST)
+		var post_h := (3.52 if edge == s else 4.48) if failed else h
+		box(heel+UP*post_h*0.5,Vector3(0.76,post_h,1.3),RUST)
 		for depth in [-0.71,0.71]:
-			box(heel+UP*h*0.5+FRONT*depth,Vector3(1.02,h,0.18),OXIDE)
-		ladder(heel+FRONT*1.11, h)
+			box(heel+UP*post_h*0.5+FRONT*depth,Vector3(1.02,post_h,0.18),OXIDE)
+		ladder(heel+FRONT*1.11,post_h)
 		_bloom(heel+FRONT*2.83+UP*0.9,1.58)
+		if failed:
+			var tear := heel+UP*post_h
+			beam(tear,tear+Vector3(-edge*0.87,0.28,1.54),0.65,0.27,OXIDE)
+			stone.fitting(&"halite",heel+FRONT*2.94,Basis(UP,edge))
 	var panel_center := UP*(1.46+lift)
 	var gate := indices.size()
 	box(panel_center,Vector3(2*w,4.1,0.45),SEA)
@@ -294,6 +340,11 @@ func _sluice(p: Vector3, s: float, scale: float, id: int, yaw := 0.0) -> void:
 		rod(head+FRONT*0.09,head+FRONT*0.21,0.096,STEEL,6)
 	for k in [-0.57,0.57]:
 		var post: Vector3 = RIGHT*k*w
+		if failed:
+			var stem := post+panel_center
+			sweep([stem,stem+UP*1.94,stem+Vector3(0.2,2.19,0.46),
+					stem+Vector3(1.68*k,2.36,2.91)],[0.14,0.14,0.13,0.11],STEEL,8)
+			continue
 		rod(post+panel_center,post+UP*(h+1.36),0.132,STEEL)
 		# Lift screw gland, bearing housing and keeper on the moving gate.
 		var keeper := post+panel_center+UP*1.98
@@ -305,6 +356,13 @@ func _sluice(p: Vector3, s: float, scale: float, id: int, yaw := 0.0) -> void:
 		cover(post+UP*(h+0.63)+FRONT*0.54,Vector2(1.04,0.74),0.13,STEEL)
 		rod(post+UP*(h+0.55)+FRONT*0.62,post+UP*(h+0.55)+FRONT*0.91,0.18,DARK,10)
 		wheel(post+UP*(h+0.55)+FRONT*0.84,0.57)
+	if failed:
+		var tilt := Basis(UP,-s*0.24)*Basis(FRONT,s*0.18)*Basis(RIGHT,0.42)
+		var mount := Vector3(-s*0.86,w*0.16+0.26,4.73)
+		site.failures.append(transform*Vector3(-w*s,4.33,0.71))
+		cable(Vector3(w*s,3.5,0.8),mount+tilt*Vector3(w*s,0.3,0),1.54,0.085)
+		place(transform*Transform3D(tilt,mount))
+		h = 0.0
 	fitting(&"gantry_%d" % version, UP*h)
 	fitting(&"pump",UP*(h+0.32))
 	# Cross shaft and couplings between the motor and both gate screws.
@@ -321,13 +379,15 @@ func _sluice(p: Vector3, s: float, scale: float, id: int, yaw := 0.0) -> void:
 			var pin := shoe+RIGHT*u+FRONT*0.13
 			rod(pin,pin+FRONT*0.104,0.097,STEEL,6)
 	rail(Vector3(-w-1,h+0.31,1.2),Vector3(w+1,h+0.31,1.2))
-	marker(RIGHT*(w+1.8)*s,"%02d" % id, h+1.51)
+	if not failed:
+		marker(RIGHT*(w+1.8)*s,"%02d" % id, h+1.51)
 	place(Transform3D.IDENTITY)
 
 
 func _conduit(a: Vector3, b: Vector3, radius: float) -> void:
 	var along := a.direction_to(b)
 	var count := ceili(a.distance_to(b)/13.0)
+	var rupture := 2 + hash([site.seed_value,a,b]) % maxi(count-3,1)
 	var last := a
 	var bend := UP.cross(along)
 	for i in count+1:
@@ -336,7 +396,19 @@ func _conduit(a: Vector3, b: Vector3, radius: float) -> void:
 		p.y = site.bed.height(p.x,p.z)
 		var q := p + UP*radius*(1.18+sin(6.5*t)*0.96)
 		stone.box(p,Vector3(radius*3.5,(q.y-p.y)*1.54+0.46,1.63),SHALE,axis_frame(along))
-		if i > 0:
+		if radius < 1.0 and i == rupture:
+			# Only non-colliding branches part. Preserve the rideable mains.
+			var left := last.lerp(q,0.41)+UP*1.18
+			var right := last.lerp(q,0.65)+bend*1.46
+			for ends in [[last,left],[q,right]]:
+				var start: Vector3 = ends[0]
+				var tip: Vector3 = ends[1]
+				var axis := axis_frame(tip-start)
+				pipe(start,tip-axis.z*0.56,radius,RUST,1)
+				fitting(&"split_pipe",tip,axis)
+			var spill := left.lerp(right,0.64)
+			stone.fitting(&"halite",ground(spill.x,spill.z),Basis(UP,1.63))
+		elif i > 0:
 			pipe(last,q,radius,RUST,2)
 			# Socket flange over the saddle, with an exposed oxidised seal.
 			var d := last.direction_to(q)*radius

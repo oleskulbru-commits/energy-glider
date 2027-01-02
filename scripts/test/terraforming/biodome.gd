@@ -25,6 +25,7 @@ func build(layout: Site) -> void:
 	airlock()
 	transform = Transform3D.IDENTITY
 	garden()
+	_irrigation()
 	weather_foundation()
 	finish("Conservatory")
 	windows.finish(Site.GLASS)
@@ -266,7 +267,7 @@ func airlock() -> void:
 	for j in 12:
 		var warp := pow(j/11.0,3)
 		var a := door+Vector3(-2.04,3.54-0.232*j,0.27+0.34*warp)
-		var b := door+Vector3(2.04,3.54-0.165*j,0.27)
+		var b := door+Vector3(2.04,3.54-float([0.165,0.098,0.256][version])*j,0.27+0.34*warp*version)
 		beam(a,b,0.132,0.188,STEEL if j<11 else DARK)
 		if j==11:
 			for stripe in 8:
@@ -360,8 +361,37 @@ func garden() -> void:
 			var p := ground(x,z)
 			box(p,Vector3(5.65,0.75,6.83),DARK)
 			box(p+UP*0.32, Vector3(5.46,0.23,6.67),Color("663b27"),Basis.IDENTITY,STONE)
-			plants.snag(p, roll(0.42, 0.97) - version * 0.095, rng.randf() < 0.22 + version * 0.16)
+			var crown: int = [16,-17,8][version]
+			if x == crown and z == 12:
+				plants.skeleton(p, -1.0 if x < 0 else 1.0)
+			else:
+				plants.snag(p, roll(0.42, 0.97) - version * 0.095, rng.randf() < 0.22 + version * 0.16)
 	plants.finish("Fallow beds")
+
+
+func _irrigation() -> void:
+	# Pick actual surviving frame hubs. The low end of the platform has
+	# torn loose and its feed hose still reaches the buried nursery beds.
+	var side := -1.0 if version == 1 else 1.0
+	var start := Vector3(-4*side,9.43-1.56*version,17.2)
+	var frame := Basis(UP,PI if side<0 else 0.0)*Basis(Vector3.BACK,-0.32-0.16*version)
+	fitting(&"gallery_drop",start,frame)
+	fitting(&"irrigator",start+frame*Vector3(2.31,-0.56,0),frame)
+	site.failures.append(start+frame.x*5.3)
+	for pin: Vector3 in [Vector3(0,0,-1.12), Vector3(0,0,1.12),Vector3(5.23,0,1.12)]:
+		var eye := start + frame*pin
+		var nearest := Vector3.INF
+		for key in links:
+			if key is Vector3 and key.y > eye.y+1.0 and eye.distance_squared_to(key)<eye.distance_squared_to(nearest):
+				nearest = key
+		if nearest.is_finite():
+			rod(eye,nearest,0.085,STEEL,6)
+	for s: float in [-1.0,1.0]:
+		var a := start+frame*Vector3(2.31+s*1.5,-1.38,0)
+		cable(a,ground(a.x+s*3,13.2),1.4,0.112,Color("425941"),s*1.44)
+	for x in [-9,0,8]:
+		var pipe := ground(x,15.08)+UP*0.71
+		fitting(&"irrigator",pipe,Basis(Vector3.BACK,0.029*x))
 
 
 
@@ -400,4 +430,5 @@ func weather_foundation() -> void:
 		sand.bank(Vector3(5.4, 0, 34.1), Vector3.RIGHT, 16.4, 12.6, 1.51)
 		sand.bank(Vector3(15.9, 0, 20), Vector3.RIGHT, 33.0, 19.6, 3.48)
 		sand.bank(Vector3(-12, 0, 9), Vector3.FORWARD, 39.0, 23.2, 3.4)
+	sand.bank(Vector3(15.2,0,32.3),Vector3(1,0,0.32),21.0,10.3,0.74+version*0.61)
 	site.parts[Site.SAND] = sand.arrays()

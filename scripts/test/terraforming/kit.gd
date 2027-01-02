@@ -184,8 +184,8 @@ func rod(a: Vector3, b: Vector3, r: float, c: Color, sides := 8, kind := IRON) -
 
 
 ## Parallel-transport a circular profile along a curved root, hose or branch.
-func sweep(path: PackedVector3Array, radius: PackedFloat32Array, tint: Color, sides: int, kind := IRON, fluted := false) -> void:
-	var start := vertices.size()
+func sweep(path: PackedVector3Array, radius: PackedFloat32Array, tint: Color, sides: int,
+		kind := IRON, fluted := false, slack := 0.0) -> void:
 	var x := axis_frame(path[1]-path[0]).x
 	var distance := 0.0
 	var phase := path[0].x * 2.7
@@ -195,6 +195,11 @@ func sweep(path: PackedVector3Array, radius: PackedFloat32Array, tint: Color, si
 			distance += path[j].distance_to(path[j-1])
 		var y := tangent.cross(x).normalized()
 		x = y.cross(tangent)
+		# Opaque alpha stores the remaining stiffness. Pin the two collars
+		# and move the entire cross-section as one, including the UV seam.
+		if slack > 0.0:
+			var t := float(j) / (path.size() - 1)
+			tint.a = 1.0 - slack * 4.0 * t * (1.0 - t)
 		for i in sides + 1:
 			var angle := TAU*i/sides
 			var normal := x*cos(angle) + y*sin(angle)
@@ -233,7 +238,7 @@ func cable(a: Vector3, b: Vector3, sag: float, r: float, c := BLACK, drift := 0.
 		var t := i/16.0
 		path.append(a.lerp(b,t) + Vector3(drift, -sag, 0) * (4.0*t*(1.0-t)))
 		widths.append(r)
-	sweep(path, widths, c, 7)
+	sweep(path, widths, c, 7, IRON, false, clampf(sag / 3.2, 0.08, 1.0))
 
 
 func stencil(pos: Vector3, axes: Basis, words: String, height: float, tint: Color) -> void:

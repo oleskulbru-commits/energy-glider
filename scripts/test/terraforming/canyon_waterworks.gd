@@ -15,6 +15,7 @@ const WIND := Vector3(0.34,0.0,0.94)
 func build(layout: Site) -> void:
 	begin(layout, 19451)
 	site.family = Site.CANYON
+	site.waterline = [32.6,14.2,18.9][version]
 	site.bed._rng.seed = rng.seed
 	if version == 1:
 		_reservoir_intake()
@@ -26,6 +27,8 @@ func build(layout: Site) -> void:
 				_outfall(side)
 			place(Transform3D.IDENTITY)
 			_scree(side)
+			if version == 0:
+				_fallen_crest(side)
 	site.parts[Site.SAND] = site.bed.arrays()
 	complete()
 
@@ -120,6 +123,43 @@ func _breach(s: float, tint: Color) -> void:
 		var a := tip + RIGHT*s*j*1.3
 		var b := Vector3(-s*6, notch-2*j, 4+j)
 		cable(a,b,roll(3,8),0.086,DARK,-s*roll(4,9))
+	# A section of the inspection deck is still hanging from its outer
+	# hinge. The torn return has folded down against the exposed core.
+	var joint := Vector3(7.15*s,17.94,12.67)
+	var droop := 0.56 if s > 0 else 1.13
+	var hanger := Basis(UP,PI if s>0 else 0.0)*Basis(FRONT,-droop)
+	var end := joint+hanger.x*5.92
+	fitting(&"gallery_drop",joint,hanger)
+	fitting(&"gallery_drop",end,hanger*Basis(FRONT,droop-1.35)*Basis(RIGHT,s*0.36))
+	cable(joint+UP*5.47-FRONT*3.77,end+hanger.z*1.08,1.25,0.124,RUST)
+	for j in 4:
+		var start := Vector3((4.2-j*1.08)*s,36.3+j*0.3,6.1)
+		var torn := start+Vector3(-(8.2+j)*s,-4-j*2.9,3.8)
+		sweep([start+RIGHT*s*2,start,start+Vector3(-6*s,-1,0.4),torn,torn-UP*2],
+				[0.4,0.4,0.35,0.29,0.22],RUST if j%2 else DARK,8)
+	site.failures.append(transform*end)
+
+
+func _fallen_crest(s: float) -> void:
+	# Castings below the break are the same colour as the coping above.
+	# Keep this fan on the outside of both riding lines.
+	var fragments := RandomNumberGenerator.new()
+	fragments.seed = hash([site.seed_value, s, "fallen crest"])
+	for i in (3 if s>0 else 2):
+		var p := ground((36.0 + 7.7 * i) * s, 27.0 + [0.0, 5.6, 1.9][i] + 4 * s)
+		var axes := Basis.from_euler(Vector3(0.32 - i * 0.49, -s * (0.84 + 0.58 * i), 0.3 * s - 0.48 * i))
+		stone.fitting(&"dam_fall",p,axes)
+		for j in 4:
+			var root := p+axes*Vector3(3.73,2,0.71*j-1.75)
+			var exposed := root+axes.x*(2.07+j*0.4)
+			rod(root,exposed,0.124,RUST,6)
+			rod(exposed,exposed+axes.x*0.67-UP*(1.1+0.34*j),0.11,DARK,6)
+		site.bed.bank(p,WIND,18.0,11.6,1.9)
+		for j in 12:
+			var offset := RIGHT.rotated(UP, fragments.randf_range(-PI, PI)) * fragments.randf_range(3.3, 8.8)
+			var q := ground(p.x + offset.x, p.z + offset.z)
+			var grade := clampi(roundi(5.0 - offset.length() * 0.51), 0, 3)
+			stone.fitting(&"scree_%d" % grade, q, Basis(UP, fragments.randf_range(-PI, PI)))
 
 
 func _intake(s: float) -> void:
@@ -267,6 +307,17 @@ func _reservoir_intake() -> void:
 		stone.box(Vector3(41, 4.2, j), Vector3(3.4, 13.21, 1.48), SHALE)
 	solid_from(shell)
 	_headhouse(Vector3(46, 11.46, 0), -1)
+	# The service crossing between the headhouse and the intake has
+	# snapped above the twin mains. Both broken ends retain a handrail.
+	var pier := Vector3(41,11.47,4.82)
+	var tower_end := Vector3(7.32,14.0,4.15)
+	var dipped := Basis(UP,PI)*Basis(FRONT,-0.56)
+	fitting(&"gallery_drop",pier,dipped)
+	fitting(&"gallery_drop",tower_end,Basis(FRONT,-0.17))
+	var low := pier+dipped.x*5.8
+	cable(low,tower_end+Vector3(5.7,-1,0),4.9,0.18,BLACK)
+	cable(pier+UP*5-FRONT*2,low,1.08,0.09,OXIDE)
+	site.failures.append(center+low)
 	place(Transform3D.IDENTITY)
 	# Sand collects beside the battered feet and downwind of the piers.
 	# The screen inlets and the central lane stay clear.
@@ -296,6 +347,17 @@ func _outfall(s: float) -> void:
 				pipe(a+UP*4.94,b+UP*4.94,0.49,RUST,6)
 			solid_from(shell)
 			ladder(Vector3(s*13.63,7.6,14.51),21.7)
+			var rail_end := Vector3(-s*14.6,28.96,13.56)
+			var bent := Basis(UP,0.0 if s>0 else PI)*Basis(FRONT,-1.23)
+			fitting(&"gallery_drop",rail_end,bent)
+			cable(rail_end+RIGHT*s*6,rail_end+bent.x*5.82,1.07,0.11)
+			site.failures.append(transform*rail_end)
+		if j < 2:
+			# The wind packed the outer barrel full before it reached
+			# the inner one. Keep the clear wash between the wing walls.
+			var mouth := Vector3(x+3.48*s,0,9.2)
+			site.bed.bank(mouth,WIND,28.0,17.4,(2.1 if s>0 else 3.8)+3.4*j)
+			stone.fitting(&"dam_fall",Vector3(7.6*s,0,15.3),Basis.from_euler(Vector3(0.1,s*0.58,-s*0.45)))
 
 
 func _culvert(id: int, s: float) -> void:

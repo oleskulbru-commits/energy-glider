@@ -10,6 +10,24 @@ func radial(angle: float) -> Vector3:
 	return Vector3(cos(angle),0,sin(angle))
 
 
+# A bleached wind-bent crown in the missing sector of each geodesic roof.
+func skeleton(base: Vector3, side: float) -> void:
+	var height: float = [25.0,23.0,17.5][version]
+	var points := PackedVector3Array()
+	var widths := PackedFloat32Array()
+	for j in 13:
+		var t := j/12.0
+		var drift := Vector3(side*(5.33*t*t+0.51*sin(j*0.89)),height*t,1.82*t+0.43*sin(j*1.3))
+		var p := base+drift
+		var r := lerpf(1.05,0.17,t)
+		points.append(p)
+		widths.append(r)
+		if j>=3:
+			var heading := (radial(2.4*j)+UP*roll(0.28,1.27)).normalized()
+			branch(p,heading,roll(5.6,8.6),0.62*r,BARK.lerp(BLEACHED,0.51),1)
+	sweep(points,widths,BARK.lerp(BLEACHED,0.47),9,WOOD,true)
+
+
 func snag(base: Vector3, size: float, snapped: bool) -> void:
 	var bark := BARK.lerp(BLEACHED, roll(0.06,0.92))
 	var lean := DRIFT*roll(-0.15,1.8) + radial(roll(0,TAU))*roll(0.4,1.8)

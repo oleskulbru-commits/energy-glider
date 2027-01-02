@@ -29,6 +29,7 @@ var surveying := false
 var plan: Plan
 var cliff_detail := true
 var _cliff_surface: ShaderMaterial
+var _reservoirs: Dictionary[int, Vector3] = {}
 var _indirect: Indirect
 var _shadows: Shadows
 var _wall_eye := Vector2.INF
@@ -327,8 +328,40 @@ func course_ready() -> bool:
 	return _resident == _cliff_window() and _collision_pending.is_empty() and super.course_ready()
 
 
+# Cached chunks can re-enter without a new mesh upload. Bind the datum to
+# the whole bank material, including the neighbouring tiles on either side.
+func track_reservoir(works: Node3D, level: float) -> void:
+	works.tree_entered.connect(_show_reservoir.bind(works, level))
+	works.tree_exiting.connect(_hide_reservoir.bind(works.get_instance_id()))
+	if works.is_inside_tree():
+		_show_reservoir(works, level)
+
+
+func _show_reservoir(works: Node3D, level: float) -> void:
+	_reservoirs[works.get_instance_id()] = works.global_position + Vector3.UP * level
+	_update_reservoirs()
+
+
+func _hide_reservoir(id: int) -> void:
+	_reservoirs.erase(id)
+	_update_reservoirs()
+
+
+func _update_reservoirs() -> void:
+	# Waterworks are spaced at least 2.1 km apart.
+	var pools := PackedVector3Array(_reservoirs.values())
+	var count := mini(pools.size(), 3)
+	pools.resize(3)
+	for material: ShaderMaterial in [_surface, _cliff_surface, _rock_material]:
+		if material:
+			material.set_shader_parameter(&"former_reservoirs", pools)
+			material.set_shader_parameter(&"reservoir_count", count)
+
+
 func _finalize_mesh(payload: Dictionary) -> Node3D:
 	var chunk := super._finalize_mesh(payload)
+	if chunk.has_node("Terraforming"):
+		track_reservoir(chunk.get_node("Terraforming"), payload.remnant.waterline)
 	chunk.get_node("TerrainCollision").add_to_group(&"canyon_solid")
 	if payload.has("bank_shell"):
 		var bank := StaticBody3D.new()

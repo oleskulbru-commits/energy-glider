@@ -3,6 +3,7 @@ render_mode specular_schlick_ggx;
 
 #include "res://scripts/test/terraforming/surface.gdshaderinc"
 #include "res://scripts/test/terraforming/indirect.gdshaderinc"
+#include "res://shaders/test/old_shore.gdshaderinc"
 uniform sampler2D finish : source_color, repeat_enable, filter_nearest_mipmap;
 uniform sampler2D steel_normal : hint_normal, repeat_enable, filter_nearest_mipmap;
 uniform sampler2D soil_surface : repeat_enable, filter_nearest_mipmap;
@@ -12,6 +13,9 @@ uniform sampler2D orm : repeat_enable, filter_nearest_mipmap;
 uniform sampler2D grain : repeat_enable, filter_nearest_mipmap;
 
 uniform float age : hint_range(0.0, 1.0);
+uniform bool reservoir;
+uniform vec2 scour_axis;
+uniform vec2 cable_wind;
 varying vec3 local;
 varying vec3 facing;
 
@@ -19,6 +23,11 @@ void vertex() {
 	probe_position = remnant_position(VERTEX);
 	local = VERTEX;
 	facing = NORMAL;
+	if (COLOR.a < 0.999) {
+		float phase = dot(VERTEX.xz, vec2(0.14, 0.09)) + age * 12.0;
+		float gust = sin(TIME * 1.64 + phase) + 0.36 * sin(TIME * 3.25 + phase * 1.72);
+		VERTEX.xz += cable_wind * ((1.0 - COLOR.a) * gust * 0.19);
+	}
 }
 
 void fragment() {
@@ -55,22 +64,24 @@ void fragment() {
 		vec3 coat = texture(finish, st).rgb;
 		vec3 pbr = texture(orm, st).rgb;
 		relief = (texture(steel_normal, st).rg - 0.5) * 1.44;
-		float wear = clamp(0.22 * age + (0.53 - mottling) * 2.1 + (0.38 - n) * 1.6, 0.0, 1.0);
+		float exposure = smoothstep(0.66, 0.96, indirect.a) * ao;
+		float blast = max(0.0, -dot(face.xz, scour_axis)) * exposure * age;
+		float wear = clamp(0.22 * age + (0.53 - mottling) * 2.1 + (0.38 - n) * 1.6 + 0.39 * blast, 0.0, 1.0);
 		float flake = smoothstep(0.57,0.74,wear + (0.51 - pbr.g) * 0.43);
 		bool bare = UV2.x > 1.5;
 		c *= bare ? (0.66 + 0.51 * coat + 0.19*n) : (0.46 + coat * 0.91);
 		c = mix(c, vec3(0.18,0.071,0.035) * (0.65 + n), (bare ? 0.33 : 0.67)*wear);
 		// Use the light bake to bleach exposed paint. Gravity carries oxide
 		// down adjacent panels regardless of their individual UV seams.
-		float exposure = smoothstep(0.66, 0.96, indirect.a) * ao;
-		float faded = (bare ? 0.035 : 0.23) * exposure * (0.4 + mottling);
+		float faded = (bare ? 0.035 : 0.23) * (exposure + blast) * (0.4 + mottling);
 		c = mix(c, vec3(dot(c, vec3(0.34,0.55,0.11))) + vec3(0.085,0.071,0.057), faded);
 		vec2 wall = abs(face.x) > abs(face.z) ? local.zy : local.xy;
 		float streak = texture(grain, wall * vec2(0.086,0.0046)).r;
 		float run = smoothstep(0.55,0.71,streak + (n - 0.5)*0.19) * (1.0 - abs(face.y));
-		float oxide = run * (0.15 + age*0.51) * (saline ? 1.0 : 0.76);
+		float rust = (1.0 - ao * indirect.a) * smoothstep(0.35, 0.63, mottling);
+		float oxide = (run + 0.62 * rust) * (0.15 + age*0.51) * (saline ? 1.0 : 0.76);
 		c = mix(c, vec3(0.235,0.068,0.024)*(0.54 + n), oxide);
-		float cut = flake * smoothstep(0.43,0.62,n) * (1.0 - oxide);
+		float cut = flake * smoothstep(0.43 - 0.18 * blast,0.62,n) * (1.0 - oxide);
 		c = mix(c, vec3(0.09,0.05,0.035)*(0.55+coat), flake * 0.66);
 		c = mix(c, vec3(0.29,0.26,0.23) * (0.6 + pbr.g), cut);
 		ao *= pbr.r;
@@ -90,6 +101,11 @@ void fragment() {
 		float rings = brine_rims(local.y,waterline,n);
 		sand = max(sand, rings * (0.26 + 0.41 * stain));
 		powder = vec3(0.82,0.72,0.58) * (0.54 + 0.72 * n);
+	} else if (reservoir) {
+		float rim = old_shore(local.y - waterline, stain) * (0.31 + 0.35 * n);
+		c = mix(c, vec3(0.56, 0.39, 0.26), rim);
+		gloss *= 1.0 - rim;
+		metal *= 1.0 - rim;
 	}
 	c = mix(c, powder, sand);
 	NORMAL = mapped_normal(NORMAL, VERTEX, UV, relief * (1.0 - 0.48*sand));
