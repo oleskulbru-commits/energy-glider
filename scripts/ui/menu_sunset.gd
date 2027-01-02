@@ -100,20 +100,10 @@ func _ready() -> void:
 	_animation.advance(0.0)
 	_animation.advance(1.2)
 	var skeleton := get_node(SKELETON) as Skeleton3D
-	# Use the portrait mesh's own skin before the wind shader reads it.
-	var head := skeleton.get_node("Head") as MeshInstance3D
-	head.mesh = preload("res://resources/meshes/glider_skin/menu_head.res")
-	head.set_surface_override_material(0, null)
 	GliderSand.finish_board($Rider/Model/GliderRoot/GliderBoard)
 	var frame := GliderSand.finish_goggles(_glass.get_parent())
 	frame.set_shader_parameter(&"portrait_finish", true)
 	_motion = GliderSand.dress_rider(skeleton)
-	# The wind material is unique to this rider. Keep its maps and animation.
-	_motion.hair.shader = preload("res://shaders/menu_head.gdshader")
-	# Keep the wind-driven attachment, with finer locks for the close-up.
-	var wisps := skeleton.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
-	wisps.mesh = preload("res://resources/meshes/glider_skin/menu_wisps.res")
-	(wisps.material_override as ShaderMaterial).set_shader_parameter(&"portrait_finish", true)
 	var mast := $Rider/Model/GliderRoot/SailPivot/MastBase as MeshInstance3D
 	GliderSand.finish_mast(mast)
 	_sail_motion = GliderSand.rig_sail(mast)
@@ -194,7 +184,9 @@ func _light_portrait() -> void:
 	var west := _reflection.get_camera_3d()
 	west.position = focus + Vector3.LEFT * 1.2
 	var projection := west.get_camera_projection()
-	_coating = ShaderMaterial.new()
+	# The lens material is local to this rider. Replace its riding mirror
+	# instead of adding the captured sunset over a second horizon.
+	_coating = _glass.get_active_material(0) as ShaderMaterial
 	_coating.shader = preload("res://shaders/menu_goggles.gdshader")
 	_coating.set_shader_parameter(&"landscape", _reflection.get_texture())
 	_coating.set_shader_parameter(&"projection_scale", Vector2(projection.x.x, projection.y.y) * 0.5)
@@ -210,7 +202,6 @@ func _fade_portrait() -> void:
 	_bounce.visible = _key.visible
 	_key.light_energy = 1.9 * _portrait_weight
 	_bounce.light_energy = 0.94 * _portrait_weight
-	_glass.material_overlay = _coating if _key.visible else null
 	if _coating:
 		_coating.set_shader_parameter(&"strength", 0.58 * _portrait_weight)
 

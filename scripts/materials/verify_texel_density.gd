@@ -111,6 +111,7 @@ func _check_surface_shaders() -> void:
 		"shaders/test/dunes", "shaders/test/badlands", "shaders/test/badlands_rocks", "shaders/test/badlands_sandstone",
 		"shaders/test/canyons", "shaders/test/canyons_sun_shafts", "shaders/test/canyons_sun_dust",
 		"shaders/enemy_sandstone",
+		"shaders/menu_head", "shaders/rider_wisps",
 		"shaders/test/fractured_wasteland", "shaders/test/fractured_strata",
 		"shaders/test/fractured_basalt", "shaders/test/fractured_span", "shaders/test/salt_deposits", "shaders/test/salt_flats",
 		"scripts/test/terraforming/salvage", "scripts/test/terraforming/glass", "scripts/test/terraforming/minerals",

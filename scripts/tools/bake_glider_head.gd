@@ -11,8 +11,10 @@ const FRAME_OUTPUT := "res://assets/materials/rider_goggles.res"
 const COVERAGE := 8
 const RADIUS := 0.0065
 const HAIR := Color("170f0d")
+const HAIR_RED_LIMIT := 0.18
 
 var _cells: Dictionary[Vector3i, Array] = {}
+var _hair_roughness: Dictionary[Vector2i, float] = {}
 
 
 func _initialize() -> void:
@@ -27,9 +29,9 @@ func _initialize() -> void:
 	_index_surface(source)
 	var size := source.get_width() * 4
 	source.resize(size, size, Image.INTERPOLATE_NEAREST)
-	_repair(source)
+	var locks := _repair(source)
 	var grid := Density.character_atlas(size, 1094.2)
-	var error := _save(material, _coarse_color(source, grid), grid, OUTPUT)
+	var error := _save(material, _coarse_color(source, grid, locks), grid, OUTPUT)
 	if error == OK:
 		var frame := GOGGLES.surface_get_material(0).duplicate() as StandardMaterial3D
 		var paint := Image.load_from_file(ProjectSettings.globalize_path(frame.albedo_texture.resource_path))
@@ -53,6 +55,11 @@ func _save(material: StandardMaterial3D, paint: Image, grid: int, path: String) 
 		if image == null:
 			return ERR_FILE_CANT_READ
 		image.resize(grid, grid, Image.INTERPOLATE_LANCZOS)
+		if path == OUTPUT and channel == &"roughness_texture":
+			for pixel in _hair_roughness:
+				var orm := image.get_pixelv(pixel)
+				orm.g = _hair_roughness[pixel]
+				image.set_pixelv(pixel, orm)
 		material.set(channel, ImageTexture.create_from_image(image))
 	material.metallic_texture = material.roughness_texture
 	material.albedo_texture = ImageTexture.create_from_image(paint)
@@ -63,29 +70,43 @@ func _save(material: StandardMaterial3D, paint: Image, grid: int, path: String) 
 	return ResourceSaver.save(material, path, ResourceSaver.FLAG_COMPRESS)
 
 
-func _coarse_color(image: Image, grid: int) -> Image:
+func _coarse_color(image: Image, grid: int, locks: Image) -> Image:
 	# Never combine hair with skin, even if both islands share one texel.
 	# Store extra coverage samples along boundaries only. A continuous patch
 	# of the same material has one colour per logical texel.
 	var scale := COVERAGE
 	image.convert(Image.FORMAT_RGB8)
 	image.resize(grid * scale, grid * scale, Image.INTERPOLATE_NEAREST)
+	locks.resize(image.get_width(), image.get_height(), Image.INTERPOLATE_NEAREST)
 	for y in grid:
 		for x in grid:
 			var total: Array[Color] = [Color.TRANSPARENT, Color.TRANSPARENT]
+			var hair := Color(0, 0, 0, 0)
 			var origin := Vector2i(x, y) * scale
 			for j in scale:
 				for i in scale:
-					var c := image.get_pixelv(origin + Vector2i(i, j))
-					total[int(c.r > 0.18)] += c
+					var pixel := origin + Vector2i(i, j)
+					var c := image.get_pixelv(pixel)
+					var skin := c.r > HAIR_RED_LIMIT
+					total[int(skin)] += c
+					if not skin:
+						hair += locks.get_pixelv(pixel)
+			# Quantize after averaging, so highlights occupy a whole character texel.
+			# The packed roughness map has no sub-texel coverage at the hairline.
+			if hair.a > 0.0:
+				var tone := roundf(clampf((hair.r / hair.a - 0.055) * 1.25, 0.0, 1.0) * 5.0) / 5.0
+				if hair.a == scale * scale:
+					_hair_roughness[Vector2i(x, y)] = 0.915 - 0.30 * tone
+				hair = Color("110b0b").lerp(Color("48342b"), tone)
 			for k in 2:
 				if total[k].a > 0.0:
 					total[k] /= total[k].a
 			for j in scale:
 				for i in scale:
 					var p := origin + Vector2i(i, j)
-					var c := image.get_pixelv(p)
-					image.set_pixelv(p, total[int(c.r > 0.18)])
+					var skin := image.get_pixelv(p).r > HAIR_RED_LIMIT
+					var lock := not skin and locks.get_pixelv(p).a > 0.0
+					image.set_pixelv(p, hair if lock else total[int(skin)])
 	return image
 
 
@@ -101,8 +122,9 @@ func _index_surface(source: Image) -> void:
 	)
 
 
-func _repair(image: Image) -> void:
+func _repair(image: Image) -> Image:
 	var size := image.get_width()
+	var locks := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var data := HEAD.surface_get_arrays(0)
 	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
 	var uv: PackedVector2Array = data[Mesh.ARRAY_TEX_UV]
@@ -138,6 +160,39 @@ func _repair(image: Image) -> void:
 		var edge := distances[pixel] > 0.3 * 0.3
 		var color := _repair_color(sample[0], sample[1], image.get_pixelv(pixel), edge)
 		image.set_pixelv(pixel, color)
+		# Use the repaired hair coverage and exclude dark facial features.
+		var p: Vector3 = sample[0] * 1000.0 - Vector3(0.0, 1700.0, -276.0)
+		if color.r <= HAIR_RED_LIMIT and (p.y > 78.0 or (p.y > 17.0 and (p.z < -29.0 or absf(p.x) > 57.0))
+				or (p.y > -8.0 and p.z < -51.0)):
+			locks.set_pixelv(pixel, Color(_hair_light(p), 0.0, 0.0))
+	return locks
+
+
+# Sweep away from the part, gather at the nape and wrap around the bun.
+# Paint in bind-pose millimetres so the bands continue across atlas seams.
+func _hair_light(p: Vector3) -> float:
+	var sweep := Vector2(p.x - 9.0, 0.78 * (p.y - 44.0)).length() + 0.16 * p.z
+	sweep += 4.2 * sin(p.y * 0.048 + 0.65 * signf(p.x - 9.0))
+	var arch := atan2(p.x, maxf(p.y - 32.0, 1.0)) * 64.0 + 0.27 * p.z + 6.0 * sin(p.z * 0.044)
+	var nape := p.x * (1.0 + 0.004 * p.y) + 4.5 * sin(0.055 * p.y + 0.025 * p.x) + 0.18 * p.y
+	var wrap := p.y + 0.29 * p.x + 0.006 * p.x * p.x - 0.23 * p.z + 4.0 * sin(p.x * 0.045 + p.z * 0.031)
+	var crown := lerpf(_lock(arch, p.z), _lock(sweep, p.y + 0.26 * p.x), smoothstep(16.0, 58.0, p.z))
+	var back := smoothstep(37.0, 68.0, -p.z) * (1.0 - smoothstep(66.0, 136.0, p.y))
+	crown = lerpf(crown, _lock(nape, p.y + 0.31 * p.x), back)
+	var bun := smoothstep(132.0, 143.0, p.y - 0.22 * p.z + 0.004 * p.x * p.x)
+	var light := lerpf(crown, _lock(wrap, p.x + 0.46 * p.z), bun)
+	var shade := 0.77 + 0.23 * smoothstep(2.0, 48.0, p.y)
+	shade -= 0.16 * (1.0 - smoothstep(2.0, 14.0, absf(p.y - 112.0 - 0.17 * p.z)))
+	return clampf(light * shade, 0.0, 1.0)
+
+
+func _lock(across: float, along: float) -> float:
+	var line := across + 2.0 * sin(0.077 * along + 0.151 * across)
+	var broad := sin(0.214 * line)
+	var fine := sin(0.38 * line + 0.033 * along)
+	var sheen := smoothstep(-0.5, 0.85, cos(0.071 * along + 0.048 * across))
+	return 0.271 + 0.256 * broad + 0.115 * fine + 0.38 * sheen * smoothstep(-0.35, 0.95, broad) \
+			+ 0.067 * sin(0.117 * (across + along))
 
 
 func _repair_color(p: Vector3, normal: Vector3, source: Color, edge: bool) -> Color:

@@ -248,6 +248,8 @@ func _make_rock_material() -> ShaderMaterial:
 				_indirect = clock.badlands_light
 				_indirect.bind(_surface)
 				_indirect.bind(material)
+				clock.terrain_shadows.bind(_surface, not campaign_band)
+				clock.terrain_shadows.bind(material)
 				if not campaign_band and not has_node("EnemyBounce"):
 					# This course goes dark before the shared clock's brine
 					# and dune palettes. Clear all receivers at local dusk.

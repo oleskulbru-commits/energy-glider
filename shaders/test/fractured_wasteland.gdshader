@@ -366,6 +366,10 @@ void fragment() {
 			float moon = 1.0 - smoothstep(0.10, 0.58, atmosphere.r);
 			EMISSION += ALBEDO * vec3(0.16, 0.18, 0.24) * moon * (1.0 - COLOR.a) * weight;
 		}
+		// Plate ledges use their baked openness. On the cut ground mesh
+		// the lip is the reference height, even on an elevated shelf.
+		float cover = max(1.0 - indirect.a, smoothstep(0.0, 5.0, below_lip));
+		ALBEDO *= fault_sunlight(-VERTEX.z, weight * cover);
 	}
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, detail);
 	ROUGHNESS = roughness;

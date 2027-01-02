@@ -96,7 +96,8 @@ func _externalize_meshes(skin: Node) -> int:
 		var mesh_instance := node as MeshInstance3D
 		var node_path := str(skin.get_path_to(mesh_instance))
 
-		if mesh_instance.mesh != null:
+		# The shared portrait is baked from head.res. Never export it over its source.
+		if mesh_instance.mesh != null and mesh_instance.mesh.resource_path != MESH_DIR + "/menu_head.res":
 			var mesh_path := _mesh_path_for(node_path, mesh_instance.name)
 			var external_mesh := _save_resource(mesh_instance.mesh, mesh_path)
 			if external_mesh != null:

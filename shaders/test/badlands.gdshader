@@ -170,6 +170,7 @@ void fragment() {
 	AO = ground_ao * (1.0 - contact);
 	ALBEDO = base * (1.0 - 0.27 * contact);
 	EMISSION = base * ground_ao * indirect.rgb * (1.0 - drift_weight);
+	ALBEDO *= badlands_sunlight(-VERTEX.z, contact);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, detail);
 	ROUGHNESS = roughness;
 	SPECULAR = mix(0.18, 0.2, drift_weight);

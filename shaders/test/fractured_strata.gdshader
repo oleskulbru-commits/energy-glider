@@ -87,6 +87,7 @@ void fragment() {
 	AO = indirect.a;
 	ALBEDO *= vec3(0.81, 0.91, 1.03) * mix(0.62, 1.0, AO);
 	EMISSION = ALBEDO * indirect.rgb;
+	ALBEDO *= fault_sunlight(-VERTEX.z, 1.0 - indirect.a);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, stone.relief * 0.89);
 	ROUGHNESS = stone.roughness;
 	SPECULAR = 0.16;

@@ -49,7 +49,12 @@ void fragment() {
 		portrait_frame(frame_mm, base.rgb, rm);
 	}
 #else
-	SPECULAR = surface_finish.y;
+	vec2 finish = surface_finish;
+#ifdef RIDER_HEAD
+	// Keep the features under the same sand layer as the rest of the rider.
+	head_finish(VERTEX, NORMAL, base.rgb, rm.x, finish);
+#endif
+	SPECULAR = finish.y;
 #endif
 #ifdef RIDER_WIND
 	if (fabric) {
@@ -84,7 +89,7 @@ void fragment() {
 	ROUGHNESS = mix(rm.x, 0.95, coat);
 	NORMAL_MAP = texture(normal_map, uv).rgb;
 #ifndef GOGGLE_FRAME
-	NORMAL_MAP_DEPTH = surface_finish.x * (1.0 - 0.45 * coat);
+	NORMAL_MAP_DEPTH = finish.x * (1.0 - 0.45 * coat);
 #endif
 	if (damage > 0.0) {
 		// Untiled UVs keep a single wound on the moving skin and folding sail.

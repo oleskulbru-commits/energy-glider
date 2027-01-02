@@ -25,8 +25,7 @@
 [ext_resource type="Shader" path="res://shaders/glider_goggles.gdshader" id="16_mirror"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/body.res" id="17_fpiwe"]
 [ext_resource type="Skin" path="res://resources/meshes/glider_skin/body_skin.res" id="18_e2bcg"]
-[ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/head.res" id="19_uab2v"]
-[ext_resource type="Material" path="res://assets/materials/glider_head.res" id="19_head"]
+[ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/menu_head.res" id="19_uab2v"]
 [ext_resource type="Material" path="res://assets/materials/rider_goggles.res" id="19_frame"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/mastbase.res" id="20_wkcqb"]
 [ext_resource type="ArrayMesh" path="res://resources/meshes/glider_skin/battensbottom.res" id="21_m7qa2"]
@@ -255,7 +254,6 @@ skin = ExtResource("18_e2bcg")
 [node name="Head" parent="Model/GliderRoot/Hero_Rig/Skeleton3D" parent_id_path=PackedInt32Array(678267291, 836889355) index="2" unique_id=996069645]
 mesh = ExtResource("19_uab2v")
 skin = ExtResource("18_e2bcg")
-surface_material_override/0 = ExtResource("19_head")
 
 [node name="Left_LegIK" type="TwoBoneIK3D" parent="Model/GliderRoot/Hero_Rig/Skeleton3D" parent_id_path=PackedInt32Array(678267291, 836889355) index="3" unique_id=1971465098]
 active = false

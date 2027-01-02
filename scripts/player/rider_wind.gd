@@ -3,9 +3,10 @@ extends RefCounted
 ## Secondary motion shared by the game and title. All offsets are world-space
 ## metres so the hair lags the head even when Eve looks away from the mast.
 const SHADER := preload("res://shaders/rider_wind.gdshader")
+const HEAD_SHADER := preload("res://shaders/menu_head.gdshader")
 const JACKET := preload("res://assets/materials/rider_wind/body.res")
 const HAIR := preload("res://assets/materials/rider_wind/head.res")
-const WISPS := preload("res://assets/materials/rider_wind/wisps.res")
+const WISPS := preload("res://resources/meshes/glider_skin/menu_wisps.res")
 const WISP_SHADER := preload("res://shaders/rider_wisps.gdshader")
 
 var jacket: ShaderMaterial

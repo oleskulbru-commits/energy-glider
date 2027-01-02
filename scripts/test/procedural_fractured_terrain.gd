@@ -50,6 +50,8 @@ func _request_initial_chunks() -> void:
 	for clock: DayNightCycle in get_tree().get_nodes_in_group(&"tower_lighting"):
 		if clock.get_viewport() == get_viewport():
 			_clock = clock
+			clock.terrain_shadows.bind(_surface, not campaign_band)
+			_outcrops.bind_shadows(clock.terrain_shadows)
 			# The campaign owns one sampler for the entire route, including repeat visits.
 			if not campaign_band and not has_node("EnemyBounce"):
 				add_child(EnemyLight.new(self, clock))

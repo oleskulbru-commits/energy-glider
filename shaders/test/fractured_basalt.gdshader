@@ -59,6 +59,7 @@ void fragment() {
 	AO = indirect.a;
 	ALBEDO *= vec3(0.78, 0.88, 1.0) * mix(0.54, 1.0, AO);
 	EMISSION = ALBEDO * fault_fill(indirect, drop);
+	ALBEDO *= fault_sunlight(-VERTEX.z, 1.0 - indirect.a);
 	vec2 bump = 2.0 * surface.xy - 1.0;
 	vec3 relief = vec3(bump.x * (w.y + w.z), bump.y * (w.x + w.z), bump.x * w.x + bump.y * w.y);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, relief * 0.61);

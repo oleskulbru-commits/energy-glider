@@ -302,6 +302,7 @@ func _run() -> void:
 	_check_dune_light(world.get_node("BiomeEffects"))
 	_check_towers(world.get_node("OutpostSpawner"))
 	_check_crossing_fog()
+	_check_crossing_shadows(world.get_node("BiomeEffects"))
 	# Isolate the drive from knockback. Leave the player's actual hover, collision,
 	# loadout, level progression, camera and terrain streaming running.
 	preview.stream.process_mode = Node.PROCESS_MODE_DISABLED
@@ -540,6 +541,37 @@ func _check_mountain_fog(stone: ShaderMaterial, label: String) -> void:
 		and stone.get_shader_parameter(&"dust_sun") == sky._dust_sun
 		and stone.get_shader_parameter(&"terraform") == sky._terraform,
 		"%s missed a change in the atmosphere" % label)
+
+
+func _check_crossing_shadows(effects: Effects) -> void:
+	var sun := effects.sun
+	var rocky := [Biome.BADLANDS, Biome.CANYONS, Biome.FRACTURED_WASTELAND]
+	var radius := Terrain.Band.Crossing.RADIUS
+	var original := Vector3(sun.directional_shadow_split_1, sun.directional_shadow_split_2,
+			sun.directional_shadow_split_3)
+	_check(is_equal_approx(sun.directional_shadow_max_distance, 100.0), "Extended shadows at Solis")
+	for edge in ground.crossings:
+		var start := 1.0 if edge.source in rocky else 0.0
+		var end := 1.0 if edge.target in rocky else 0.0
+		# Sample both directions and teleport straight into the next approach.
+		for step: float in [1.0, 0.5, 0.0, -0.5, -1.0, 0.0, 1.0]:
+			var x := edge.x + radius * step
+			effects._update_shadows(x, ground.region_at_x(x))
+			var t := lerpf(start, end, edge.fraction(x))
+			var distance_m := lerpf(100.0, 360.0, t)
+			var splits := Vector3(sun.directional_shadow_split_1, sun.directional_shadow_split_2,
+					sun.directional_shadow_split_3)
+			_check(is_equal_approx(sun.directional_shadow_max_distance, distance_m),
+					"Wrong shadow range at %s" % x)
+			_check((splits * distance_m).is_equal_approx((original * 100.0).lerp(Vector3(12.6, 50.4, 145.8), t)),
+					"Shadow cascade drift at %s" % x)
+			for region in ground.regions:
+				if region.world_stretch.biome in rocky:
+					var fade: Vector2 = region._surface.get_shader_parameter(&"terrain_shadow_fade")
+					_check(fade.is_equal_approx(Vector2(sun.directional_shadow_fade_start, 1.0) * distance_m),
+							"Terrain shadow mismatch on %s at %s" % [region.name, x])
+	effects._update_shadows(board.global_position.x, ground.region_at_x(board.global_position.x))
+	_check(is_equal_approx(sun.directional_shadow_max_distance, 100.0), "Leaked long shadows after return")
 
 
 func _check_crossing_fog() -> void:

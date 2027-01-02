@@ -85,6 +85,7 @@ void fragment() {
 	ALBEDO = mix(stone.albedo, drift, cover) * UV.x;
 	AO = indirect.a;
 	EMISSION = ALBEDO * indirect.rgb;
+	ALBEDO *= badlands_sunlight(-VERTEX.z, 1.0 - indirect.a);
 	vec3 relief = stone.relief * mix(0.97, 0.33, dust);
 	NORMAL = mat3(VIEW_MATRIX) * surface_relief(n, relief);
 	ROUGHNESS = mix(stone.roughness, 0.94, cover);

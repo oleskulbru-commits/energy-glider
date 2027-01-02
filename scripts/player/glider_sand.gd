@@ -87,7 +87,7 @@ static func dress_rider(hero: Skeleton3D) -> RiderWind:
 	var jacket := _apply(hero.get_node("Body"), RiderWind.SHADER, BODY_MASK, 0.94, SUIT_STAINS)
 	jacket.set_shader_parameter(&"fabric", true)
 	jacket.set_shader_parameter(&"sleeve_ink", SLEEVE)
-	var hair := _apply(hero.get_node("Head"), RiderWind.SHADER, HEAD_MASK, 0.36)
+	var hair := _apply(hero.get_node("Head"), RiderWind.HEAD_SHADER, HEAD_MASK, 0.36)
 	return RiderWind.new(hero, jacket, hair)
 
 

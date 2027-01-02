@@ -48,6 +48,8 @@ func _run() -> void:
 	var lenses := goggles.get_node("Lenses") as MeshInstance3D
 	var glass := lenses.get_active_material(0) as ShaderMaterial
 	_check(glass.resource_local_to_scene and glass in coat._gear, "Keep lens exposure local to each rider")
+	_check(glass.shader == preload("res://shaders/glider_goggles.gdshader") and lenses.material_overlay == null,
+			"Keep the menu sunset off the riding goggles")
 	_check(lenses.mesh.get_surface_count() == 1 and glass.next_pass == null and
 			lenses.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			"Render both lenses together without extra passes or shadows")
@@ -214,13 +216,24 @@ func _verify_sail(coat: Sand, mast: MeshInstance3D, panel: MeshInstance3D) -> vo
 
 func _verify_wind(coat: Sand, hero: Skeleton3D, player: GliderPlayer) -> void:
 	var motion := coat._motion
+	var head := hero.get_node("Head") as MeshInstance3D
+	var skin := head.mesh.surface_get_material(0) as StandardMaterial3D
+	_check(head.mesh == preload("res://resources/meshes/glider_skin/menu_head.res")
+			and motion.hair.shader == Sand.RiderWind.HEAD_SHADER
+			and motion.hair.get_shader_parameter(&"base_map") == skin.albedo_texture
+			and motion.hair.get_shader_parameter(&"orm_map") == skin.roughness_texture
+			and motion.hair.get_shader_parameter(&"normal_map") == skin.normal_texture,
+			"Use the same baked head and stepped hair on the glider and in the menu")
+	_check(motion.hair.get_shader_parameter(&"sand_mask") == Sand.HEAD_MASK
+			and motion.hair in coat._bounce_surfaces and motion.hair in coat._gear
+			and motion.hair.next_pass == null and head.material_overlay == null,
+			"Keep the head's accumulated sand and reflected terrain light in one pass")
 	var wisps := hero.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
-	_check(wisps.material_override.get_shader_parameter(&"portrait_finish") != true,
-			"Keep the portrait finish off the gameplay hair")
-	_check(wisps.mesh == Sand.RiderWind.WISPS and wisps.transform != Transform3D.IDENTITY,
-			"Attach loose hair to the head in bind space")
+	_check(wisps.mesh == preload("res://resources/meshes/glider_skin/menu_wisps.res")
+			and wisps.material_override == motion._strands and motion._strands.shader == Sand.RiderWind.WISP_SHADER
+			and wisps.transform != Transform3D.IDENTITY, "Attach the fine loose strands to the head in bind space")
 	_check(motion.jacket == hero.get_node("Body").get_active_material(0)
-			and motion.hair == hero.get_node("Head").get_active_material(0)
+			and motion.hair == head.get_active_material(0)
 			and motion.jacket != motion.hair, "Wind must use the worn materials")
 	_check(motion.jacket.get_shader_parameter("wind_mask") == Sand.RiderWind.JACKET
 			and motion.hair.get_shader_parameter("wind_mask") == Sand.RiderWind.HAIR, "Mismatched wind masks")

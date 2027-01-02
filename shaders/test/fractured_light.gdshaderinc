@@ -1,8 +1,18 @@
+#include "res://shaders/test/terrain_shadows.gdshaderinc"
+
+// The night cycle reuses the directional source for moonlight.
+float fault_daylight() {
+	return smoothstep(-0.065, 0.24, fault_sun.y) * smoothstep(0.16, 0.48, atmosphere.r);
+}
+
+float fault_sunlight(float depth_m, float cover) {
+	return distant_sunlight(depth_m, 0.62 * fault_daylight() * cover);
+}
+
 // Blender transfer in linear light: sky, reflected sand, opposite rock,
 // unobstructed solid angle. Evaluate the changing palette once per vertex.
 vec4 fault_light(vec4 transfer, vec3 normal) {
-	// The night cycle reuses the directional source for moonlight.
-	float day = smoothstep(-0.065, 0.24, fault_sun.y) * smoothstep(0.16, 0.48, atmosphere.r);
+	float day = fault_daylight();
 	float facing = clamp(dot(normal.xz, fault_sun.xz), -1.0, 1.0);
 	float bounce = transfer.g * (0.68 + 0.32 * max(-normal.y, 0.0))
 			+ transfer.b * (0.84 + 0.50 * max(-facing, 0.0));

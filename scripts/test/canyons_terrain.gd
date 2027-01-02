@@ -7,6 +7,7 @@ const Plan := preload("res://scripts/test/canyons_plan.gd")
 const CliffRocks := preload("res://scripts/test/canyons_rocks.gd")
 const LightBake := preload("res://scripts/test/canyons_light.gd")
 const Indirect := preload("res://scripts/world/canyon_indirect.gd")
+const Shadows := preload("res://scripts/world/terrain_shadows.gd")
 const EnemyLight := preload("res://scripts/world/terrain_enemy_light.gd")
 const SPANS: LightBake = preload("res://resources/meshes/canyons/spans.res")
 const SPIRES := preload("res://resources/meshes/canyons/spires.res")
@@ -29,6 +30,7 @@ var plan: Plan
 var cliff_detail := true
 var _cliff_surface: ShaderMaterial
 var _indirect: Indirect
+var _shadows: Shadows
 var _wall_eye := Vector2.INF
 var _crossings: Dictionary[Plan.Span, ArrayMesh] = {}
 
@@ -150,6 +152,9 @@ func _setup_ground_material() -> void:
 				_indirect = clock.canyon_light
 				_indirect.bind(_surface)
 				_indirect.bind(_cliff_surface)
+				_shadows = clock.terrain_shadows
+				_shadows.bind(_surface, not campaign_band)
+				_shadows.bind(_cliff_surface)
 				if not campaign_band:
 					add_child(EnemyLight.new(self, clock))
 				break
@@ -181,6 +186,7 @@ func _make_rock_material() -> ShaderMaterial:
 	material.set_shader_parameter("loose_rock", true)
 	if _indirect:
 		_indirect.bind(material)
+		_shadows.bind(material)
 	_stone = Talus.build_sandstone(material, BANKS.talus)
 	return material
 

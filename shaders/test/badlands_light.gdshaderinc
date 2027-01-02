@@ -1,8 +1,17 @@
+#include "res://shaders/test/terrain_shadows.gdshaderinc"
+
 // Sky, reflected daylight and the low sun's directional bias. All colour
 // mixing happens per vertex. The scanned textures keep their own sampling.
 uniform mat3 badlands_light = mat3(vec3(0.1, 0.19, 0.32), vec3(1.0), vec3(0.0));
 uniform vec3 badlands_minerals[6];
 varying vec4 indirect;
+
+// The fitted mesa footprints and recessed beds already carry sky access.
+// Let open sand and plateau tops keep their daylight at every distance.
+float badlands_sunlight(float depth_m, float cover) {
+	float day = smoothstep(0.0, 0.85, badlands_light[1].r);
+	return distant_sunlight(depth_m, 0.56 * day * cover);
+}
 
 vec3 mineral_bounce(vec4 weights, float shelter) {
 	// Reflectance in linear light. Windward's buff sand is the base region.

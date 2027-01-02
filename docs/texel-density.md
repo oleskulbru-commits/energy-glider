@@ -34,9 +34,12 @@ After re-exporting a model, update its reference measurement and run the corresp
 
 ```sh
 godot --headless --script res://scripts/tools/bake_glider_head.gd
+godot --headless --script res://scripts/tools/bake_menu_head.gd
 godot --headless --script res://scripts/tools/bake_alien_shells.gd
 godot --headless --script res://scripts/tools/bake_drone_finishes.gd
 ```
+
+Run both head bakes in order. The first prepares the riding atlas from `head.res`. The second bakes the hairline and facial planes into `menu_head.res` and builds `menu_wisps.res`. Gameplay and the menu share these two meshes and the same wind masks. Keep the source head's vertex order intact.
 
 The two enemy bakes write both the meshes in `resources/meshes/enemies` and matching materials in `assets/materials/enemies`. Keep these outputs together. Append `-- --uv-only` to each command to skip the leaper, legacy drone hull and launcher housing. The crawler bake also remaps the fractured shell. The original drone bake still supplies both flying missile sizes and legacy meshes.
 

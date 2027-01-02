@@ -1,11 +1,12 @@
 extends SceneTree
 
 ## Offline only. After bake_glider_head.gd, run this with --headless --script
-## res://scripts/tools/bake_menu_head.gd to rebuild Eve's 85 mm title portrait.
+## res://scripts/tools/bake_menu_head.gd to rebuild the shared riding and title head.
 const HEAD := preload("res://resources/meshes/glider_skin/head.res")
 const SKIN := preload("res://assets/materials/glider_head.res")
 const WISPS := "res://resources/meshes/glider_skin/menu_wisps.res"
 const OUTPUT := "res://resources/meshes/glider_skin/menu_head.res"
+const FACE_BLEND := 0.48
 
 
 func _initialize() -> void:
@@ -16,12 +17,13 @@ func _initialize() -> void:
 		return
 	var material := SKIN.duplicate() as StandardMaterial3D
 	var atlas := SKIN.albedo_texture.get_image()
-	_paint_head(atlas, data)
+	_paint_hairline(atlas, data)
 	material.albedo_texture = ImageTexture.create_from_image(atlas)
-	material.resource_name = "Eve Portrait"
+	material.resource_name = "Eve"
+	var riding_normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL].duplicate()
 	_refine_planes(data)
 	_shape_hair(data)
-	_bake_portrait(data)
+	_bake_portrait(data, riding_normals)
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data, [], _head_lods(),
 			Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
@@ -52,7 +54,7 @@ func _head_lods() -> Dictionary:
 	return lods
 
 
-func _paint_head(atlas: Image, data: Array) -> void:
+func _paint_hairline(atlas: Image, data: Array) -> void:
 	# Project the colour boundaries onto the original UV islands. Pad by a
 	# texel for nearest sampling, always preferring the closest triangle.
 	var size := atlas.get_width()
@@ -66,7 +68,7 @@ func _paint_head(atlas: Image, data: Array) -> void:
 		var b := indices[i + 1]
 		var c := indices[i + 2]
 		var center := (points[a] + points[b] + points[c]) / 3.0
-		if center.y < 1.618 or (center.y < 1.73 and (center.z < -0.262 or absf(center.x) > 0.07)):
+		if center.y < 1.70 or center.y > 1.84 or center.z < -0.31:
 			continue
 		var u := uv[a] * size
 		var v := uv[b] * size
@@ -92,7 +94,7 @@ func _paint_head(atlas: Image, data: Array) -> void:
 				distances[px] = distance
 				samples[px] = points[a] * f.x + points[b] * f.y + points[c] * f.z
 	for px in samples:
-		atlas.set_pixelv(px, _shade(samples[px] * 1000.0, atlas.get_pixelv(px)))
+		atlas.set_pixelv(px, _fringe(samples[px] * 1000.0, atlas.get_pixelv(px)))
 
 
 # Thin UV triangles at the part can pass between texel centres. Snap
@@ -105,52 +107,20 @@ func _closest_edge(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> Vector2:
 	return ca if p.distance_squared_to(ca) < p.distance_squared_to(edge) else edge
 
 
-# Face landmarks in bind-pose millimetres, measured up from 1.6 m.
-func _shade(p: Vector3, original: Color) -> Color:
-	var x := absf(p.x)
+# Only the tucked fringe needs the portrait paint. Leave the gameplay atlas
+# intact on the face, crown and bun. Blend in linear space before quantizing.
+func _fringe(p: Vector3, original: Color) -> Color:
 	var y := p.y - 1600.0
-	if y > 144.0:
-		return _hair(p, original)
-	var strength := (1.0 - smoothstep(37.0, 57.0, x)) * smoothstep(-236.0, -211.0, p.z)
-	strength *= smoothstep(35.0, 53.0, y) * (1.0 - smoothstep(111.0, 124.0, y))
-	if strength <= 0.0:
+	if y <= 144.0 or y >= 205.0 or p.z <= -275.0 or absf(p.x) >= 71.0:
 		return original
-
-	# Preserve the broad cheek and jaw blocks, attenuating stray dark texels
-	# at the centre where the original atlas mixes skin, lips and nostrils.
-	var skin := Color("c89171").lerp(Color("b8866b"), 1.0 - smoothstep(45.0, 75.0, y))
-	var tint := clampf(original.r - skin.r, -0.061, 0.058)
-	var front := (1.0 - smoothstep(14.0, 30.0, x)) * smoothstep(51.0, 64.0, y)
-	if tint > 0.0:
-		skin = skin.lightened(tint * (1.55 - 1.1 * front))
-	else:
-		skin = skin.darkened(-tint * (0.88 - 0.73 * front))
-	var warmth := 1.0 - smoothstep(3.0, 18.0, Vector2(x, y - 102.0).length())
-	skin = skin.lerp(Color("d48b6f"), 0.3 * warmth)
-	if y >= 89.0:
-		var nostril := Vector2((x - 8.7) / 3.4, (y - 96.5) / 2.0).length()
-		skin = skin.lerp(Color("8d5242"), 0.74 * (1.0 - smoothstep(0.35, 1.55, nostril)))
-		var tip := (1.0 - smoothstep(2.0, 5.7, x)) * (1.0 - smoothstep(95.0, 100.0, y))
-		skin = skin.lerp(Color("d7997b"), 0.33 * tip)
-	elif y < 88.0 and x < 28.0:
-		skin = _lips(skin, x, y)
-	return original.lerp(skin, strength)
-
-
-func _lips(skin: Color, x: float, y: float) -> Color:
-	var top := minf(78.76 + 0.51 * x, 83.12 - 0.42 * x)
-	var bottom := maxf(67.35 + 0.058 * x, 63.53 + 0.47 * x)
-	var crease := 74.25 - maxf(0.0, (x - 5.0) * 0.062) - maxf(0.0, (x - 12.0) * 0.18)
-	var edge := 1.0 - smoothstep(18.4, 21.1, x)
-	var upper := smoothstep(crease - 1.65, crease + 1.85, y) * (1.0 - smoothstep(top - 0.95, top + 1.1, y))
-	var lower := smoothstep(bottom - 1.25, bottom + 1.35, y) * (1.0 - smoothstep(crease - 1.95, crease + 1.65, y))
-	var seam := 1.0 - smoothstep(0.0, 2.0, absf(y - crease))
-	var shadow := (1.0 - smoothstep(1.0, 5.0, absf(y - 65.6))) * (1.0 - smoothstep(6.0, 14.0, x))
-	var highlight := (1.0 - smoothstep(0.2, 2.1, absf(y - 71.8))) * (1.0 - smoothstep(14.0, 20.8, x))
-	skin = skin.lerp(Color("a96e55"), shadow * 0.6)
-	skin = skin.lerp(Color("af695a"), upper * edge * 0.88).lerp(Color("b86658"), lower * edge * 0.92)
-	skin = skin.lerp(Color("df8d74"), highlight * 0.24)
-	return skin.lerp(Color("773e33"), seam * edge * 0.75)
+	var coverage := smoothstep(140.0, 150.0, y) * (1.0 - smoothstep(190.0, 205.0, y))
+	coverage *= smoothstep(-275.0, -220.0, p.z) * (1.0 - smoothstep(61.0, 71.0, absf(p.x)))
+	var base := original.srgb_to_linear()
+	var paint := _hair(p, original).srgb_to_linear()
+	var roots := smoothstep(0.055, 0.10, maxf(base.r, paint.r))
+	roots = maxf(roots, (1.0 - smoothstep(183.0, 200.0, y + 0.010 * p.x * p.x))
+			* smoothstep(-235.0, -216.0, p.z))
+	return base.lerp(paint, coverage * roots).linear_to_srgb()
 
 
 func _refine_planes(data: Array) -> void:
@@ -181,18 +151,20 @@ func _refine_planes(data: Array) -> void:
 			average = average.lerp(tip, 0.54).normalized()
 			blend = 0.72
 		normals[i] = normals[i].lerp(average, blend).normalized()
-		# Relax the corners and carry the lower lip slightly forward.
+		# Relax the corners and carry the lower lip slightly forward. Retain
+		# more of the portrait shape here than in the harder cheek planes.
+		var lip_weight := lerpf(FACE_BLEND, 1.0, 0.33)
 		if y > 71.4 and y < 72.2 and x > 17.0:
-			points[i].y += 0.00145
+			points[i].y += 0.00145 * lip_weight
 		if y > 66.0 and y < 69.4 and x < 11.0:
-			points[i].z += 0.0011
+			points[i].z += 0.0011 * lip_weight
 	data[Mesh.ARRAY_VERTEX] = points
 	data[Mesh.ARRAY_NORMAL] = normals
 
 
 # Keep the painted planes attached to the face across UV seams and idle
 # animation. CUSTOM0 stores the final bind pose in mm, relative to y = 1.6 m.
-func _bake_portrait(data: Array) -> void:
+func _bake_portrait(data: Array, riding_normals: PackedVector3Array) -> void:
 	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
 	var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX]
@@ -225,7 +197,12 @@ func _bake_portrait(data: Array) -> void:
 		var nose := Vector3(clampf(p.x * 0.053, -0.49, 0.49),
 				clampf((p.y - 102.0) * 0.06, -0.52, 0.12), 0.91).normalized()
 		plane = plane.lerp(nose, bridge * 0.76).normalized()
-		normals[i] = normals[i].lerp(plane, weight).normalized()
+		var portrait := normals[i].lerp(plane, weight).normalized()
+		# Keep the riding profile, softening the underside of the nose and chin.
+		var chin := 1.0 - smoothstep(62.0, 68.0, p.y)
+		var nostril := (1.0 - smoothstep(11.0, 17.0, x)) * (1.0 - smoothstep(3.0, 8.0, absf(p.y - 96.0)))
+		var blend := lerpf(FACE_BLEND, 1.0, 0.22 * nostril + 0.09 * chin)
+		normals[i] = riding_normals[i].lerp(portrait, blend).normalized()
 	data[Mesh.ARRAY_CUSTOM0] = landmarks
 	data[Mesh.ARRAY_NORMAL] = normals
 
@@ -264,6 +241,10 @@ func _hair(p: Vector3, original: Color) -> Color:
 	var gleam := smoothstep(0.74, 1.0, sin(sweep * 1.29 + sin(0.15 * y + p.x * 0.02)))
 	gleam *= (1.0 - crown_t) * smoothstep(0.0, 12.0, root) * smoothstep(-0.6, 0.7, cos(0.14 * y + p.x * 0.16))
 	var tone := base.lerp(Color("56362e"), clampf(locks + gleam * 0.14, 0.0, 1.0))
+	# Keep the broad riding highlights under the portrait's finer strands.
+	# The brightest hair swatch is #48342b. Exclude any skin along the part.
+	if original.r8 <= 0x48:
+		tone = tone.lerp(original, 0.55)
 	tone = tone.darkened(0.22 * (1.0 - smoothstep(0.0, 8.0, root)))
 	var part := 1.0 - smoothstep(1.0, 5.5, absf(p.x - 11.5 + (y - 90.0) * 0.15))
 	tone = tone.darkened(part * 0.35 * (1.0 - smoothstep(94.0, 112.0, y)))

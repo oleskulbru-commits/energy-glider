@@ -1,6 +1,7 @@
 shader_type spatial;
 
 #include "res://shaders/test/terrain_normals.gdshaderinc"
+#include "res://shaders/test/terrain_shadows.gdshaderinc"
 #include "res://shaders/test/desert_sediment.gdshaderinc"
 
 #include "res://shaders/test/badlands_sandstone.gdshaderinc"
@@ -484,6 +485,21 @@ void fragment() {
 	AO = ground_ao * indirect.a * (1.0 - 0.28 * shelter * (1.0 - rim));
 	ALBEDO = base;
 	EMISSION = reflected * (1.0 - (overhead_span ? 0.23 : 0.46) * shelter);
+	if (-VERTEX.z > terrain_shadow_fade.x && shelter > 0.0) {
+		// Both terrain grids carry the local grade. Follow raised washes
+		// and let the upper terraces and the two open mouths catch the sun.
+		float inside = min(entry_skyline_center - p.x, p.x - exit_skyline_center);
+		float cut = smoothstep(-180.0, 175.0, inside);
+		float height = cliff_overlay ? p.y : bed_y;
+		float basin = cut * (1.0 - smoothstep(18.0, 210.0, height));
+		// Light travelling along the wash reaches farther than cross-light.
+		float bias = abs(canyon_light[1].r - canyon_light[2].r);
+		float across = 1.0 - smoothstep(0.52, 1.25, bias);
+		// The Spires have wider gaps between their freestanding columns.
+		float banks = basin * mix(0.34, 0.74, across) * (1.0 - 0.32 * spires);
+		float far_cover = max(banks, 0.68 * (1.0 - indirect.a));
+		ALBEDO *= distant_sunlight(-VERTEX.z, shelter * far_cover);
+	}
 	if (distant_headlands) {
 		mountain_horizon(mat3(INV_VIEW_MATRIX) * -VIEW, length(VERTEX),
 				canyon_sun_visibility(skyline_range), ALBEDO, EMISSION);

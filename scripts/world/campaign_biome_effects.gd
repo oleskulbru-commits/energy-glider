@@ -2,6 +2,7 @@ extends Node
 
 ## Local effects use the one campaign clock and camera, including on a return trip.
 const Campaign := preload("res://scripts/terrain/campaign_terrain.gd")
+const Biome := Campaign.Biome
 const Shafts := preload("res://scripts/test/canyons_sun_shafts.gd")
 const Indirect := preload("res://scripts/world/canyon_indirect.gd")
 const EnemyLight := preload("res://scripts/world/terrain_enemy_light.gd")
@@ -90,9 +91,28 @@ func shaft_exposure(eye: Vector3) -> float:
 	return Indirect.shaft_exposure(_shafts.material, eye)
 
 
+static func _shadow_weight(biome: Biome) -> float:
+	match biome:
+		Biome.BADLANDS, Biome.CANYONS, Biome.FRACTURED_WASTELAND:
+			return 1.0
+	return 0.0
+
+
+func _update_shadows(x: float, region: Campaign.Ground) -> void:
+	# Share the wind and surface transition in either direction. A crossing
+	# between two high-relief biomes keeps all four cascades stationary.
+	var edge := ground.crossing_at(x)
+	if edge:
+		clock.terrain_shadows.set_weight(lerpf(_shadow_weight(edge.source),
+				_shadow_weight(edge.target), edge.fraction(x)))
+	else:
+		clock.terrain_shadows.set_weight(_shadow_weight(region.world_stretch.biome) if region else 0.0)
+
+
 func _process(_delta: float) -> void:
 	var x := board.global_position.x
 	var region := ground.region_at_x(x)
+	_update_shadows(x, region)
 	var active := not ground.on_home_deck(board.global_position)
 	if _enemy_light and _enemy_light.is_physics_processing() != active:
 		_enemy_light.set_active(active)

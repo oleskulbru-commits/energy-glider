@@ -274,6 +274,7 @@ func _add_skyline(label: String, surfaces: Array) -> MeshInstance3D:
 		_skyline_material.set_shader_parameter("distant_headlands", true)
 		if _indirect:
 			_indirect.bind(_skyline_material)
+			_shadows.bind(_skyline_material)
 	var ridge := MeshInstance3D.new()
 	var mesh := ArrayMesh.new()
 	for arrays in surfaces:

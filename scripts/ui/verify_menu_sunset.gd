@@ -112,29 +112,33 @@ func _check_orbit(menu: Control, scene: SubViewport) -> void:
 	_check(is_zero_approx(camera.rotation.x) and absf(camera.global_position.y - eye_height) < 0.015,
 			"Open level with Eve's goggles, with no upward or downward tilt")
 	var portrait := (rig.get_node("Head") as MeshInstance3D).mesh
-	var rider_head := preload("res://resources/meshes/glider_skin/head.res")
+	var source := preload("res://resources/meshes/glider_skin/head.res")
 	var skin := portrait.surface_get_material(0) as StandardMaterial3D
-	_check(portrait != rider_head and portrait.surface_get_array_len(0) == rider_head.surface_get_array_len(0),
-			"Use the menu-only head with the original rig topology")
-	var landmarks = portrait.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0]
+	var baked := portrait.surface_get_arrays(0)
+	var original := source.surface_get_arrays(0)
+	_check(portrait == preload("res://resources/meshes/glider_skin/menu_head.res")
+			and portrait.surface_get_array_len(0) == source.surface_get_array_len(0),
+			"Use the shared head with the original wind mask indexing")
+	for channel in [Mesh.ARRAY_BONES, Mesh.ARRAY_WEIGHTS, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_INDEX]:
+		_check(baked[channel] == original[channel], "Keep Eve's skin binds, UVs and topology")
+	var landmarks = baked[Mesh.ARRAY_CUSTOM0]
 	_check(landmarks is PackedFloat32Array and landmarks.size() == portrait.surface_get_array_len(0) * 3,
 			"Bake the portrait's bind-pose coordinates for every vertex")
-	_check(scene._motion.hair.shader == preload("res://shaders/menu_head.gdshader")
+	_check(scene._motion.hair.shader == RiderWind.HEAD_SHADER
 			and scene._motion.hair.get_shader_parameter(&"wind_mask") == RiderWind.HAIR
 			and scene._motion.jacket.shader == RiderWind.SHADER,
 			"Limit the portrait shading to Eve's head and preserve her wind mask")
 	_check(skin.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST
-			and skin.albedo_texture != preload("res://assets/materials/glider_head.res").albedo_texture
+			and skin.get_meta(&"coverage_samples", 1) == 8
 			and scene._motion.hair.get_shader_parameter(&"base_map") == skin.albedo_texture,
 			"Keep the portrait's nearest-filtered face colours when applying rider wind")
 	var wisps := rig.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
-	_check(wisps.mesh == preload("res://resources/meshes/glider_skin/menu_wisps.res")
-			and wisps.mesh != RiderWind.WISPS and wisps.material_override == scene._motion._strands,
-			"Keep the menu's finer strands attached to the rider's wind animation")
+	_check(wisps.mesh == RiderWind.WISPS and wisps.material_override == scene._motion._strands
+			and scene._motion._strands.shader == RiderWind.WISP_SHADER,
+			"Use the rider's wind and stepped shading on the fine menu strands")
 	var frame := rig.get_node("mixamorig_Head/Goggles") as MeshInstance3D
-	_check(frame.get_active_material(0).get_shader_parameter(&"portrait_finish") == true
-			and wisps.material_override.get_shader_parameter(&"portrait_finish") == true,
-			"Match the portrait's painted pixel size on the goggle frame and loose hair")
+	_check(frame.get_active_material(0).get_shader_parameter(&"portrait_finish") == true,
+			"Keep the portrait finish on the goggle frame")
 	var board := scene.get_node("Rider/Model/GliderRoot/GliderBoard") as MeshInstance3D
 	var mast := scene.get_node("Rider/Model/GliderRoot/SailPivot/MastBase") as MeshInstance3D
 	_check(frame.get_active_material(0).shader == GliderSand.FRAME
@@ -143,12 +147,16 @@ func _check_orbit(menu: Control, scene: SubViewport) -> void:
 			and scene._motion.jacket.get_shader_parameter(&"sleeve_ink") == GliderSand.SLEEVE,
 			"Use the gameplay gear and shoulder markings in the title orbit")
 	var glass := frame.get_node("Lenses") as MeshInstance3D
-	var coating := glass.material_overlay as ShaderMaterial
+	var coating := glass.get_active_material(0) as ShaderMaterial
 	var reflection := scene.get_node("Reflection") as SubViewport
-	_check(coating != null and coating.get_shader_parameter(&"landscape") == reflection.get_texture()
+	_check(coating != null and coating.resource_local_to_scene
+			and coating.shader == preload("res://shaders/menu_goggles.gdshader")
+			and glass.material_overlay == null and coating.next_pass == null
+			and coating.get_shader_parameter(&"strength") > 0.0
+			and coating.get_shader_parameter(&"landscape") == reflection.get_texture()
 			and reflection.find_world_3d() == scene.find_world_3d()
 			and reflection.render_target_update_mode == SubViewport.UPDATE_DISABLED,
-			"Reflect the menu landscape once, without a second continuous render")
+			"Show only the captured sunset on the portrait glass, with no second reflection")
 	_check(scene._key.visible and scene._bounce.visible and scene._bounce.get_parent() == frame
 			and (scene._key.light_cull_mask & glass.layers) == 0,
 			"Portrait light must follow the cheek and leave the glass free of glare")
@@ -173,9 +181,12 @@ func _check_orbit(menu: Control, scene: SubViewport) -> void:
 	menu._update_intro(menu.ORBIT_SECONDS * 0.5, false)
 	_check(camera.fov > opening_fov and camera.fov < 34.0 and not menu._buttons_box.visible,
 			"A must start a continuous pullback before revealing the menu")
-	_check(not scene._key.visible and not scene._bounce.visible and glass.material_overlay == null,
-			"The portrait lights and extra glass reflection must clear before the wide shot")
+	_check(not scene._key.visible and not scene._bounce.visible and glass.get_active_material(0) == coating
+			and is_zero_approx(coating.get_shader_parameter(&"strength")),
+			"Fade the sunset without flashing the riding mirror during the orbit")
 	menu._update_intro(menu.ORBIT_SECONDS * 0.5, false)
+	_check(glass.material_overlay == null and reflection.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			"The wide shot should have no extra lens pass or reflection render")
 	_check(menu._intro == null and menu._play_button.has_focus() and not menu._starting_game,
 			"Ending the orbit should focus Play without launching it")
 	_check(camera.fov == 34.0 and camera.attributes == scene._wide_attributes

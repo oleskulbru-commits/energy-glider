@@ -100,6 +100,7 @@ var _queued_daylight := 0.0
 var tower_light := preload("res://scripts/world/tower_indirect.gd").new()
 var waterworks_light := preload("res://scripts/world/waterworks_indirect.gd").new()
 var dune_light := preload("res://scripts/world/dune_indirect.gd").new()
+var terrain_shadows := preload("res://scripts/world/terrain_shadows.gd").new()
 var canyon_light := preload("res://scripts/world/canyon_indirect.gd").new()
 var badlands_light := preload("res://scripts/world/badlands_indirect.gd").new()
 var fractured_daylight := 0.0
@@ -224,6 +225,7 @@ func _ensure_visual_bindings() -> void:
 		if _sun != null:
 			_sun.shadow_blur = 0.75
 			_sun.directional_shadow_blend_splits = true
+			terrain_shadows.setup(_sun)
 	if _environment == null and world_environment_path != NodePath():
 		_environment = get_node_or_null(world_environment_path) as WorldEnvironment
 	if (

@@ -7,6 +7,7 @@ const Formations := preload("res://scripts/test/fractured_rock_formations.gd")
 const Abyss := preload("res://scripts/test/fractured_abyss.gd")
 const Talus := preload("res://scripts/test/badlands_talus.gd")
 const Light := preload("res://scripts/test/fractured_light.gd")
+const Shadows := preload("res://scripts/world/terrain_shadows.gd")
 enum { SHINGLE, VEIN, LEDGE, WEDGE, CASCADE, FORMATIONS, ABYSS, BROKEN_SPAN, FALLEN_SPAN, ANCHOR, RIMS }
 const SPANS := {
 	BROKEN_SPAN: preload("res://resources/meshes/fractured_wasteland/broken_span.res"),
@@ -45,6 +46,11 @@ func configure(surface: ShaderMaterial, density: float) -> void:
 	_steel.shader = preload("res://shaders/test/fractured_span.gdshader")
 	_steel.set_shader_parameter("steel", preload("res://assets/materials/tower_steel.tres").albedo_texture)
 	_steel.set_shader_parameter("weathering", surface.get_shader_parameter("weathering"))
+
+
+func bind_shadows(shadows: Shadows) -> void:
+	shadows.bind(strata)
+	shadows.bind(_stone)
 
 
 func set_sun(direction: Vector3) -> void:
