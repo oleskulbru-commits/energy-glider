@@ -30,7 +30,7 @@ static func spawn(
 
 
 func _ready() -> void:
-	CameraImpactShakeScript.request(get_tree(), global_position, 0.95, 42.0)
+	CameraImpactShakeScript.request(get_tree(), global_position, 0.95, 42.0, true)
 	_add_flash_light()
 	_add_flash_burst()
 	_add_ground_dust()

@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://csup84ls0gmkj"]
 
 [resource]
 resource_name = "Yellow_Thruster"
@@ -8,4 +8,4 @@ roughness = 0.5
 emission_enabled = true
 emission = Color(1, 0.88, 0.15, 1)
 emission_energy_multiplier = 16.0
-texture_filter = 3
+texture_filter = 2

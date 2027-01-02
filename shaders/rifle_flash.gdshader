@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, skip_vertex_transform;
+render_mode unshaded, blend_add, fog_disabled, depth_draw_never, cull_disabled, skip_vertex_transform;
 
 #include "res://shaders/vfx_pixels.gdshaderinc"
 #include "res://shaders/vfx_intensity.gdshaderinc"
@@ -85,6 +85,6 @@ void fragment() {
 		float arcs = smoothstep(-0.65, 0.15, cos(atan(cell.y, cell.x + 0.00001) * 3.0 + phase));
 		light += blue * arcs * (3.0 * exp(-ring * 41.0) + exp(-ring * 14.0)) * fade;
 	}
-	ALBEDO = light * (1.0 - smoothstep(0.88, 1.0, r));
-	ALPHA = visibility;
+	ALBEDO = light;
+	ALPHA = visibility * (1.0 - smoothstep(0.88, 1.0, r));
 }

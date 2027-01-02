@@ -226,7 +226,18 @@ func _apply_skeleton_pose(source: Skeleton3D) -> void:
 		var worn := source.get_node_or_null(path) as MeshInstance3D
 		var detached := _skeleton.get_node_or_null(path) as MeshInstance3D
 		if worn and detached and worn.get_surface_override_material(0):
+			# The shaders use the fitted frame geometry and the jacket's sleeve UVs.
+			detached.mesh = worn.mesh
 			detached.set_surface_override_material(0, worn.get_surface_override_material(0))
+	# The fitted frame and its curved inserts are additions to the imported rig.
+	var goggles := source.get_node_or_null("mixamorig_Head/Goggles") as MeshInstance3D
+	var frame := _skeleton.get_node_or_null("mixamorig_Head/Goggles") as MeshInstance3D
+	if goggles and frame and goggles.has_node("Lenses") and not frame.has_node("Lenses"):
+		frame.transform = goggles.transform
+		frame.add_child(goggles.get_node("Lenses").duplicate())
+	var wisps := source.get_node_or_null("mixamorig_Head/LooseHair")
+	if wisps and not _skeleton.has_node("mixamorig_Head/LooseHair"):
+		_skeleton.get_node("mixamorig_Head").add_child(wisps.duplicate())
 	for bone_idx in _skeleton.get_bone_count():
 		var bone_name := _skeleton.get_bone_name(bone_idx)
 		if bone_name.is_empty():

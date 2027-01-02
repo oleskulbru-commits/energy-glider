@@ -3,13 +3,17 @@ extends Node3D
 
 const UPGRADE_TOWER_SCENE := preload("res://scenes/world/upgrade_tower.tscn")
 const BonusTowerPlannerScript := preload("res://scripts/game/bonus_tower_planner.gd")
+const RIDGE_RADIUS_M := 30.0
+const RIDGE_STEPS := 8
 
 @export var terrain_manager_path: NodePath
+## Only the campaign needs the hangar. The title screen also subclasses this spawner.
+@export var home_tower_scene: PackedScene
 @export var include_home := true
 @export var include_bonus := true
 ## Z-only ridge search. Clamped to hub radius so the westbound line stays inside deposit/night hub.
-@export var ridge_sample_radius_m := 30.0
-@export var ridge_sample_steps := 8
+@export var ridge_sample_radius_m := RIDGE_RADIUS_M
+@export var ridge_sample_steps := RIDGE_STEPS
 
 
 func _ready() -> void:
@@ -46,7 +50,7 @@ func _spawn_outposts() -> void:
 		for bonus in BonusTowerPlannerScript.plan(world_seed):
 			var pos := origin + Vector3(float(bonus.x_offset), 0.0, float(bonus.z_offset))
 			planned.append({
-				"pos": pos,
+				"pos": _bonus_site(pos, terrain),
 				"is_home": false,
 				"tower_index": int(bonus.tower_index),
 				"is_bonus": true,
@@ -64,6 +68,10 @@ func _spawn_outposts() -> void:
 		)
 
 
+func _bonus_site(pos: Vector3, _terrain: TerrainManager) -> Vector3:
+	return pos
+
+
 func _spawn_one(
 	approx: Vector3,
 	terrain: TerrainManager,
@@ -75,7 +83,13 @@ func _spawn_one(
 	var placed_xz := Vector2(approx.x, approx.z)
 	if not is_home and not is_bonus:
 		placed_xz = _pick_ridge_xz(approx, terrain)
-	var tower: UpgradeTower = UPGRADE_TOWER_SCENE.instantiate() as UpgradeTower
+	var scene := UPGRADE_TOWER_SCENE
+	if is_home:
+		# The campaign loads this with the world. Standalone spawners can still create a home.
+		if home_tower_scene == null:
+			home_tower_scene = load("res://scenes/world/home_tower.tscn")
+		scene = home_tower_scene
+	var tower := scene.instantiate() as UpgradeTower
 	add_child(tower)
 	tower.is_home = is_home
 	tower.is_bonus = is_bonus
@@ -83,6 +97,9 @@ func _spawn_one(
 	tower.source_level = source_level if source_level > 0 else tower_index
 	if terrain != null:
 		tower.terrain_manager_path = tower.get_path_to(terrain)
+		if terrain.relay_horizon != null:
+			var horizon := tower.get_node("OutpostVisual/Horizon") as MeshInstance3D
+			horizon.material_overlay = terrain.relay_horizon
 	tower.global_position = Vector3(placed_xz.x, 0.0, placed_xz.y)
 	tower.snap_to_terrain()
 
@@ -91,12 +108,17 @@ func _spawn_one(
 ## LevelProgress advances on planned west X — shifting X made the objective lag behind the mesh.
 ## Hub checks use full XZ distance; Z snap beyond HUB_RADIUS_M would miss deposit/night/hub UI.
 func _pick_ridge_xz(approx: Vector3, terrain: TerrainManager) -> Vector2:
+	return ridge_xz(approx, terrain, ridge_sample_radius_m, ridge_sample_steps)
+
+
+static func ridge_xz(approx: Vector3, terrain: TerrainManager,
+		search_radius := RIDGE_RADIUS_M, samples := RIDGE_STEPS) -> Vector2:
 	var best := Vector2(approx.x, approx.z)
 	if terrain == null:
 		return best
-	var radius := minf(ridge_sample_radius_m, AntennaState.HUB_RADIUS_M)
+	var radius := minf(search_radius, AntennaState.HUB_RADIUS_M)
 	var best_h := terrain.sample_height(approx.x, approx.z)
-	var steps := maxi(ridge_sample_steps, 1)
+	var steps := maxi(samples, 1)
 	for i in steps:
 		var t := 0.0
 		if steps > 1:

@@ -1,5 +1,7 @@
 extends Node3D
 
+signal ground_light_changed(light: Vector4)
+
 ## The playable ridge and the horizon mesh can have very different heights.
 ## The distant sand starts at world Y = -6 m, below the playable valleys.
 const FOUNDATION_FLOOR_Y := -8.0
@@ -9,15 +11,32 @@ const PIER_DEPTH := 20.0
 const BAY_HEIGHT := PIER_DEPTH / 4.0
 const BEAM_SPAN := 9.0
 const STEEL := preload("res://assets/materials/tower_steel.tres")
+const Density := preload("res://scripts/materials/texel_density.gd")
+const DuneSurface := preload("res://scripts/materials/dune_surface.gd")
+const STATION_GROUPS := [&"shaft_a", &"shaft_b", &"shoe_a", &"shoe_b", &"shoe_c", &"shoe_d"]
 
+@export var base_contact: Texture2D
+@export var shoe_contact: Texture2D
+@export var drift_mesh: ArrayMesh
+
+static var _sand: ShaderMaterial
+static var _sand_seed: int
 static var _foundations: ArrayMesh
 static var _frame_shape: ConcavePolygonShape3D
 static var _tower_shape: ConcavePolygonShape3D
+static var _radar_shape: ConcavePolygonShape3D
+var _drifts: MeshInstance3D
+var _fitted_at := Vector3.INF
+var ground_light := Vector4.ZERO
 @onready var _footings := MeshInstance3D.new()
 @onready var _foundation_collision: CollisionShape3D = $TowerCollision/Foundations
 
 
 func _ready() -> void:
+	for clock: DayNightCycle in get_tree().get_nodes_in_group(&"tower_lighting"):
+		if clock.get_viewport() == get_viewport():
+			clock.tower_light.bind(self)
+			break
 	# The low-poly silhouette keeps the openings between the legs. Share it
 	# across towers and keep it solid through LOD changes and shield removal.
 	if _tower_shape == null:
@@ -29,8 +48,81 @@ func _ready() -> void:
 	_footings.name = "Foundations"
 	_footings.mesh = _foundations
 	add_child(_footings)
+	add_child(ground_contact(Vector3.ZERO, base_contact))
+	for i in 4:
+		# Each shoe turns by a quarter turn. Keep all four wakes downwind.
+		var axis := Basis(Vector3.UP, LEG_ROTATION + i * TAU / 4.0).z
+		add_child(ground_contact(axis * LEG_RADIUS, shoe_contact))
 	_fit_foundations()
 	set_notify_transform(true)
+
+
+static func ground_contact(center: Vector3, cover: Texture2D) -> Decal:
+	# Stay on the rendered slope, even where an exposed pier extends below
+	# the tower. Keep these outside _footings so its vertical scale is irrelevant.
+	var patch := Decal.new()
+	patch.position = center
+	patch.size = Vector3(cover.get_width() / Density.WORLD, 32.0, cover.get_height() / Density.WORLD)
+	patch.texture_albedo = cover
+	patch.cull_mask = TerrainManager.GROUND_LIGHT_MASK
+	patch.upper_fade = 0.08
+	patch.lower_fade = 0.08
+	patch.normal_fade = 0.5
+	patch.distance_fade_enabled = true
+	patch.distance_fade_begin = 90.0
+	patch.distance_fade_length = 60.0
+	return patch
+
+
+func fit_to_terrain(terrain: TerrainManager) -> void:
+	# The spawner snaps twice. Fit once per placement, outside the frame loop.
+	if _fitted_at == global_position:
+		return
+	_fitted_at = global_position
+	ground_light = terrain.sample_tower_ground(global_position)
+	for path in [^"Structure", ^"Approach", ^"Horizon", ^"ServiceWorks", ^"Radar/Receiver", ^"Radar/Silhouette"]:
+		get_node(path).set_instance_shader_parameter(&"tower_ground", ground_light)
+	ground_light_changed.emit(ground_light)
+	_fit_drifts(terrain)
+
+
+func _fit_drifts(terrain: TerrainManager) -> void:
+	if _drifts == null:
+		# A new campaign can use a different seed from the menu backdrop.
+		if _sand == null or _sand_seed != terrain.world_seed:
+			_sand_seed = terrain.world_seed
+			_sand = ShaderMaterial.new()
+			_sand.shader = preload("res://shaders/tower_drifts.gdshader")
+			DuneSurface.bind_sand(_sand, preload("res://assets/materials/sand.tres"), terrain.world_seed)
+		_drifts = MeshInstance3D.new()
+		_drifts.name = "SandDrifts"
+		_drifts.mesh = drift_mesh
+		_drifts.material_override = _sand
+		_drifts.layers |= TerrainManager.GROUND_LIGHT_MASK
+		_drifts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_drifts.visibility_range_end = 100.0
+		add_child(_drifts)
+	var stations: PackedVector2Array = drift_mesh.get_meta(&"stations")
+	var bounds := drift_mesh.get_aabb()
+	for i in STATION_GROUPS.size():
+		var heights := Vector4.ZERO
+		for j in 4:
+			var point := stations[i * 4 + j]
+			heights[j] = terrain.sample_height(global_position.x + point.x, global_position.z + point.y) - global_position.y
+			bounds = bounds.expand(Vector3(point.x, heights[j], point.y))
+		_drifts.set_instance_shader_parameter(STATION_GROUPS[i], heights)
+	_drifts.custom_aabb = bounds.grow(2.0)
+
+
+func configure_relay(index: int, bonus: bool) -> void:
+	$ServiceWorks.set_instance_shader_parameter(&"relay_number", -1 if bonus else clampi(index, 0, 99))
+	for path in [^"Structure", ^"Approach", ^"Horizon"]:
+		get_node(path).set_instance_shader_parameter(&"bonus_relay", bonus)
+	$Radar.visible = bonus
+	# Only the bonus towers need the extra collision, even after the shield goes down.
+	if bonus and _radar_shape == null:
+		_radar_shape = $Radar/Silhouette.mesh.create_trimesh_shape()
+	$TowerCollision/Radar.shape = _radar_shape if bonus else null
 
 
 func _notification(what: int) -> void:
@@ -54,11 +146,11 @@ func _fit_foundations() -> void:
 
 
 static func _build_foundations() -> ArrayMesh:
-	# Match the tower's 9 m steel tile in world space so taller piers don't stretch it.
+	# Match the tower steel in world space so taller piers don't stretch it.
 	var material := STEEL.duplicate() as StandardMaterial3D
 	material.uv1_triplanar = true
 	material.uv1_world_triplanar = true
-	material.uv1_scale = Vector3.ONE / 9.0
+	material.uv1_scale = Vector3.ONE * Density.world_scale(material.albedo_texture)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var core := CylinderMesh.new()

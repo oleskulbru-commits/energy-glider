@@ -21,8 +21,10 @@ void vertex() {
 	p = (UV * 2.0 - 1.0) * vec2(1.0, -1.0);
 	float radius = launch ? 1.02 : (critical ? 5.0 : 4.1);
 	radius_m = radius * length(MODEL_MATRIX[0].xyz);
-	VERTEX = eye + vec3(p * radius_m, 0.0);
 	visibility = smoothstep(1.4, 4.0, -eye.z) * (launch ? VFX_DISCHARGE : VFX_PEAK);
+	// The mesh outlives the last visible lobe. Collapse it before rasterization.
+	float end = launch ? 0.95 * 0.12 : 0.87 * 0.38;
+	VERTEX = eye + vec3(p * (visibility > 0.0 && seconds < end ? radius_m : 0.0), 0.0);
 }
 
 void fragment() {
@@ -30,14 +32,22 @@ void fragment() {
 	float flash = 1.0 - smoothstep(0.0, launch ? 0.95 : 0.19, age);
 	vec2 uv = vfx_offset(p, vec2(radius_m), VFX_SOFT_TEXELS_PER_M);
 	float radius = length(uv);
-	float halo = exp(-radius * 8.5);
-	float core = exp(-radius * radius * 46.0);
-	float streak = exp(-abs(p.y) * 48.0 - abs(p.x) * 4.5);
+	if (radius >= 1.0) {
+		discard;
+	}
 	// Only the ignition can reach the flash colour. Composite the expanding
 	// front over the flipbook so a volley cannot add up to a white disc.
-	float spark = clamp(core + 0.72 * streak, 0.0, 1.0);
-	float coverage = min(1.0, halo + 0.85 * core + 0.65 * streak) * flash;
-	float heat = 0.45 + 0.55 * spark;
+	float spark = 0.0;
+	float coverage = 0.0;
+	float heat = 0.0;
+	if (flash > 0.0) {
+		float halo = exp(-radius * 8.5);
+		float core = exp(-radius * radius * 46.0);
+		float streak = exp(-abs(p.y) * 48.0 - abs(p.x) * 4.5);
+		spark = clamp(core + 0.72 * streak, 0.0, 1.0);
+		coverage = min(1.0, halo + 0.85 * core + 0.65 * streak) * flash;
+		heat = 0.45 + 0.55 * spark;
+	}
 	if (!launch) {
 		// Break the expanding front up into lobes as the fireball takes over.
 		float progress = 1.0 - pow(1.0 - clamp(age, 0.0, 1.0), 3.0);
@@ -50,6 +60,9 @@ void fragment() {
 		float lobe = front * (1.0 - smoothstep(0.08, 0.87, age));
 		heat = max(heat * flash, 0.28 + 0.72 * lobe);
 		coverage = max(coverage, 0.84 * lobe);
+	}
+	if (coverage <= 0.0) {
+		discard;
 	}
 	vec3 front_light = launch ? fire_radiance(heat) : blast_radiance(heat);
 	vec3 ignition = launch ? FIRE_FLASH : FIRE_FLASH * BLAST_GAIN;

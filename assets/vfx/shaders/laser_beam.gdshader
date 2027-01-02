@@ -15,6 +15,9 @@ uniform sampler2D scene : hint_screen_texture, filter_nearest, repeat_disable;
 instance uniform bool is_core = false;
 instance uniform float power = 1.0;
 instance uniform float pulse = 0.0;
+// Gameplay shares materials across all bounces. Previews can still use the
+// material's beam_tile_count without an instance override.
+instance uniform float ribbon_tiles = 0.0;
 
 void vertex() {
 	// Allow at least one pixel for the hot filament even at long range.
@@ -30,7 +33,8 @@ void fragment() {
 	float r = abs(x);
 	vec2 size_m = vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz));
 	vec2 cell = vfx_uv(UV, size_m, VFX_FINE_TEXELS_PER_M);
-	float travel = (1.0 - cell.y) * beam_tile_count * uv_length_scale;
+	float tiles = ribbon_tiles > 0.0 ? ribbon_tiles : beam_tile_count;
+	float travel = (1.0 - cell.y) * tiles * uv_length_scale;
 	float t = TIME * scroll_speed;
 	float fade = smoothstep(0.55, 1.55, -VERTEX.z);
 	float drive = power * (1.0 + pulse * 0.38);

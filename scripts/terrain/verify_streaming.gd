@@ -36,6 +36,8 @@ func _run_test() -> void:
 	assert(dunes.get_child_count() == 0, "Backdrop should have no collision bodies")
 	_verify_trimesh_collision(terrain)
 	await _await_all_collisions(terrain)
+	_verify_collision_batches(terrain)
+	_verify_fracture_contacts(terrain, player)
 	await physics_frame
 	await physics_frame
 	_verify_raycast_height(terrain, Vector3(64.0, 0.0, 64.0))
@@ -65,6 +67,101 @@ func _run_test() -> void:
 			return
 	print("Collision and streaming verification passed with %d chunk nodes." % terrain.get_child_count())
 	quit(0)
+
+
+func _verify_collision_batches(terrain: TerrainManager) -> void:
+	# One full rock grid plus a partial final batch. A nearby arrival
+	# must preempt the outer tile without discarding its earlier triangles.
+	var grid := ChunkBuilder.build(terrain._height_sampler, 0, 0)
+	var mesh: Array = grid.mesh_arrays
+	var points: PackedVector3Array = mesh[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = mesh[Mesh.ARRAY_INDEX]
+	var faces := PackedVector3Array()
+	for index in indices:
+		faces.append(points[index])
+	var outer := terrain._finalize_mesh({"chunk_key": Vector2i(2, 0), "mesh_arrays": mesh})
+	var near := terrain._finalize_mesh({"chunk_key": Vector2i.ZERO, "mesh_arrays": mesh})
+	for chunk in [outer, near]:
+		chunk.get_node("TerrainCollision").collision_layer = 0
+		root.add_child(chunk)
+	terrain._queue_chunk_collision(outer, {"chunk_key": Vector2i(2, 0), "collision_faces": faces})
+	terrain._finalize_collisions()
+	var body := outer.get_node("TerrainCollision")
+	assert(body.get_child_count() == 1 and outer.get_meta("collision_pending"))
+	terrain._queue_chunk_collision(near, {"chunk_key": Vector2i.ZERO, "collision_faces": faces.slice(0, 3)})
+	terrain._finalize_collisions()
+	assert(not near.get_meta("collision_pending") and body.get_child_count() == 1)
+	for i in range(1, ceili(float(faces.size()) / TerrainManager.COLLISION_FACE_BATCH)):
+		terrain._finalize_collisions()
+	var assembled := PackedVector3Array()
+	for node: CollisionShape3D in body.get_children():
+		var batch := (node.shape as ConcavePolygonShape3D).get_faces()
+		assert(batch.size() <= TerrainManager.COLLISION_FACE_BATCH and batch.size() % 3 == 0)
+		assembled.append_array(batch)
+	assert(assembled == faces and not outer.get_meta("collision_pending"))
+	assert(terrain._collision_pending.is_empty())
+	outer.free()
+	near.free()
+
+
+func _verify_fracture_contacts(terrain: TerrainManager, player: Node3D) -> void:
+	const Campaign := preload("res://scripts/terrain/campaign_terrain.gd")
+	const Spec := Campaign.World.Spec
+	var recipe := Campaign.Recipe.new()
+	recipe.itinerary = [Spec.new(Campaign.Biome.DUNES, 2), Spec.new(Campaign.Biome.FRACTURED_WASTELAND, 4)]
+	var plan := recipe.build(817)
+	var start := Campaign.Band.boundary_after(plan.stretches[0])
+	var visit := plan.stretches[1]
+	var field := Campaign.Fractures.new()
+	field.stream_chunks = false
+	field.campaign_band = Campaign.Band.new(visit, start, Campaign.Band.boundary_after(visit))
+	field.world_stretch = field.campaign_band.layout
+	field.position.x = -start
+	terrain.add_child(field)
+	var saved := player.position
+	var key := Vector2i(-4, 0)
+	var window := Rect2i(-7, -3, 7, 7)
+	field._resident = window
+	var chunk := Node3D.new()
+	var body := StaticBody3D.new()
+	body.name = "TerrainCollision"
+	body.collision_layer = 0
+	chunk.add_child(body)
+	chunk.set_meta("collision_pending", true)
+	field.add_child(chunk)
+	field._active_chunks[key] = chunk
+	var faces := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.BACK])
+	player.position = field.position
+	field.stream_window(window)
+	field._queue_chunk_collision(chunk, {"chunk_key": key, "collision_faces": faces})
+	assert(field._distant_contacts.has(key) and field._collision_pending.is_empty())
+	# The narrower Canyon buffer would already have switched rows.
+	var shifted := window
+	shifted.position.y -= 1
+	player.position.z = -24.0
+	field.stream_window(shifted)
+	assert(field._resident == window)
+	# Approach from a different tile, then turn back. Never build a second shape.
+	player.position.x -= 400.0
+	field.stream_window(window)
+	assert(not chunk.get_meta("collision_pending") and field._distant_contacts.is_empty())
+	assert(body.get_child_count() == 1 and body.get_child(0).shape.get_faces() == faces)
+	player.position = field.position
+	field.stream_window(window)
+	player.position.x -= 400.0
+	field.stream_window(window)
+	assert(body.get_child_count() == 1)
+	# Retiring an untouched distant tile must release its stored faces.
+	var far_key := Vector2i(-7, 2)
+	var far_tile := Node3D.new()
+	field.add_child(far_tile)
+	field._active_chunks[far_key] = far_tile
+	field._queue_chunk_collision(far_tile, {"chunk_key": far_key, "collision_faces": faces})
+	assert(field._distant_contacts.has(far_key))
+	field.stream_window(Rect2i())
+	assert(field._distant_contacts.is_empty() and field._active_chunks.is_empty())
+	player.position = saved
+	field.free()
 
 
 func _verify_crests(terrain: TerrainManager) -> void:

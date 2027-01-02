@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://vr3q4uebdi5d"]
 
 [resource]
 resource_name = "Yellow_Emissives"
@@ -8,4 +8,4 @@ roughness = 0.5
 emission_enabled = true
 emission = Color(1, 0.82, 0.1, 1)
 emission_energy_multiplier = 7.988815
-texture_filter = 3
+texture_filter = 2

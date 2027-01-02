@@ -90,7 +90,7 @@ func _verify_music_fades_through_the_pause() -> void:
 	var music := GameplayMusic.new()
 	world.add_child(music)
 	root.add_child(world)
-	music.start_run_music()
+	eon.eon_collected.emit()
 	var player := music.get_node("Peaceful") as AudioStreamPlayer
 	var menu := _make_menu()
 	menu.open(null)

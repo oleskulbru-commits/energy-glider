@@ -14,7 +14,6 @@ const BOOST_WAIT_FRAMES := 24
 const BRAKE_BLEND_WAIT_FRAMES := 36
 const TURN_SWAP_WAIT_FRAMES := 240
 const TURN_LEAN_WAIT_FRAMES := 60
-const STRAFE_LEAN_WAIT_FRAMES := 90
 const AIR_STEER_LEAN_SEC := 1.2
 const AIR_BOOST_SETTLE_SEC := 0.4
 const EXPECTED_AIR_STEER_LEAN := 0.35
@@ -25,6 +24,22 @@ const PARAM_BLEND_POSITION := "parameters/body/locomotion/move/blend_space/blend
 const PARAM_GLIDE_BLEND := "parameters/body/glide/blend_space/blend_position"
 const LEG_IK_LEFT_PATH := "Model/GliderRoot/Hero_Rig/Skeleton3D/Left_LegIK"
 const LEG_IK_RIGHT_PATH := "Model/GliderRoot/Hero_Rig/Skeleton3D/Right_LegIK"
+
+var _rider_samples := 0
+var _max_hand_gap := 0.0
+var _min_arm_radius := INF
+var _max_boot_gap := 0.0
+var _max_boot_angle := 0.0
+var _max_sole_tilt := 0.0
+var _max_shin_lean := 0.0
+var _max_ankle_angle := 0.0
+var _sampling_boost := false
+var _torso_bank := 0.0
+var _max_boost_bank := 0.0
+var _max_boost_recline := 0.0
+var _max_heel_lift := 0.0
+var _max_suspension := 0.0
+var _max_lean := 0.0
 
 
 class FlatTerrain extends TerrainManager:
@@ -198,17 +213,8 @@ func _initialize() -> void:
 		push_error("GliderFootIk failed to configure leg IK gate")
 		quit(1)
 		return
-	if foot_ik.is_active_for_locomotion_move():
-		push_error("Leg IK should start inactive before locomotion move gate")
-		quit(1)
-		return
-	if left_leg_ik.active or right_leg_ik.active:
-		push_error("TwoBoneIK modifiers should start inactive")
-		quit(1)
-		return
-	foot_ik.set_active_for_locomotion_move(true)
-	if not foot_ik.is_active_for_locomotion_move() or not left_leg_ik.active or not right_leg_ik.active:
-		push_error("Leg IK should be active during locomotion move")
+	if not foot_ik.is_leg_ik_active() or not left_leg_ik.active or not right_leg_ik.active:
+		push_error("Both boots should be planted before the glider starts moving")
 		quit(1)
 		return
 	var root_bt := tree.tree_root as AnimationNodeBlendTree
@@ -230,6 +236,9 @@ func _initialize() -> void:
 		return
 
 	var deploy_skel: Skeleton3D = skin.get_node("Model/GliderRoot/SailPivot/MastBase/SailDeployRig/Skeleton3D")
+	var panel := deploy_skel.get_node("Solar Panel") as MeshInstance3D
+	var folded := panel.mesh
+	var film := panel.get_active_material(0) as ShaderMaterial
 	const SOLAR_BONE := "Bone.011"
 	var solar_bone_idx := deploy_skel.find_bone(SOLAR_BONE)
 	if solar_bone_idx < 0:
@@ -258,6 +267,7 @@ func _initialize() -> void:
 	var stowed_solar_rot := deploy_skel.get_bone_pose_rotation(solar_bone_idx)
 
 	var hero_skel: Skeleton3D = skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D")
+	hero_skel.skeleton_updated.connect(_sample_rider.bind(hero_skel))
 	var spine_idx := maxi(0, hero_skel.find_bone("spine"))
 	var spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
 	if spine_rot.is_equal_approx(Quaternion.IDENTITY):
@@ -330,6 +340,11 @@ func _initialize() -> void:
 		await process_frame
 
 	var deployed_solar_rot := deploy_skel.get_bone_pose_rotation(solar_bone_idx)
+	var billow: Vector3 = film.get_shader_parameter(&"sail_wind")
+	if panel.mesh == folded or panel.get_active_material(0) != film or billow.y <= 0.0:
+		push_error("Forward motion did not fill the deployed sail")
+		quit(1)
+		return
 	if absf(stowed_solar_rot.dot(deployed_solar_rot)) > 0.999:
 		push_error("Solar panel bone did not deploy during sail_up")
 		quit(1)
@@ -366,6 +381,10 @@ func _initialize() -> void:
 		quit(1)
 		return
 
+	if panel.mesh != folded or film.get_shader_parameter(&"sail_wind") != Vector3.ZERO:
+		push_error("Sail retained wind deformation after retraction")
+		quit(1)
+		return
 	var retracted_mast_rot := mast_joint.rotation
 	if (retracted_mast_rot - stowed_mast_rot).length_squared() > 0.000001:
 		push_error("Mast joint did not return to stowed rotation after retract")
@@ -449,43 +468,11 @@ func _initialize() -> void:
 	for _i in TURN_LEAN_WAIT_FRAMES:
 		await process_frame
 
-	Input.action_press("strafe_left")
-	for _i in STRAFE_LEAN_WAIT_FRAMES:
-		await process_frame
-
-	if locomotion_playback.get_current_node() != &"move":
-		push_error(
-			"Locomotion should stay on move during strafe (state=%s)"
-			% locomotion_playback.get_current_node()
-		)
-		quit(1)
-		return
-	var strafe_left_blend := _blend_position(tree)
-	if strafe_left_blend.x > -0.15 or strafe_left_blend.y < 0.45:
-		push_error("Locomotion should strafe left on Q press (blend=%s)" % strafe_left_blend)
+	if locomotion_playback.get_current_node() != &"move" or absf(_blend_position(tree).x) > 0.15:
+		push_error("Rider should return to a centered cruise after steering (blend=%s)" % _blend_position(tree))
 		quit(1)
 		return
 
-	Input.action_release("strafe_left")
-	await process_frame
-	Input.action_press("strafe_right")
-	for _i in TURN_SWAP_WAIT_FRAMES:
-		await process_frame
-
-	if locomotion_playback.get_current_node() != &"move":
-		push_error(
-			"Locomotion should stay on move during strafe swap (state=%s)"
-			% locomotion_playback.get_current_node()
-		)
-		quit(1)
-		return
-	var strafe_right_blend := _blend_position(tree)
-	if strafe_right_blend.x < 0.22 or strafe_right_blend.y < 0.45:
-		push_error("Locomotion should strafe right after swap (blend=%s)" % strafe_right_blend)
-		quit(1)
-		return
-
-	Input.action_release("strafe_right")
 	Input.action_release("move_forward")
 	Input.action_release("steer_right")
 	for _i in 12:
@@ -505,6 +492,8 @@ func _initialize() -> void:
 	if not await _verify_takeoff(glider_player, root_playback, &"locomotion"):
 		quit(1)
 		return
+	var sample_arms := _sample_arm_clearance.bind(hero_skel)
+	hero_skel.skeleton_updated.connect(sample_arms)
 	# Simulate leaving a high dune so the steering, boost and brake checks all run in air.
 	glider_player.global_position.y += 100.0
 	await create_timer(JUMP_AIR_WAIT_SEC).timeout
@@ -527,6 +516,22 @@ func _initialize() -> void:
 	var glide_node := body_sm.get_node(&"glide")
 	if not (glide_node is AnimationNodeBlendTree and (glide_node as AnimationNodeBlendTree).has_node(&"blend_space")):
 		push_error("Glide root should use a 1D blend space for air steering")
+		quit(1)
+		return
+
+	# Measure the settled pose, clear of the jump's board rotation and steering lean.
+	var settled_glide := false
+	for _i in 90:
+		await physics_frame
+		if root_playback.get_current_node() == &"glide" and root_playback.get_fading_from_node() == &"":
+			settled_glide = true
+			break
+	hero_skel.skeleton_updated.disconnect(sample_arms)
+	if not _arms_clear_jacket("Jump"):
+		quit(1)
+		return
+	if not settled_glide or _torso_bank > deg_to_rad(22.0):
+		push_error("Straight glide should settle with hips under the chest (bank %.1f deg)" % rad_to_deg(_torso_bank))
 		quit(1)
 		return
 
@@ -605,8 +610,8 @@ func _initialize() -> void:
 		push_error("Air boost leg IK must be checked during airborne boost")
 		quit(1)
 		return
-	if foot_ik.is_leg_ik_active() or left_leg_ik.active or right_leg_ik.active:
-		push_error("Leg IK should be inactive during air boost")
+	if not foot_ik.is_leg_ik_active() or not left_leg_ik.active or not right_leg_ik.active:
+		push_error("Both boots should stay planted during air boost")
 		quit(1)
 		return
 
@@ -999,13 +1004,130 @@ func _initialize() -> void:
 		quit(1)
 		return
 
+	# Hold the ground boost through a complete tuck. The tap tests above
+	# can release before the rider has settled into the loop.
+	for _i in 60:
+		await physics_frame
+	_min_arm_radius = INF
+	hero_skel.skeleton_updated.connect(sample_arms)
+	Input.action_press("boost")
+	_sampling_boost = true
+	var held_boost := false
+	for _i in 138:
+		await physics_frame
+		if root_playback.get_current_node() == &"boost" and boost_playback.get_current_node() == &"loop":
+			held_boost = true
+	Input.action_release("boost")
+	_sampling_boost = false
+	hero_skel.skeleton_updated.disconnect(sample_arms)
 	Input.action_release("move_forward")
 
+	if not _arms_clear_jacket("Boost"):
+		quit(1)
+		return
+	print("Straight boost bank %.1f deg, recline %.1f deg, heel lift %.1f mm" % [
+		rad_to_deg(_max_boost_bank), rad_to_deg(_max_boost_recline), _max_heel_lift * 1000
+	])
+	if not held_boost or _max_boost_bank > deg_to_rad(20.0) or _max_boost_recline < deg_to_rad(30.0) or _max_heel_lift < 0.035:
+		push_error("Expected Eve_Boost's low, rearward crouch with a raised rear heel")
+		quit(1)
+		return
+	print("Rider samples %d, hand drift %.3f mm, boot drift %.3f mm, boot rotation %.2f deg" % [
+		_rider_samples, _max_hand_gap * 1000, _max_boot_gap * 1000, rad_to_deg(_max_boot_angle)
+	])
+	if _rider_samples == 0 or _max_suspension < 0.01 or _max_lean < deg_to_rad(2.0):
+		push_error("Expected active suspension and upper body motion while riding")
+		quit(1)
+		return
+	if _max_hand_gap > 0.001 or _max_boot_gap > 0.001 or _max_boot_angle > deg_to_rad(0.2):
+		push_error("Rider lost contact with a grip or boot target")
+		quit(1)
+		return
+	print("Peak sole tilt %.1f deg, shin lean %.1f deg, ankle rotation %.1f deg" % [
+		rad_to_deg(_max_sole_tilt), rad_to_deg(_max_shin_lean), rad_to_deg(_max_ankle_angle)
+	])
+	if _max_sole_tilt > deg_to_rad(8.0) or _max_shin_lean > deg_to_rad(60.0) or _max_ankle_angle > deg_to_rad(70.0):
+		push_error("Check boot orientation, knee clearance and ankle rotation")
+		quit(1)
+		return
 	print(
-		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turn/strafe, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne sail deployment and stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
+		"AnimationTree OK, body+sail layering, retract, sail_up loop, blendspace turning and recovery, leg IK (loco + ground boost + brake + jump/glide/landing), jump crossfade, jump charge, jump/glide subtle air lean, airborne sail deployment and stow, air boost, boost, brake, brake release, air brake blend, W+S brake, and idle enter verified, clips: ",
 		player.get_animation_list()
 	)
 	quit(0)
+
+
+func _arms_clear_jacket(pose: String) -> bool:
+	if not is_finite(_min_arm_radius) or _min_arm_radius < 0.18:
+		push_error("%s forearm should clear the jacket (minimum chest radius %.3f m)" % [pose, _min_arm_radius])
+		return false
+	return true
+
+
+func _sample_arm_clearance(sk: Skeleton3D) -> void:
+	# A hand can stay on the bar with the elbow buried in the jacket. Approximate
+	# the clothed torso plus sleeve thickness with an 18 cm chest-local cylinder.
+	var chest := sk.get_bone_global_pose(sk.find_bone(&"mixamorig_Spine2")).affine_inverse()
+	for side in ["Right", "Left"]:
+		var hand := sk.find_bone("mixamorig_" + side + "Hand")
+		var elbow := chest * sk.get_bone_global_pose(sk.get_bone_parent(hand)).origin
+		var wrist := chest * sk.get_bone_global_pose(hand).origin
+		var nearest := Geometry2D.get_closest_point_to_segment(
+			Vector2.ZERO, Vector2(elbow.x, elbow.z), Vector2(wrist.x, wrist.z)
+		)
+		_min_arm_radius = minf(_min_arm_radius, nearest.length())
+
+
+func _sample_rider(sk: Skeleton3D) -> void:
+	# Sample the final skin before Godot restores the clip. Compare against the
+	# moving board and mast themselves, independently of the solver's targets.
+	var rig := sk.get_parent() as Node3D
+	var to_root := rig.transform * sk.transform
+	var deck := sk.get_node("../../GliderBoard") as Node3D
+	var mast := sk.get_node("../../SailPivot") as Node3D
+	var motion := sk.get_node("RiderMotion") as GliderPlayerScript.RiderMotion
+	_max_suspension = maxf(_max_suspension, absf(motion._hips_shift.y))
+	_max_lean = maxf(_max_lean, motion._lean.length())
+	_rider_samples += 1
+	var hips := sk.get_bone_global_pose(sk.find_bone(&"mixamorig_Hips")).origin
+	var neck := sk.get_bone_global_pose(sk.find_bone(&"mixamorig_Neck")).origin
+	var torso := deck.basis.inverse() * to_root.basis * (neck - hips)
+	_torso_bank = absf(atan2(torso.x, torso.y))
+	if _sampling_boost:
+		_max_boost_bank = maxf(_max_boost_bank, _torso_bank)
+		_max_boost_recline = maxf(_max_boost_recline, atan2(-torso.z, torso.y))
+	for side in ["Left", "Right"]:
+		var label: String = side.left(1)
+		var grip := mast.get_node("Grip_" + label) as Node3D
+		var marker := deck.get_node("Foot_" + label) as Node3D
+		var hand := to_root * sk.get_bone_global_pose(sk.find_bone("mixamorig_" + side + "Hand"))
+		var ankle := sk.find_bone("mixamorig_" + side + "Foot")
+		var foot := to_root * sk.get_bone_global_pose(ankle)
+		var palm := hand * Vector3(0, 0.08, 0.032)
+		var target := deck.transform * marker.transform
+		_max_hand_gap = maxf(_max_hand_gap, palm.distance_to(mast.transform * grip.position))
+		# The rear boot pivots on its ball. Compare that joint to the fixed
+		# contact from the flat marker, independent of the moving IK target.
+		var contact := foot
+		var contact_bone := ankle
+		if side == "Right":
+			if _sampling_boost:
+				_max_heel_lift = maxf(_max_heel_lift, (foot.origin - target.origin).dot(deck.basis.y.normalized()))
+			contact_bone = sk.find_bone(&"mixamorig_RightToeBase")
+			contact = to_root * sk.get_bone_global_pose(contact_bone)
+			target *= Transform3D(Basis(GliderFootIkScript.BootPlant.RIGHT_TOE), sk.get_bone_rest(contact_bone).origin)
+		_max_boot_gap = maxf(_max_boot_gap, contact.origin.distance_to(target.origin))
+		var angle := contact.basis.get_rotation_quaternion().angle_to(target.basis.get_rotation_quaternion())
+		_max_boot_angle = maxf(_max_boot_angle, angle)
+		# Check the contact surface against the deck and shin flex relative
+		# to the boot, which can tilt as the heel rises.
+		var sole_up := contact.basis * sk.get_bone_global_rest(contact_bone).basis.inverse() * Vector3.UP
+		var boot_up := foot.basis * sk.get_bone_global_rest(ankle).basis.inverse() * Vector3.UP
+		var knee := to_root * sk.get_bone_global_pose(sk.get_bone_parent(ankle)).origin
+		var neutral := sk.get_bone_rest(ankle).basis.get_rotation_quaternion()
+		_max_sole_tilt = maxf(_max_sole_tilt, sole_up.angle_to(deck.basis.y))
+		_max_shin_lean = maxf(_max_shin_lean, (knee - foot.origin).angle_to(boot_up))
+		_max_ankle_angle = maxf(_max_ankle_angle, sk.get_bone_pose_rotation(ankle).angle_to(neutral))
 
 
 func grounded_speed_enter_for_test() -> float:

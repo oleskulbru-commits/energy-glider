@@ -1323,12 +1323,16 @@ func _credit_scarab_spawn(volume: NightVolume, hot: bool) -> bool:
 
 
 func _instantiate_scarab(volume: NightVolume, can_leave: bool) -> bool:
+	var pos := volume.random_point_xz(_rng)
+	var cliffs := _terrain.formation_clearance_at(pos.x) if _terrain else null
+	if cliffs:
+		pos.y = _terrain.sample_height(pos.x, pos.z)
+		if not cliffs.open_ground(pos):
+			return false
 	var scarab := NightScarabScene.instantiate()
 	var host := _scarab_host()
 	host.add_child(scarab)
 	scarab.top_level = true
-	var pos := volume.random_point_xz(_rng)
-	pos.y = volume.global_position.y
 	scarab.global_position = pos
 	# configure() snaps to the terrain using the live body's global transform.
 	scarab.configure(_terrain, _target, NightScarabScript.MOVE_SPEED)

@@ -37,6 +37,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	%BackButton.pressed.connect(_on_back_pressed)
 	_start_button.pressed.connect(_on_start_pressed)
+	preload("res://scripts/ui/controller_hints.gd").new().mount(self, self, null, true, null, true)
+	add_to_group(&"input_prompts")
 	call_deferred("_ensure_rows_built")
 
 
@@ -53,6 +55,7 @@ func bind_state(state: RunUpgradeState) -> void:
 
 func open() -> void:
 	_ensure_rows_built()
+	update_input_prompts()
 	_elapsed = 0.0
 	_reset_defaults()
 	_update_status()
@@ -186,6 +189,7 @@ func _build_upgrade_rows() -> void:
 		spin.add_theme_font_size_override("font_size", 23)
 		spin.get_line_edit().add_theme_font_size_override("font_size", 23)
 		spin.gui_input.connect(_on_spin_input.bind(spin, check))
+		check.gui_input.connect(_adjust_with_pad.bind(spin))
 		spin.get_line_edit().gui_input.connect(_on_spin_key.bind(check))
 		spin.custom_minimum_size.x = 126
 		if def.get("kind") == UpgradeCatalog.GOD_MODE_KIND_PERCENT:
@@ -254,6 +258,23 @@ func _on_weapon_toggled(_pressed: bool, _family: StringName) -> void:
 
 func _update_status(_pressed: bool = false) -> void:
 	%Status.text = "%d / %d upgrades enabled" % [_collect_enabled_stats().size(), _upgrade_rows_by_family.size()]
+
+
+func update_input_prompts() -> void:
+	# Keep one focus stop per row on the pad. Mouse and keyboard editing stay native.
+	var pad := preload("res://scripts/input/controller_input.gd").device >= 0
+	for row in _upgrade_rows_by_family.values():
+		var edit := (row.spin as SpinBox).get_line_edit()
+		if pad and edit.has_focus():
+			row.check.grab_focus()
+		edit.focus_mode = Control.FOCUS_NONE if pad else Control.FOCUS_ALL
+
+
+func _adjust_with_pad(event: InputEvent, spin: SpinBox) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			spin.value += spin.step if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -spin.step
+			get_viewport().set_input_as_handled()
 
 
 func _on_spin_input(event: InputEvent, spin: SpinBox, check: Button) -> void:

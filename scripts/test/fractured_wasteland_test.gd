@@ -1,6 +1,6 @@
 extends "res://scripts/test/badlands_test.gd"
 
-## F6 comparison course. Inherit the rig, tower layout and checkpoint controls.
+## Short course for crossing and recovery checks.
 const WastelandGlider := preload("res://scripts/test/fractured_wasteland_glider.gd")
 const Wasteland := preload("res://scripts/test/fractured_wasteland_terrain.gd")
 

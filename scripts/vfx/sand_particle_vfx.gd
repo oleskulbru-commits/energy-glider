@@ -46,11 +46,20 @@ static var hover := _profile("e6a36c", "f4c396", 6.5)
 static var boost := _profile("f0b982", "ffdab0", 8.0)
 static var glider_wake := hover.with_density(0.85)
 static var glider_landing := hover.with_density(1.25)
+# The launch wave uses smaller, more widely spaced puffs than an impact.
+static var glider_jump := hover.with_density(2.35)
+
+# Brief contact clouds use fewer puffs than a landing. Salt uses the
+# loose sand profile with the skimmer's mineral tint in the shared shader.
+static var loose_contact := hover.with_density(2.3)
+static var sandstone_contact := _profile("b76035", "e9a969", 2.1)
+static var basalt_contact := _profile("554644", "998275", 2.0)
 
 # Steps 15–25%, digging 35–45%, charging 45–55%, leap landing 65–75%.
 static var crawler := _profile("c8794c", "db9768", 0.60)
 static var heavy_impact := crawler.with_density(1.0)
 static var digging := _profile("b9623d", "e2a174", 0.90)
+static var charger_breach := digging.with_density(2.15)
 static var charger := _profile("ce7846", "e9ae78", 1.10)
 static var charger_step := charger.with_density(0.65)
 static var leaper := _profile("c66e42", "e5a570", 0.95)

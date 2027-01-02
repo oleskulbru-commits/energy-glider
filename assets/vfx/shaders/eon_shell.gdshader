@@ -1,6 +1,6 @@
 shader_type spatial;
 
-#include "res://shaders/vfx_pixels.gdshaderinc"
+#include "res://shaders/texel_density.gdshaderinc"
 #include "res://assets/vfx/shaders/eon_pulse.gdshaderinc"
 
 uniform sampler2D grain : filter_nearest, repeat_enable;
@@ -17,7 +17,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 p = round(local * VFX_SOFT_TEXELS_PER_M) / VFX_SOFT_TEXELS_PER_M;
+	vec3 p = round(local * WORLD_TEXELS_PER_M) / WORLD_TEXELS_PER_M;
 	float n = texture(grain, vec2(p.x + 0.7 * p.z, p.y * 2.1 - p.z) * 0.84).r;
 	// Crust, fused wall, lip and the still-hot bore are encoded in U.
 	float glass = smoothstep(0.36, 0.67, UV.x + (n - 0.5) * 0.6);

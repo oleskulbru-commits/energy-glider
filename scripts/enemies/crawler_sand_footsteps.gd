@@ -1,7 +1,7 @@
 class_name CrawlerSandFootsteps
 extends Node
 
-## Animation-synced sand puffs at foot markers while the crawler walks.
+## Keyed foot contacts for both insects, with marker fallback for the imported skin.
 
 const SandImpactDustScript := preload("res://scripts/enemies/sand_impact_dust.gd")
 const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
@@ -21,11 +21,16 @@ var _anim: CrawlerAnimController
 var _host: CharacterBody3D
 var _prev_norm_time := -1.0
 var _marker_nodes: Array[Node3D] = []
+var _skeleton: Skeleton3D
 
 
 func configure(terrain: TerrainManager, host: CharacterBody3D) -> void:
 	_terrain = terrain
 	_host = host
+	var forward := _player.get_animation(ANIM_FORWARD) if _player != null else null
+	if host is ChargerPill or (forward != null and forward.find_track(^"../CrawlerSandFootsteps", Animation.TYPE_METHOD) >= 0):
+		_skeleton = get_node_or_null(^"../Model/Crawler_Skeleton/Skeleton3D") as Skeleton3D
+		set_physics_process(false)
 
 
 func _ready() -> void:
@@ -83,10 +88,55 @@ func _crossed_threshold(prev_time: float, current_time: float, threshold: float)
 
 
 func _spawn_at_marker(marker: Node3D) -> void:
+	_spawn_at_position(marker.global_position)
+
+
+func charger_step(foot: StringName, source: StringName) -> void:
+	crawler_step(foot, source)
+
+
+func crawler_step(foot: StringName, source: StringName) -> void:
+	# Both clips can fire method keys during a crossfade. Only the incoming
+	# gait owns the impact, dust and camera shake.
+	if _player == null or _player.current_animation != source:
+		return
+	if _skeleton == null or _terrain == null or _host == null or _anim.is_spawn_active():
+		return
+	if Vector2(_host.velocity.x, _host.velocity.z).length() < MIN_MOVE_SPEED:
+		return
+	var bone := _skeleton.find_bone(foot)
+	if bone >= 0:
+		_spawn_at_position(_skeleton.to_global(_skeleton.get_bone_global_pose(bone).origin))
+
+
+func charger_dig(bone_name: StringName, intensity: float) -> void:
+	crawler_dig(bone_name, intensity)
+
+
+func crawler_dig(bone_name: StringName, intensity: float) -> void:
+	var pill := _host as SwarmPill
+	if pill == null or _skeleton == null or _terrain == null or not _anim.is_spawn_active():
+		return
+	if not pill.spawns_climb_dust():
+		return
+	var bone := _skeleton.find_bone(bone_name)
+	if bone < 0:
+		return
+	# Project buried limbs onto the sand. Throw the sand away from the body.
+	var offset := _skeleton.to_global(_skeleton.get_bone_global_pose(bone).origin) - pill.global_position
+	offset = offset.slide(pill.global_basis.y)
+	var shake := pill.get_climb_dust_shake_strength() if intensity >= 1.0 else 0.0
+	SandImpactDustScript.spawn(
+		get_tree(), pill.global_position + offset, _terrain, pill.get_climb_dust_preset(),
+		pill.get_sand_burst_scale_mult() * intensity, shake, pill.get_climb_dust_shake_radius_m(),
+		offset.normalized(), SandParticleVfx.charger_breach if pill is ChargerPill else SandParticleVfx.digging
+	)
+
+
+func _spawn_at_position(world_pos: Vector3) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	var world_pos := marker.global_position
 	SandImpactDustScript.spawn(
 		tree,
 		world_pos,

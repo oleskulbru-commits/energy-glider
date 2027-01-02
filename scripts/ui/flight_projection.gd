@@ -3,6 +3,8 @@ extends Control
 ## The gauges track the rider horizontally and stay low in the frame.
 ## Only the transform changes while steering. The arcs share a shader, and
 ## the instrument lettering is redrawn only when its displayed values change.
+enum ChargeTarget { NONE, BOOST, BATTERY }
+
 const ARC := preload("res://shaders/flight_gauge.gdshader")
 const Style := preload("res://scripts/ui/flight_hud_style.gd")
 const WHITE := Color("fff9e9")
@@ -22,6 +24,7 @@ const SOLAR_SWEEP_SEC := 2.35
 
 var _left: ShaderMaterial
 var _right: ShaderMaterial
+@onready var _charge_icon := Style.charging_battery(AMBER)
 var _hp := 0
 var _hp_ratio := 1.0
 var _speed := -1
@@ -44,6 +47,7 @@ func _ready() -> void:
 	modulate.a = 0.84
 	_left = _gauge(true)
 	_right = _gauge(false)
+	add_child(_charge_icon)
 	reset_motion()
 	hide()
 
@@ -84,6 +88,7 @@ func reset_motion() -> void:
 	_steer = 0.0
 	_solar_phase = -1.0
 	_cooling_progress = -1.0
+	_charge_icon.self_modulate.a = 1.0
 	_right.set_shader_parameter(&"solar_head", -1.0)
 	_right.set_shader_parameter(&"cooling", -1.0)
 	_left.set_shader_parameter(&"hit", 0.0)
@@ -122,8 +127,9 @@ func _feedback(delta: float) -> void:
 		_right.set_shader_parameter(&"hit", pulse * 0.8)
 
 
-func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, solar: bool) -> void:
-	var point := board.global_position + Vector3.UP * 1.05
+func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, target: ChargeTarget,
+		charge_icon_alpha: float) -> void:
+	var point := board.get_global_transform_interpolated().origin + Vector3.UP * 1.05
 	visible = not board.is_run_ended() and camera != null and not camera.is_position_behind(point)
 	if not visible:
 		_anchor_x = NAN
@@ -143,8 +149,10 @@ func update_flight(board: GliderPlayer, camera: Camera3D, delta: float, solar: b
 	position = Vector2(x, screen.y * HEIGHT_RATIO)
 	scale = Vector2.ONE * zoom
 	_feedback(delta)
-	_read_drive(board)
-	_update_energy_effects(board, solar, delta)
+	_read_drive(board, target == ChargeTarget.BATTERY)
+	if _charge_icon.visible and not _reduced:
+		_charge_icon.self_modulate.a = charge_icon_alpha
+	_update_energy_effects(board, target == ChargeTarget.BOOST, delta)
 
 
 func _update_energy_effects(board: GliderPlayer, solar: bool, delta: float) -> void:
@@ -166,9 +174,9 @@ func _update_energy_effects(board: GliderPlayer, solar: bool, delta: float) -> v
 		_right.set_shader_parameter(&"solar_head", -1.0)
 
 
-func _read_drive(board: GliderPlayer) -> void:
+func _read_drive(board: GliderPlayer, charging_battery: bool) -> void:
 	var speed := roundi(board.get_horizontal_speed())
-	var charge := roundi(board.get_charge_ratio() * 100.0)
+	var charge := Style.energy_percent(board.get_charge_ratio())
 	var mode := ""
 	var color := ICE
 	if board.is_overheated():
@@ -180,6 +188,8 @@ func _read_drive(board: GliderPlayer) -> void:
 		mode = "BOOST"
 	elif charge <= 0:
 		mode = "EMPTY"
+	elif charging_battery:
+		mode = "CHARGING"
 	if mode != "COOLING" and charge < 20:
 		color = AMBER if charge > 0 else CORAL
 	if _speed == speed and _charge == charge and _mode == mode and _energy_color == color:
@@ -187,6 +197,7 @@ func _read_drive(board: GliderPlayer) -> void:
 	_speed = speed
 	_charge = charge
 	_mode = mode
+	_charge_icon.visible = mode == "CHARGING"
 	_energy_color = color
 	_right.set_shader_parameter(&"fill", charge * 0.01)
 	_right.set_shader_parameter(&"tint", color)
@@ -210,7 +221,8 @@ func _draw() -> void:
 	if critical:
 		_text("CRITICAL", -40, 80, 22, WHITE)
 
-	draw_set_transform(Vector2(178 + GAP, 0), -0.085)
+	var drive := Transform2D(-0.085, Vector2(178 + GAP, 0))
+	draw_set_transform_matrix(drive)
 	var speed_size := 60 if _speed < 100 else 45
 	var speed_width := Style.FONT.get_string_size(str(_speed), HORIZONTAL_ALIGNMENT_LEFT, -1, speed_size).x
 	# Keep the unit stationary when the speed changes digit count.
@@ -222,5 +234,12 @@ func _draw() -> void:
 	]), _energy_color)
 	_text("%d%%" % _charge, -3, 35, 22, _energy_color)
 	if not _mode.is_empty():
-		var mode_width := Style.FONT.get_string_size(_mode, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
-		_text(_mode, -mode_width * 0.5, 80, 22, _energy_color)
+		var x := -0.5 * Style.FONT.get_string_size(_mode, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+		var tint := _energy_color
+		if _mode == "CHARGING":
+			# Centre the icon and label together. Keep the full boost arc cyan.
+			x += 16.0
+			tint = AMBER
+			_charge_icon.transform = drive.translated_local(Vector2(x - 20, 72))
+			_text(_mode, x, 82, 22, Color("091426b0"))
+		_text(_mode, x, 80, 22, tint)

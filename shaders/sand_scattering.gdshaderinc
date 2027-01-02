@@ -10,6 +10,10 @@ const vec3 WIND_GRAIN = vec3(0.6939, 0.2502, 0.0908);
 const vec3 WIND_DUST = vec3(0.8070, 0.4397, 0.2542);
 instance uniform vec3 sand_soil = vec3(0.7305, 0.3095, 0.1384);
 instance uniform vec3 sand_fines = vec3(0.8070, 0.4397, 0.2542);
+// Independent of the boost/landing profiles. Only the salt course sets this.
+instance uniform float salt_fraction = 0.0;
+const vec3 SALT_GRAIN = vec3(0.69, 0.625, 0.55);
+const vec3 SALT_DUST = vec3(0.91, 0.885, 0.84);
 
 // Sample ambient light reflected by the dunes. Two-sided wind ribbons and
 // camera-facing particles must agree even when their face winding differs.
@@ -18,40 +22,45 @@ vec3 sand_ambient_normal(mat4 view_matrix) {
 }
 
 vec3 sand_grain(float shade) {
-	return WIND_GRAIN * mix(0.55, 1.45, shade);
+	return mix(WIND_GRAIN, SALT_GRAIN, salt_fraction) * mix(0.55, 1.45, shade);
 }
 
 // Evaluate once per vertex. A stable permutation of 20 slots gives four
 // dark grains, eleven midtones and five pale wisps, even in a dense boost.
 vec3 spray_tint(int id, float age) {
 	int slot = (id * 7 + 3) % 20;
-	vec3 tint = slot < 4 ? sand_soil * vec3(0.70, 0.50, 0.44) : sand_soil;
+	vec3 tint = mix(sand_soil, SALT_GRAIN, salt_fraction);
+	vec3 fines = mix(sand_fines, SALT_DUST, salt_fraction);
+	if (slot < 4) {
+		tint *= mix(vec3(0.70, 0.50, 0.44), vec3(0.56), salt_fraction);
+	}
 	if (slot >= 15) {
-		return sand_fines;
+		return fines;
 	}
 	// The coarsest material drops out first as the suspended dust spreads.
-	return mix(tint, sand_fines, smoothstep(0.12, 0.82, age));
+	return mix(tint, fines, smoothstep(0.12, 0.82, age));
+}
+
+// Let broad lobes carry the opacity. Fine contrast in both colour and
+// opacity breaks up a puff when it moves across the nearest-sampled grid.
+vec4 dust_billow(vec3 tint, float body, float fold) {
+	float density = smoothstep(0.34, 0.68, mix(body, fold, 0.28));
+	return vec4(tint * (0.80 + 0.40 * fold), density);
 }
 
 vec4 sand_cloud_at(vec2 uv, vec3 tint) {
 	float curl = sand_noise_at(uv);
-	vec2 warped = uv * 2.1 + 0.066 * vec2(curl, -curl);
-	float cloud = sand_noise_at(warped);
-	float powder = sand_noise_at(warped * 5.0);
-	float billow = smoothstep(0.35, 0.67, 0.48 * curl + 0.36 * cloud + 0.16 * powder);
-	return vec4(tint * (0.69 + 0.62 * cloud), billow);
+	vec2 warped = uv * 1.85 + 0.04 * vec2(curl, -curl);
+	return dust_billow(tint, curl, sand_noise_at(warped));
 }
 
 // Keep kicked-up billows independent of the sprite's pixel grid. Sample
 // the broad layers at finer mips so large impacts retain crisp edges.
 vec4 sand_cloud(vec2 offset, vec2 metres, vec3 tint) {
-	vec2 uv = offset + metres * vec2(0.09, 0.125);
+	vec2 uv = offset + metres * vec2(0.058, 0.08);
 	float curl = textureLod(sand_noise, uv, 0.0).r;
-	vec2 warped = uv * 2.1 + 0.066 * vec2(curl, -curl);
-	float cloud = textureLod(sand_noise, warped, 1.0).r;
-	float powder = sand_noise_at(warped * 2.5);
-	float billow = smoothstep(0.35, 0.67, 0.56 * curl + 0.36 * cloud + 0.08 * powder);
-	return vec4(tint * (0.69 + 0.62 * cloud), billow);
+	vec2 warped = uv * 1.85 + 0.04 * vec2(curl, -curl);
+	return dust_billow(tint, curl, textureLod(sand_noise, warped, 1.0).r);
 }
 
 // Soften the intersection with the board, dune and nearby structures.

@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, skip_vertex_transform;
+render_mode unshaded, blend_add, fog_disabled, cull_disabled, depth_draw_never, skip_vertex_transform;
 
 #include "res://shaders/vfx_pixels.gdshaderinc"
 #include "res://shaders/vfx_intensity.gdshaderinc"

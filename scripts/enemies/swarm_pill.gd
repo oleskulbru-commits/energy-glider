@@ -489,6 +489,8 @@ func _tick_shield_push(delta: float, grounded := true) -> bool:
 func _physics_process(delta: float) -> void:
 	_tick_hit_effect_cooldowns(delta)
 	if _tick_shield_push(delta):
+		if _anim != null:
+			_anim.pause_movement()
 		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
@@ -519,6 +521,8 @@ func _physics_process(delta: float) -> void:
 
 	_stun_left = maxf(_stun_left - delta, 0.0)
 	if _stun_left > 0.0:
+		if _anim != null:
+			_anim.pause_movement()
 		velocity = Vector3.ZERO
 		_hit_velocity = Vector3.ZERO
 		move_and_slide()
@@ -741,14 +745,16 @@ func _find_sand_footsteps() -> CrawlerSandFootstepsScript:
 
 
 func _on_spawn_finished() -> void:
-	_sync_anim_speed()
+	# An empty follow-up holds the last climb pose until movement selects a gait.
+	if _anim == null or not _anim.after_spawn_animation.is_empty():
+		_sync_anim_speed()
 	EnemyAudio.follow(self, _insect_loop)
 
 
 func _sync_anim_speed() -> void:
 	if _anim == null or _is_spawn_active():
 		return
-	_anim.set_move_speed(_get_move_speed())
+	_anim.set_move_speed(0.0 if velocity.is_zero_approx() else _get_move_speed())
 
 
 func _orient_toward_target() -> void:
@@ -969,6 +975,7 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 	var visual := get_node_or_null("Visual")
 	if visual != null:
 		visual.visible = false
+	var shell := get_node_or_null("Visual/Model/Crawler_Skeleton/Skeleton3D/Crawler_Model") as MeshInstance3D
 	death_sparks_emitted = true
 	CrawlerDeathBurstScript.spawn(
 		get_tree(),
@@ -978,7 +985,8 @@ func _die(from_pos: Vector3, weapon_family: StringName = &"") -> void:
 		_terrain,
 		weapon_family,
 		DEATH_BURST_MAX_SHARDS,
-		DebrisBudgetScript.Priority.DEATH_BURST
+		DebrisBudgetScript.Priority.DEATH_BURST,
+		shell.get_active_material(0) if shell else null
 	)
 	VestigeDropScript.try_from_corpse(get_tree(), global_position, from_pos, _terrain)
 	died.emit()
@@ -1037,6 +1045,8 @@ static func is_vertical_contact(player_y: float, pill_y: float, max_above_m: flo
 
 
 func _tick_contact() -> void:
+	if _anim != null and not is_stunned():
+		_anim.play_bite()
 	EnemyAudio.play(self, _contact_sound, global_position)
 	_apply_knockback()
 	_apply_contact_damage()
@@ -1057,7 +1067,8 @@ func _apply_contact_damage() -> void:
 	var health := get_tree().get_first_node_in_group("player_health")
 	if health == null or not health.has_method("take_damage"):
 		return
-	health.take_damage(contact_damage)
+	# Damage scales with the run, so identify chargers separately for the stronger pushback.
+	health.take_damage(contact_damage, _target.global_position - global_position, is_in_group(&"charger_pill"))
 
 
 ## Horizontal shove (+ slight up) applied as velocity delta via GliderPlayer.queue_knockback.

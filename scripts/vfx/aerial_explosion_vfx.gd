@@ -491,7 +491,8 @@ func configure(
 			get_tree(),
 			global_position,
 			_preset.shake_strength,
-			_preset.shake_radius_m
+			_preset.shake_radius_m,
+			true
 		)
 	var frame_idx := clampi(int(_frame), 0, _preset.frame_count - 1)
 	_set_frame(frame_idx)

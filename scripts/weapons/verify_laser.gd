@@ -246,6 +246,14 @@ func _verify_wind_light() -> void:
 	var rng := RandomNumberGenerator.new()
 	var targets := [primary, hop]
 	beam.begin(2.0, primary, 0.0, 0.0, rng, 1, 20.0, targets, 45.0, origin)
+	var main_mesh := beam._core_ribbon.mesh_instance
+	var bounce_mesh := beam._hop_core_ribbons[0].mesh_instance
+	_fail_unless(main_mesh.material_override == bounce_mesh.material_override,
+			"Laser bounces should reuse the original core material")
+	for segment: MeshInstance3D in [main_mesh, bounce_mesh]:
+		var tiles: float = segment.get_instance_shader_parameter(&"ribbon_tiles")
+		var expected := maxf(segment.global_basis.y.length() / LaserBeam.BEAM_TILE_LENGTH_M, 1.0)
+		_fail_unless(is_equal_approx(tiles, expected), "Ribbon lost its own texture spacing")
 	for ribbon in [beam._core_ribbon, beam._hop_core_ribbons[0]]:
 		_fail_unless(ribbon.mesh_instance.get_instance_shader_parameter(&"is_core") == true,
 				"Primary and bounced beams must draw a hot filament")

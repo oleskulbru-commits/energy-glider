@@ -5,7 +5,6 @@ extends Node3D
 ## New game waits for the first E.O.N. pickup. Try Again keeps spawning even
 ## before the E.O.N. is collected again.
 
-const SwarmPillScene := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const ChargerPillScene := preload("res://scenes/enemies/crawler/charger_pill.tscn")
 const LeaperPillScene := preload("res://scenes/enemies/leaper_pill.tscn")
 const LeaperPillScript := preload("res://scripts/enemies/leaper_pill.gd")
@@ -26,6 +25,11 @@ const DAWN_SPAWN_GRACE_SEC := 2.0
 const CHARGER_MIN_LEVEL := 4
 const CHARGER_CAP_MIN := 4
 const CHARGER_CAP_MAX := 19
+## Let the full 70-frame climb finish where the original 35-frame climb did.
+const CHARGER_CLIMB_SEC := 70.0 / 30.0
+const CHARGER_LEAD_SEC := CHARGER_CLIMB_SEC - 35.0 / 30.0
+## Slightly tighter approaches at speed offset the time spent emerging in a live slot.
+const CHARGER_CRUISE_SPREAD_SCALE := 0.94
 ## Leapers unlock after leaving level 1. Live cap is ~1/3 of crawlers.
 const LEAPER_MIN_LEVEL := 2
 ## Drones unlock after crossing tower 4 (level 5+).
@@ -65,9 +69,18 @@ var _drones_spawned_in_level := 0
 var _drone_spawn_plan: Array = []
 var _test_mg_drone_spawned := false
 var _ground_skip_type := 0
+# Loading once when the spawner is created avoids an empty PackedScene when
+# the crawler's own dependencies load this script first.
+var _crawler_scene: PackedScene = load("res://scenes/enemies/crawler/swarm_pill.tscn")
+var _ground_reserve: Dictionary[PackedScene, Array] = {}
+var _last_prepare_tick := -1
 
 
 func _ready() -> void:
+	_ground_reserve[_crawler_scene] = []
+	_ground_reserve[ChargerPillScene] = []
+	_ground_reserve[LeaperPillScene] = []
+	set_process(false)
 	add_to_group("enemy_stream_spawner")
 	_rng.randomize()
 	if player_rig_path != NodePath():
@@ -93,11 +106,56 @@ func _connect_signals() -> void:
 
 func _on_run_started() -> void:
 	_grace_left = SPAWN_GRACE_SEC
+	set_process(true)
 
 
 func _on_run_ended() -> void:
 	clear_stream()
 	_grace_left = 0.0
+
+
+func _exit_tree() -> void:
+	_clear_ground_reserve()
+
+
+# Only build an unused scene on a render frame without a physics step.
+# Detached units have no active body, _ready, random rolls or animation.
+func _process(_delta: float) -> void:
+	var tick := Engine.get_physics_frames()
+	if tick != _last_prepare_tick:
+		_last_prepare_tick = tick
+		return
+	var level := _current_level()
+	var limit := mini(spawns_per_tick_max, 2)
+	for scene: PackedScene in _ground_reserve:
+		if scene == ChargerPillScene and level < CHARGER_MIN_LEVEL:
+			continue
+		if scene == LeaperPillScene and level < LEAPER_MIN_LEVEL:
+			continue
+		var reserve: Array = _ground_reserve[scene]
+		if reserve.size() < limit:
+			reserve.append(scene.instantiate())
+			return
+	set_process(false)
+
+
+func _take_ground_actor(scene: PackedScene) -> SwarmPillScript:
+	if _ground_reserve.has(scene):
+		set_process(true)
+		var reserve: Array = _ground_reserve[scene]
+		if not reserve.is_empty():
+			return reserve.pop_back() as SwarmPillScript
+	# A busy renderer may have no spare frames. Never postpone a spawn.
+	return scene.instantiate() as SwarmPillScript
+
+
+func _clear_ground_reserve() -> void:
+	set_process(false)
+	_last_prepare_tick = -1
+	for reserve: Array in _ground_reserve.values():
+		for unit: Node in reserve:
+			unit.free()
+		reserve.clear()
 
 
 func _physics_process(delta: float) -> void:
@@ -124,14 +182,24 @@ func _physics_process(delta: float) -> void:
 	if _spawn_cooldown > 0.0:
 		return
 
+	var track := _track_body()
+	if track == null:
+		return
 	var crawler_cap := SwarmPillScript.active_cap_for_level(level)
 	var charger_cap := charger_cap_for_level(level)
 	var leaper_cap := leaper_cap_for_level(level)
 	var alive := _ground_counts()
+	var forward_speed := 0.0
+	var outgoing: ChargerPill
+	if charger_cap > 0:
+		var facing := _facing_xz()
+		forward_speed = _forward_speed(track, facing)
+		if alive.y == charger_cap and forward_speed > 0.0:
+			outgoing = _outgoing_charger(track.global_position, facing, forward_speed)
 	var spawns := ground_spawns_this_tick(
 		alive.x,
 		crawler_cap,
-		alive.y,
+		alive.y - int(outgoing != null),
 		charger_cap,
 		spawns_per_tick_max,
 		alive.z,
@@ -141,17 +209,20 @@ func _physics_process(delta: float) -> void:
 	if spawns == Vector3i.ZERO:
 		return
 
-	var track := _track_body()
-	if track == null:
-		return
-
 	var ahead := SwarmPillScript.ahead_range_for_level(level)
 	var spread := SwarmPillScript.z_spread_for_level(level)
 	var speed := SwarmPillScript.move_speed_for_level(level)
 	for _i in spawns.x:
-		_spawn_one(track, ahead, spread, speed, level, SwarmPillScene)
+		_spawn_one(track, ahead, spread, speed, level, _crawler_scene)
 	for _i in spawns.y:
-		_spawn_one(track, ahead, spread, speed, level, ChargerPillScene)
+		var before := _active.size()
+		var charger_ahead := charger_ahead_range(ahead, forward_speed)
+		var charger_spread := charger_spread_for_speed(spread, forward_speed)
+		_spawn_one(track, charger_ahead, charger_spread, speed, level, ChargerPillScene)
+		# Terrain can reject a spawn. Only hand off the slot after a successful placement.
+		if outgoing != null and _active.size() > before:
+			_active.erase(outgoing)
+			outgoing.queue_free()
 	var leaper_ahead := LeaperPillScript.spawn_ahead_range()
 	for _i in spawns.z:
 		_spawn_one(
@@ -167,7 +238,50 @@ func _physics_process(delta: float) -> void:
 	_spawn_cooldown = spawn_interval_sec
 
 
+static func _forward_speed(track: Node3D, facing: Vector3) -> float:
+	var velocity := Vector3.ZERO
+	if track is RigidBody3D:
+		velocity = track.linear_velocity
+	elif track is CharacterBody3D:
+		velocity = track.velocity
+	return maxf(velocity.dot(facing), 0.0)
+
+
+static func charger_ahead_range(ahead: Vector2, forward_speed: float) -> Vector2:
+	var band := ahead + Vector2.ONE * forward_speed * CHARGER_LEAD_SEC
+	# With speed upgrades even the original climb could finish behind the rider.
+	band.x = maxf(band.x, forward_speed * CHARGER_CLIMB_SEC)
+	band.y = maxf(band.y, band.x)
+	return band
+
+
+static func charger_spread_for_speed(spread: float, forward_speed: float) -> float:
+	var cruise := clampf(forward_speed / GliderPhysics.FLAT_MAX_SPEED, 0.0, 1.0)
+	return spread * lerpf(1.0, CHARGER_CRUISE_SPREAD_SCALE, cruise)
+
+
+# At the cap, start the next climb when a passed charger will cross the
+# normal despawn boundary during the lead time. Keep visible pursuers.
+func _outgoing_charger(origin: Vector3, facing: Vector3, forward_speed: float) -> ChargerPill:
+	var future := origin + facing * forward_speed * CHARGER_LEAD_SEC
+	var margin := SwarmPillScript.BEHIND_MARGIN_M * 0.5
+	for unit in _active:
+		var charger := unit as ChargerPill
+		if charger == null:
+			continue
+		var pos := charger.global_position
+		if pos.x - origin.x < margin or (origin - pos).dot(facing) < margin:
+			continue
+		if not SwarmPillScript.should_despawn_enemy(future, facing, pos + charger.velocity * CHARGER_LEAD_SEC):
+			continue
+		var camera := get_viewport().get_camera_3d()
+		if camera == null or camera.is_position_behind(pos):
+			return charger
+	return null
+
+
 func clear_stream() -> void:
+	_clear_ground_reserve()
 	for node in _active:
 		if node != null and is_instance_valid(node):
 			node.queue_free()
@@ -183,6 +297,7 @@ func reset_after_dawn() -> void:
 	clear_stream()
 	_grace_left = DAWN_SPAWN_GRACE_SEC
 	_spawn_cooldown = 0.0
+	set_process(true)
 
 
 func _reset_drone_spawn_state() -> void:
@@ -318,14 +433,15 @@ func _tick_boss_night_scarabs() -> void:
 
 func _spawn_night_scarab(track: Node3D, ahead: Vector2, spread: float) -> void:
 	var offset := spawn_offset_along_facing(ahead.x, ahead.y, spread, _rng, _facing_xz())
-	var world_x := track.global_position.x + offset.x
-	var world_z := track.global_position.z + offset.y
-	var world_y := track.global_position.y
-	if _terrain != null:
-		world_y = _terrain.sample_height(world_x, world_z)
+	var pos := track.global_position + Vector3(offset.x, 0.0, offset.y)
+	if _terrain:
+		pos.y = _terrain.sample_height(pos.x, pos.z)
+		var cliffs := _terrain.formation_clearance_at(pos.x)
+		if cliffs and not cliffs.open_ground(pos):
+			return  # The next stream tick fills vacant slots.
 	var scarab: NightScarabScript = NightScarabScene.instantiate() as NightScarabScript
 	add_child(scarab)
-	scarab.global_position = Vector3(world_x, world_y, world_z)
+	scarab.global_position = pos
 	scarab.configure(_terrain, track, NightScarabScript.NIGHT_MOVE_SPEED)
 	scarab.unshackle()
 	scarab.apply_night_speed()
@@ -468,7 +584,7 @@ func _spawn_one(
 	if _terrain != null:
 		world_y = _terrain.sample_height(world_x, world_z)
 
-	var pill: SwarmPillScript = scene.instantiate() as SwarmPillScript
+	var pill := _take_ground_actor(scene)
 	add_child(pill)
 	pill.global_position = Vector3(world_x, world_y, world_z)
 	pill.configure(_terrain, track, speed)
@@ -512,20 +628,36 @@ func _try_spawn_next_drone_slot(level: int) -> void:
 		track.global_position.x,
 		level
 	)
-	_drones_spawned_in_level = int(result.cursor)
 	for slot in result.spawns:
 		if slot is DroneSpawnSlot:
-			_spawn_drone_slot(slot, track, level)
+			var rolls := _rng.state
+			if not _spawn_drone_slot(slot, track, level):
+				# Keep the slot and lateral roll while the terrain catches up.
+				_rng.state = rolls
+				return
+		_drones_spawned_in_level += 1
 
 
-func _spawn_drone_slot(slot: DroneSpawnSlot, track: Node3D, level: int) -> void:
+func _spawn_drone_slot(slot: DroneSpawnSlot, track: Node3D, level: int) -> bool:
+	var world := _machine_gun_drone_spawn_position(track, CombatDroneScript.spawn_ahead_m()) \
+			if slot.drone_type == DroneType.MACHINE_GUN else _drone_spawn_position(track)
+	world = CombatDroneScript.spawn_site(world, _terrain, track)
+	if not world.is_finite():
+		return false
+	var drone: CombatDroneScript
 	match slot.drone_type:
 		DroneType.LASER:
-			_spawn_laser_drone(track, level)
+			drone = LaserDroneScene.instantiate()
 		DroneType.MACHINE_GUN:
-			_spawn_machine_gun_drone(track, level)
+			drone = _make_machine_gun_drone()
 		_:
-			_spawn_missile_drone(track, level)
+			drone = MissileDroneScene.instantiate()
+	drone.position = to_local(world)
+	add_child(drone)
+	drone.configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(level))
+	_apply_enemy_scaling(drone, level)
+	_active_drones.append(drone)
+	return true
 
 
 func _roll_drone_spawn_plan(level: int) -> Array:
@@ -607,34 +739,8 @@ func _spawn_test_mg_drone(track: Node3D) -> void:
 	_active_drones.append(drone)
 
 
-func _spawn_laser_drone(track: Node3D, level: int) -> void:
-	var world := _drone_spawn_position(track)
-	var drone: LaserDrone = LaserDroneScene.instantiate() as LaserDrone
-	add_child(drone)
-	drone.global_position = world
-	drone.configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(level))
-	_apply_enemy_scaling(drone, level)
-	_active_drones.append(drone)
-
-
-func _spawn_missile_drone(track: Node3D, level: int) -> void:
-	var world := _drone_spawn_position(track)
-	var drone: MissileDrone = MissileDroneScene.instantiate() as MissileDrone
-	add_child(drone)
-	drone.global_position = world
-	drone.configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(level))
-	_apply_enemy_scaling(drone, level)
-	_active_drones.append(drone)
-
-
-func _spawn_machine_gun_drone(track: Node3D, level: int) -> void:
-	var world := _machine_gun_drone_spawn_position(track, CombatDroneScript.spawn_ahead_m())
-	var drone = MachineGunDroneScene.instantiate()
-	add_child(drone)
-	drone.global_position = world
-	(drone as MachineGunDroneScript).configure(_terrain, track, CombatDroneScript.move_speed_for_drone_level(level))
-	_apply_enemy_scaling(drone, level)
-	_active_drones.append(drone)
+func _make_machine_gun_drone() -> MachineGunDroneScript:
+	return MachineGunDroneScene.instantiate()
 
 
 func _machine_gun_drone_spawn_position(track: Node3D, ahead_m: float) -> Vector3:

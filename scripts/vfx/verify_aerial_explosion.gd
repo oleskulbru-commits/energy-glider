@@ -145,6 +145,12 @@ func _verify_impact_lighting() -> void:
 		"A distant fireball should not consume a light")
 	budget.reset()
 	var drone := RocketBlast.explosion_preset(DroneExplosionPreset)
+	var first := pool.flash(budget, air, drone, 1.0, false)
+	var overlap := pool.flash(budget, air + Vector3.RIGHT * 11.0, drone, 1.0, false)
+	var separate := pool.flash(budget, air + Vector3.LEFT * 20.0, drone, 1.0, false)
+	_fail_unless(first != null and overlap == first and separate != null and separate != first,
+		"Only overlapping rocket impacts should share the same light")
+	budget.reset()
 	for i in 40:
 		var point := Vector3((i % 8 - 3.5) * 9.0, 0.0, -9.0 * (1 + i / 8))
 		var blast := AerialExplosionVfx.new()
@@ -188,7 +194,23 @@ func _verify_preset() -> void:
 	_fail_unless(is_same(drone_colors, colors), "Drone and player missiles should reuse the cached explosion")
 	var player_fire := RocketBlast.explosion_preset()
 	var drone_fire := RocketBlast.explosion_preset(DroneExplosionPreset)
+	# Allow for half a snapped sample at the smallest cropped grid (32 cells).
+	var span: float = player_fire.material.get_shader_parameter(&"visible_span")
+	var margin := 0.5 * (1.0 - span) + 0.5 / 32.0
+	var safe := Rect2(Vector2.ONE * margin, Vector2.ONE * (1.0 - 2.0 * margin))
+	for i in player_fire.frame_count:
+		var frame := Image.new()
+		var path := colors[i].resource_path
+		var loaded := frame.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK
+		_fail_unless(loaded, "Cannot check explosion frame " + path)
+		if loaded:
+			var rect := frame.get_used_rect()
+			var size := Vector2(frame.get_size())
+			_fail_unless(not rect.has_area() or safe.encloses(Rect2(Vector2(rect.position) / size, Vector2(rect.size) / size)),
+					"Missile crop would cut visible pixels in " + path)
 	for preset in [player_fire, drone_fire]:
+		_fail_unless(is_equal_approx(preset.material.get_shader_parameter(&"visible_span"), 0.60),
+				"Missile fire should skip the empty margins")
 		_fail_unless(preset.material.get_shader_parameter(&"fire_only") == true,
 				"Missiles should leave the smoke to the moving plume")
 		_fail_unless(preset.frame_count == 16 and not preset.spawn_ground_sand,

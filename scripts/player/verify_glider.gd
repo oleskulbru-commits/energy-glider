@@ -73,8 +73,6 @@ func _release_all_input() -> void:
 	Input.action_release("jump")
 	Input.action_release("steer_left")
 	Input.action_release("steer_right")
-	Input.action_release("strafe_left")
-	Input.action_release("strafe_right")
 
 
 # Controller fixtures sample the dunes directly. Keep their requested seed
@@ -85,6 +83,57 @@ class TestTerrain extends TerrainManager:
 
 	func _apply_session_seed() -> void:
 		pass
+
+
+class SlopeTerrain extends TestTerrain:
+	var slope := 0.25
+	var taps := 0
+
+	func sample_height(x: float, z: float) -> float:
+		if absf(x) == 1.0 and z == 0.0:
+			taps += 1
+		return slope * x
+
+	func sample_normal(_x: float, _z: float, _epsilon := 1.0) -> Vector3:
+		return Vector3(-slope, 1.0, 0.0).normalized()
+
+
+func _verify_downhill_sampling() -> void:
+	var terrain := SlopeTerrain.new()
+	root.add_child(terrain)
+	var board := _spawn_glider(terrain)
+	_get_input(board)
+	for slope: float in [0.25, -0.25]:
+		terrain.slope = slope
+		terrain.taps = 0
+		board._physics_process(PHYSICS_DT)
+		_fail_unless(terrain.taps == 2, "Expected two X slope taps, got %d" % terrain.taps)
+		_fail_unless(board._physics_ctx != null and board._physics_ctx.downhill.x == -signf(slope),
+			"Stale slope across physics steps")
+		terrain.slope = 0.0
+		_fail_unless(board._downhill_dir() == Vector3.ZERO, "Downhill sample leaked outside physics")
+	board.free()
+	terrain.free()
+
+
+func _verify_deck_probe_pose() -> void:
+	var terrain := SlopeTerrain.new()
+	root.add_child(terrain)
+	var board := _spawn_glider(terrain)
+	# The solver can see a different pose from the controller in one tick.
+	for yaw: float in [-0.8, 1.2]:
+		board._yaw = yaw
+		board._ground_normal = Vector3(0.2, 1.0, yaw * 0.3).normalized()
+		var origin := Vector3(12.0, 4.0, -3.0)
+		var expected := board._raw_clearance_at(origin)
+		for local in board._board_floor_probe_locals():
+			var basis := board._build_deck_world_basis(board._ground_normal, 0.0)
+			var point := origin + basis * Vector3(local.x, board._probe_bottom_y_offset(), local.z)
+			expected = minf(expected, point.y - terrain.sample_height(point.x, point.z))
+		_fail_unless(board._live_board_min_clearance_at(origin, true) == expected,
+			"Deck probes changed clearance or used a stale pose")
+	board.free()
+	terrain.free()
 
 
 func _spawn_terrain(name_suffix: String) -> TerrainManager:
@@ -140,6 +189,7 @@ func _run_tests() -> void:
 	LevelRunScript.ensure(42)
 	_verify_boost_steering_harder()
 	_verify_steering_upgrade_scale()
+	_verify_hit_steering()
 	_verify_chase_camera_math()
 	_verify_landing_recovery()
 	await _verify_fall_pitch_moves_camera()
@@ -153,12 +203,15 @@ func _run_tests() -> void:
 	_verify_glider_speed_caps()
 	_verify_momentum_retention()
 	_verify_glide_upgrade_gravity()
+	_verify_downhill_sampling()
+	_verify_deck_probe_pose()
 	await _verify_hover_rest()
 	await _verify_hover_settle_from_high()
 	await _verify_terrain_probes_math()
 	await _verify_predictive_surface_sampling()
 	await _verify_hover_kernel()
 	await _verify_corner_hover_forces()
+	_verify_opposing_slopes()
 	await _verify_ground_cruise()
 	await _verify_climb_no_clip()
 	await _verify_solar_battery_charge()
@@ -176,14 +229,14 @@ func _run_tests() -> void:
 	await _verify_jump_preserves_forward_yaw()
 	await _verify_jump_to_glide_anim()
 	await _verify_jump_to_glide_repair()
-	await _verify_landing_forward_anim()
+	await _verify_landing_forward_anim(0.0)
+	await _verify_landing_forward_anim(4.0)
 	await _verify_landing_turn_anim()
 	await _verify_idle_to_forward_enter()
 	await _verify_respawn_animation()
 	await _verify_cruise_drift_align()
 	await _verify_turn_bank_roll()
-	await _verify_strafe_adds_lateral_speed()
-	await _verify_strafe_while_thrusting()
+	await _verify_unbound_lateral_inputs()
 	await _verify_air_steering_weaker()
 	await _verify_touchdown_slope_momentum()
 	await _verify_touchdown_soft()
@@ -215,7 +268,7 @@ func _verify_boost_steering_harder() -> void:
 		is_equal_approx(GliderPlayerScript.AIR_STEER_SCALE, 0.50),
 		"Air steering should be 50%% of ground (got %.2f)" % GliderPlayerScript.AIR_STEER_SCALE
 	)
-	_verify_strafe_ground_force()
+	_verify_straight_thrust()
 
 
 func _verify_steering_upgrade_scale() -> void:
@@ -273,6 +326,56 @@ func _verify_boost_climb_target_speed() -> void:
 		boosted > cruise + 10.0,
 		"Boost climb escape should far exceed crawl (cruise %.2f boost %.2f)" % [cruise, boosted]
 	)
+
+
+func _verify_hit_steering() -> void:
+	_release_all_input()
+	var reduced: bool = GameSettings.preferences.get("reduced", false)
+	var board := GliderScene.instantiate() as GliderPlayer
+	_get_input(board)
+	root.add_child(board)
+	# +X on a westbound deck points south. Check both the nose and actual travel.
+	var heading := -PI / 2.0
+	for side: float in [-1.0, 1.0]:
+		var push := Vector3.BACK * side
+		for ram: bool in [false, true]:
+			board.teleport_to(Vector3.ZERO, heading)
+			board.velocity = Vector3.LEFT * 25.0
+			GameSettings.preferences["reduced"] = side < 0.0
+			board.play_hit_reaction(1.0, push, ram)
+			for tick in 80:
+				if tick == 12:
+					board.play_hit_reaction(1.0, -push, true)
+				board._apply_steering(PHYSICS_DT)
+			var angle := rad_to_deg(board.get_yaw() - heading) * side
+			var expected := GliderPlayer.CHARGER_YAW_DEG if ram else GliderPlayer.HIT_YAW_DEG
+			_fail_unless(absf(angle - expected) < 0.05, "Unexpected impact deflection %.2f" % angle)
+			_fail_unless(board.velocity.dot(push) > 0.1 and board.velocity.length() <= 25.01,
+				"Impact should redirect travel without adding a second impulse")
+			var settled := board.get_yaw()
+			for tick in 30:
+				board._apply_steering(PHYSICS_DT)
+			_fail_unless(is_equal_approx(board.get_yaw(), settled), "Forced turn survived recovery")
+	for push: Vector3 in [Vector3.ZERO, Vector3.UP, Vector3.LEFT, Vector3.RIGHT]:
+		board.teleport_to(Vector3.ZERO, heading)
+		board.velocity = Vector3.LEFT * 25.0
+		board.play_hit_reaction(1.0, push, true)
+		for tick in 40:
+			board._apply_steering(PHYSICS_DT)
+		_fail_unless(is_equal_approx(board.get_yaw(), heading), "A square hit must not pick a side")
+	board.teleport_to(Vector3.ZERO, heading)
+	board.velocity = Vector3.LEFT * 25.0
+	board.play_hit_reaction(1.0, Vector3.BACK, true)
+	Input.action_press("steer_right")
+	board._apply_steering(PHYSICS_DT)
+	_fail_unless(board.get_yaw() < heading, "Countersteering must work on the first tick")
+	_release_all_input()
+	board.teleport_to(Vector3.ZERO, heading)
+	for tick in 30:
+		board._apply_steering(PHYSICS_DT)
+	_fail_unless(is_equal_approx(board.get_yaw(), heading), "Teleport retained an impact turn")
+	GameSettings.preferences["reduced"] = reduced
+	board.queue_free()
 
 
 func _verify_ground_boost_accel_rate() -> void:
@@ -1009,6 +1112,26 @@ func _verify_corner_hover_forces() -> void:
 	)
 
 
+func _verify_opposing_slopes() -> void:
+	# Both sides of a sharp crest face up even though their dot product is negative.
+	var near_face := Vector3(2.0, 1.0, 0.0).normalized()
+	var far_face := Vector3(-2.0, 1.0, 0.0).normalized()
+	var board := GliderPlayerScript.new()
+	var middle := board._slerp_normal(near_face, far_face, 0.5)
+	board.free()
+	_fail_unless(middle.is_equal_approx(Vector3.UP), "Ground alignment inverted at a sharp crest")
+
+	var ctx := _hover_ctx(2.0)
+	ctx.ground_normal = near_face
+	var point := GliderPhysicsScript.HoverPointSample.new()
+	point.normal = far_face
+	point.valid = true
+	point.clearance = ctx.clearance
+	var forces := GliderPhysicsScript.compute_corner_hover_forces(ctx, 90.0, PHYSICS_DT, [point])
+	_fail_unless(forces.size() == 1 and forces[0].force.y < 0.0,
+		"A high corner over the far face should pull down toward the ground")
+
+
 func _verify_terrain_probes_math() -> void:
 	var left := Vector3(0.12, 0.99, 0.0).normalized()
 	var right := Vector3(-0.12, 0.99, 0.0).normalized()
@@ -1034,6 +1157,30 @@ func _verify_terrain_probes_math() -> void:
 	]
 	var board_plane := TerrainProbesScript.fit_plane_normal(board_points)
 	_fail_unless(board_plane.y > 0.4, "Board plane should tilt with ramp (got %s)" % board_plane)
+
+	# A longer nose needs two additional queries. Shared corners keep both tags.
+	for nose_length: float in [1.0, 1.25]:
+		var specs := TerrainProbesScript.build_default_specs(
+			Vector3(0.4, 0.075, 1.0), nose_length, PackedFloat32Array(), 0.0, 0.0, false, 0.0, 0.0
+		)
+		var calls := [0, 0]
+		var height_at := func(x: float, z: float) -> float:
+			calls[0] += 1
+			return x + z
+		var normal_at := func(_x: float, _z: float) -> Vector3:
+			calls[1] += 1
+			return left
+		var surface := TerrainProbesScript.build_surface(
+			Vector3(3, 6, -2), 0.7, 0.005, specs, height_at, normal_at,
+			func(y: float) -> float: return y + 2.0
+		)
+		var expected := 7 if nose_length == 1.0 else 9
+		_fail_unless(calls == [expected, expected], "Each distinct board position needs one height and normal")
+		_fail_unless(surface.samples.size() == 9 and surface.center_normal == left, "Missing board probe or center normal")
+		for sample in surface.samples:
+			var p := sample.probe_world
+			_fail_unless(sample.valid and is_equal_approx(sample.ground_y, p.x + p.z + 2.0),
+				"Probe %s must use its own position and clamp exactly once" % sample.tag)
 
 
 func _verify_predictive_surface_sampling() -> void:
@@ -1813,6 +1960,11 @@ func _verify_jump_to_glide_anim() -> void:
 			frames_in_jump += 1
 		elif root_node == &"glide":
 			var min_before_glide := maxi(1, int(min_jump_frames * 0.85))
+			var tail_scale: float = tree.get("parameters/body/jump/time_scale/scale")
+			_fail_unless(
+				root_playback.get_fading_from_node() == &"jump" and tail_scale > 0.0 and tail_scale < jump_time_scale,
+				"Jump should ease into glide with the outgoing pose still moving"
+			)
 			_fail_unless(
 				saw_jump and frames_in_jump >= min_before_glide,
 				"Jump-to-glide should finish jump before glide (frames_in_jump=%d min=%d)"
@@ -1939,7 +2091,7 @@ func _verify_jump_to_glide_repair() -> void:
 	_release_all_input()
 
 
-func _verify_landing_forward_anim() -> void:
+func _verify_landing_forward_anim(extra_clearance: float) -> void:
 	var terrain := _spawn_terrain("land_forward_anim")
 	await physics_frame
 
@@ -1957,14 +2109,18 @@ func _verify_landing_forward_anim() -> void:
 	var root_playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var locomotion_playback := tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
 	var hero_skel: Skeleton3D = skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
-	var spine_idx := maxi(0, hero_skel.find_bone("spine"))
+	var spine_idx := hero_skel.find_bone("mixamorig_Spine")
 
 	_fail_unless(glider.is_grounded(), "Landing forward anim test needs grounded start")
+	_fail_unless(spine_idx >= 0, "Landing forward anim test needs the rider's spine")
 	_hold_forward()
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
 	Input.action_press("jump")
 	await physics_frame
 	Input.action_release("jump")
+	# The uphill fixture can touch down during the jump-to-glide blend.
+	# Extra height also exercises the full landing and recovery clip.
+	glider.global_position.y += extra_clearance
 	await physics_frame
 
 	_fail_unless(glider.is_gliding(), "Landing forward anim test needs jump into glide")
@@ -1973,7 +2129,8 @@ func _verify_landing_forward_anim() -> void:
 	var resumed_forward := false
 	var saw_warmed_locomotion := false
 	var prev_spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
-	var saw_landing_blend := false
+	var landing_progress := 0.0
+	var ride_from := &""
 	for i in 240:
 		await physics_frame
 		var spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
@@ -1981,25 +2138,34 @@ func _verify_landing_forward_anim() -> void:
 			was_airborne = true
 		var root_node := root_playback.get_current_node()
 		var loco_node := locomotion_playback.get_current_node()
+		if root_node == &"landing" and root_playback.get_current_length() > 0.0:
+			landing_progress = root_playback.get_current_play_position() / root_playback.get_current_length()
+		elif root_node == &"locomotion" and ride_from == &"":
+			ride_from = root_playback.get_fading_from_node()
 		if was_airborne and root_node in [&"landing", &"locomotion"]:
 			if loco_node != &"Start" and loco_node != StringName():
 				saw_warmed_locomotion = true
-			if absf(prev_spine_rot.dot(spine_rot)) < 0.995:
-				_fail_unless(
-					saw_landing_blend,
-					"Landing to forward should not snap spine (root=%s loco=%s dot=%.3f)"
-					% [root_node, locomotion_playback.get_current_node(), absf(prev_spine_rot.dot(spine_rot))]
-				)
-			saw_landing_blend = true
+			var dot := absf(prev_spine_rot.dot(spine_rot))
+			_fail_unless(
+				dot >= 0.995,
+				"Landing to forward should not snap spine (root=%s loco=%s dot=%.3f)" % [root_node, loco_node, dot]
+			)
 		prev_spine_rot = spine_rot
 		if was_airborne and glider.is_grounded() and not glider.is_gliding():
 			if root_node == &"locomotion" and locomotion_playback.get_current_node() == &"move":
 				var blend := _blend_position(tree)
-				if blend.y > 0.45:
+				if blend.y > 0.45 and root_playback.get_fading_from_node() == &"":
 					resumed_forward = true
 					break
 
 	_fail_unless(was_airborne, "Landing forward anim test never left the ground")
+	if extra_clearance > 0.0 or landing_progress > 0.0:
+		_fail_unless(
+			ride_from == &"landing" and landing_progress > 0.45 and landing_progress < 0.75,
+			"Ride should blend in as the rider rises from the landing crouch (progress=%.2f)" % landing_progress
+		)
+	else:
+		_fail_unless(ride_from in [&"jump", &"glide"], "Short hops should blend directly back to riding")
 	_fail_unless(
 		resumed_forward,
 		"Locomotion should resume forward blend after landing with W (root=%s, loco=%s, blend=%s)"
@@ -2040,9 +2206,10 @@ func _verify_landing_turn_anim() -> void:
 	var root_playback := tree.get("parameters/body/playback") as AnimationNodeStateMachinePlayback
 	var locomotion_playback := tree.get("parameters/body/locomotion/playback") as AnimationNodeStateMachinePlayback
 	var hero_skel: Skeleton3D = skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
-	var spine_idx := maxi(0, hero_skel.find_bone("spine"))
+	var spine_idx := hero_skel.find_bone("mixamorig_Spine")
 
 	_fail_unless(glider.is_grounded(), "Landing turn anim test needs grounded start")
+	_fail_unless(spine_idx >= 0, "Landing turn anim test needs the rider's spine")
 	_hold_forward()
 	Input.action_press("steer_left")
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
@@ -2057,7 +2224,6 @@ func _verify_landing_turn_anim() -> void:
 	var resumed_turn := false
 	var saw_warmed_locomotion := false
 	var prev_spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
-	var saw_landing_blend := false
 	for i in 240:
 		await physics_frame
 		var spine_rot := hero_skel.get_bone_pose_rotation(spine_idx)
@@ -2074,18 +2240,16 @@ func _verify_landing_turn_anim() -> void:
 					"Landing to turn_left should warm locomotion during crossfade (loco=%s root=%s)"
 					% [loco_node, root_node]
 				)
-			if absf(prev_spine_rot.dot(spine_rot)) < 0.995:
-				_fail_unless(
-					saw_landing_blend,
-					"Landing to turn_left should not snap spine (root=%s loco=%s dot=%.3f)"
-					% [root_node, locomotion_playback.get_current_node(), absf(prev_spine_rot.dot(spine_rot))]
-				)
-			saw_landing_blend = true
+			var dot := absf(prev_spine_rot.dot(spine_rot))
+			_fail_unless(
+				dot >= 0.995,
+				"Landing to turn_left should not snap spine (root=%s loco=%s dot=%.3f)" % [root_node, loco_node, dot]
+			)
 		prev_spine_rot = spine_rot
 		if was_airborne and glider.is_grounded() and not glider.is_gliding():
 			if root_node == &"locomotion" and locomotion_playback.get_current_node() == &"move":
 				var blend := _blend_position(tree)
-				if blend.x < -0.25:
+				if blend.x < -0.25 and root_playback.get_fading_from_node() == &"":
 					resumed_turn = true
 					break
 
@@ -2304,89 +2468,57 @@ func _verify_turn_bank_roll() -> void:
 	terrain.queue_free()
 
 
-func _verify_strafe_adds_lateral_speed() -> void:
+func _verify_unbound_lateral_inputs() -> void:
 	_release_all_input()
-	var terrain := _spawn_terrain("strafe")
-	await physics_frame
-
+	var terrain := SlopeTerrain.new()
+	terrain.slope = 0.0
+	root.add_child(terrain)
 	var glider := _spawn_glider(terrain)
 	_get_input(glider)
 	glider.global_position = Vector3(0.0, _hover_spawn_y(terrain), 0.0)
-	glider.set("_yaw", 0.0)
-	glider.velocity = Vector3(0.0, 0.0, 6.0)
-	await physics_frame
-
-	var yaw_before := glider.get_yaw()
-	var x_before := glider.velocity.x
-	Input.action_press("strafe_left")
-	for i in 20:
-		await physics_frame
-	Input.action_release("strafe_left")
-
-	_fail_unless(
-		glider.velocity.x > x_before + 0.35,
-		"Strafe left (Q) at yaw 0 should add +X speed (%.2f -> %.2f)" % [x_before, glider.velocity.x]
-	)
-	var yaw_delta := absf(wrapf(glider.get_yaw() - yaw_before, -PI, PI))
-	_fail_unless(
-		yaw_delta < deg_to_rad(1.0),
-		"Strafe should not yaw (delta %.1f deg)" % rad_to_deg(yaw_delta)
-	)
-
-	_release_all_input()
-	glider.queue_free()
-	terrain.queue_free()
-
-
-func _verify_strafe_ground_force() -> void:
-	var ctx := GliderPhysicsScript.Context.new()
-	ctx.ground_normal = Vector3.UP
-	ctx.forward_held = true
-	ctx.board_forward = Vector3(0.0, 0.0, 1.0)
-	ctx.thrust_forward = Vector3(0.0, 0.0, 1.0)
-	ctx.velocity = Vector3(0.0, 0.0, 10.0)
-	ctx.strafe = 0.0
-	var straight := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
-	_fail_unless(
-		absf(straight.x) < 0.5,
-		"Thrust with no strafe should not shove sideways (got %s)" % straight
-	)
-	ctx.strafe = -1.0
-	var slipped := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
-	_fail_unless(
-		slipped.x < -1.0,
-		"Thrust + strafe right (E) should request -X slip (got %s)" % slipped
-	)
-
-
-func _verify_strafe_while_thrusting() -> void:
-	_release_all_input()
-	var terrain := _spawn_terrain("strafe_thrust")
-	await physics_frame
-
-	var glider := _spawn_glider(terrain)
-	_get_input(glider)
-	glider.global_position = Vector3(0.0, _hover_spawn_y(terrain), 0.0)
-	glider.set("_yaw", 0.0)
+	glider._yaw = 0.0
 	glider.velocity = Vector3(0.0, 0.0, 8.0)
 	await physics_frame
 
-	var x_before := glider.velocity.x
-	_hold_forward()
-	Input.action_press("strafe_left")
-	for i in 24:
-		await physics_frame
-	Input.action_release("strafe_left")
-	_release_forward()
-
-	_fail_unless(
-		glider.velocity.x > x_before + 0.35,
-		"Q must slip left while holding W (%.2f -> %.2f)" % [x_before, glider.velocity.x]
-	)
-
+	# Exercise both the cruise force and the airborne velocity constraints.
+	for airborne in [false, true]:
+		if airborne:
+			glider.global_position.y += 20.0
+			glider._detach_from_crest_lip()
+			await physics_frame
+		_hold_forward()
+		for code in [KEY_Q, KEY_E, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			var event: InputEvent
+			if code == KEY_Q or code == KEY_E:
+				event = InputEventKey.new()
+				event.physical_keycode = code
+			else:
+				event = InputEventJoypadButton.new()
+				event.button_index = code
+			event.pressed = true
+			Input.parse_input_event(event)
+			for i in 12:
+				await physics_frame
+			_fail_unless(glider.is_gliding() == airborne, "Expected airborne=%s for %s" % [airborne, event.as_text()])
+			_fail_unless(absf(glider.velocity.x) < 0.05 and absf(glider.get_yaw()) < 0.01,
+					"%s changed heading or lateral speed (airborne %s)" % [event.as_text(), airborne])
+			event.pressed = false
+			Input.parse_input_event(event)
+			await physics_frame
 	_release_all_input()
 	glider.queue_free()
 	terrain.queue_free()
+
+
+func _verify_straight_thrust() -> void:
+	var ctx := GliderPhysicsScript.Context.new()
+	ctx.ground_normal = Vector3.UP
+	ctx.forward_held = true
+	ctx.board_forward = Vector3.BACK
+	ctx.thrust_forward = Vector3.BACK
+	ctx.velocity = Vector3(0.0, 0.0, 10.0)
+	var straight := GliderPhysicsScript.compute_ground_force(ctx, 90.0, PHYSICS_DT)
+	_fail_unless(straight.z > 0.0 and absf(straight.x) < 0.5, "Unexpected straight thrust %s" % straight)
 
 
 func _verify_air_steering_weaker() -> void:

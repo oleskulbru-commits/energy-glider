@@ -1,10 +1,24 @@
 extends RefCounted
 
-## Wind-scoured fragments at the foot of the mesas. One shared angular mesh,
-## one batch per occupied chunk. Larger formations belong to the height field.
+## Wind-scoured fragments at the foot of the mesas. One mesh per course,
+## one batch per occupied chunk. Larger formations have their own collision.
+const Builder := preload("res://scripts/test/badlands_rock_mesh.gd")
 const SIDES := 9
 
 
+static func build_sandstone(material: Material, transfer := PackedByteArray()) -> ArrayMesh:
+	# A worn shoulder and a tilted, chipped crown catch the light even
+	# when the board is low over the sand. Use the cliffs' distant LOD too.
+	var model := Builder.new(971)
+	model.rock(Vector3.ZERO, Vector3.ONE, [-0.64, 0.9, 0.22, 1.0, 0.63, 0.83,
+			0.84, 0.73, 1.0, 0.38], 10, -0.25, 0.21)
+	model.prepare_surface(0.06)
+	if not transfer.is_empty():
+		model._surface[Mesh.ARRAY_CUSTOM0] = transfer
+	return model.upload(material)
+
+
+# Fragments of the fractured plates use the crust shader's vertex colors.
 static func build_stone(material: Material) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 971
@@ -18,7 +32,6 @@ static func build_stone(material: Material) -> ArrayMesh:
 			rings.append(Vector3(cos(angle) * r, height + rng.randf_range(-0.13, 0.13), sin(angle) * r))
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_smooth_group(-1)
 	surface.set_color(Color(1.0, 1.0, 0.0))
 	for i in SIDES:
 		var next := (i + 1) % SIDES
@@ -30,9 +43,12 @@ static func build_stone(material: Material) -> ArrayMesh:
 		surface.add_vertex(rings[i + 2 * SIDES])
 		surface.add_vertex(rings[next + 2 * SIDES])
 		surface.add_vertex(Vector3(-0.14, 0.82, 0.18))
-	surface.generate_normals()
-	surface.set_material(material)
-	return surface.commit()
+	var arrays := surface.commit_to_arrays()
+	preload("res://scripts/materials/smooth_normals.gd").smooth_surface(arrays, {})
+	var stone := ArrayMesh.new()
+	stone.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	stone.surface_set_material(0, material)
+	return stone
 
 
 static func scatter(
@@ -62,27 +78,42 @@ static func scatter(
 			var c := vertices[index + stride]
 			if rng.randf() > 0.5:
 				a = vertices[index + stride + 1]
-			if absf((b - a).cross(c - a).normalized().y) < 0.83:
+			var normal := (b - a).cross(c - a).normalized()
+			if normal.y < 0.0:
+				normal = -normal
+			var up := normal.y
+			if up < 0.78:
 				continue
 			var u := rng.randf()
 			var pos := a + (b - a) * u + (c - a) * rng.randf() * (1.0 - u)
 			var r := scale * (1.0 if j == 0 else rng.randf_range(0.1, 0.7))
 			r *= smoothstep(6.0, 25.0, absf(pos.z))
-			if r < 0.08:
+			# Decorative stones have no collision. Keep them below the board
+			# on the climbs, takeoffs and landings, with scree at the cliff foot.
+			var scree := 1.0 - smoothstep(0.86, 0.97, up)
+			r *= lerpf(0.32, 1.0, scree)
+			if r < 0.12:
 				continue
-			var size := Vector3(r, r * rng.randf_range(0.42, 0.92), r * rng.randf_range(0.55, 1.56))
-			var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(size)
-			stones.append(Transform3D(basis, pos - Vector3.UP * size.y * 0.12))
+			var height := minf(r * rng.randf_range(0.57, 0.94), lerpf(0.39, 1.65, scree))
+			var size := Vector3(r * 0.82, height, r * rng.randf_range(0.47, 1.21))
+			var basis := Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, rng.randf() * TAU)
+			# Tip each stone into the slope without reseeding the scatter.
+			basis *= Basis(Vector3.RIGHT, lerpf(-0.26, 0.26, u))
+			stones.append(Transform3D(basis * Basis.from_scale(size), pos))
 	return stones
 
 
-static func instances(mesh: ArrayMesh, transforms: Array[Transform3D]) -> MultiMeshInstance3D:
+static func instances(mesh: ArrayMesh, transforms: Array[Transform3D],
+		probes := PackedColorArray()) -> MultiMeshInstance3D:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = not probes.is_empty()
 	batch.mesh = mesh
 	batch.instance_count = transforms.size()
 	for i in transforms.size():
 		batch.set_instance_transform(i, transforms[i])
+	for i in probes.size():
+		batch.set_instance_custom_data(i, probes[i])
 	var node := MultiMeshInstance3D.new()
 	node.name = "Talus"
 	node.multimesh = batch

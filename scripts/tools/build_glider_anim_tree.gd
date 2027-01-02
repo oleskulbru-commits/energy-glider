@@ -10,7 +10,6 @@ const XFADE_START := 0.05
 const SAIL_XFADE := 0.2
 const AIR_XFADE := 0.2
 const JUMP_CHARGE_XFADE := 0.5
-const STRAFE_BLEND := 0.5
 
 
 func _initialize() -> void:
@@ -84,6 +83,14 @@ func _uses_air_xfade(from_state: String, to_state: String) -> bool:
 
 
 func _body_transition_xfade(from_state: String, to_state: String) -> float:
+	if to_state == "glide":
+		return GliderAnimController.glide_entry_xfade(from_state)
+	if to_state == "landing":
+		return GliderAnimController.TOUCHDOWN_XFADE
+	if from_state == "landing" and to_state == "locomotion":
+		return GliderAnimController.LANDING_LOCO_XFADE
+	if from_state in ["jump", "glide"] and to_state in ["locomotion", "grounded"]:
+		return GliderAnimController.ROOT_GROUND_XFADE
 	if from_state == "landing":
 		return XFADE
 	if to_state == "jump_charge" and from_state in ["grounded", "locomotion", "boost", "brake"]:
@@ -225,23 +232,6 @@ func _make_timescaled_one_shot_clip(clip_name: String) -> AnimationNodeBlendTree
 	tree.add_node("clip", clip, Vector2(0, 100))
 	tree.add_node("time_scale", time_scale, Vector2(240, 100))
 	tree.connect_node(&"time_scale", 0, &"clip")
-	tree.connect_node(&"output", 0, &"time_scale")
-	return tree
-
-
-func _make_strafe_blend_clip(turn_clip_name: String) -> AnimationNodeBlendTree:
-	var tree := AnimationNodeBlendTree.new()
-	var forward := _make_clip("Eve_Forward")
-	var turn := _make_clip(turn_clip_name)
-	var blend := AnimationNodeBlend2.new()
-	var time_scale := AnimationNodeTimeScale.new()
-	tree.add_node("forward", forward, Vector2(0, 0))
-	tree.add_node("turn", turn, Vector2(0, 120))
-	tree.add_node("blend", blend, Vector2(240, 60))
-	tree.add_node("time_scale", time_scale, Vector2(480, 60))
-	tree.connect_node(&"blend", 0, &"forward")
-	tree.connect_node(&"blend", 1, &"turn")
-	tree.connect_node(&"time_scale", 0, &"blend")
 	tree.connect_node(&"output", 0, &"time_scale")
 	return tree
 

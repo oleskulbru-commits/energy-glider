@@ -6,6 +6,7 @@ signal cue_started(cue: StringName)
 const DIR := "res://assets/audio/feedback/"
 const CLIPS := {
 	&"steel_impact": preload(DIR + "steel_impact.wav"),
+	&"rock_impact": preload("res://assets/audio/hoverboard/one_shots/land_heavy_2.wav"),
 	&"departure": preload(DIR + "departure.wav"),
 	&"vestige_drop": preload(DIR + "vestige.wav"),
 	&"vestige": preload(DIR + "vestige.wav"),

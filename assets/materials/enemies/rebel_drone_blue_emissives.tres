@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://ccoi02p6cun2n"]
 
 [resource]
 resource_name = "Blue_Emissives"
@@ -8,4 +8,4 @@ roughness = 0.5
 emission_enabled = true
 emission = Color(0.0166, 0, 1, 1)
 emission_energy_multiplier = 7.988815
-texture_filter = 3
+texture_filter = 2

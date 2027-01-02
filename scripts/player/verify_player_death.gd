@@ -456,6 +456,11 @@ func _verify_death_ragdoll_respawn_cleanup() -> void:
 	_fail_unless(not hero.visible, "Hero should hide when ragdoll spawns")
 	var ragdoll_count := _count_hero_ragdolls(root)
 	_fail_unless(ragdoll_count >= 1, "Death should spawn a hero ragdoll")
+	var detached: Skeleton3D = death_seq._ragdoll.get_simulation_skeleton()
+	var wisps := detached.get_node("mixamorig_Head/LooseHair") as MeshInstance3D
+	_fail_unless(wisps.transform == hero.get_node("Skeleton3D/mixamorig_Head/LooseHair").transform
+			and wisps.material_override.get_shader_parameter("airflow") == Vector3.ZERO,
+			"Ragdoll should keep the hair attachment without riding wind")
 	glider.reset_for_respawn()
 	await process_frame
 	_fail_unless(hero.visible, "Hero should be visible again after respawn")
@@ -662,9 +667,14 @@ func _verify_death_overlay_delay() -> void:
 		"Death overlay should block recapturing the mouse"
 	)
 
+	# The mixer releases the active destruction cue on its own clock.
+	var audio := preload("res://scripts/test/audio_teardown.gd").new()
+	audio.track(rig)
 	director.queue_free()
 	rig.queue_free()
 	terrain.queue_free()
+	await process_frame
+	_fail_unless(await audio.wait_for_release(self), "Glider playback survived the death overlay")
 
 
 func _spawn_terrain(name_suffix: String, with_collision := false) -> TerrainManager:

@@ -7,9 +7,16 @@ signal natural_dawn
 signal time_changed(normalized: float)
 
 const DesertHeat := preload("res://scripts/world/desert_heat.gd")
+const CLASSIC_SHADER := preload("res://shaders/desert_sky.gdshader")
+const MARS_SHADER := preload("res://shaders/mars_sky.gdshader")
+const MARS_V2_SHADER := preload("res://shaders/mars_sky_v2.gdshader")
+const TERRAFORM_SHADER := preload("res://shaders/failed_terraforming.gdshader")
+const TerraformWeather := preload("res://scripts/world/terraform_weather.gd")
 
 @export var sun_path: NodePath
 @export var world_environment_path: NodePath
+## Keep the environment's optional screen-space lighting passes on preview scenes.
+@export var use_screen_space_bounce_and_reflections := true
 @export var heat_wind_path: NodePath
 @export var day_phase_sec := 240.0
 @export var night_phase_sec := 240.0
@@ -32,7 +39,7 @@ const SUN_NIGHT_ELEVATION_DEG := -25.0
 enum { ZENITH, HORIZON, HAZE, CLOUD_SHADE, CLOUD_LIGHT, SUNLIGHT, ENERGY }
 const SUNRISE := [Color("484a98"), Color("ffb5a3"), Color("ad8199"), Color("735984"), Color("ffab92"), Color("ff946e"), 0.15]
 const MIDNIGHT := [Color("08102c"), Color("393862"), Color("202644"), Color("151932"), Color("49567e"), Color("91aeff"), 0.23]
-const SKY_KEYS := [
+const CLASSIC_SKY_KEYS := [
 	[0.00, SUNRISE],
 	#       Zenith           Horizon          Haze             Cloud shade      Cloud light      Sunlight         Energy
 	[0.07, [Color("454f9e"), Color("ffbfa1"), Color("cc8b8d"), Color("906784"), Color("ffb48a"), Color("ffa46f"), 1.35]],
@@ -49,11 +56,39 @@ const SKY_KEYS := [
 	[2.00, SUNRISE],
 ]
 
+# Warm suspended dust by day. The cool light around the low sun is directional
+# in the Mars shader so the opposite horizon stays warm. Both skies share night.
+const MARS_DAWN := [Color("443754"), Color("f6b58c"), Color("b87664"), Color("945f65"), Color("ffceac"), Color("ffbb8e"), 0.15]
+const MARS_SKY_KEYS := [
+	[0.00, MARS_DAWN],
+	#       Zenith           Horizon          Haze             Cloud shade      Cloud light      Sunlight         Energy
+	[0.07, [Color("665360"), Color("ffc490"), Color("bf8b79"), Color("b27a72"), Color("ffe6ba"), Color("ffb073"), 1.30]],
+	[0.14, [Color("855f5b"), Color("ffd297"), Color("cc9f87"), Color("b58072"), Color("ffedce"), Color("ffc18e"), 1.53]],
+	[0.28, [Color("955e50"), Color("ffdbab"), Color("ce9d8a"), Color("b18e83"), Color("fff1d9"), Color("ffe7ca"), 1.43]],
+	[0.50, [Color("a36c57"), Color("ffddba"), Color("c59e90"), Color("b59584"), Color("fff7e7"), Color("fff0da"), 1.35]],
+	[0.76, [Color("854943"), Color("ffd198"), Color("c69177"), Color("b97d66"), Color("ffe9bd"), Color("ffdaa0"), 1.46]],
+	[0.91, [Color("60394a"), Color("ffab64"), Color("bc735b"), Color("a44c42"), Color("ffca89"), Color("ffa963"), 1.76]],
+	[1.00, [Color("29213e"), Color("ee7644"), Color("82454d"), Color("733b42"), Color("ff9961"), Color("ff8353"), 0.18]],
+	[1.0 + TWILIGHT_FRACTION * 0.5, [Color("181936"), Color("827bae"), Color("51425f"), Color("644563"), Color("ffac88"), Color("a6baff"), 0.15]],
+	[1.0 + TWILIGHT_FRACTION, MIDNIGHT],
+	[2.0 - TWILIGHT_FRACTION, MIDNIGHT],
+	[2.0 - TWILIGHT_FRACTION * 0.5, [Color("1e2646"), Color("8993bd"), Color("605679"), Color("7b5870"), Color("ffd3a6"), Color("b6caff"), 0.15]],
+	[2.00, MARS_DAWN],
+]
+
 var time_normalized := 0.0
 
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
 var _sky_material: Material
+var _classic_sky: ShaderMaterial
+var _mars_sky: ShaderMaterial
+var _mars_v2_sky: ShaderMaterial
+var _terraform_sky: ShaderMaterial
+var _cloud_view := Projection.ZERO
+var _weather: TerraformWeather
+var _completed_sols := 0
+var _sky_keys := CLASSIC_SKY_KEYS
 var _heat: DesertHeat
 var _night_haze: NightVolume.Haze
 var _wind_seconds := 0.0
@@ -62,6 +97,18 @@ var _base_day_phase_sec := -1.0
 var _base_night_phase_sec := -1.0
 var _day_stretch := 1.0
 var _queued_daylight := 0.0
+var tower_light := preload("res://scripts/world/tower_indirect.gd").new()
+var waterworks_light := preload("res://scripts/world/waterworks_indirect.gd").new()
+var dune_light := preload("res://scripts/world/dune_indirect.gd").new()
+var terrain_shadows := preload("res://scripts/world/terrain_shadows.gd").new()
+var canyon_light := preload("res://scripts/world/canyon_indirect.gd").new()
+var badlands_light := preload("res://scripts/world/badlands_indirect.gd").new()
+var fractured_daylight := 0.0
+
+
+func _enter_tree() -> void:
+	# The title clock opts out of gameplay groups but still lights its scenery.
+	add_to_group(&"tower_lighting")
 
 
 func extend_daylight(seconds: float) -> void:
@@ -80,6 +127,7 @@ func reset_daylight_rewards() -> void:
 
 
 func _begin_daylight() -> void:
+	_completed_sols += 1
 	var state := get_tree().get_first_node_in_group("run_upgrade_state") as RunUpgradeState
 	var percent: int = state.permanent_bonuses.get(KeepGoingRewards.ETERNAL_SUMMER, 0) if state != null else 0
 	_day_stretch = 1.0 + percent / 100.0
@@ -174,6 +222,10 @@ func _boot_time_normalized() -> float:
 func _ensure_visual_bindings() -> void:
 	if _sun == null and sun_path != NodePath():
 		_sun = get_node_or_null(sun_path) as DirectionalLight3D
+		if _sun != null:
+			_sun.shadow_blur = 0.75
+			_sun.directional_shadow_blend_splits = true
+			terrain_shadows.setup(_sun)
 	if _environment == null and world_environment_path != NodePath():
 		_environment = get_node_or_null(world_environment_path) as WorldEnvironment
 	if (
@@ -182,7 +234,89 @@ func _ensure_visual_bindings() -> void:
 		and _environment.environment != null
 		and _environment.environment.sky != null
 	):
-		_sky_material = _environment.environment.sky.sky_material
+		var env := _environment.environment
+		_sky_material = env.sky.sky_material
+		if _sky_material is ShaderMaterial and _sky_material.shader == CLASSIC_SHADER:
+			# The menu and the staged run share the source resource but have
+			# different clocks. Keep their fog and sky uniforms independent.
+			env = env.duplicate()
+			env.sky = env.sky.duplicate()
+			# Apply only to this viewport. The campaign keeps ambient occlusion,
+			# sky reflections and the Salt Flats' dedicated reflection viewport.
+			if not use_screen_space_bounce_and_reflections:
+				env.ssil_enabled = false
+				env.ssr_enabled = false
+			_environment.environment = env
+			_classic_sky = _sky_material.duplicate()
+			_mars_sky = _mars_material(MARS_SHADER)
+			_mars_v2_sky = _mars_material(MARS_V2_SHADER)
+			_terraform_sky = _mars_material(TERRAFORM_SHADER)
+			_terraform_sky.set_shader_parameter(&"cloud_weather", _classic_sky.get_shader_parameter(&"weather"))
+			_terraform_sky.set_shader_parameter(&"vapor", _classic_sky.get_shader_parameter(&"cloud_noise"))
+			_terraform_sky.set_shader_parameter(&"coverage", TerraformWeather.COVERAGE)
+			add_to_group(&"preferences_listener")
+			_select_sky()
+
+
+func _mars_material(shader: Shader) -> ShaderMaterial:
+	var sky := ShaderMaterial.new()
+	sky.shader = shader
+	sky.set_shader_parameter(&"weather", _classic_sky.get_shader_parameter(&"weather"))
+	return sky
+
+
+func _select_sky() -> bool:
+	var selected := _terraform_sky
+	match GameSettings.sky_style():
+		GameSettings.SkyStyle.CLASSIC: selected = _classic_sky
+		GameSettings.SkyStyle.MARS: selected = _mars_sky
+		GameSettings.SkyStyle.MARS_V2: selected = _mars_v2_sky
+	if _sky_material == selected:
+		return false
+	if selected == _terraform_sky and _weather == null:
+		var wind := get_node_or_null(heat_wind_path) as WindField if not heat_wind_path.is_empty() else null
+		_weather = TerraformWeather.new(wind)
+		add_child(_weather)
+		RenderingServer.frame_pre_draw.connect(_sync_cloud_view)
+	elif selected != _terraform_sky and _weather != null:
+		_weather.hide()
+	_sky_keys = CLASSIC_SKY_KEYS if selected == _classic_sky else MARS_SKY_KEYS
+	_sky_material = selected
+	_environment.environment.sky.sky_material = _sky_material
+	return true
+
+
+## Read the final camera pose, including chase, orbit and FOV updates, even
+## when the weather clock is stopped. TAA adds its offset after this projection.
+func _sync_cloud_view() -> void:
+	if not is_inside_tree() or _sky_material != _terraform_sky:
+		return
+	var viewport := get_viewport()
+	var camera := viewport.get_camera_3d()
+	var rays := Projection.ZERO
+	if viewport.use_taa and camera and camera.projection == Camera3D.PROJECTION_PERSPECTIVE:
+		var pose := camera.get_camera_transform()
+		var projection := camera.get_camera_projection()
+		pose.basis.x /= projection.x.x
+		pose.basis.y /= projection.y.y
+		rays = Projection(pose)
+	if rays != _cloud_view:
+		_cloud_view = rays
+		_terraform_sky.set_shader_parameter(&"cloud_view", rays)
+
+
+func apply_preferences() -> void:
+	if _classic_sky != null and _select_sky():
+		# Also refresh while paused or when the title controls the clock manually.
+		_apply_time_visuals()
+
+
+func set_horizon_haze(haze: Color) -> void:
+	# Each clock owns its sky materials. Keep the same haze when the
+	# player switches sky styles while the scene is paused.
+	for sky: ShaderMaterial in [_classic_sky, _mars_sky, _mars_v2_sky, _terraform_sky]:
+		if sky != null:
+			sky.set_shader_parameter(&"horizon_haze", haze)
 
 
 func get_heat_factor() -> float:
@@ -220,6 +354,40 @@ func _emit_phase_transitions(prev: float, next: float) -> void:
 		natural_dawn.emit()
 
 
+# Apparent turns per sol from the surface (one planetary rotation removed).
+# The tilted tracks and starting angles frame both moons above the western
+# dunes on the first evening. Positive motion rises in the west (-X).
+static func moon_direction(sol: float, phobos: bool) -> Vector3:
+	var turns := 2.217 if phobos else -0.187
+	var angle := (0.47 if phobos else 0.42) + TAU * turns * (sol - 0.476)
+	# Let the quicker moon linger in the riding camera as it rises.
+	if phobos:
+		angle -= 0.30 * sin(angle)
+	var tilt := deg_to_rad(45.0 if phobos else 150.0)
+	return Vector3(-cos(angle), sin(angle) * sin(tilt), sin(angle) * cos(tilt))
+
+
+# Read from this viewport's environment. The animated menu and a paused
+# run can both have wind effects, with the sun in different places.
+static func dust_sky(env: Environment) -> ShaderMaterial:
+	if env != null and env.sky != null:
+		var material := env.sky.sky_material as ShaderMaterial
+		if material != null and (material.shader == MARS_V2_SHADER or material.shader == TERRAFORM_SHADER):
+			return material
+	return null
+
+
+static func dust_sun(env: Environment) -> Vector4:
+	var sky := dust_sky(env)
+	return sky.get_shader_parameter(&"dust_sun") if sky != null else Vector4.ZERO
+
+
+## Skip the whole enemy pass once the terrain palettes have gone dark.
+func has_terrain_bounce() -> bool:
+	return canyon_light.sandstone_fill().x > 0.0 or badlands_light.has_daylight() \
+			or fractured_daylight > 0.0 or waterworks_light.has_daylight() or dune_light.has_daylight()
+
+
 func _apply_time_visuals() -> void:
 	var day_end := get_day_fraction()
 	var sun_dir := sun_position_for_time(time_normalized, day_end, sun_max_elevation_deg)
@@ -227,11 +395,11 @@ func _apply_time_visuals() -> void:
 	if is_night():
 		phase = 1.0 + (time_normalized - day_end) / maxf(1.0 - day_end, 0.001)
 	var i := 1
-	while i < SKY_KEYS.size() - 1 and phase > SKY_KEYS[i][0]:
+	while i < _sky_keys.size() - 1 and phase > _sky_keys[i][0]:
 		i += 1
-	var a: Array = SKY_KEYS[i - 1][1]
-	var b: Array = SKY_KEYS[i][1]
-	var weight := smoothstep(SKY_KEYS[i - 1][0], SKY_KEYS[i][0], phase)
+	var a: Array = _sky_keys[i - 1][1]
+	var b: Array = _sky_keys[i][1]
+	var weight := smoothstep(_sky_keys[i - 1][0], _sky_keys[i][0], phase)
 	var clock_night := smoothstep(0.0, TWILIGHT_FRACTION, minf(phase - 1.0, 2.0 - phase))
 	var visible_night := _volume_night_blend()
 	var local_night := visible_night
@@ -240,11 +408,17 @@ func _apply_time_visuals() -> void:
 		# twilight so a player already inside one doesn't see a bright flash.
 		local_night = _volume_night_blend(true)
 	var darkness := maxf(local_night, clock_night)
+	var terraform := _terraform_sky != null and _sky_material == _terraform_sky
+	var has_moons := terraform or (_mars_v2_sky != null and _sky_material == _mars_v2_sky)
+	# A brief cool fill on the rider and ridge faces. Full night and the
+	# interior of a Sun Eater keep their normal darkness.
+	var twilight := 4.0 * clock_night * (1.0 - clock_night) * (1.0 - local_night) if has_moons else 0.0
 	if _heat != null:
 		_heat.update_heat(_wind_seconds, phase, get_heat_factor(), darkness)
 	var haze_opacity := darkness - visible_night
 	_update_night_haze(haze_opacity)
 	var sunlight := _sky_color(a, b, weight, SUNLIGHT, local_night)
+	sunlight = sunlight.lerp(Color("92c4ff"), twilight * 0.66)
 	if _sun != null:
 		var light_dir := Vector3(sun_dir.x, absf(sun_dir.y), sun_dir.z)
 		if clock_night > 0.0:
@@ -252,11 +426,31 @@ func _apply_time_visuals() -> void:
 			var elevation := lerpf(asin(light_dir.y), deg_to_rad(-SUN_NIGHT_ELEVATION_DEG), clock_night)
 			light_dir = _sun_pos_from_angles(atan2(light_dir.x, light_dir.z), elevation)
 		_sun.basis = Basis.looking_at(-light_dir, Vector3.UP)
-		_sun.light_energy = lerpf(lerpf(a[ENERGY], b[ENERGY], weight), MIDNIGHT[ENERGY], local_night)
+		_sun.light_energy = lerpf(lerpf(a[ENERGY], b[ENERGY], weight), MIDNIGHT[ENERGY], local_night) + 0.30 * twilight
 		_sun.light_color = sunlight
 
 	var top := _sky_color(a, b, weight, ZENITH, local_night)
 	var horizon := _sky_color(a, b, weight, HORIZON, local_night)
+	if terraform:
+		var day := smoothstep(0.012, 0.39, sun_dir.y)
+		# Both the sky and the last dune ridges converge on this dust color.
+		# Keep the strongest copper for the low evening sun.
+		var east := smoothstep(-0.5, 0.5, sun_dir.x)
+		var copper := Color("f47d56").lerp(Color("ed9d72"), east)
+		var blue_hour := Color("797ab4").lerp(Color("8394ca"), east)
+		top = Color("122955").lerp(Color("0d4967"), day).lerp(MIDNIGHT[ZENITH], darkness)
+		horizon = copper.lerp(Color("e4a779"), smoothstep(0.0, 0.22, sun_dir.y))
+		horizon = horizon.lerp(Color("d6986d"), smoothstep(0.07, 0.49, sun_dir.y))
+		horizon = horizon.lerp(blue_hour, smoothstep(0.0, 0.5, clock_night))
+		horizon = horizon.lerp(MIDNIGHT[HORIZON], maxf(local_night, smoothstep(0.5, 1.0, clock_night)))
+		_weather.update_weather(_terraform_sky, _wind_seconds, sun_dir, darkness)
+	tower_light.update_light(sun_dir.y, top, horizon, sunlight, darkness)
+	waterworks_light.update_light(sun_dir.y, top, horizon, sunlight, darkness)
+	dune_light.update_light(sun_dir, top, sunlight, darkness)
+	canyon_light.update_light(sun_dir, top, sunlight, darkness)
+	badlands_light.update_light(sun_dir, top, sunlight, darkness)
+	# Use the actual sun here, before the directional light doubles as the moon.
+	fractured_daylight = smoothstep(-0.008, 0.24, sun_dir.y) * (1.0 - darkness)
 	if _sky_material is ShaderMaterial:
 		var sky := _sky_material as ShaderMaterial
 		sky.set_shader_parameter("zenith_color", top)
@@ -272,14 +466,36 @@ func _apply_time_visuals() -> void:
 			star_gain = 1.0 / lerpf(1.0, NIGHT_SKY_TRANSMISSION, minf(clock_night, haze_opacity))
 		sky.set_shader_parameter("star_gain", star_gain)
 		sky.set_shader_parameter("wind_seconds", _wind_seconds)
+		if has_moons:
+			var sol := _completed_sols + phase * 0.5
+			sky.set_shader_parameter(&"phobos_direction", moon_direction(sol, true))
+			sky.set_shader_parameter(&"deimos_direction", moon_direction(sol, false))
+			sky.set_shader_parameter(&"twilight", twilight)
+			var low := (1.0 - smoothstep(0.03, 0.35, sun_dir.y)) * smoothstep(-0.115, 0.018, sun_dir.y)
+			var glow := low * (1.0 - darkness)
+			var scatter := Vector4(sun_dir.x, sun_dir.y, sun_dir.z, glow) if glow > 0.0 else Vector4.ZERO
+			sky.set_shader_parameter(&"dust_sun", scatter)
 	elif _sky_material is ProceduralSkyMaterial:
 		_sky_material.sky_top_color = top
 		_sky_material.sky_horizon_color = horizon
 
 	if _environment != null and _environment.environment != null and animate_fog:
-		_environment.environment.fog_light_color = _sky_color(a, b, weight, HAZE, local_night)
 		var daylight := smoothstep(-0.2, 0.12, sun_dir.y) * (1.0 - darkness)
-		_environment.environment.fog_density = lerpf(0.0022, 0.00085, daylight)
+		var day_density := 0.00130 if has_moons else 0.00085
+		var fog := _sky_color(a, b, weight, HAZE, local_night)
+		if has_moons:
+			fog = fog.lerp(horizon, 0.24 * daylight).lerp(Color("7188ab"), twilight * 0.55)
+		if terraform:
+			# Keep the middle ridges readable through golden hour. Restore
+			# the full night fog in twilight and inside Sun Eater volumes.
+			daylight = 1.0 - darkness
+			day_density = 0.00102
+			fog = fog.lerp(horizon, 0.20 * daylight).lerp(Color("a35b43"), 0.37 * daylight)
+		if canyon_light.haze.a > 0.0:
+			var dust := canyon_light.haze
+			fog = fog.lerp(Color(dust, 1.0), dust.a * (1.0 - darkness) * smoothstep(0.0, 0.16, sun_dir.y))
+		_environment.environment.fog_light_color = fog
+		_environment.environment.fog_density = lerpf(0.0022, day_density, daylight)
 
 
 func _update_night_haze(opacity: float) -> void:

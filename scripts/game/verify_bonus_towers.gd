@@ -651,12 +651,16 @@ func _verify_spawner_bonus_flags() -> void:
 		var tower := node as UpgradeTower
 		if tower == null or not is_instance_valid(tower):
 			continue
+		var radar := tower.get_node_or_null("OutpostVisual/Radar") as Node3D
+		if tower.is_home:
+			_fail_unless(radar == null, "Home has its own relay without a bonus dish")
+			continue
+		_fail_unless(radar != null and radar.visible == tower.is_bonus, "Only spawned bonus towers should have a radar dish")
 		if tower.is_bonus:
 			bonus_by_index[tower.tower_index] = tower
 			continue
-		if not tower.is_home:
-			west_count += 1
-			_fail_unless(not tower.is_bonus, "West tower %d should not be marked bonus" % tower.tower_index)
+		west_count += 1
+		_fail_unless(not tower.is_bonus, "West tower %d should not be marked bonus" % tower.tower_index)
 	_fail_unless(west_count == 40, "Expected 40 west towers alongside bonuses, got %d" % west_count)
 	_fail_unless(bonus_by_index.size() == planned.size(), "Spawner should place every planned bonus tower")
 	for entry in planned:

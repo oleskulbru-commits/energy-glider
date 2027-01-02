@@ -17,8 +17,11 @@ const RANGE_M := [AutoRifle.RANGE_M, AutoLaser.RANGE_M, AutoTesla.RANGE_M, AutoR
 const ACCENTS := [Color("75d9ff"), Color("ff8399"), Color("c6a0ff"), Color("ffad70"), Color("72e6c7")]
 const TRAITS := ["Guided rounds", "Continuous beam", "Stuns for 1 s", "Homing missiles", "Wide spread"]
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
+const Pad := preload("res://scripts/input/controller_input.gd")
 
 @export var show_god_mode := true
+## Streaming playtests wait for the checkpoint before accepting a loadout.
+@export var open_on_ready := true
 
 @onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _root: Control = %Root
@@ -44,6 +47,7 @@ var _selected: StringName = &""
 
 func _ready() -> void:
 	add_to_group("weapon_select_menu")
+	add_to_group(&"input_prompts")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 21
 	visible = false
@@ -59,6 +63,7 @@ func _ready() -> void:
 		for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			button.add_theme_color_override(key, Color.TRANSPARENT)
 	_style_start()
+	preload("res://scripts/ui/controller_hints.gd").new().mount(_root, _main_panel, _rifle_button)
 	# The staged picker calls _on_start_pressed again after loading the world.
 	# Only the player's press should arm the weapon audibly.
 	_menu_audio.watch(_start_button, &"equip")
@@ -76,6 +81,7 @@ func _ready() -> void:
 		_god_mode_button.visible = false
 		if _god_mode_menu != null:
 			_god_mode_menu.visible = false
+	update_input_prompts()
 	for id in [UpgradeCatalog.ID_UNLOCK_RIFLE, UpgradeCatalog.ID_UNLOCK_LASER,
 			UpgradeCatalog.ID_UNLOCK_TESLA, UpgradeCatalog.ID_UNLOCK_ROCKET, UpgradeCatalog.ID_UNLOCK_SHOTGUN]:
 		_icons.append(UpgradeCatalog.icon_for(id))
@@ -84,6 +90,23 @@ func _ready() -> void:
 		_god_mode_menu.start_requested.connect(launch_requested.emit)
 	else:
 		call_deferred("_bind_and_open")
+
+
+func update_input_prompts() -> void:
+	# The cards are much taller than the action row. Automatic focus otherwise
+	# jumps diagonally back to a card when moving between the bottom buttons.
+	var pad := Pad.device >= 0
+	_start_button.focus_neighbor_left = _start_button.get_path_to(%BackButton) if pad else NodePath()
+	_start_button.focus_neighbor_right = _start_button.get_path_to(_god_mode_button) if pad and show_god_mode else NodePath()
+	%BackButton.focus_neighbor_right = %BackButton.get_path_to(_start_button) if pad else NodePath()
+	_god_mode_button.focus_neighbor_left = _god_mode_button.get_path_to(_start_button) if pad else NodePath()
+	for i in _buttons.size():
+		var below := _start_button
+		if _selected == &"":
+			below = _god_mode_button if i >= 3 and show_god_mode else %BackButton
+		_buttons[i].focus_neighbor_bottom = _buttons[i].get_path_to(below) if pad else NodePath()
+	var chosen := FAMILIES.find(_selected)
+	_start_button.focus_neighbor_top = _start_button.get_path_to(_buttons[chosen]) if pad and chosen >= 0 else NodePath()
 
 
 func _input(event: InputEvent) -> void:
@@ -118,7 +141,8 @@ func warm_up() -> void:
 
 func _bind_and_open() -> void:
 	bind_world()
-	open()
+	if open_on_ready:
+		open()
 
 
 func bind_world() -> void:
@@ -178,6 +202,8 @@ func _refresh() -> void:
 	for button in _buttons:
 		button.queue_redraw()
 	_start_button.disabled = _selected == &""
+	if Pad.device >= 0:
+		update_input_prompts()
 
 
 func _on_weapon_pressed(family: StringName) -> void:
@@ -186,6 +212,8 @@ func _on_weapon_pressed(family: StringName) -> void:
 	_elapsed = maxf(_elapsed, 0.8)
 	_selected = family
 	_refresh()
+	if Pad.device >= 0:
+		_start_button.grab_focus()
 
 
 func _on_start_pressed() -> void:
@@ -211,6 +239,8 @@ func _on_god_mode_back() -> void:
 	_set_weapon_overlay_input_blocked(false)
 	if _main_panel != null:
 		_main_panel.visible = true
+		if Pad.device >= 0:
+			_god_mode_button.grab_focus()
 
 
 func _on_god_mode_started() -> void:
@@ -229,7 +259,6 @@ func _close() -> void:
 	get_tree().paused = false
 	if _rig != null and PauseMenuScript.should_capture_look_after_unpause(get_tree()):
 		_rig.capture_look_mouse()
-	get_tree().call_group("gameplay_music", "start_run_music")
 
 
 func _set_weapon_overlay_input_blocked(blocked: bool) -> void:

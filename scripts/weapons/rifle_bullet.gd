@@ -171,10 +171,10 @@ func _try_proximity_hit_along(from: Vector3, to: Vector3) -> void:
 func _orient() -> void:
 	if _dir.length_squared() < 0.0001:
 		return
-	if absf(_dir.dot(Vector3.UP)) > 0.98:
-		look_at(global_position + _dir, Vector3.FORWARD)
-	else:
-		look_at(global_position + _dir, Vector3.UP)
+	# Far from the origin a one-metre look_at target can compare equal to
+	# the projectile position. The flight direction needs no translation.
+	var up := Vector3.FORWARD if absf(_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
+	global_basis = Basis.looking_at(_dir, up)
 
 
 func _on_body_entered(body: Node) -> void:

@@ -61,4 +61,7 @@ void fragment() {
 	float opacity = density * taper * (0.14 + 0.86 * roll) * (0.12 + 0.73 * cloud.a);
 	ALBEDO = cloud.rgb;
 	ALPHA = sand_opacity * density_scale * opacity * soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, 0.38);
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

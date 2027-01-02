@@ -9,10 +9,13 @@ var _failed := false
 
 
 class Dune extends TerrainManager:
+	var samples := 0
+
 	func _ready() -> void:
 		add_to_group(&"terrain_manager")
 
 	func sample_height(world_x: float, _world_z: float) -> float:
+		samples += 1
 		return world_x * 0.25
 
 
@@ -37,6 +40,9 @@ func _run() -> void:
 	if _failed:
 		return
 	_verify_blast()
+	if _failed:
+		return
+	_verify_wave_sharing()
 	if _failed:
 		return
 	print("Rocket verification passed.")
@@ -119,6 +125,11 @@ func _verify_stats() -> void:
 	)
 	var missile: RocketMissile = RocketMissileScript.new()
 	root.add_child(missile)
+	missile.global_position = Vector3(-174000, 7, 0)
+	missile._dir = Vector3.LEFT
+	missile._orient()
+	_fail_unless((-missile.global_basis.z).is_equal_approx(Vector3.LEFT),
+			"A westbound rocket should still face west near tower 40")
 	missile.set("_damage", 23)
 	missile.set("_crit_chance", 1.0)
 	var rng := RandomNumberGenerator.new()
@@ -352,7 +363,8 @@ func _verify_blast() -> void:
 	root.add_child(world)
 	var budget := DebrisBudget.new()
 	world.add_child(budget)
-	world.add_child(Dune.new())
+	var dune := Dune.new()
+	world.add_child(dune)
 	var wind := WindField.new()
 	world.add_child(wind)
 	wind.set_wind_direction(Vector2.RIGHT)
@@ -364,6 +376,11 @@ func _verify_blast() -> void:
 	_fail_unless(is_equal_approx(effect._sand.global_position.y, 3.0), "Sand should start on the dune")
 	_fail_unless(is_equal_approx(effect._sand.get_instance_shader_parameter(&"density_scale"), SandParticleVfx.rocket_wave.density),
 			"Rocket waves should use the rolling dust profile")
+	var initial := dune.samples
+	effect._sand.set_age(0.016)
+	_fail_unless(dune.samples == initial + 8, "Dust should spread outer heights across updates")
+	effect._sand.set_age(0.18)
+	_fail_unless(dune.samples == initial + 32, "Dust missed its outer heights after a long frame")
 	if DisplayServer.get_name() != "headless":
 		var spoke := effect._sand.multimesh.get_instance_custom_data(3)
 		_fail_unless(is_equal_approx(spoke.b, spoke.r * 0.125) and is_equal_approx(spoke.a, spoke.r * 0.25),
@@ -384,6 +401,8 @@ func _verify_blast() -> void:
 	RocketBlast.spawn(world, hit, RocketBlast.Kind.LAUNCH)
 	_fail_unless(effect._sand.visible and not effect._debris.visible and not effect._smoke.visible,
 			"Launch should kick up sand without a blast plume or shrapnel")
+	_fail_unless(not effect._sand.get_instance_shader_parameter(&"impact"),
+			"Reused launch sand should keep its full ring")
 	effect._physics_process(RocketBlast.LAUNCH_SEC)
 	_fail_unless(budget.rocket_blasts.active == 0, "Expired launch did not return to the pool")
 	RocketBlast.spawn(world, hit, RocketBlast.Kind.DRONE_IMPACT)
@@ -392,6 +411,7 @@ func _verify_blast() -> void:
 	_fail_unless(is_equal_approx(effect.scale.x, RocketBlast.DRONE_IMPACT_SCALE)
 			and is_equal_approx(effect._sand.global_position.y, 3.0),
 			"Scaled drone plumes must keep their sand on the dune")
+	effect._sand.set_age(0.18)
 	if DisplayServer.get_name() != "headless":
 		var spoke := effect._sand.multimesh.get_instance_custom_data(3)
 		var reach := Vector2(spoke.r, spoke.g).length()
@@ -406,6 +426,58 @@ func _verify_blast() -> void:
 	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT)
 	_fail_unless(effect.visible and effect.scale.is_equal_approx(Vector3.ONE),
 			"A pooled drone effect should return to normal size for player rockets")
+	world.free()
+
+
+func _verify_wave_sharing() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	world.add_child(DebrisBudget.new())
+	var dune := Dune.new()
+	world.add_child(dune)
+	var hit := Vector3(12, 3, 0)
+	var wave := RocketBlast.SandWave.new()
+	world.add_child(wave)
+	wave.play(hit, dune, 6.2, 0.0, 1.0)
+	_fail_unless(dune.samples == 32, "Impact should sample only the inner half of the ring")
+	wave.set_age(0.01)
+	wave.play(hit + Vector3.BACK, dune, 2.3, 0.0, 1.0, true)
+	var start := dune.samples
+	wave.set_age(0.105)
+	wave.set_age(0.2)
+	_fail_unless(dune.samples == start + 32, "Replayed launch retained old spokes or missed its deadline")
+	wave.play(hit, dune, 6.2, 0.0, 1.0)
+	start = dune.samples
+	wave.set_age(1.0)
+	_fail_unless(dune.samples == start, "Expired ring still sampled the terrain")
+	wave.free()
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.DRONE_IMPACT)
+	var first := world.get_child(-1) as RocketBlast
+	_fail_unless(first._sand.visible and first._sand.get_instance_shader_parameter(&"impact"),
+			"The first impact needs its own ground wave")
+	var previous := dune.samples
+	# Far enough apart for individual plumes, close enough for a single ring.
+	RocketBlast.spawn(world, hit + Vector3.BACK * 6.0, RocketBlast.Kind.DRONE_IMPACT)
+	var next := world.get_child(-1) as RocketBlast
+	_fail_unless(next != first and next._flash.visible and next._smoke.visible and next._debris.visible
+			and not next._sand.visible, "Only the overlapping wave should be shared")
+	_fail_unless(dune.samples == previous + 1, "A shared ring should skip all spoke samples")
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT)
+	var player := world.get_child(-1) as RocketBlast
+	_fail_unless(player._sand.visible, "A drone wave should leave the player's impact intact")
+	RocketBlast.spawn(world, hit + Vector3.BACK, RocketBlast.Kind.IMPACT)
+	var paired := world.get_child(-1) as RocketBlast
+	_fail_unless(not paired._sand.visible and paired._flash.visible, "Close player hits should share sand")
+	RocketBlast.spawn(world, hit + Vector3.BACK * 12.0, RocketBlast.Kind.DRONE_IMPACT)
+	_fail_unless((world.get_child(-1) as RocketBlast)._sand.visible, "Separate strikes need separate rings")
+	player._physics_process(RocketBlast.SHARE_WAVE_SEC + 0.01)
+	RocketBlast.spawn(world, hit, RocketBlast.Kind.IMPACT)
+	_fail_unless((world.get_child(-1) as RocketBlast)._sand.visible, "A later hit should get a fresh wave")
+	for child in world.get_children():
+		if child is RocketBlast:
+			child._physics_process(RocketBlast.BLAST_SEC)
+	_fail_unless(get_node_count_in_group(RocketBlast.IMPACT_WAVES) == 0,
+			"Expired rings should leave the active wave group before pool reuse")
 	world.free()
 
 

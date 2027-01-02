@@ -1,7 +1,8 @@
 class_name GliderInput
 extends Node
 
-## PC keyboard input via project InputMap actions.
+## Keyboard and controller share the same gated actions.
+const Pad := preload("res://scripts/input/controller_input.gd")
 
 var _locomotion_enabled := true
 var _boost_input_enabled := true
@@ -11,7 +12,11 @@ var _sail_deployed := false
 func is_forward_held() -> bool:
 	if not _locomotion_enabled:
 		return false
-	return Input.is_action_pressed("move_forward")
+	return Input.get_action_strength(&"move_forward") > 0.0
+
+
+func throttle() -> float:
+	return Input.get_action_strength(&"move_forward") if _locomotion_enabled else 0.0
 
 
 func is_boost_held() -> bool:
@@ -23,7 +28,11 @@ func is_boost_held() -> bool:
 func is_brake_held() -> bool:
 	if not _locomotion_enabled:
 		return false
-	return Input.is_action_pressed("brake")
+	return Input.get_action_strength(&"brake") > 0.0
+
+
+func brake_pressure() -> float:
+	return Input.get_action_strength(&"brake") if _locomotion_enabled else 0.0
 
 
 func is_sail_deployed() -> bool:
@@ -51,21 +60,11 @@ func set_boost_input_enabled(enabled: bool) -> void:
 func get_steer() -> float:
 	if not _locomotion_enabled:
 		return 0.0
-	return Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
+	return Pad.curve_steer(Input.get_axis(&"steer_left", &"steer_right"))
 
 
 func is_steering() -> bool:
 	return absf(get_steer()) > 0.01
-
-
-func get_strafe() -> float:
-	if not _locomotion_enabled:
-		return 0.0
-	return Input.get_action_strength("strafe_left") - Input.get_action_strength("strafe_right")
-
-
-func is_strafing() -> bool:
-	return absf(get_strafe()) > 0.01
 
 
 func is_jump_just_pressed() -> bool:

@@ -26,6 +26,37 @@ func _check_sail_mix(voice: AudioStreamPlayer, direction: String) -> void:
 			"Expected a full-length one-shot for " + filename)
 
 
+func _check_hover_recovery(board: GliderPlayer, recovery: AudioStreamPlayer, hover: AudioStreamPlayer) -> void:
+	var threshold := GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT
+	_check(recovery.stream.loop_mode == AudioStreamWAV.LOOP_DISABLED
+		and is_equal_approx(recovery.stream.get_length(), 1.2), "Expected one full hover recovery stroke")
+	board.landed.emit(threshold - 0.1)
+	_check(not recovery.playing, "A soft landing should cancel any previous stroke")
+	board.landed.emit(threshold)
+	_check(recovery.playing, "A hard landing should engage the hover suspension")
+	var light_gain := recovery.volume_db
+	board.jumped.emit()
+	_check(not recovery.playing, "A buffered jump should interrupt the reset")
+	board.velocity = Vector3.ZERO
+	await create_timer(0.30).timeout
+	var idle := hover.pitch_scale
+	board.landed.emit(18.9)
+	_check(recovery.playing and recovery.volume_db > light_gain, "Harder drops should load the hover more")
+	await create_timer(0.26).timeout
+	_check(hover.pitch_scale < idle * 0.9, "Coil should pitch down while absorbing the impact")
+	paused = true
+	await process_frame
+	_check(recovery.stream_paused, "Pausing should suspend the reset with the board")
+	paused = false
+	await create_timer(0.33).timeout
+	_check(hover.pitch_scale > idle * 1.025, "Coil should rebound when the suspension resets")
+	board.ground_contact.emit(12.0, 0.0)
+	await create_timer(0.08).timeout
+	_check(recovery.playing and recovery.get_playback_position() > 0.5, "Hull contact restarted the stroke")
+	await create_timer(0.67).timeout
+	_check(not recovery.playing and absf(hover.pitch_scale - idle) < 0.01, "Hover should return to steady idle")
+
+
 func _initialize() -> void:
 	paused = true
 	var rig := RIG.instantiate()
@@ -39,9 +70,11 @@ func _initialize() -> void:
 	clock.set_process(false)
 	# Keep the real input, animation and audio clocks. Supply repeatable velocities.
 	board.freeze = true
+	await process_frame
+	await process_frame
+	# Godot enables script physics callbacks when the rig enters the tree.
+	# Disable them after startup so steering can't change the test speed.
 	board.set_physics_process(false)
-	await process_frame
-	await process_frame
 	_check(AudioServer.get_bus_index(&"Hoverboard") >= 0, "Missing Hoverboard bus")
 	var steering_bus := AudioServer.get_bus_index(&"Steering")
 	_check(steering_bus >= 0 and AudioServer.get_bus_send(steering_bus) == &"Hoverboard",
@@ -66,6 +99,7 @@ func _initialize() -> void:
 	var retract := sound.get_node("Retract") as AudioStreamPlayer
 	var jump := sound.get_node("Jump") as AudioStreamPlayer
 	var landing := sound.get_node("Landing") as AudioStreamPlayer
+	var recovery := sound.get_node("HoverRecovery") as AudioStreamPlayer
 	var carve := sound.get_node("Carve") as AudioStreamPlayer
 	var load_motor := sound.get_node("EngineLoad") as AudioStreamPlayer
 	var glide := sound.get_node("Glide") as AudioStreamPlayer
@@ -109,16 +143,19 @@ func _initialize() -> void:
 	_check(retract.get_playback_position() > 0.2 and
 		absf(retract.get_playback_position() - sail.get_motion_elapsed()) < 0.1,
 		"Reversed sail audio should join at the current mast position")
-	Input.action_press("strafe_left")
+	Input.action_press("steer_left")
+	# The physics loop is disabled in this test. Supply a matching turn rate.
+	board._yaw_velocity = GliderPlayer.SAIL_TURN_RATE
 	await create_timer(0.4).timeout
 	_check(not deploy.playing and sail.get_sail_state() == &"sail_down", "Cancel interrupted deployment")
 	_check(sand.volume_linear > cruise_sand, "Carving should raise sand")
 	_check(not thrust.playing, "Coasting at speed should cut the jet")
 	_check(carve.playing and carve.volume_linear > 0.05, "Carving should throw sand to the side")
-	# The rider finishes the entry animation before the strafe starts to lean the mast.
+	# The rider finishes the entry animation before the turn starts to lean the mast.
 	await create_timer(0.5).timeout
 	_check(motor.volume_linear > 0.02 and film.volume_linear < 0.005, "Only mast moves when folded")
-	Input.action_release("strafe_left")
+	Input.action_release("steer_left")
+	board._yaw_velocity = 0.0
 	Input.action_press("move_forward")
 	await create_timer(0.95).timeout
 	_check(sail.get_sail_state() == &"sail_up", "Full sail deployment")
@@ -192,6 +229,7 @@ func _initialize() -> void:
 		var weight := "soft" if speed < 6.0 else "heavy"
 		_check(landing.playing and not takes.has(landing.stream) and
 			landing.stream.resource_path.contains("land_" + weight), "Landing strength")
+		_check(recovery.playing == (weight == "heavy"), "Recovery should accompany only hard touchdowns")
 		takes[landing.stream] = true
 	var last_landing := landing.stream
 	board.ground_contact.emit(4.0, 17.0)
@@ -203,6 +241,7 @@ func _initialize() -> void:
 	board.ground_contact.emit(4.0, 0.0)
 	await create_timer(0.06).timeout
 	_check(landing.stream != last_landing and not scrape.playing, "Ground impact without sliding")
+	await _check_hover_recovery(board, recovery, hover)
 
 	clock.time_normalized = 0.75
 	await create_timer(0.20).timeout
@@ -219,12 +258,17 @@ func _initialize() -> void:
 	board._update_charge(0.15)
 	await create_timer(0.1).timeout
 	_check(power.playing and power.stream.resource_path.ends_with("power_loss.wav"), "Low charge warning")
+	board.landed.emit(12.0)
+	_check(recovery.playing, "A charged board should still catch the rider")
 	board._update_charge(1.0)
 	await create_timer(0.5).timeout
 	_check(power.playing and power.stream.resource_path.ends_with("shutdown.wav") and not cue.playing,
 		"Overheat should replace the usual boost vent with shutdown")
 	_check(hover.volume_linear < 0.001 and boost.volume_linear < 0.001, "No thrust while overheated")
 	_check(not thrust.playing, "Overheat should cut the jet")
+	_check(not recovery.playing, "Overheat should cancel the powered reset")
+	board.landed.emit(12.0)
+	_check(landing.playing and not recovery.playing, "Unpowered landings should keep only the physical impact")
 	Input.action_release("boost")
 	board._update_charge(0.5)
 	await create_timer(0.1).timeout
@@ -234,6 +278,7 @@ func _initialize() -> void:
 	_check(power.playing and power.stream.resource_path.ends_with("restart.wav") and hover.volume_linear > 0.1,
 		"Restoring propulsion should restart the engine")
 
+	board.landed.emit(12.0)
 	board.end_run("test")
 	for player: AudioStreamPlayer in sound.get_children():
 		_check(not player.playing, "Voice leaked after end of run")

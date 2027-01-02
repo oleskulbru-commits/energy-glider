@@ -28,6 +28,27 @@ class TestDune extends TerrainManager:
 		return Vector3(-0.5, 1.0, 1.0).normalized()
 
 
+class TestStream extends "res://scripts/enemies/campaign_spawner.gd":
+	var level := 1
+	var footing := false
+	var rider: Node3D
+
+	func _track_body() -> Node3D:
+		return rider
+
+	func _should_spawn(_ended: bool) -> bool:
+		return rider != null
+
+	func _current_level() -> int:
+		return level
+
+	func _needs_footing(_origin: Vector3) -> bool:
+		return true
+
+	func _has_footing(_p: Vector3) -> bool:
+		return footing
+
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -35,11 +56,13 @@ func _init() -> void:
 func _run() -> void:
 	_verify_cap_curve()
 	_verify_ground_sampling()
+	_verify_ground_reserve()
 	_verify_stream_cleanup()
 	_verify_spawn_offset()
 	_verify_knockback()
 	_verify_spawn_grace()
 	_verify_charger()
+	_verify_charger_head_start()
 	_verify_leaper()
 	_verify_pill_health()
 	_verify_level_hp_curve()
@@ -109,6 +132,65 @@ func _verify_ground_sampling() -> void:
 	unit.bind_garrison(Vector3.ZERO)
 	_fail_unless(unit.is_processing(), "Garrison marker never started tracking")
 	unit.free()
+	rider.free()
+	terrain.free()
+
+
+func _verify_ground_reserve() -> void:
+	const Streams := preload("res://scripts/game/run_random.gd")
+	var spawner := TestStream.new()
+	root.add_child(spawner)
+	var crawlers: Array = spawner._ground_reserve[SwarmPillScene]
+	var chargers: Array = spawner._ground_reserve[ChargerPillScene]
+	var leapers: Array = spawner._ground_reserve[LeaperPillScene]
+	var states := [spawner._rng.state, Streams.combat.state, Streams.loot.state, Streams.effects.state]
+	spawner._on_run_started()
+	spawner._process(0.0)
+	_fail_unless(crawlers.is_empty(), "Prepared a unit on the physics frame")
+	spawner._process(0.0)
+	_fail_unless(crawlers.size() == 1, "Expected a single unit per spare frame")
+	spawner._process(0.0)
+	spawner._process(0.0)
+	_fail_unless(crawlers.size() == 2 and chargers.is_empty() and leapers.is_empty()
+			and not spawner.is_processing(), "Prepared an unnecessary unit")
+	var spare: SwarmPill = crawlers.back()
+	spawner._cull_active(true)
+	_fail_unless(not spare.is_inside_tree() and not spare.is_node_ready() and spawner._active.is_empty(),
+			"Reserve joined the wave before a spawn")
+	_fail_unless(spawner._take_ground_actor(SwarmPillScene) == spare, "Skipped the prepared crawler")
+	spare.free()
+	spawner._take_ground_actor(SwarmPillScene).free()
+	var fallback := spawner._take_ground_actor(SwarmPillScene)
+	_fail_unless(is_instance_valid(fallback) and spawner.is_processing(), "Empty reserve delayed a spawn")
+	fallback.free()
+	spawner.level = 4
+	for i in 7:
+		spawner._process(0.0)
+	_fail_unless(crawlers.size() == 2 and chargers.size() == 2 and leapers.size() == 2,
+			"Ground reserve missed an unlocked type or exceeded its cap")
+	_fail_unless(states == [spawner._rng.state, Streams.combat.state, Streams.loot.state, Streams.effects.state],
+			"Preparing ground units consumed random rolls")
+
+	var terrain := TestDune.new()
+	spawner._terrain = terrain
+	var rider := _marker_at(Vector3.ZERO)
+	var jumper: LeaperPill = leapers.back()
+	spawner._spawn_one(rider, Vector2(10, 20), 5.0, 4.0, 4, LeaperPillScene)
+	_fail_unless(leapers.size() == 2 and spawner._active.is_empty(), "Rejected footing consumed a leaper")
+	spawner.footing = true
+	spawner._spawn_one(rider, Vector2(10, 20), 5.0, 4.0, 4, LeaperPillScene)
+	_fail_unless(spawner._active == [jumper] and jumper.is_node_ready() and jumper._target == rider,
+			"Campaign spawn did not activate the prepared leaper")
+	var unused: Node = chargers.back()
+	spawner.clear_stream()
+	_fail_unless(not is_instance_valid(unused) and jumper.is_queued_for_deletion(),
+			"Clearing a stream retained a ground unit")
+	spawner.reset_after_dawn()
+	spawner._process(0.0)
+	spawner._process(0.0)
+	unused = crawlers.back()
+	spawner.free()
+	_fail_unless(not is_instance_valid(unused), "Exiting the tree leaked a detached enemy")
 	rider.free()
 	terrain.free()
 
@@ -347,6 +429,82 @@ func _verify_charger() -> void:
 	green.free()
 
 
+func _verify_charger_head_start() -> void:
+	var stream := TestStream.new()
+	root.add_child(stream)
+	stream.level = 4
+	stream.spawns_per_tick_max = 1
+	var terrain := TestDune.new()
+	stream._terrain = terrain
+	var rider := RigidBody3D.new()
+	stream.add_child(rider)
+	stream.rider = rider
+	var camera := Camera3D.new()
+	stream.add_child(camera)
+	camera.make_current()
+	var ahead := SwarmPillScript.ahead_range_for_level(stream.level)
+	var spread := SwarmPillScript.z_spread_for_level(stream.level)
+	var cruise := GliderPhysics.FLAT_MAX_SPEED
+	_fail_unless(is_equal_approx(stream.charger_spread_for_speed(spread, 0.0), spread),
+		"Stationary riders should keep the full charger spread")
+	_fail_unless(is_equal_approx(stream.charger_spread_for_speed(spread, cruise * 0.5), spread * 0.97),
+		"Charger spread should narrow gradually at low speed")
+	_fail_unless(is_equal_approx(stream.charger_spread_for_speed(spread, cruise), spread * 0.94),
+		"Charger spread should reach its limit at cruising speed")
+	for speed in [0.0, GliderPhysics.FLAT_MAX_SPEED, GliderPhysics.BOOST_MAX_SURF_SPEED]:
+		rider.linear_velocity = Vector3(-speed, 7.0, 0.0)
+		var approach := EnemyStreamSpawnerScript._forward_speed(rider, Vector3.LEFT)
+		var band := EnemyStreamSpawnerScript.charger_ahead_range(ahead, approach)
+		_fail_unless(band.is_equal_approx(ahead + Vector2.ONE * speed * (35.0 / 30.0)),
+			"Incorrect charger head start")
+		_fail_unless(is_zero_approx(EnemyStreamSpawnerScript._forward_speed(rider, Vector3.RIGHT)),
+			"Reversing should not move the spawn band")
+	var fastest := GliderPhysics.BOOST_ABSOLUTE_MAX
+	var late := EnemyStreamSpawnerScript.charger_ahead_range(SwarmPillScript.ahead_range_for_level(40), fastest)
+	_fail_unless(late.y >= late.x and late.x / fastest >= 70.0 / 30.0 - 0.001,
+		"Max boost overtook the closest emerging charger")
+
+	var cap := EnemyStreamSpawnerScript.charger_cap_for_level(stream.level)
+	for i in cap:
+		var unit := ChargerPillScript.new()
+		stream.add_child(unit)
+		unit.position = Vector3.LEFT * 100.0
+		stream._active.append(unit)
+	var passed := stream._active[0] as ChargerPill
+	passed.velocity = Vector3.LEFT * 12.0
+	var forward := Vector3.LEFT
+	var boost := GliderPhysics.BOOST_MAX_SURF_SPEED
+	camera.look_at(forward)
+	passed.position = Vector3.RIGHT * 15.0
+	_fail_unless(stream._outgoing_charger(rider.position, forward, boost) == null,
+		"Retired a nearby charger")
+	passed.position = Vector3.RIGHT * 35.0
+	camera.look_at(Vector3.RIGHT)
+	_fail_unless(stream._outgoing_charger(rider.position, forward, boost) == null,
+		"Retired a visible charger while looking back")
+	camera.look_at(forward)
+	stream._physics_process(1.0 / 60.0)
+	_fail_unless(not passed.is_queued_for_deletion() and stream._active.size() == cap,
+		"Rejected terrain cost a live charger")
+	stream.footing = true
+	stream._ground_skip_type = 0
+	stream._rng.seed = 42
+	stream._physics_process(stream.spawn_interval_sec)
+	_fail_unless(passed.is_queued_for_deletion() and stream._ground_counts().y == cap,
+		"New climb should replace exactly one outgoing charger before it passes 50 m")
+	var next := stream._active.back() as ChargerPill
+	_fail_unless(next != passed and next._is_spawn_active()
+		and -next.position.x >= ahead.x + boost * EnemyStreamSpawnerScript.CHARGER_LEAD_SEC,
+		"Replacement did not start climbing in the advanced spawn band")
+	var reference := RandomNumberGenerator.new()
+	reference.seed = 42
+	var offset := EnemyStreamSpawnerScript.spawn_offset_along_facing(ahead.x, ahead.y, spread, reference, forward)
+	_fail_unless(is_equal_approx(next.position.z, offset.y * 0.94),
+		"Boost should keep the same lateral limit as cruise")
+	stream.free()
+	terrain.free()
+
+
 func _verify_leaper() -> void:
 	_fail_unless(LeaperPillScript.MAX_HEALTH == SwarmPillScript.MAX_HEALTH, "Leaper HP should mirror crawler")
 	_fail_unless(is_equal_approx(LeaperPillScript.MOVE_SPEED, 8.0), "Leaper chase speed should be 8 m/s")
@@ -515,6 +673,7 @@ func _verify_leaper() -> void:
 		health.get_current() == PlayerHealth.BASE_HEALTH - SwarmPillScript.CONTACT_DAMAGE,
 		"Gliding through a leaping leaper should deal contact damage"
 	)
+	_fail_unless(health.last_hit_direction == Vector3.LEFT, "Contact should push Eve away from the leaper")
 	health.current = PlayerHealth.BASE_HEALTH
 	dummy.global_position = Vector3(0.0, 0.5, 0.0)
 	jumper.global_position = Vector3(0.4, 0.0, 0.0)

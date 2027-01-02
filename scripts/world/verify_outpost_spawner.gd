@@ -5,6 +5,8 @@ const TerrainManagerScript = preload("res://scripts/terrain/terrain_manager.gd")
 const LevelLayoutScript = preload("res://scripts/game/level_layout.gd")
 const SandMaterial = preload("res://assets/materials/sand.tres")
 const GliderScene = preload("res://scenes/player/glider.tscn")
+const Density := preload("res://scripts/materials/texel_density.gd")
+const Visual := preload("res://scripts/world/outpost_visual.gd")
 
 
 func _init() -> void:
@@ -29,6 +31,7 @@ func _run() -> void:
 	tower.terrain_manager_path = tower.get_path_to(terrain)
 	tower.global_position = Vector3(250.0, 0.0, -180.0)
 	tower.snap_to_terrain()
+	_verify_ground_contact(tower, terrain)
 	_fail_unless(
 		absf(tower.global_position.x - 250.0) < 0.01
 		and absf(tower.global_position.z + 180.0) < 0.01,
@@ -64,6 +67,31 @@ func _run() -> void:
 		buried_core and buried_legs.size() == 4,
 		"All four legs and the center shaft should extend below the distant sand"
 	)
+	var fittings := tower.get_node("OutpostVisual/ServiceWorks") as MeshInstance3D
+	_fail_unless(fittings.mesh.get_surface_count() == 1, "Batch the tower fittings into one surface")
+	var radar := tower.get_node("OutpostVisual/Radar") as Node3D
+	var receiver := radar.get_node("Receiver") as MeshInstance3D
+	var silhouette := radar.get_node("Silhouette") as MeshInstance3D
+	var collider := tower.get_node("OutpostVisual/TowerCollision/Radar") as CollisionShape3D
+	_fail_unless(not radar.visible and collider.shape == null, "Regular relay should have no dish")
+	_fail_unless(
+		receiver.get_node(receiver.visibility_parent) == silhouette and silhouette.visibility_range_end == 0.0
+		and receiver.material_override == fittings.material_override
+		and silhouette.material_override == receiver.material_override,
+		"Radar needs the shared finish and an uninterrupted transition to its distant silhouette"
+	)
+	tower.tower_index = BonusTowerPlanner.index_for_level(4)
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == -1, "Bonus ID should show B+")
+	_fail_unless(radar.visible and collider.shape != null, "Bonus ID should enable the receiver")
+	tower.tower_index = 0
+	_fail_unless(not radar.visible and collider.shape == null, "Clearing the ID should remove the receiver")
+	tower.is_bonus = true
+	_verify_ground_contact(tower, terrain)
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == -1, "Bonus flag should show B+")
+	_fail_unless(radar.visible and collider.shape != null, "Bonus flag should enable the receiver")
+	tower.is_bonus = false
+	_fail_unless(fittings.get_instance_shader_parameter(&"relay_number") == 0, "Home should show 00")
+	_fail_unless(not radar.visible and collider.shape == null, "Home must not retain a bonus dish")
 	await _verify_tower_collision(tower)
 
 	# Drop live terrain before the 41-tower layout check. Chunk workers race the
@@ -140,6 +168,11 @@ func _run() -> void:
 		var west := node as UpgradeTower
 		if west == null or not is_instance_valid(west) or west.is_bonus:
 			continue
+		var works := west.get_node("OutpostVisual/ServiceWorks") as MeshInstance3D
+		_fail_unless(
+			works.get_instance_shader_parameter(&"relay_number") == west.tower_index,
+			"Painted number should match tower %d after spawning" % west.tower_index
+		)
 		if west.is_home:
 			_fail_unless(west.tower_index == 0, "Home tower index should be 0")
 			_fail_unless(not west.is_upgrade_stop(), "Home should not be an upgrade stop")
@@ -174,6 +207,37 @@ func _run() -> void:
 	quit(0)
 
 
+func _verify_ground_contact(tower: UpgradeTower, terrain: TerrainManager) -> void:
+	var visual := tower.get_node("OutpostVisual") as Visual
+	var centers := [Vector3.ZERO]
+	for i in 4:
+		centers.append(Vector3.BACK.rotated(Vector3.UP, Visual.LEG_ROTATION + i * PI / 2.0) * Visual.LEG_RADIUS)
+	for patch in visual.get_children():
+		if not patch is Decal:
+			continue
+		_fail_unless(patch.cull_mask == TerrainManager.GROUND_LIGHT_MASK and patch.distance_fade_enabled,
+				"Tower contacts must fade and only affect the ground")
+		_fail_unless(patch.texture_albedo.get_size().is_equal_approx(Vector2(patch.size.x, patch.size.z) * Density.WORLD),
+				"Tower contacts must match the sand texel grid")
+		for center: Vector3 in centers:
+			if center.is_equal_approx(patch.position):
+				centers.erase(center)
+				break
+	_fail_unless(centers.is_empty(), "Missing contact under the tower or a footplate")
+	var bank := visual.get_node("SandDrifts") as MeshInstance3D
+	_fail_unless(bank.mesh.get_surface_count() == 1 and bank.visibility_range_end <= 100.0
+			and bank.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			"Use a single close-range sand surface with no extra shadow pass")
+	var stations: PackedVector2Array = bank.mesh.get_meta(&"stations")
+	_fail_unless(stations.size() == Visual.STATION_GROUPS.size() * 4, "Invalid foundation sample count")
+	for i in stations.size():
+		var p := stations[i]
+		var heights: Vector4 = bank.get_instance_shader_parameter(Visual.STATION_GROUPS[i >> 2])
+		var ground := terrain.sample_height(bank.global_position.x + p.x, bank.global_position.z + p.y)
+		_fail_unless(absf(bank.global_position.y + heights[i % 4] - ground) < 0.001,
+				"Sand drift detached from the terrain after snapping")
+
+
 func _verify_tower_collision(tower: UpgradeTower) -> void:
 	# Without input the real glider can coast at a controlled speed and height.
 	var glider := GliderScene.instantiate() as GliderPlayer
@@ -198,6 +262,8 @@ func _verify_tower_collision(tower: UpgradeTower) -> void:
 	_fail_unless(nearest > 16.0 and nearest < 20.0, "Outer legs should block the glider")
 	nearest = await _coast_at_tower(glider, tower, Vector3(26, 50, 0), speed)
 	_fail_unless(nearest > 8.0 and nearest < 12.0, "Airborne gliders should hit the control room")
+	nearest = await _coast_at_tower(glider, tower, Vector3(29, 78, 0), speed)
+	_fail_unless(nearest > 20.0 and nearest < 23.0, "The cleared tower's radar rim should be solid")
 
 	glider.teleport_to(tower.global_position + approach + Vector3.BACK * 10.0, PlayerRig.SPAWN_YAW_WEST)
 	glider.linear_velocity = Vector3.LEFT * speed

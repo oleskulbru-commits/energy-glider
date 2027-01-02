@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3 uid="uid://cglider_hud001"]
+[gd_scene load_steps=9 format=3 uid="uid://cglider_hud001"]
 
 [ext_resource type="Script" path="res://scripts/ui/glider_hud.gd" id="1_hud"]
 [ext_resource type="Theme" path="res://themes/hud_theme.tres" id="2_theme"]
@@ -9,8 +9,6 @@
 [ext_resource type="Script" path="res://scripts/ui/flight_projection.gd" id="6_projection"]
 [ext_resource type="Script" path="res://scripts/ui/flight_readouts.gd" id="7_readouts"]
 [ext_resource type="Script" path="res://scripts/ui/bonus_tower_readout.gd" id="8_bonus"]
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_night"]
 
 [node name="GliderHUD" type="CanvasLayer"]
 layer = 10
@@ -79,40 +77,10 @@ max_value = 5000.0
 show_percentage = false
 value = 5000.0
 
-[node name="BottomLeft" type="MarginContainer" parent="."]
-anchors_preset = 2
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_top = -135.0
-offset_right = 280.0
-grow_vertical = 0
-theme_override_constants/margin_left = 24
-theme_override_constants/margin_bottom = 24
-
-[node name="BottomLeftVBox" type="VBoxContainer" parent="BottomLeft"]
-theme_override_constants/separation = 8
-
-[node name="AimChip" type="PanelContainer" parent="BottomLeft/BottomLeftVBox"]
+[node name="AimChip" type="Control" parent="FlightReadouts"]
 unique_name_in_owner = true
+visible = false
 mouse_filter = 2
-theme_type_variation = &"HudPanel"
-
-[node name="AimRow" type="HBoxContainer" parent="BottomLeft/BottomLeftVBox/AimChip"]
-theme_override_constants/separation = 8
-mouse_filter = 2
-
-[node name="AimLabel" type="Label" parent="BottomLeft/BottomLeftVBox/AimChip/AimRow"]
-unique_name_in_owner = true
-theme_type_variation = &"HudLabel"
-text = "Aim"
-vertical_alignment = 1
-
-[node name="AimHint" type="Label" parent="BottomLeft/BottomLeftVBox/AimChip/AimRow"]
-unique_name_in_owner = true
-theme_type_variation = &"HudMuted"
-theme_override_font_sizes/font_size = 12
-text = "Hold right-click"
-vertical_alignment = 1
 
 [node name="FailFade" type="ColorRect" parent="."]
 unique_name_in_owner = true
@@ -270,23 +238,14 @@ visible = false
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -280.0
-offset_top = 96.0
-offset_right = 280.0
-offset_bottom = 168.0
 grow_horizontal = 2
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StyleBoxEmpty_night")
 
 [node name="NightWarningLabel" type="Label" parent="NightWarningPanel"]
 unique_name_in_owner = true
 theme_type_variation = &"HudLabel"
-theme_override_colors/font_color = Color(0.88, 0.84, 0.72, 0.92)
-theme_override_font_sizes/font_size = 16
-text = "Night has arrived. Get to an upgrade tower or face the darkness."
 horizontal_alignment = 1
 vertical_alignment = 1
-autowrap_mode = 2
 
 [node name="SafeChip" type="PanelContainer" parent="."]
 unique_name_in_owner = true

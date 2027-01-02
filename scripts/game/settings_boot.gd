@@ -6,6 +6,12 @@ const GameSettingsScript := preload("res://scripts/game/game_settings.gd")
 var _filter := ColorRect.new()
 
 
+func _enter_tree() -> void:
+	# Opt in on the glider only. Keep the HUD, streamed world and combat
+	# effects on their existing update paths.
+	get_tree().root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+
 func _ready() -> void:
 	GameSettingsScript.apply()
 	GameSettingsScript.load_preferences()
@@ -22,6 +28,10 @@ func _ready() -> void:
 
 
 func apply_preferences() -> void:
+	# Both the title and the staged game use the same directional shadow filter.
+	var native := GameSettingsScript.render_quality() >= GameSettingsScript.NATIVE_UNFILTERED
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+			RenderingServer.SHADOW_QUALITY_SOFT_HIGH if native else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	RenderingServer.global_shader_parameter_set("still_menus", GameSettingsScript.preferences.get("reduced", false))
 	var mode: int = GameSettingsScript.preferences.get("filter",0)
 	_filter.visible = mode > 0

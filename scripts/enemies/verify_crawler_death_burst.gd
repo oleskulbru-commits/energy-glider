@@ -2,6 +2,7 @@ extends SceneTree
 
 const RunRandom := preload("res://scripts/game/run_random.gd")
 const CrawlerDeathBurstScript := preload("res://scripts/enemies/crawler_death_burst.gd")
+const ShardBlood := preload("res://scripts/vfx/shard_blood.gd")
 const CRAWLER := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
 const LEAPER := preload("res://scenes/enemies/leaper_pill.tscn")
 const CHARGER := preload("res://scenes/enemies/crawler/charger_pill.tscn")
@@ -104,9 +105,102 @@ func _run() -> void:
 	current_scene = null
 	world.free()
 	dune.free()
+	await _verify_flying_shards()
 	if not _failed:
 		print("Crawler death burst verified with %d rigid bodies and all weapon families." % bodies)
 	quit(int(_failed))
+
+
+func _verify_flying_shards() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var budget := DebrisBudget.new()
+	world.add_child(budget)
+	var slope := StaticBody3D.new()
+	slope.rotation_degrees.z = -3.0
+	var floor_shape := CollisionShape3D.new()
+	floor_shape.shape = WorldBoundaryShape3D.new()
+	slope.add_child(floor_shape)
+	world.add_child(slope)
+	await physics_frame
+	await process_frame
+
+	# A torso, two long legs touching the slope at launch, and one dry chip.
+	# The rifle has no landing dust, so blood must detect contact on its own.
+	RunRandom.reseed(32)
+	var scale := CrawlerScaleUtil.death_burst_scale()
+	CrawlerDeathBurstScript.spawn(self, Transform3D.IDENTITY, Vector3.LEFT * 2.0,
+			scale, null, UpgradeCatalog.FAMILY_RIFLE)
+	var sprays: Array[ShardBlood] = []
+	for effect in world.get_children():
+		if effect is ShardBlood:
+			sprays.append(effect)
+	_fail_unless(sprays.size() == 3 and budget.shard_blood.active == 3, "Wrong bleeding pieces")
+	await create_timer(0.24, false, true).timeout
+	for spray in sprays:
+		_fail_unless(not spray._mark.visible and spray._count >= 10 and spray._count < ShardBlood.CAPACITY,
+				"Expected a continuous trail after lift-off")
+		if DisplayServer.get_name() != "headless":
+			var batch := spray.multimesh
+			var first := batch.get_instance_transform(0).origin
+			var last := batch.get_instance_transform(spray._count - 1).origin
+			_fail_unless(first.distance_to(last) > 0.4, "Trail should stay behind the moving limb")
+			_fail_unless(batch.get_instance_color(0).r > batch.get_instance_color(spray._count - 1).r,
+					"Trail should taper as the limb tumbles")
+			var end := Vector3.ZERO
+			for i in spray._count:
+				var data := batch.get_instance_custom_data(i)
+				var half_step := Vector3(data.r, data.g, data.b) * 0.5
+				var center := batch.get_instance_transform(i).origin
+				_fail_unless(batch.get_instance_color(i).g > 0.0, "Airborne link marked as impact spray")
+				_fail_unless(i == 0 or end.distance_to(center - half_step) < 0.002, "Gap between trail links")
+				end = center + half_step
+			_fail_unless((end + spray.global_position).distance_to(spray._previous) < 0.002,
+					"Newest link missed the torn end")
+
+	var counts := {}
+	for tick in ceili(1.12 * Engine.physics_ticks_per_second):
+		await physics_frame
+		for spray in sprays:
+			if not spray._mark.visible:
+				counts[spray] = spray._count
+	var landings: Array[Vector3] = []
+	for spray in sprays:
+		var mark := spray._mark
+		var point := mark.global_position
+		landings.append(point)
+		_fail_unless(mark.visible and point.x > 3.0 and mark.size.x < 1.5,
+				"Missing small splatter at the end of the flight")
+		_fail_unless(absf(slope.to_local(point).y) < 0.04 and mark.global_basis.y.dot(slope.global_basis.y) > 0.99,
+				"Splatter should follow the actual ground contact")
+		_fail_unless(counts[spray] > ShardBlood.CAPACITY and spray.multimesh.instance_count == ShardBlood.CAPACITY,
+				"Long trails should reuse a bounded batch")
+		_fail_unless(spray._count == counts[spray] + ShardBlood.SPLASH_DROPS,
+				"Expected exactly one impact spray after the trail stopped")
+	await create_timer(0.38, false, true).timeout
+	for i in sprays.size():
+		_fail_unless(sprays[i]._mark.global_position == landings[i] and sprays[i].multimesh.visible_instance_count == 0,
+				"A bounce should not move the stain or restart droplets")
+	await create_timer(1.5, false, true).timeout
+	_fail_unless(budget.shard_blood.active == 0, "Shard blood did not retire")
+
+	# Reuse one effect under pressure, then remove the piece in mid-air.
+	budget.shard_blood.limit = 1
+	RunRandom.reseed(32)
+	CrawlerDeathBurstScript.spawn(self, Transform3D(Basis.IDENTITY, Vector3.UP * 20.0),
+			Vector3.LEFT, scale * ChargerPill.CRAWLER_VISUAL_SCALE_MULT)
+	_fail_unless(budget.shard_blood.active == 1 and budget.goo.active == 1 and budget.active_count() == 4,
+			"Spray cap should preserve all bodies and the primary kill spray")
+	for spray in sprays:
+		if spray.visible:
+			_fail_unless(not spray._mark.visible and spray._count == 0 and spray._size > 1.0,
+					"Reused charger spray kept the crawler's state")
+			spray._body.queue_free()
+	await create_timer(0.45, false, true).timeout
+	_fail_unless(budget.shard_blood.active == 0, "Lost limb left an active effect or a false splatter")
+	current_scene = null
+	world.free()
 
 
 func _verify_scaled_sprays(world: Node3D, dune: Dune, target: Node3D, budget: DebrisBudget) -> void:

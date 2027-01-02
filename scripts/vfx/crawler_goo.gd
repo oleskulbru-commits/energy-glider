@@ -21,7 +21,7 @@ static var _hit_batch: MultiMesh
 static var _stains: Dictionary[int, Texture2D] = {}
 
 var _drops := MultiMeshInstance3D.new()
-var _mark := Decal.new()
+var _mark := make_stain()
 var _pool: DebrisBudget.EffectPool
 var _time := 0.0
 var _diameter := 0.0
@@ -39,7 +39,22 @@ static func warmup() -> void:
 	_hit_batch = _make_batch(drop, true)
 
 
-static func _stain_for(diameter_m: float) -> Texture2D:
+static func drop_mesh() -> Mesh:
+	warmup()
+	return _batch.mesh
+
+
+static func make_stain() -> Decal:
+	var mark := Decal.new()
+	mark.normal_fade = 0.8
+	mark.albedo_mix = VfxIntensity.RESIDUAL
+	mark.distance_fade_enabled = true
+	mark.distance_fade_begin = 28.0
+	mark.distance_fade_length = 12.0
+	return mark
+
+
+static func stain_for(diameter_m: float) -> Texture2D:
 	# Cache one mask per full spread. Growing the decal only scales its box.
 	var pixels := VfxPixels.soft_size(Vector2.ONE * diameter_m).x
 	if not _stains.has(pixels):
@@ -176,11 +191,6 @@ func _ready() -> void:
 	_drops.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_drops.visibility_range_end = 64.0
 	add_child(_drops)
-	_mark.normal_fade = 0.8
-	_mark.albedo_mix = VfxIntensity.RESIDUAL
-	_mark.distance_fade_enabled = true
-	_mark.distance_fade_begin = 28.0
-	_mark.distance_fade_length = 12.0
 	add_child(_mark)
 
 
@@ -197,7 +207,7 @@ func _begin(size: float, variation: float, hit_only := false, airborne := false,
 	_drops.set_instance_shader_parameter(&"seconds", 0.0)
 	if _mark.visible:
 		_diameter = STAIN_DIAMETER_M * size
-		_mark.texture_albedo = _stain_for(_diameter)
+		_mark.texture_albedo = stain_for(_diameter)
 		_mark.position = Vector3(0.0, -0.045, -0.27 * size)
 		_mark.rotation.y = variation * TAU
 		_mark.size = Vector3(0.4, 0.34, 0.4)

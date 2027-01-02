@@ -1,0 +1,66 @@
+[gd_scene format=3 uid="uid://bvfnuju6q58y7"]
+
+[ext_resource type="PackedScene" path="res://scenes/test/fractured_wasteland_test.tscn" id="1_course"]
+[ext_resource type="Script" uid="uid://ckv3ayxn80t0a" path="res://scripts/test/procedural_fractured_test.gd" id="2_test"]
+[ext_resource type="Script" uid="uid://dwtca7645tunh" path="res://scripts/test/procedural_fractured_terrain.gd" id="3_terrain"]
+[ext_resource type="Script" uid="uid://b7tchjl2etth6" path="res://scripts/test/fractured_combat.gd" id="4_combat"]
+[ext_resource type="Script" uid="uid://dmcb4pm1f6xqy" path="res://scripts/game/run_upgrade_state.gd" id="5_upgrades"]
+[ext_resource type="Script" uid="uid://sim1sarga2qc" path="res://scripts/game/debris_budget.gd" id="6_debris"]
+
+[node name="ProceduralFracturedWastelandTest" unique_id=748651372 instance=ExtResource("1_course")]
+
+[node name="Course" parent="SubViewport" parent_id_path=PackedInt32Array(1127442859) index="0" unique_id=499276348]
+script = ExtResource("2_test")
+
+[node name="TerrainManager" parent="SubViewport/Course" index="3" unique_id=762182763]
+script = ExtResource("3_terrain")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(1433227719) index="0" unique_id=1483107723]
+tilted_plates = false
+
+[node name="HUD" parent="SubViewport/Course" index="8" unique_id=31640254]
+layer = 12
+
+[node name="Info" parent="SubViewport/Course/HUD" index="0" unique_id=1136759333]
+offset_right = 674.0
+
+[node name="Retry" parent="SubViewport/Course/HUD/Fall/Message" parent_id_path=PackedInt32Array(693345901) index="1" unique_id=1759445811]
+text = "4/5  Routes     6  Midpoint     7/8/9/0  Ramps     R  Restart"
+
+[node name="CombatStatus" type="PanelContainer" parent="SubViewport/Course/HUD" index="3" unique_id=943511712]
+visible = false
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -398.0
+offset_top = 24.0
+offset_right = -28.0
+offset_bottom = 100.0
+grow_horizontal = 0
+mouse_filter = 2
+
+[node name="Rows" type="VBoxContainer" parent="SubViewport/Course/HUD/CombatStatus" index="0" unique_id=1713164185]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="SubViewport/Course/HUD/CombatStatus/Rows" index="0" unique_id=1828173506]
+layout_mode = 2
+horizontal_alignment = 2
+
+[node name="Loadout" type="Label" parent="SubViewport/Course/HUD/CombatStatus/Rows" index="1" unique_id=375715777]
+layout_mode = 2
+horizontal_alignment = 2
+
+[node name="Hint" type="Label" parent="SubViewport/Course/HUD/CombatStatus/Rows" index="2" unique_id=2031872741]
+layout_mode = 2
+horizontal_alignment = 2
+
+[node name="Combat" type="Node3D" parent="SubViewport/Course" index="10" unique_id=929945740]
+script = ExtResource("4_combat")
+player_rig_path = NodePath("../PlayerRig")
+terrain_manager_path = NodePath("../TerrainManager")
+
+[node name="RunUpgradeState" type="Node" parent="SubViewport/Course/Combat" index="0" unique_id=569938039]
+script = ExtResource("5_upgrades")
+
+[node name="DebrisBudget" type="Node" parent="SubViewport/Course/Combat" index="1" unique_id=1466302093]
+script = ExtResource("6_debris")

@@ -16,6 +16,28 @@ static func instrument(canvas: CanvasItem, at: Vector2, value: String, px: int, 
 			TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 2.0)
 
 
+## Reserve 100% for the actual handoff from boost to battery, or the end of charging.
+static func energy_percent(ratio: float) -> int:
+	return 100 if ratio >= 1.0 else mini(roundi(ratio * 100.0), 99)
+
+
+## Keep both plus-marked cells independent of the cached HUD lettering.
+static func charging_battery(color: Color) -> Node2D:
+	var icon := Node2D.new()
+	icon.hide()
+	icon.draw.connect(_draw_charging_battery.bind(icon, color))
+	return icon
+
+
+static func _draw_charging_battery(canvas: CanvasItem, color: Color) -> void:
+	var cell := Rect2(-12, -8, 21, 16)
+	canvas.draw_rect(cell, Color("091426a0"))
+	canvas.draw_rect(cell, color, false, 2.0, true)
+	canvas.draw_rect(Rect2(11, -3, 3, 6), color)
+	canvas.draw_rect(Rect2(-6, -1.25, 9, 2.5), color)
+	canvas.draw_rect(Rect2(-2.75, -4.5, 2.5, 9), color)
+
+
 static func plate(accent: Color, x := 16, y := 9) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color("09142698")
@@ -60,7 +82,7 @@ static func apply(hud: CanvasLayer) -> void:
 		if not accents.has(String(panel.name)):
 			continue
 		var accent: Color = accents[String(panel.name)]
-		var box := plate(accent)
+		var box := plate(accent, 12, 5) if panel.name == &"NightWarningPanel" else plate(accent)
 		box.border_width_left = 1
 		panel.add_theme_stylebox_override("panel", box)
 
@@ -74,7 +96,7 @@ static func apply(hud: CanvasLayer) -> void:
 			"OutpostTitle":
 				lettering(label, 18, GOLD)
 				label.draw.connect(draw_rule.bind(label))
-			"AimLabel", "SailLabel":
+			"SailLabel":
 				lettering(label, 18, ICE)
 			"EonTrackerLabel", "BossHealthLabel":
 				lettering(label, 21, WHITE)
@@ -93,5 +115,3 @@ static func apply(hud: CanvasLayer) -> void:
 			if part == "background":
 				strip.bg_color = Color("30435a")
 			bar.add_theme_stylebox_override(part, strip)
-
-	hud.get_node("BottomLeft").offset_right = 270

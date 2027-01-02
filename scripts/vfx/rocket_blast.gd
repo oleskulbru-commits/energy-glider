@@ -19,6 +19,8 @@ const BILLOWS := 14
 const DRONE_IMPACT_SCALE := 2.52
 const DRONE_DEATH_SCALE := 0.63
 const DRONE_PLUMES := &"drone_impact_plumes"
+const IMPACT_WAVES := &"rocket_impact_waves"
+const SHARE_WAVE_SEC := 0.26
 const PLAYER_RESERVE := 8
 
 static var _flash_mesh: QuadMesh
@@ -35,6 +37,7 @@ var _wind: WindField
 var _drift := Vector2.ZERO
 var _age := 0.0
 var _launch := false
+var _wave_radius := 0.0
 
 
 static func explosion_preset(
@@ -50,6 +53,9 @@ static func explosion_preset(
 	preset.material.set_shader_parameter(&"fire_only", true)
 	# Frame 16 is the first fully cold frame of aerial_explode_2.
 	preset.frame_count = 16
+	# Only this short sequence stays within the central 60% of the quad.
+	if source == AerialExplosionVfx.DefaultPresetResource or source == AerialExplosionVfx.DronePresetResource:
+		preset.material.set_shader_parameter(&"visible_span", 0.60)
 	preset.fps = 31.0
 	preset.smoke_mix = 0.0
 	preset.light_color = Color(1.0, 0.47, 0.18)
@@ -189,7 +195,31 @@ func _place_wave(point: Vector3, terrain: TerrainManager, phase: float) -> void:
 		return
 	var strength := 1.0 - smoothstep(1.2, LIFT_CLEARANCE, clearance)
 	var radius := (2.3 if _launch else SandWave.IMPACT_RADIUS) * scale.x * lerpf(0.62, 1.0, strength)
-	_sand.play(Vector3(point.x, y, point.z), terrain, radius, phase, strength, _launch)
+	var ground := Vector3(point.x, y, point.z)
+	if not _launch:
+		# Share just the ground ring before sampling its 32 spokes. Each
+		# impact still gets its own flash, fragments and rising smoke.
+		if _shares_wave(ground, radius):
+			return
+		_wave_radius = radius
+		add_to_group(IMPACT_WAVES)
+	_sand.set_instance_shader_parameter(&"impact", not _launch)
+	_sand.play(ground, terrain, radius, phase, strength, _launch)
+
+
+func _shares_wave(ground: Vector3, radius: float) -> bool:
+	for other: RocketBlast in get_tree().get_nodes_in_group(IMPACT_WAVES):
+		# Keep player and drone hits distinct. A weak airburst or a wave
+		# below a ledge should never swallow a full ground strike.
+		if other._age >= SHARE_WAVE_SEC or not is_equal_approx(other.scale.x, scale.x):
+			continue
+		if other._wave_radius < radius * 0.9 or other.get_world_3d() != get_world_3d():
+			continue
+		var delta := other._sand.global_position - ground
+		var reach := minf(radius, other._wave_radius) * 0.55
+		if absf(delta.y) < reach * 0.4 and delta.length_squared() < reach * reach:
+			return true
+	return false
 
 
 func _update_parts() -> void:
@@ -198,6 +228,8 @@ func _update_parts() -> void:
 		_flash.visible = _age < (0.12 if _launch else 0.38)
 	if _sand.visible:
 		_sand.set_age(_age)
+		if not _sand.visible and not _launch:
+			remove_from_group(IMPACT_WAVES)
 	if _debris.visible:
 		_debris.set_instance_shader_parameter(&"seconds", _age)
 		_debris.visible = _age < DEBRIS_SEC

@@ -14,9 +14,13 @@ static var _journey_m: float = 0.0
 static var _run_lock := Mutex.new()
 
 
-static func roll_world_seed() -> int:
+static func roll_world_seed(previous := -1) -> int:
 	# Terrain and tower offers should be independent of the previous run's effects.
-	return RandomNumberGenerator.new().randi()
+	var rng := RandomNumberGenerator.new()
+	var next := rng.randi()
+	while next == previous or next == _seed:
+		next = rng.randi()
+	return next
 
 
 static func ensure(world_seed: int) -> void:

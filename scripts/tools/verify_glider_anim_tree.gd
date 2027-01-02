@@ -43,21 +43,38 @@ func _initialize() -> void:
 		return
 	for i in body.get_transition_count():
 		var source := body.get_transition_from(i)
-		if body.get_transition_to(i) != &"jump" or source == &"jump_charge":
-			continue
+		var target := body.get_transition_to(i)
 		var transition := body.get_transition(i)
+		var expected := 0.0
+		if target == &"glide":
+			expected = GliderAnimController.glide_entry_xfade(source)
+		elif target == &"landing":
+			expected = GliderAnimController.TOUCHDOWN_XFADE
+		elif source == &"landing" and target == &"locomotion":
+			expected = GliderAnimController.LANDING_LOCO_XFADE
+		elif source in [&"jump", &"glide"] and target in [&"locomotion", &"grounded"]:
+			expected = GliderAnimController.ROOT_GROUND_XFADE
+		if expected > 0.0 and (transition.xfade_time < 0.3 or not is_equal_approx(transition.xfade_time, expected)):
+			push_error("Expected a %.2f s blend from %s to %s" % [expected, source, target])
+			quit(1)
+			return
+		if target != &"jump" or source == &"jump_charge":
+			continue
 		var curve := transition.xfade_curve
-		# The old curve reached 92% in 12 ms despite having a 100 ms duration.
-		if not is_equal_approx(transition.xfade_time, 0.1) or (
+		# A long blend can still snap if its curve spends most of the time at full weight.
+		if not is_equal_approx(transition.xfade_time, GliderAnimController.JUMP_TAKEOFF_XFADE) or (
 			curve != null and (curve.sample_baked(0.25) > 0.35 or curve.sample_baked(0.75) < 0.65)
 		):
-			push_error("Expected a smooth 100 ms takeoff blend from %s" % source)
+			push_error("Expected a smooth takeoff blend from %s" % source)
 			quit(1)
 			return
 
 	var controller := skin.get_node("GliderAnimController") as GliderAnimController
 	var hero := skin.get_node("Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
-	var error := _verify_body_poses(tree, controller, hero)
+	var player := tree.get_node(tree.anim_player) as AnimationPlayer
+	var error := _verify_jump(player.get_animation(&"Eve_Jump"))
+	if error.is_empty():
+		error = _verify_body_poses(tree, controller, hero)
 	Input.action_release("move_forward")
 	if not error.is_empty():
 		push_error(error)
@@ -66,6 +83,31 @@ func _initialize() -> void:
 
 	print("verify_glider_anim_tree: OK")
 	quit(0)
+
+
+func _verify_jump(jump: Animation) -> String:
+	var board := ^"GliderRoot/GliderBoard"
+	var rotation := jump.find_track(board, Animation.TYPE_ROTATION_3D)
+	var deck := jump.find_track(board, Animation.TYPE_POSITION_3D)
+	var hips := jump.find_track(^"GliderRoot/Hero_Rig/Skeleton3D:mixamorig_Hips", Animation.TYPE_POSITION_3D)
+	if rotation < 0 or deck < 0 or hips < 0:
+		return "Missing jump pose tracks"
+	# Check the interpolated arc too. A re-export can restore the old hard bank.
+	var peak_pitch := 0.0
+	for frame in 41:
+		var angles := jump.rotation_track_interpolate(rotation, jump.length * frame / 40.0).get_euler()
+		peak_pitch = maxf(peak_pitch, -angles.x)
+		if absf(angles.z) > deg_to_rad(25.0) or absf(angles.y) > deg_to_rad(12.0):
+			return "Jump should keep the board pointed along the flight path"
+	if peak_pitch < deg_to_rad(12.0):
+		return "The nose should lead the jump"
+	var push := jump.length * 0.4
+	var tuck := jump.length * 0.7
+	var extension := jump.position_track_interpolate(hips, push).y - jump.position_track_interpolate(deck, push).y
+	var tucked := jump.position_track_interpolate(hips, tuck).y - jump.position_track_interpolate(deck, tuck).y
+	if extension - tucked < 0.10:
+		return "The rider should push off, then draw the board up under bent knees"
+	return ""
 
 
 func _verify_body_poses(tree: AnimationTree, controller: GliderAnimController, hero: Skeleton3D) -> String:

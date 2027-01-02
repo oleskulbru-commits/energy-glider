@@ -41,6 +41,7 @@ func _run() -> void:
 	host.free()
 	if DisplayServer.get_name() != "headless":
 		await _check_rendered_light(ember, hit)
+		await _check_tracer_fog()
 	if not _failed:
 		print("VFX intensity verification passed.")
 	quit(int(_failed))
@@ -59,8 +60,13 @@ func _check_exhaust() -> void:
 		"Hover changed the shared material")
 	_check(is_equal_approx(cruise.get_cylinder_base_albedo_alpha(), Gain.TRAIL),
 		"Cruise should leave room for boost")
-	_check(is_equal_approx(boost.get_cylinder_base_albedo_alpha(), Gain.BOOST_EXHAUST),
-		"Boost should compensate for nozzle overlap once")
+	boost.debug_simulate_boost_only()
+	boost._process(boost.fade_in_duration)
+	var drive: Vector4 = boost.get_material_override().get_shader_parameter(&"drive")
+	_check(is_equal_approx(drive.z, Gain.BOOST_EXHAUST), "Boost should reach its calibrated peak")
+	boost.set_boost_intensity(0.5)
+	drive = boost.get_material_override().get_shader_parameter(&"drive")
+	_check(is_equal_approx(drive.z, Gain.BOOST_EXHAUST * 0.5), "Boost intensity should apply once")
 	skin.free()
 
 
@@ -124,3 +130,61 @@ func _sample(viewport: SubViewport) -> float:
 	await RenderingServer.frame_post_draw
 	var color := viewport.get_texture().get_image().get_pixel(32, 32).srgb_to_linear()
 	return (color.r + color.g + color.b) / 3.0
+
+
+func _check_tracer_fog() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(321, 161)
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var camera := Camera3D.new()
+	camera.fov = 53.130102 # The visible height equals the distance to the camera.
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	env.fog_enabled = true
+	env.fog_sky_affect = 0.0
+	env.fog_light_color = Color.WHITE
+	env.fog_density = 0.006
+	camera.environment = env
+	viewport.add_child(camera)
+
+	# Draw the actual bullet mesh without running its movement or collision logic.
+	var bullet := preload("res://scenes/weapons/rifle_bullet.tscn").instantiate()
+	var tracer := MeshInstance3D.new()
+	tracer.mesh = (bullet.get_node("Visual") as MeshInstance3D).mesh
+	bullet.free()
+	tracer.position = Vector3(0, 2.5, -10)
+	viewport.add_child(tracer)
+	tracer.set_instance_shader_parameter(&"tail_world", Vector3(-1.6, 2.5, -10))
+	var optics := preload("res://scripts/vfx/drone_laser_optics.gd").new()
+	viewport.add_child(optics)
+	optics.set_process(false)
+	optics._build_visuals()
+	optics._lens.hide()
+	optics.position = Vector3(-6, -2.5, -10)
+	optics._aim_point = Vector3(6, -2.5, -10)
+	optics._beam(0.30, 0.0)
+	await RenderingServer.frame_post_draw
+	var frame := viewport.get_texture().get_image()
+	var background := frame.get_pixel(16, 80)
+	_check(background.r < 0.05, "The fog test needs a dark background to reveal stray light")
+	# Sample inside each quad, away from its luminous center line.
+	_check(frame.get_pixel(159, 40).r > 0.6, "The rifle glint disappeared in fog")
+	_check(frame.get_pixel(146, 47) == background, "Fog revealed the tracer rectangle")
+	_check(frame.get_pixel(160, 120).r > 0.5, "The aiming laser needs a core without blowing sand")
+	_check(frame.get_pixel(160, 127) == background, "Fog revealed the sight rectangle")
+
+	env.background_color = Color.WHITE
+	optics.position = Vector3(-60, 0, -120)
+	optics._aim_point = Vector3(60, 0, -120)
+	optics._beam(0.30, 0.0)
+	# Let the new background reach the render thread before reading it back.
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	frame = viewport.get_texture().get_image()
+	_check(frame.get_pixel(16, 80).g > 0.9, "The sky test needs a bright background")
+	var core := frame.get_pixel(160, 80)
+	_check(core.r > core.g + 0.3, "The distant aiming laser washed out against bright sky")
+	viewport.queue_free()

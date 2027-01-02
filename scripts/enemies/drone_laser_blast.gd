@@ -73,12 +73,12 @@ static func _spawn(tree: SceneTree) -> DroneLaserBlast:
 	return blast
 
 
-static func apply_damage(tree: SceneTree, amount: int, target: Node3D = null) -> void:
+static func apply_damage(tree: SceneTree, amount: int, target: Node3D = null, hit_direction := Vector3.ZERO) -> void:
 	if amount <= 0 or tree == null:
 		return
 	var health := find_player_health(tree, target)
 	if health != null and health.has_method("take_damage"):
-		health.take_damage(amount)
+		health.take_damage(amount, hit_direction)
 
 
 static func find_player_health(tree: SceneTree, target: Node3D = null) -> Node:
@@ -267,7 +267,9 @@ func _trigger_impact() -> void:
 	if tree != null and not _air_mode:
 		_spawn_impact_fire(tree)
 	if not _air_mode and tree != null and _target != null and is_instance_valid(_target):
-		apply_damage(tree, _damage, _target)
+		# The pulse has already snapped to the target. Its forward axis still
+		# carries the direction of the last segment of flight.
+		apply_damage(tree, _damage, _target, -global_basis.z)
 	if _light != null:
 		_light.light_color = Color(1.0, 0.24, 0.075)
 		_light.omni_range = 8.0

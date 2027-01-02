@@ -1,6 +1,7 @@
 extends SceneTree
 
 const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
+const Density := preload("res://scripts/materials/texel_density.gd")
 const Preset = SandParticleVfx.BurstPreset
 const GliderScene := preload("res://scenes/player/glider.tscn")
 
@@ -37,12 +38,17 @@ func _run() -> void:
 		SandParticleVfxScript.configure_gpu_burst(burst)
 		_fail_unless((burst.draw_pass_1 as QuadMesh).material == material,
 			"%s should share the sand material" % burst_root.name)
+		_fail_unless(not burst.get_instance_shader_parameter(&"expanding_wake"),
+			"%s should keep its authored puff mask" % burst_root.name)
 		_fail_unless(burst.process_material == simulation and burst.amount == count and burst.lifetime == lifetime,
 			"%s should preserve the authored particles" % burst_root.name)
 		burst_root.queue_free()
 
 	var glider := GliderScene.instantiate() as GliderPlayer
 	glider.freeze = true
+	# Drawing the rider in this short test can stall renderer shutdown.
+	# All three dust emitters are outside the Visual subtree.
+	glider.get_node("Visual").hide()
 	var controls := GliderInput.new()
 	controls.name = "GliderInput"
 	glider.add_child(controls)
@@ -69,6 +75,9 @@ func _run() -> void:
 		var quad := emitter.draw_pass_1 as QuadMesh
 		_fail_unless(quad != null, "%s should use a QuadMesh draw pass" % label)
 		_fail_unless(quad.material == material, "%s should use the shared sand material" % label)
+		var expands: bool = emitter.get_instance_shader_parameter(&"expanding_wake") == true
+		_fail_unless(expands == (emitter == wake),
+			"Only the lingering glider wake should change its outline as it grows")
 	_fail_unless(
 		impact.process_material is ParticleProcessMaterial,
 		"ImpactDust should use ParticleProcessMaterial"
@@ -289,6 +298,24 @@ func _verify_particle_alpha() -> void:
 	_fail_unless(walking.get_pixel(320, 64).r < charging.get_pixel(320, 64).r
 			and absf(walking.get_pixel(192, 64).r - charging.get_pixel(192, 64).r) < 0.005,
 			"Changing a charger to walking density should dim only its own spray")
+	# An empty 64px mask isolates the procedural part of the wake. Small
+	# puffs should still depend entirely on the mask, even with the flag on.
+	var probe := puffs[2]
+	var quad := probe.draw_pass_1 as QuadMesh
+	var material := quad.material.duplicate() as ShaderMaterial
+	var blank := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	material.set_shader_parameter(&"puff", ImageTexture.create_from_image(blank))
+	quad.material = material
+	probe.set_instance_shader_parameter(&"expanding_wake", true)
+	var previous := 0.0
+	for width in [1.0, 2.0, 4.0]:
+		quad.size = Vector2.ONE * width
+		for frame in 3:
+			await RenderingServer.frame_post_draw
+		var value := viewport.get_texture().get_image().get_pixel(320, 64).r
+		_fail_unless(value < 0.01 if width == 1.0 else value > previous,
+				"Wake mask should blend in as the puff outgrows its texture at %s m" % width)
+		previous = value
 	viewport.queue_free()
 
 
@@ -296,7 +323,8 @@ func _verify_sand_spacing() -> void:
 	# Draw a ramp through the production sampling function. A laser cloud
 	# eight times as wide as a glider puff should resolve eight times as many steps.
 	var viewport := SubViewport.new()
-	viewport.size = Vector2i(512, 32)
+	# Resolve both partial edge cells even for a 4 m cloud at rider density.
+	viewport.size = Vector2i(1024, 64)
 	viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
@@ -317,22 +345,29 @@ render_mode unshaded;
 uniform float width_m;
 void fragment() {
 	// Repeat the ramp to keep adjacent steps distinct in an 8-bit capture.
-	ALBEDO = vec3(fract(sand_particle_uv(UV, vec2(width_m)).x * 4.0));
+	ALBEDO = vec3(fract(sand_particle_uv(UV, vec2(width_m)).x * 8.0));
 }
 """
 	quad.material_override = material
 	viewport.add_child(quad)
+	await _measure_sand_grid(viewport, material, 48.0)
+	material.set_shader_parameter(&"close_up_texels_per_m", Density.CHARACTER)
+	await _measure_sand_grid(viewport, material, Density.CHARACTER)
+	viewport.queue_free()
+
+
+func _measure_sand_grid(viewport: SubViewport, material: ShaderMaterial, density: float) -> void:
 	for width in [0.5, 1.0, 2.0, 4.0]:
 		material.set_shader_parameter(&"width_m", width)
 		await RenderingServer.frame_post_draw
 		var image := viewport.get_texture().get_image()
 		var steps := 0
 		for x in range(1, image.get_width()):
-			if absf(image.get_pixel(x, 16).r - image.get_pixel(x - 1, 16).r) > 0.004:
+			if absf(image.get_pixel(x, 32).r - image.get_pixel(x - 1, 32).r) > 0.004:
 				steps += 1
-		print("Sand grid at %s m measured %d steps" % [width, steps])
-		_fail_unless(absf(steps - width * 48.0) <= 1.0, "Sand pixel size changed on a %s m particle" % width)
-	viewport.queue_free()
+		print("Sand grid at %s texels/m over %s m measured %d steps" % [density, width, steps])
+		_fail_unless(absf(steps - width * density) <= 1.0,
+				"Sand grid deviated from %s texels/m on a %s m particle" % [density, width])
 
 
 func _assert_flame_material(material: ShaderMaterial, texture_name: String) -> void:

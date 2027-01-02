@@ -1,20 +1,25 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" uid="uid://ceqhf3n5dule0" path="res://scripts/terrain/terrain_manager.gd" id="1_terrain"]
+[ext_resource type="Script" path="res://scripts/terrain/campaign_terrain.gd" id="1_terrain"]
+[ext_resource type="Script" path="res://scripts/player/campaign_glider.gd" id="glider_biomes"]
+[ext_resource type="Script" path="res://scripts/world/campaign_biome_effects.gd" id="biome_effects"]
+[ext_resource type="Script" path="res://scripts/test/campaign_preview.gd" id="biome_preview"]
+[ext_resource type="Resource" path="res://resources/campaign_biomes.tres" id="1_biomes"]
 [ext_resource type="Material" uid="uid://suwp2571pfe0" path="res://assets/materials/sand.tres" id="2_sand"]
 [ext_resource type="PackedScene" uid="uid://cplayerrig001" path="res://scenes/player/player_rig.tscn" id="3_player_rig"]
 [ext_resource type="Environment" uid="uid://c16k12ob5acay" path="res://assets/environment/game_world_env.tres" id="19_env"]
 [ext_resource type="Script" uid="uid://dq2xgav7i0f6q" path="res://scripts/game/run_score.gd" id="5_run_score"]
-[ext_resource type="Script" uid="uid://cdl1mrr1dgcci" path="res://scripts/world/outpost_spawner.gd" id="8_outpost_spawner"]
+[ext_resource type="Script" path="res://scripts/world/campaign_outposts.gd" id="8_outpost_spawner"]
+[ext_resource type="PackedScene" path="res://scenes/world/home_tower.tscn" id="8_home"]
 [ext_resource type="Script" uid="uid://dq7antenna001" path="res://scripts/game/antenna_state.gd" id="9_antenna_state"]
 [ext_resource type="Script" uid="uid://p2cuy6v7c2pb" path="res://scripts/world/wind_field.gd" id="10_wind_field"]
-[ext_resource type="Script" uid="uid://dviu8cndx88wh" path="res://scripts/world/wind_streaks.gd" id="11_wind_streaks"]
+[ext_resource type="Script" path="res://scripts/world/campaign_wind.gd" id="11_wind_streaks"]
 [ext_resource type="Script" uid="uid://b7jwrfowb1qnq" path="res://scripts/game/expedition_state.gd" id="13_expedition"]
 [ext_resource type="Script" uid="uid://b0trnpq2xw7h7" path="res://scripts/world/day_night_cycle.gd" id="14_daynight"]
 [ext_resource type="Script" uid="uid://cx4g652ulhs8w" path="res://scripts/game/eon_director.gd" id="15_eon"]
 [ext_resource type="Script" uid="uid://bdtr5aefc5k10" path="res://scripts/world/night_survival.gd" id="16_night"]
 [ext_resource type="Script" uid="uid://d304h7bfwf23y" path="res://scripts/game/level_progress.gd" id="17_level"]
-[ext_resource type="Script" uid="uid://cmltivlks2lph" path="res://scripts/enemies/enemy_stream_spawner.gd" id="18_stream"]
+[ext_resource type="Script" path="res://scripts/enemies/campaign_spawner.gd" id="18_stream"]
 [ext_resource type="Script" uid="uid://dmcb4pm1f6xqy" path="res://scripts/game/run_upgrade_state.gd" id="19_upgrades"]
 [ext_resource type="Script" path="res://scripts/game/run_damage_stats.gd" id="23_damage_stats"]
 [ext_resource type="Script" path="res://scripts/game/debris_budget.gd" id="24_debris_budget"]
@@ -33,6 +38,11 @@
 [ext_resource type="Script" path="res://scripts/audio/mars_ambience.gd" id="29_mars"]
 [ext_resource type="Script" path="res://scripts/audio/tower_audio.gd" id="30_tower_audio"]
 [ext_resource type="Script" path="res://scripts/audio/eon_audio.gd" id="31_eon_audio"]
+[ext_resource type="Shader" path="res://shaders/tower_horizon.gdshader" id="32_relay"]
+
+[sub_resource type="ShaderMaterial" id="RelayHorizon"]
+resource_local_to_scene = true
+shader = ExtResource("32_relay")
 
 [node name="GameWorld" type="Node3D"]
 
@@ -63,6 +73,9 @@ shadow_opacity = 0.85
 
 [node name="TerrainManager" type="Node3D" parent="."]
 script = ExtResource("1_terrain")
+biomes = ExtResource("1_biomes")
+home_hangar = true
+relay_horizon = SubResource("RelayHorizon")
 sand_material = ExtResource("2_sand")
 track_node_path = NodePath("../PlayerRig/Glider")
 
@@ -95,9 +108,11 @@ expedition_state_path = NodePath("../ExpeditionState")
 day_night_path = NodePath("../DayNightCycle")
 
 [node name="DayNightCycle" type="Node" parent="."]
+process_priority = -1
 script = ExtResource("14_daynight")
 sun_path = NodePath("../Sun")
 world_environment_path = NodePath("../WorldEnvironment")
+use_screen_space_bounce_and_reflections = false
 heat_wind_path = NodePath("../WindField")
 day_phase_sec = 240.0
 night_phase_sec = 240.0
@@ -126,6 +141,7 @@ track_node_path = NodePath("../PlayerRig/Glider")
 [node name="OutpostSpawner" type="Node3D" parent="."]
 script = ExtResource("8_outpost_spawner")
 terrain_manager_path = NodePath("../TerrainManager")
+home_tower_scene = ExtResource("8_home")
 
 [node name="BonusTowerGarrison" type="Node3D" parent="."]
 script = ExtResource("24_garrison")
@@ -163,10 +179,17 @@ player_rig_path = NodePath("../PlayerRig")
 terrain_manager_path = NodePath("../TerrainManager")
 eon_director_path = NodePath("../EonDirector")
 
+[node name="BiomeEffects" type="Node" parent="."]
+script = ExtResource("biome_effects")
+
+[node name="CampaignPreview" type="Node" parent="."]
+script = ExtResource("biome_preview")
+
 [node name="PlayerRig" parent="." instance=ExtResource("3_player_rig")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 40, 20, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 20, 0)
 terrain_manager_path = NodePath("../TerrainManager")
 
 [node name="Glider" parent="PlayerRig" index="0"]
+script = ExtResource("glider_biomes")
 collision_mask = 16
 terrain_manager_path = NodePath("../../TerrainManager")

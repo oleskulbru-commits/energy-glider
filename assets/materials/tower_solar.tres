@@ -1,8 +1,8 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://beitah2ihscup"]
 
-[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Color.jpg" id="1_albedo"]
-[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Metalness.jpg-SolarPanel002_1K-JPG_Roughness.png" id="2_metal_rough"]
-[ext_resource type="Texture2D" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_NormalGL.jpg" id="3_normal"]
+[ext_resource type="Texture2D" uid="uid://qkw4n8hm2u8m" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Color.jpg" id="1_albedo"]
+[ext_resource type="Texture2D" uid="uid://bgm2amq0nbyfx" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_Metalness.jpg-SolarPanel002_1K-JPG_Roughness.png" id="2_metal_rough"]
+[ext_resource type="Texture2D" uid="uid://b3551gyd5r0yv" path="res://assets/3dmodels/player_models/Glider/The_Glider_Animated_Skin_SolarPanel002_1K-JPG_NormalGL.jpg" id="3_normal"]
 
 [resource]
 resource_name = "Photovoltaic wafers"
@@ -16,4 +16,5 @@ roughness_texture = ExtResource("2_metal_rough")
 roughness_texture_channel = 1
 normal_enabled = true
 normal_texture = ExtResource("3_normal")
+uv1_scale = Vector3(0.5625, 0.5625, 0.5625)
 texture_filter = 2

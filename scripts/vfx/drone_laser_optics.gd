@@ -60,12 +60,26 @@ func _quad(label: String, shader: Shader) -> MeshInstance3D:
 	return node
 
 
-func _aim(at: Vector3) -> void:
-	_aim_point = at
+func _point_pivot(at: Vector3) -> void:
 	var delta := at - _pivot.global_position
 	if delta.length_squared() > 0.01:
 		var up := Vector3.FORWARD if absf(delta.normalized().y) > 0.99 else Vector3.UP
 		_pivot.look_at(at, up, true)
+
+
+## Use the socket's actual transform, even far from the world origin.
+## Restore the pose so a rejected lock never turns the barrel.
+func muzzle_at(at: Vector3) -> Vector3:
+	var previous := _pivot.transform
+	_point_pivot(at)
+	var origin := _socket.global_position
+	_pivot.transform = previous
+	return origin
+
+
+func _aim(at: Vector3) -> void:
+	_aim_point = at
+	_point_pivot(at)
 	global_position = _socket.global_position
 
 

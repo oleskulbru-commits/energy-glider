@@ -7,12 +7,14 @@ const SAND_SHADER := preload("res://shaders/airborne_sand.gdshader")
 const DUST_SHADER := preload("res://shaders/wind_dust.gdshader")
 const PLUME_SHADER := preload("res://shaders/crest_plumes.gdshader")
 const SAND_NOISE := preload("res://assets/materials/vfx/sand_noise.tres")
+const Density := preload("res://scripts/materials/texel_density.gd")
 const STREAMS := 264
 const EDDIES := 96
 const PARTICLES_PER_EDDY := 32
 const FIELD_WIDTH := 86.0
 const FAR_WIDTH := 200.0
 const FAR_STREAMS := 144
+const DEFAULT_OPACITY := 0.70
 # Leave room for the longest stream and its upwind samples on either side.
 const GRID_SIZE := 64
 const CELL_M := 2.0
@@ -22,13 +24,23 @@ const MAX_LIT_SEGMENTS := 8 # Match wind_sand.gdshaderinc.
 const LASER_LAYERS := [&"laser_primary_light", &"drone_laser_light", &"laser_bounce_light"]
 
 @export var track_node_path: NodePath
+## Match the rider's sampling grid in close shots with a narrow field of view.
+@export var close_up := false
 ## Enable the broad streams, crest plumes and moving haze beyond the detailed field.
 @export var distant_sand := true
 @export_range(0.0, 1.0, 0.01) var crest_plume_opacity := 1.0
 @export_range(0.0, 1.0, 0.01) var distant_haze_opacity := 1.0
 ## Scales all wind layers without changing how far the gusts lift the sand.
-@export_range(0.0, 1.0, 0.01) var sand_opacity := 0.70
+@export_range(0.0, 1.0, 0.01) var sand_opacity := DEFAULT_OPACITY
 
+class DustProfile:
+	var shape := Vector4.ONE # Stream length, width, lift and lateral curl.
+	var tint := Vector3.ONE # Linear pigment multiplier.
+	var density := Vector3.ONE # Airborne sand, crest plumes and horizon haze.
+
+
+var _air := DustProfile.new()
+var _ridge := DustProfile.new()
 var _wind_field: WindField
 var _track_node: Node3D
 var _terrain: TerrainManager
@@ -42,6 +54,7 @@ var _plume_material := ShaderMaterial.new()
 var _crest_revision := -1
 var _crest_center: Vector2i
 var _drift := Vector3.ZERO
+var _dust_sun := Vector4.ZERO
 var _travel := 0.0
 var _light_count := 0
 var _light_origins := PackedVector4Array()
@@ -61,14 +74,12 @@ func _ready() -> void:
 	_far_material.shader = SAND_SHADER
 	_far_material.set_shader_parameter("field_width", FAR_WIDTH)
 	_far_material.set_shader_parameter("distant", true)
-	_far_material.set_shader_parameter("sand_noise", SAND_NOISE)
 	_far_material.set_shader_parameter("cell_m", FAR_CELL_M)
 	_far_material.set_shader_parameter("ground", _far.texture)
 	_dust_material.shader = DUST_SHADER
 	for material in [_material, _dust_material]:
 		material.set_shader_parameter("cell_m", CELL_M)
 		material.set_shader_parameter("ground", _near.texture)
-		material.set_shader_parameter("sand_noise", SAND_NOISE)
 
 	# Segments let each stream bend with the slope instead of facing the camera.
 	var strip := PlaneMesh.new()
@@ -84,6 +95,14 @@ func _ready() -> void:
 	_setup_batch(_far_sand, wide_strip, _far_material, FAR_STREAMS, 1, FAR_WIDTH)
 	_sand.add_child(_far_sand)
 	_setup_plumes()
+	# Stretching the 128px mip along even a nearby stream leaves 40 cm steps.
+	# Use the full pattern at both distances, independently of the sand grid.
+	for material in [_material, _dust_material, _far_material, _plume_material]:
+		material.set_shader_parameter(&"sand_noise", SAND_NOISE)
+		material.set_shader_parameter(&"full_resolution_noise", true)
+	if close_up:
+		for material in [_material, _dust_material, _plume_material]:
+			material.set_shader_parameter(&"close_up_texels_per_m", Density.CHARACTER)
 
 	# Dust and heavier grains travel together, then separate in each eddy.
 	var dust := MultiMeshInstance3D.new()
@@ -96,20 +115,26 @@ func _ready() -> void:
 func _setup_plumes() -> void:
 	# Use world-space anchors even as the parent moves with the rider.
 	var plume_strip := PlaneMesh.new()
-	plume_strip.subdivide_width = 7
+	# Subdivide across the height too so bending a long plume doesn't
+	# crease its wisps along a single diagonal from base to tip.
+	plume_strip.subdivide_width = 19 if close_up else 15
+	plume_strip.subdivide_depth = 3 if close_up else 1
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.use_custom_data = true
 	batch.mesh = plume_strip
 	var side := (2 * TerrainManager.LOAD_RADIUS + 1) * ChunkBuilder.CRESTS_PER_SIDE
 	batch.instance_count = side * side
 	batch.visible_instance_count = 0
 	_plume_material.shader = PLUME_SHADER
-	_plume_material.set_shader_parameter(&"sand_noise", SAND_NOISE)
 	_plumes.name = "CrestPlumes"
 	_plumes.top_level = true
+	# Slots are reassigned to different ridges during render updates.
+	_plumes.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_plumes.multimesh = batch
 	_plumes.material_override = _plume_material
-	_plumes.extra_cull_margin = 95.0
+	_plumes.extra_cull_margin = 115.0
 	_plumes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_plumes.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_far_sand.add_child(_plumes)
@@ -139,6 +164,11 @@ func _setup_batch(batch: MultiMeshInstance3D, mesh: Mesh, material: ShaderMateri
 	batch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 
 
+## The menu and standalone scenes retain the neutral dune profile.
+func _dust_at(_x: float, _profile: DustProfile) -> void:
+	pass
+
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(_wind_field):
 		_wind_field = get_tree().get_first_node_in_group("wind_field") as WindField
@@ -149,6 +179,11 @@ func _process(delta: float) -> void:
 		_near.window = Rect2i()
 		_far.window = Rect2i()
 		_crest_revision = -1
+		if _terrain != null:
+			var origin := _terrain.run_origin
+			var shelter := Vector3(origin.x, origin.y, 1.0 if _terrain.home_hangar else 0.0)
+			for batch in [_material, _dust_material, _far_material]:
+				batch.set_shader_parameter(&"hangar", shelter)
 	if _track_node == null or _wind_field == null or _terrain == null:
 		_sand.hide()
 		_clear_haze()
@@ -166,6 +201,13 @@ func _process(delta: float) -> void:
 		return
 
 	var pos := Vector2(global_position.x, global_position.z)
+	var old_shape := _air.shape
+	var old_tint := _air.tint
+	_dust_at(pos.x, _air)
+	if old_shape != _air.shape or old_tint != _air.tint:
+		for material in [_material, _dust_material, _far_material]:
+			material.set_shader_parameter(&"wind_shape", _air.shape)
+			material.set_shader_parameter(&"wind_tint", _air.tint)
 	_near.update(_terrain, pos)
 	_far_sand.visible = distant_sand
 	if distant_sand:
@@ -176,12 +218,21 @@ func _process(delta: float) -> void:
 	var direction := Vector2(wind.x, wind.z).normalized()
 	_update_distant_wind(pos, direction, strength * sand_opacity if distant_sand else 0.0)
 	_update_laser_light(strength)
+	var sun := DayNightCycle.dust_sun(get_world_3d().environment)
+	if sun != _dust_sun:
+		_dust_sun = sun
+		for material in [_material, _dust_material, _far_material, _plume_material]:
+			material.set_shader_parameter(&"dust_sun", sun)
 	for material in [_material, _dust_material, _far_material]:
 		material.set_shader_parameter("drift", _drift)
 		material.set_shader_parameter("travel", _travel)
 		material.set_shader_parameter("wind_dir", direction)
 		material.set_shader_parameter("strength", strength)
-		material.set_shader_parameter("sand_opacity", sand_opacity)
+		material.set_shader_parameter("sand_opacity", sand_opacity * _air.density.x)
+
+
+func displacement() -> Vector2:
+	return Vector2(_drift.x, _drift.z)
 
 
 func _clear_haze() -> void:
@@ -194,7 +245,7 @@ func _exit_tree() -> void:
 
 
 func _update_distant_wind(pos: Vector2, direction: Vector2, opacity: float) -> void:
-	_terrain.set_dust_flow(Vector3(_drift.x, _drift.z, opacity * distant_haze_opacity))
+	_terrain.set_dust_flow(Vector3(_drift.x, _drift.z, opacity * distant_haze_opacity * _air.density.z))
 	var plume_opacity := opacity * crest_plume_opacity
 	_plumes.visible = plume_opacity > 0.0
 	if not _plumes.visible:
@@ -213,7 +264,11 @@ func _update_distant_wind(pos: Vector2, direction: Vector2, opacity: float) -> v
 		if maxi(delta.x, delta.y) > TerrainManager.LOAD_RADIUS:
 			continue
 		for point in _terrain.dune_crests[key]:
+			# The next biome's ridges are visible before the rider crosses.
+			_dust_at(point.x, _ridge)
 			_plumes.multimesh.set_instance_transform(count, Transform3D(Basis.IDENTITY, point))
+			_plumes.multimesh.set_instance_color(count, Color(_ridge.tint.x, _ridge.tint.y, _ridge.tint.z, _ridge.density.y))
+			_plumes.multimesh.set_instance_custom_data(count, Color(_ridge.shape.x, _ridge.shape.y, _ridge.shape.z, _ridge.shape.w))
 			count += 1
 	_plumes.multimesh.visible_instance_count = count
 
@@ -230,7 +285,7 @@ func _update_laser_light(strength := 1.0) -> void:
 			var hostile: bool = group == &"drone_laser_light"
 			if hostile:
 				strip.set_instance_shader_parameter(&"sand_flow",
-					Vector3(_drift.x, _drift.z, strength * sand_opacity))
+					Vector3(_drift.x, _drift.z, strength * sand_opacity * _air.density.x))
 			if count >= MAX_LIT_SEGMENTS:
 				continue
 			var line := strip.global_basis.y

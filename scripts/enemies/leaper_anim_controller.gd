@@ -1,7 +1,7 @@
 class_name LeaperAnimController
 extends Node
 
-## Drives leaper spawn climb, run cycle, stop/jump, air loop, land, and stand-up.
+## Drives the Leaper from its first breach through the landing and recovery.
 
 signal spawn_finished
 
@@ -28,6 +28,7 @@ const STATE_STAND := &"stand_up"
 
 const PARAM_PLAYBACK := "parameters/playback"
 const PARAM_RUN_SCALE := "parameters/run/time_scale/scale"
+const PARAM_BRAKE_SCALE := "parameters/stop_run/time_scale/scale"
 const PARAM_AIR_SCALE := "parameters/air/time_scale/scale"
 const RUN_XFADE := 0.12
 const AIR_XFADE := 0.15
@@ -36,8 +37,6 @@ const AUTO_XFADE := 0.08
 
 @export var animation_tree_path: NodePath = ^"../AnimationTree"
 @export var animation_player_path: NodePath = ^"../Model/AnimationPlayer"
-@export var dig_dust_interval_sec := 0.12
-@export var dig_dust_anchor_path: NodePath = ^"DigDustAnchor"
 @export var run_reference_speed := 8.0
 
 var _tree: AnimationTree
@@ -48,22 +47,25 @@ var _spawn_begun := false
 var _recover_active := false
 var _recover_seen_land := false
 var _terrain: TerrainManager
-var _host: Node3D
-var _dig_anchor: Node3D
-var _dig_dust_timer := 0.0
+var _host: SwarmPill
+var _skeleton: Skeleton3D
 var _used_climb_anim := false
 
 
-func configure_sand(terrain: TerrainManager, host: Node3D) -> void:
+func configure_sand(terrain: TerrainManager, host: SwarmPill) -> void:
 	_terrain = terrain
 	_host = host
-	_dig_anchor = get_node_or_null(dig_dust_anchor_path) as Node3D
 	_try_begin_spawn()
 
 
 func _enter_tree() -> void:
 	_tree = get_node_or_null(animation_tree_path) as AnimationTree
 	_player = get_node_or_null(animation_player_path) as AnimationPlayer
+	_skeleton = get_node_or_null("../Model/Leaper_Rig/Skeleton3D") as Skeleton3D
+	if _skeleton != null:
+		for side in [".L", ".R"]:
+			_attach_tip("toe" + side, "foot" + side)
+			_attach_tip("hand" + side + ".003", "hand" + side + ".002")
 	if _tree != null and _player != null:
 		_tree.anim_player = _tree.get_path_to(_player)
 		_build_tree()
@@ -71,9 +73,21 @@ func _enter_tree() -> void:
 		_playback = _tree.get(PARAM_PLAYBACK) as AnimationNodeStateMachinePlayback
 
 
+## The imported IK targets carry mesh weights. Make them rigid children of
+## the blades and feet once, preserving the bind pose through every crossfade.
+func _attach_tip(tip_name: String, parent_name: String) -> void:
+	var tip := _skeleton.find_bone(tip_name)
+	var limb := _skeleton.find_bone(parent_name)
+	if tip < 0 or limb < 0 or _skeleton.get_bone_parent(tip) == limb:
+		return
+	var origin := _skeleton.get_bone_global_rest(limb)
+	var local := origin.affine_inverse() * _skeleton.get_bone_global_rest(tip)
+	_skeleton.set_bone_parent(tip, limb)
+	_skeleton.set_bone_rest(tip, local)
+	_skeleton.reset_bone_pose(tip)
+
+
 func _ready() -> void:
-	if _dig_anchor == null:
-		_dig_anchor = get_node_or_null(dig_dust_anchor_path) as Node3D
 	if _tree != null and not _tree.animation_finished.is_connected(_on_animation_finished):
 		_tree.animation_finished.connect(_on_animation_finished)
 	elif _player != null and not _player.animation_finished.is_connected(_on_animation_finished):
@@ -89,15 +103,12 @@ func _try_begin_spawn() -> void:
 
 func begin_spawn() -> void:
 	_spawn_active = true
-	_dig_dust_timer = 0.0
 	_used_climb_anim = false
 	if _playback == null or _player == null or not _player.has_animation(String(ANIM_CLIMB)):
 		_finish_spawn()
 		return
 	_used_climb_anim = true
 	_playback.start(STATE_CLIMB)
-	_spawn_climb_dust()
-	_dig_dust_timer = dig_dust_interval_sec
 
 
 func is_spawn_active() -> bool:
@@ -121,10 +132,19 @@ func set_run_speed(speed: float) -> void:
 	if _tree == null or _spawn_active:
 		return
 	_tree.set(PARAM_RUN_SCALE, speed / maxf(run_reference_speed, 0.001))
+	# Hold the two planted feet through the recovery timer and any remaining stun.
+	if speed > 0.0 and not _recover_active and _current_state() == STATE_STAND:
+		_travel(STATE_RUN)
 
 
 func play_stop_run() -> void:
+	set_charge_paused(false)
 	_travel(STATE_STOP_RUN)
+
+
+func set_charge_paused(paused: bool) -> void:
+	if _tree != null:
+		_tree.set(PARAM_BRAKE_SCALE, 0.0 if paused else 1.0)
 
 
 func stop_run_duration() -> float:
@@ -152,15 +172,14 @@ func _set_air_scale(air_sec: float) -> void:
 	if length <= 0.001 or air_sec <= 0.001:
 		_tree.set(PARAM_AIR_SCALE, 1.0)
 		return
-	_tree.set(PARAM_AIR_SCALE, length / air_sec)
+	# Physics starts the arc at Jump. Air starts during the tail of that clip.
+	# Its last pose reaches for the sand, so play it once in the remaining time.
+	var launch_sec := maxf(_clip_length(ANIM_JUMP) - AIR_XFADE, 0.0)
+	_tree.set(PARAM_AIR_SCALE, length / maxf(air_sec - launch_sec, 0.001))
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _spawn_active and _used_climb_anim:
-		_dig_dust_timer -= delta
-		if _dig_dust_timer <= 0.0:
-			_dig_dust_timer = dig_dust_interval_sec
-			_spawn_climb_dust()
 		var spawn_node := _current_state()
 		if spawn_node == STATE_START_RUN or spawn_node == STATE_RUN:
 			_finish_spawn()
@@ -215,33 +234,30 @@ func _clip_length(clip_name: StringName) -> float:
 	return anim.length
 
 
-func _spawn_climb_dust() -> void:
-	var tree := get_tree()
-	if tree == null:
+## Method keys follow individual claw strikes and foot plants. Outgoing clips
+## can still dispatch keys in a crossfade, so only the incoming pose owns dust.
+func sand_contact(clip: StringName, bone_name: StringName, intensity: float) -> void:
+	if _terrain == null or _host == null or _skeleton == null:
 		return
-	if _host is SwarmPill and not (_host as SwarmPill).spawns_climb_dust():
+	var state := _current_state()
+	if clip == ANIM_CLIMB and (state != STATE_CLIMB or not _host.spawns_climb_dust()):
 		return
-	var anchor: Node3D = _dig_anchor if _dig_anchor != null else _host
-	if anchor == null:
+	if clip == ANIM_STOP_RUN and state != STATE_STOP_RUN:
 		return
-	var preset := SandParticleVfxScript.BurstPreset.DEATH
-	var scale_mult := 1.0
-	var shake_strength := 0.0
-	var shake_radius_m := 0.0
-	if _host is SwarmPill:
-		var pill := _host as SwarmPill
-		preset = pill.get_climb_dust_preset()
-		scale_mult = pill.get_sand_burst_scale_mult()
-		shake_strength = pill.get_climb_dust_shake_strength()
-		shake_radius_m = pill.get_climb_dust_shake_radius_m()
+	if clip == ANIM_RUN and (state != STATE_RUN or _host.velocity.is_zero_approx()):
+		return
+	var bone := _skeleton.find_bone(bone_name)
+	if bone < 0:
+		return
+	var contact := _skeleton.to_global(_skeleton.get_bone_global_pose(bone).origin)
+	var spray := _host.global_basis.z
+	if clip == ANIM_CLIMB:
+		var offset := (contact - _host.global_position).slide(_host.global_basis.y)
+		spray = offset.normalized()
+		contact = _host.global_position + offset
 	SandImpactDustScript.spawn(
-		tree,
-		anchor.global_position,
-		_terrain,
-		preset,
-		scale_mult,
-		shake_strength,
-		shake_radius_m
+		get_tree(), contact, _terrain, SandParticleVfxScript.BurstPreset.MG,
+		intensity * _host.get_sand_burst_scale_mult(), 0.0, 0.0, spray, SandParticleVfxScript.leaper
 	)
 
 
@@ -250,7 +266,7 @@ func _build_tree() -> void:
 	sm.add_node(STATE_CLIMB, _make_clip(ANIM_CLIMB), Vector2(0, 80))
 	sm.add_node(STATE_START_RUN, _make_clip(ANIM_START_RUN), Vector2(220, 80))
 	sm.add_node(STATE_RUN, _make_timescaled_clip(ANIM_RUN), Vector2(440, 80))
-	sm.add_node(STATE_STOP_RUN, _make_clip(ANIM_STOP_RUN), Vector2(440, 220))
+	sm.add_node(STATE_STOP_RUN, _make_timescaled_clip(ANIM_STOP_RUN), Vector2(440, 220))
 	sm.add_node(STATE_JUMP, _make_clip(ANIM_JUMP), Vector2(660, 220))
 	sm.add_node(STATE_AIR, _make_timescaled_clip(ANIM_AIR), Vector2(880, 220))
 	sm.add_node(STATE_LAND, _make_clip(ANIM_LAND), Vector2(880, 80))
@@ -263,14 +279,16 @@ func _build_tree() -> void:
 	sm.add_transition(STATE_RUN, STATE_STOP_RUN, _make_transition(RUN_XFADE, false, false))
 	sm.add_transition(STATE_STOP_RUN, STATE_JUMP, _make_transition(AUTO_XFADE, false, false))
 	sm.add_transition(STATE_JUMP, STATE_AIR, _make_transition(AIR_XFADE, true, true))
+	# A shield can ground the Leaper during the windup or the initial kick.
+	sm.add_transition(STATE_STOP_RUN, STATE_LAND, _make_transition(RUN_XFADE, false, false))
+	sm.add_transition(STATE_JUMP, STATE_LAND, _make_transition(LAND_XFADE, false, false))
 	sm.add_transition(STATE_AIR, STATE_LAND, _make_transition(LAND_XFADE, false, false))
 	sm.add_transition(STATE_LAND, STATE_STAND, _make_transition(AUTO_XFADE, true, true))
-	sm.add_transition(STATE_STAND, STATE_RUN, _make_transition(RUN_XFADE, true, true))
+	sm.add_transition(STATE_STAND, STATE_RUN, _make_transition(RUN_XFADE, false, false))
 	sm.add_transition(STATE_STOP_RUN, STATE_RUN, _make_transition(RUN_XFADE, false, false))
 	sm.add_transition(STATE_CLIMB, STATE_RUN, _make_transition(RUN_XFADE, false, false))
 
 	_ensure_loop(ANIM_RUN)
-	_ensure_loop(ANIM_AIR)
 	_tree.tree_root = sm
 
 

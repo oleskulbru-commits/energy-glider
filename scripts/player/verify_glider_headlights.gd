@@ -6,6 +6,7 @@ const DayNightCycleScript = preload("res://scripts/world/day_night_cycle.gd")
 const GliderSkinScene = preload("res://scenes/player/the_glider_skin.tscn")
 const GliderScene = preload("res://scenes/player/glider.tscn")
 const NIGHT_ENERGY := 60.0
+const NIGHT_RANGE_M := 200.0
 
 const HEADLIGHTS_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights"
 const SPOTLIGHT_PATH := "Model/GliderRoot/GliderBoard/Glider_Headlights/SpotLight3D"
@@ -123,9 +124,9 @@ func _beam_at(spot: SpotLight3D, mask: Image, right: float, down: float) -> Colo
 	return mask.get_pixelv(Vector2i(uv * Vector2(mask.get_size()))).srgb_to_linear()
 
 
-func _verify_low_beam(spot: SpotLight3D) -> void:
+func _verify_high_beam(spot: SpotLight3D) -> void:
 	_fail_unless(spot.shadow_enabled, "Forward+ needs the shadow matrix to project the beam")
-	_fail_unless(spot.light_projector != null, "Missing low-beam projector")
+	_fail_unless(spot.light_projector != null, "Missing high-beam projector")
 	if spot.light_projector == null:
 		return
 	var mask := spot.light_projector.get_image()
@@ -138,9 +139,16 @@ func _verify_low_beam(spot: SpotLight3D) -> void:
 			"Missing cyan reflector hotspot")
 		_fail_unless(fringe.b > 0.12 and fringe.g < fringe.b * 0.15 and fringe.r > fringe.b * 0.02,
 			"Missing violet shoulder light")
-		_fail_unless(_beam_at(spot, mask, side * 0.17, 0.0).b < 0.01, "Light above the cutoff")
-	_fail_unless(_beam_at(spot, mask, 0.17, 0.04).b > _beam_at(spot, mask, -0.17, 0.04).b + 0.2,
-		"The right edge of the cutoff should reach farther than the left")
+		_fail_unless(_beam_at(spot, mask, side * 0.17, 0.0).b > 0.8,
+			"Both reflectors should reach the horizon")
+	_fail_unless(_beam_at(spot, mask, 0.0, -0.10).b > 0.5,
+		"High beam should light obstacles and rising ground above the horizon")
+	_fail_unless(_beam_at(spot, mask, 0.0, -0.32).b < 0.03,
+		"High beam should taper off above the road")
+	# The test skin is at the origin. Sample flat ground at normal hover height.
+	var lamp_height := GliderPhysics.BASE_HEIGHT + spot.global_position.y
+	_fail_unless(_beam_at(spot, mask, 0.0, lamp_height / (NIGHT_RANGE_M * 0.9)).b > 0.9,
+		"The center of the beam should cover flat ground near maximum range")
 	_fail_unless(_beam_at(spot, mask, 0.0, 0.55).b < 0.05, "Near-field wash should fade out")
 
 
@@ -163,7 +171,7 @@ func _verify_banked_turns(glider: GliderPlayerScript, spot: SpotLight3D) -> void
 			var expected := (deck * level_beam).get_rotation_quaternion()
 			var actual := spot.global_basis.get_rotation_quaternion()
 			_fail_unless(actual.angle_to(expected) < deg_to_rad(0.5),
-				"Low beam should follow heading and slope without banking (bank %s, up %s)" % [bank, up])
+				"High beam should follow heading and slope without banking (bank %s, up %s)" % [bank, up])
 
 
 func _run_tests() -> void:
@@ -183,7 +191,7 @@ func _run_tests() -> void:
 
 	var spot := skin.get_node_or_null(SPOTLIGHT_PATH) as SpotLight3D
 	_fail_unless(spot != null, "SpotLight3D should live under Glider_Headlights")
-	_verify_low_beam(spot)
+	_verify_high_beam(spot)
 
 	await process_frame
 	await process_frame
@@ -255,6 +263,8 @@ func _run_tests() -> void:
 	cycle.call("_apply_time_visuals")
 	await process_frame
 	_fail_unless(glider_spot.visible, "Headlight should be visible at night on glider scene")
+	_fail_unless(is_equal_approx(glider_spot.spot_range, NIGHT_RANGE_M),
+		"Night headlight range should be %.0f m, got %.1f m" % [NIGHT_RANGE_M, glider_spot.spot_range])
 	await _verify_banked_turns(glider, glider_spot)
 
 	glider.end_run("verify")

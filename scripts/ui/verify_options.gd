@@ -26,7 +26,7 @@ func _run() -> void:
 		options.show_tab(tab)
 		await process_frame
 		_check(options._page.get_child_count() > 1, tab + " is missing its controls")
-	_check_render_quality(options)
+	await _check_render_quality(options)
 	options.show_tab("Gameplay")
 	var slider := options._page.get_child(1).get_child(1) as HSlider
 	slider.value = 137
@@ -117,14 +117,58 @@ func _check_render_quality(options: Options) -> void:
 	_check(game.material == null and view.use_taa and view.msaa_3d == Viewport.MSAA_DISABLED
 			and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED, "Default must use only temporal AA")
 
+	var sharpen := options._page.get_child(7).get_child(1) as Button
+	var pass_layer := view.get_node("TaaSharpen") as CanvasLayer
+	_check(sharpen.button_pressed and pass_layer.visible and pass_layer.layer < 0,
+			"Light sharpening must be on by default and draw below all HUD controls")
+	_check(pass_layer.get_child(0).mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"The sharpening pass must not intercept pointer input")
+	sharpen.button_pressed = false
+	Settings.load_preferences()
+	_check(not Settings.preferences.get("taa_sharpen", true) and not pass_layer.visible and view.use_taa,
+			"Turning off sharpening should persist and keep native TAA")
+	sharpen.button_pressed = true
+	_check(pass_layer.visible, "Re-enabling sharpening should work without a resize")
+	if DisplayServer.get_name() != "headless":
+		await _check_sharpen_pixels(view)
+
+	var blur := options._page.get_child(8).get_child(1) as Button
+	_check(not blur.button_pressed and blur.text == "OFF", "Motion blur must be opt-in")
+	for on in [true, false]:
+		blur.button_pressed = on
+		Settings.load_preferences()
+		_check(Settings.preferences.motion_blur == on and Settings.render_quality() == Settings.NATIVE_TAA
+				and Settings.lens_effects() == Settings.LensEffects.SUBTLE, "Independent motion blur setting")
+	var sky := options._page.get_child(9).get_child(1) as OptionButton
+	var lens := options._page.get_child(10).get_child(1) as OptionButton
+	_check(lens.text == "Subtle" and Settings.lens_effects() == Settings.LensEffects.SUBTLE,
+			"Lens effects must default to Subtle")
+	for mode in [Settings.LensEffects.OFF, Settings.LensEffects.CINEMATIC, Settings.LensEffects.SUBTLE]:
+		lens.item_selected.emit(mode)
+		Settings.load_preferences()
+		_check(Settings.lens_effects() == mode, "Lens setting did not persist")
+		_check(pass_layer.visible and Settings.render_quality() == Settings.NATIVE_TAA,
+				"Lens selection changed the sharpening or render quality preference")
+	_check(sky.text == "Failed Terraforming" and Settings.sky_style() == Settings.SkyStyle.FAILED_TERRAFORMING,
+			"New players should see Failed Terraforming")
+	# Check the saved IDs separately from their order in the picker.
+	for index in [2, 1, 0, 3]:
+		var id: int = [3, 2, 0, 1][index]
+		var title: String = ["Mars V1", "Classic", "Mars V2", "Failed Terraforming"][id]
+		_check(sky.get_item_text(index) == title, "Unexpected sky label at index %d" % index)
+		sky.item_selected.emit(index)
+		Settings.load_preferences()
+		_check(Settings.sky_style() == id, title + " sky selection must persist")
+	_check(Settings.render_quality() == Settings.NATIVE_TAA, "Sky selection should leave AA alone")
 	quality.item_selected.emit(2)
 	_check(view.size == canvas_size, "Standard quality must keep the existing render size")
+	_check(not pass_layer.visible and not sharpen.get_parent().visible, "Scaled presets must bypass sharpening")
 	quality.item_selected.emit(Settings.NATIVE_UNFILTERED)
 	Settings.load_preferences()
 	_check(Settings.preferences.get("quality") == Settings.NATIVE_UNFILTERED, "Unfiltered selection must persist")
 	_check(view.size == display.size and view.scaling_3d_scale == 1.0, "Native must render all 3840 × 2160 pixels")
 	_check(view.get_visible_rect().size == Vector2(canvas_size), "Native mode must preserve HUD coordinates")
-	_check(game.material == null and not view.use_taa and view.msaa_3d == Viewport.MSAA_DISABLED
+	_check(game.material == null and not view.use_taa and not pass_layer.visible and view.msaa_3d == Viewport.MSAA_DISABLED
 			and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED, "Unfiltered must bypass dithering and AA")
 	quality.item_selected.emit(Settings.NATIVE_TAA)
 	_check(view.size == display.size and view.scaling_3d_scale == 1.0
@@ -133,8 +177,12 @@ func _check_render_quality(options: Options) -> void:
 			and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED, "Native TAA must use only temporal AA")
 	Settings.load_preferences()
 	_check(Settings.preferences.get("quality") == Settings.NATIVE_TAA, "Native TAA selection must persist")
+	_check(pass_layer.visible and sharpen.get_parent().visible and Settings.preferences.get("taa_sharpen"),
+			"Native TAA should restore the saved sharpening preference")
+	_check(Settings.sky_style() == Settings.SkyStyle.CLASSIC, "Quality changes must retain the chosen sky")
 	quality.item_selected.emit(Settings.NATIVE_UNFILTERED)
-	_check(not view.use_taa and view.size == display.size, "Switching back to Unfiltered must disable TAA")
+	_check(not view.use_taa and not pass_layer.visible and view.size == display.size,
+			"Switching back to Unfiltered must disable TAA and sharpening")
 	quality.item_selected.emit(Settings.NATIVE_TAA)
 	display.size = Vector2i(2560, 1440)
 	_check(view.size == display.size and game.scale.is_equal_approx(Vector2.ONE * 0.75),
@@ -145,3 +193,25 @@ func _check_render_quality(options: Options) -> void:
 	_check(game.material == presentation and view.use_taa and view.msaa_3d == Viewport.MSAA_2X
 			and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "Restore the scene's original filters")
 	display.free()
+
+
+func _check_sharpen_pixels(view: SubViewport) -> void:
+	# Render the same edge before the pass and on the HUD. At 2x canvas scale
+	# a one-pixel correction must still stop at the immediately adjacent pixels.
+	var backdrop := CanvasLayer.new()
+	backdrop.layer = -110
+	view.add_child(backdrop)
+	for row in 2:
+		for side in 2:
+			var patch := ColorRect.new()
+			patch.color = Color("808080") if side == 0 else Color("efefef")
+			patch.position = Vector2(side * 32, row * 16)
+			patch.size = Vector2(32, 16)
+			(backdrop if row == 0 else view).add_child(patch)
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	for row in 2:
+		var expected := [128, 122, 245, 239] if row == 0 else [128, 128, 239, 239]
+		for i in 4:
+			var value := image.get_pixel(62 + i, 16 + row * 32).r8
+			_check(absi(value - expected[i]) <= 1, "Incorrect edge at row %d, sample %d: %d" % [row, i, value])

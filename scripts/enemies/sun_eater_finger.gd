@@ -250,7 +250,7 @@ func _hurt_player_at_impact() -> void:
 	var dist := Vector2(pos.x - _impact.x, pos.z - _impact.z).length()
 	var dmg := impact_damage_at(dist)
 	if dmg > 0:
-		health.call("take_damage", dmg)
+		health.call("take_damage", dmg, pos - _impact)
 
 
 func _living_boss() -> SunEater:

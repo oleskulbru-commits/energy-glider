@@ -38,23 +38,16 @@ const THRUSTER_ORB_PATH := NodePath("../../ThrusterVfxPivot/ThrusterVfx/OrbMesh2
 		_orb_mesh = null
 		if Engine.is_editor_hint():
 			_update_editor_preview()
-@export var cylinder_mesh_path: NodePath = ^"CylinderMesh2":
+@export var flame_mesh_path: NodePath = ^"BoostFlame":
 	set(value):
-		cylinder_mesh_path = value
-		_cylinder_mesh = null
+		flame_mesh_path = value
+		_flame_mesh = null
+		_flame_material = null
 		if Engine.is_editor_hint():
 			_update_editor_preview()
 
 @export_group("Playback")
 @export var fps: float = 30.0
-@export var shading_material: StandardMaterial3D:
-	set(value):
-		shading_material = value
-		_refresh_materials()
-@export var orb_shading_material: StandardMaterial3D:
-	set(value):
-		orb_shading_material = value
-		_refresh_materials()
 
 @export_group("Fade")
 @export var fade_in_duration := GliderVfxFadeEnvelopeScript.DEFAULT_FADE_IN
@@ -83,14 +76,13 @@ var _assets_loaded := false
 var _editor_texture_cache: Dictionary = {}
 
 var _orb_mesh: MeshInstance3D
-var _cylinder_mesh: MeshInstance3D
+var _flame_mesh: MeshInstance3D
+var _flame_material: ShaderMaterial
+var _flow_time := 0.0
+var _release_extension := 1.0
+var _pulse_strength := 1.0
 var _omni_light: OmniLight3D
 var _base_omni_energy := -1.0
-var _cylinder_material: StandardMaterial3D
-var _cylinder_scene_material: StandardMaterial3D
-var _cylinder_base_emission_energy := -1.0
-var _cylinder_base_albedo_alpha := -1.0
-var _orb_material: StandardMaterial3D
 var _glider: GliderPlayerScript
 var _phase := Phase.OFF
 var _elapsed := 0.0
@@ -112,6 +104,7 @@ func _ready() -> void:
 		return
 
 	if not _ensure_assets_loaded():
+		set_process(false)
 		return
 
 	_glider = _find_glider()
@@ -133,31 +126,24 @@ func _process(delta: float) -> void:
 
 	_fade.step(delta)
 
-	if _phase == Phase.OFF:
-		_try_complete_off()
-		if _fade.is_dormant():
-			_hide_lights()
-			_refresh_thruster_idle_orb()
-			return
-		_update_visibility_from_fade()
-		_refresh_materials()
-		_apply_light_presentation()
+	if _phase == Phase.END and _fade.is_dormant():
+		_begin_phase(Phase.OFF)
+	if _phase != Phase.OFF:
+		_flow_time += delta
+		_advance_playback(delta)
+
+	if _phase == Phase.OFF and _fade.is_dormant():
+		_hide_lights()
+		_refresh_thruster_idle_orb()
 		return
 
 	_update_visibility_from_fade()
-
-	if _active_textures.is_empty():
-		_apply_light_presentation()
-		return
-
-	_advance_playback(delta)
-	_refresh_orb_material()
-	_apply_light_presentation()
+	_refresh_presentation()
 
 
 func set_boost_intensity(scale: float) -> void:
 	_intensity = clampf(scale, 0.0, 1.0)
-	_refresh_materials()
+	_refresh_presentation()
 
 
 func get_presentation() -> float:
@@ -189,7 +175,7 @@ func get_active_mesh_count() -> int:
 
 
 func get_target_mesh() -> MeshInstance3D:
-	return _cylinder_mesh
+	return _flame_mesh
 
 
 func get_orb_mesh() -> MeshInstance3D:
@@ -200,22 +186,8 @@ func wants_orb_visible() -> bool:
 	return _fade.should_show()
 
 
-func get_material_override() -> StandardMaterial3D:
-	return _cylinder_material
-
-
-func get_cylinder_base_emission_energy() -> float:
-	_ensure_scene_cylinder_material()
-	return _cylinder_base_emission_energy
-
-
-func get_cylinder_base_albedo_alpha() -> float:
-	_ensure_scene_cylinder_material()
-	return _cylinder_base_albedo_alpha
-
-
-func get_orb_material_override() -> StandardMaterial3D:
-	return _orb_material
+func get_material_override() -> ShaderMaterial:
+	return _flame_material
 
 
 func get_omni_light() -> OmniLight3D:
@@ -262,11 +234,15 @@ func _update_boost_edges(boosting: bool) -> void:
 
 func _on_boost_pressed() -> void:
 	if _phase == Phase.OFF or _phase == Phase.END:
+		_pulse_strength = 0.25 if GameSettings.preferences.get("reduced", false) else 1.0
+		_flame_material.set_shader_parameter(&"instability", _pulse_strength)
 		_begin_phase(Phase.START)
 
 
 func _on_boost_released() -> void:
 	if _phase == Phase.START or _phase == Phase.LOOP:
+		# A tap can end before the plume has reached full length.
+		_release_extension = _start_extension(_elapsed) if _phase == Phase.START else 1.0
 		_begin_phase(Phase.END)
 
 
@@ -278,6 +254,9 @@ func _begin_phase(phase: Phase) -> void:
 	match phase:
 		Phase.OFF:
 			_fade.target = 0.0
+			_flow_time = 0.0
+			_active_textures = []
+			_flame_mesh.visible = false
 			_hide_lights()
 			return
 		Phase.START:
@@ -288,24 +267,16 @@ func _begin_phase(phase: Phase) -> void:
 			_active_textures = _end_textures
 
 	if _active_textures.is_empty():
-		push_error("GliderBoostVfx: no cylinder textures for phase %s" % Phase.keys()[phase])
+		push_error("GliderBoostVfx: no flame textures for phase %s" % Phase.keys()[phase])
 		_begin_phase(Phase.OFF)
 		return
 
-	_fade.target = 1.0
-	_apply_cylinder_frame(0)
-	_frame_index = 0
-	_prepare_orb()
+	# Retract the flame, shared orb and light together on release.
+	_fade.target = 0.0 if phase == Phase.END else 1.0
+	_set_flame_frame(0)
+	_flame_mesh.visible = true
 	_update_visibility_from_fade()
-	_refresh_orb_material()
-
-
-func _try_complete_off() -> void:
-	if not _fade.is_dormant():
-		return
-	_active_textures = []
-	_set_cylinder_visible(false)
-	_refresh_thruster_idle_orb()
+	_refresh_presentation()
 
 
 func _refresh_thruster_idle_orb() -> void:
@@ -328,44 +299,23 @@ func _prepare_orb() -> void:
 
 
 func _update_visibility_from_fade() -> void:
-	if _cylinder_mesh != null:
-		_cylinder_mesh.visible = _fade.should_show()
 	if _orb_mesh != null and _fade.should_show():
 		_prepare_orb()
 		_orb_mesh.visible = true
 
 
-func _sibling_wants_orb() -> bool:
-	var thruster := _find_thruster_vfx()
-	return thruster != null and thruster.wants_orb_visible()
-
-
 func _advance_playback(delta: float) -> void:
-	if _phase == Phase.OFF or _active_textures.is_empty():
-		return
-
 	_elapsed += delta
 	var frame_count := _active_textures.size()
 	var frame := int(_elapsed * fps)
-
 	if _phase == Phase.LOOP:
-		frame = frame % frame_count
-		if frame != _frame_index:
-			_frame_index = frame
-			_apply_cylinder_frame(_frame_index)
-		else:
-			_refresh_cylinder_material()
-		return
-
-	if frame >= frame_count:
+		frame %= frame_count
+	elif frame >= frame_count:
 		_on_sequence_finished()
 		return
 
 	if frame != _frame_index:
-		_frame_index = frame
-		_apply_cylinder_frame(_frame_index)
-	else:
-		_refresh_cylinder_material()
+		_set_flame_frame(frame)
 
 
 func _on_sequence_finished() -> void:
@@ -395,22 +345,28 @@ func _show_orb() -> void:
 	_refresh_orb_material()
 
 
-func _set_orb_visible(is_visible: bool) -> void:
-	if _orb_mesh != null:
-		_orb_mesh.visible = is_visible
+func _set_flame_frame(frame: int) -> void:
+	_frame_index = frame
+	_flame_material.set_shader_parameter(&"boost_frame", _active_textures[frame])
 
 
-func _set_cylinder_visible(is_visible: bool) -> void:
-	if _cylinder_mesh != null:
-		_cylinder_mesh.visible = is_visible
+func _start_extension(elapsed: float) -> float:
+	return 0.14 + 0.86 * smoothstep(0.012, 0.115, elapsed)
 
 
-func _apply_cylinder_frame(index: int) -> void:
-	if _cylinder_mesh == null or index < 0 or index >= _active_textures.size():
-		return
-	var texture := _active_textures[index]
-	_refresh_cylinder_material(texture)
-	_apply_light_presentation()
+func _update_flame(phase: Phase, elapsed: float, presentation: float) -> void:
+	var extension := 1.0
+	var pulse := 0.0
+	match phase:
+		Phase.START:
+			extension = _start_extension(elapsed)
+			pulse = _pulse_strength * smoothstep(0.0, 0.07, elapsed) * (1.0 - smoothstep(0.11, 0.275, elapsed))
+		Phase.END:
+			extension = lerpf(_release_extension, 0.07, smoothstep(0.0, 0.155, elapsed))
+	# Keep the flow continuous across clip changes and frozen while the game is paused.
+	_flame_material.set_shader_parameter(&"drive", Vector4(
+		extension, pulse, presentation * VfxIntensity.BOOST_EXHAUST, _flow_time
+	))
 
 
 func _ensure_lights() -> void:
@@ -445,45 +401,11 @@ func _apply_light_presentation() -> void:
 	)
 
 
-func _refresh_materials(texture: Texture2D = null) -> void:
-	if texture == null and _frame_index >= 0 and _frame_index < _active_textures.size():
-		texture = _active_textures[_frame_index]
-	_refresh_cylinder_material(texture)
+func _refresh_presentation() -> void:
+	if _phase != Phase.OFF:
+		_update_flame(_phase, _elapsed, _presentation())
 	_refresh_orb_material()
 	_apply_light_presentation()
-
-
-func _refresh_cylinder_material(texture: Texture2D = null, presentation_override: float = -1.0) -> void:
-	if _cylinder_mesh == null:
-		return
-	if texture == null and _frame_index >= 0 and _frame_index < _active_textures.size():
-		texture = _active_textures[_frame_index]
-	if texture == null:
-		return
-	var presentation := (
-		presentation_override
-		if presentation_override >= 0.0
-		else _presentation()
-	)
-	_ensure_scene_cylinder_material()
-	if _cylinder_scene_material == null:
-		push_warning("GliderBoostVfx: CylinderMesh2 needs a scene material_override")
-		return
-	var mat := _ensure_runtime_cylinder_material()
-	mat.albedo_color = _cylinder_scene_material.albedo_color
-	mat.emission_energy_multiplier = _cylinder_base_emission_energy
-	GliderVfxFlipbookScript.apply_flipbook_presentation(
-		mat,
-		texture,
-		presentation
-	)
-
-
-func _ensure_runtime_cylinder_material() -> StandardMaterial3D:
-	if _cylinder_material == null:
-		_cylinder_material = _cylinder_scene_material.duplicate() as StandardMaterial3D
-		_cylinder_mesh.material_override = _cylinder_material
-	return _cylinder_material
 
 
 func _refresh_orb_material() -> void:
@@ -499,34 +421,15 @@ func _refresh_orb_material() -> void:
 		thruster.apply_orb_presentation(presentation)
 
 
-func _ensure_scene_cylinder_material() -> void:
-	_capture_cylinder_scene_material()
-
-
-func _capture_cylinder_scene_material() -> void:
-	if _cylinder_mesh == null or _cylinder_scene_material != null:
-		return
-	var src: Material = _cylinder_mesh.material_override
-	if src is StandardMaterial3D:
-		_cylinder_scene_material = VfxIntensity.exhaust_material(src, VfxIntensity.BOOST_EXHAUST)
-		_cylinder_base_emission_energy = _cylinder_scene_material.emission_energy_multiplier
-		_cylinder_base_albedo_alpha = _cylinder_scene_material.albedo_color.a
-
-
 func _ensure_meshes() -> void:
-	if _orb_mesh == null or not is_instance_valid(_orb_mesh):
+	if not is_instance_valid(_orb_mesh):
 		_orb_mesh = _resolve_mesh_instance(orb_mesh_path, "OrbMesh2")
-	if _cylinder_mesh == null or not is_instance_valid(_cylinder_mesh):
-		_cylinder_mesh = _resolve_mesh_instance(cylinder_mesh_path, "CylinderMesh2")
-	_capture_cylinder_scene_material()
-	_disable_vfx_mesh_shadows()
-
-
-func _disable_vfx_mesh_shadows() -> void:
+	if not is_instance_valid(_flame_mesh):
+		_flame_mesh = _resolve_mesh_instance(flame_mesh_path, "BoostFlame")
 	if _orb_mesh != null:
 		_orb_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if _cylinder_mesh != null:
-		_cylinder_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _flame_mesh != null:
+		_flame_material = _flame_mesh.material_override as ShaderMaterial
 
 
 func _resolve_mesh_instance(path: NodePath, fallback_name: String) -> MeshInstance3D:
@@ -586,13 +489,9 @@ func _ensure_assets_loaded() -> bool:
 		if _orb_mesh_resource == null:
 			push_warning("GliderBoostVfx: no orb mesh in scene or %s" % ORB_FBX_PATH)
 
-	if _cylinder_mesh != null and _cylinder_mesh.mesh == null:
-		var cylinder_mesh := GliderVfxFlipbookScript.load_fbx_mesh(
-			CYLINDER_FBX_PATH,
-			CYLINDER_NODE_NAME
-		)
-		if cylinder_mesh != null:
-			_cylinder_mesh.mesh = cylinder_mesh
+	if _flame_material == null or _flame_mesh.mesh == null:
+		push_error("GliderBoostVfx: BoostFlame needs a mesh and shader material")
+		return false
 
 	_start_textures = GliderVfxFlipbookScript.load_texture_sequence(
 		START_CLIP_DIR,
@@ -641,14 +540,7 @@ func _ensure_editor_preview_loaded() -> bool:
 			ORB_FBX_PATH,
 			ORB_NODE_NAME
 		)
-	if _cylinder_mesh != null and _cylinder_mesh.mesh == null:
-		var cylinder_mesh := GliderVfxFlipbookScript.load_fbx_mesh(
-			CYLINDER_FBX_PATH,
-			CYLINDER_NODE_NAME
-		)
-		if cylinder_mesh != null:
-			_cylinder_mesh.mesh = cylinder_mesh
-	return _cylinder_mesh != null and _cylinder_mesh.mesh != null
+	return _flame_material != null and _flame_mesh.mesh != null
 
 
 func _get_editor_preview_texture() -> Texture2D:
@@ -683,18 +575,20 @@ func _update_editor_preview() -> void:
 	if texture == null:
 		return
 
-	_set_cylinder_visible(true)
-	_refresh_cylinder_material(texture, 1.0)
-	_apply_editor_light_preview()
-
-
-func _apply_editor_light_preview() -> void:
+	var phase := (editor_preview_sequence + 1) as Phase
+	var frame := mini(editor_preview_frame, int(_editor_sequence_info()[2]) - 1)
+	_flame_mesh.visible = true
+	_flame_material.set_shader_parameter(&"boost_frame", texture)
+	var elapsed := frame / maxf(fps, 1.0)
+	var presentation := 1.0
+	if phase == Phase.START:
+		presentation = minf(elapsed / maxf(fade_in_duration, 0.001), 1.0)
+	elif phase == Phase.END:
+		presentation = maxf(1.0 - elapsed / maxf(fade_out_duration, 0.001), 0.0)
+	_flow_time = elapsed
+	_update_flame(phase, elapsed, presentation)
 	_ensure_lights()
-	GliderVfxFlipbookScript.apply_omni_fill(
-		_omni_light,
-		1.0,
-		_base_omni_energy
-	)
+	GliderVfxFlipbookScript.apply_omni_fill(_omni_light, presentation, _base_omni_energy)
 
 
 func _find_glider() -> GliderPlayerScript:

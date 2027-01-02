@@ -13,6 +13,10 @@ const LASER_MAX_HEALTH := 15
 const TELEGRAPH_TOTAL_SEC := (
 	LaserDroneTelegraphScript.SHRINK_SEC + LaserDroneTelegraphScript.BLINK_SEC
 )
+const TRACKING_REMINDERS := [
+	LaserDroneTelegraphScript.SHRINK_SEC * 0.5,
+	LaserDroneTelegraphScript.SHRINK_SEC * 0.8,
+]
 const BLAST_DAMAGE := 35
 const RELOAD_SEC := 5.0
 ## Inside this radius the drone flees; between here and chase range is engage (hold).
@@ -87,6 +91,10 @@ static func acquire_speed_for_player_bonus(speed_bonus: float = 0.0) -> float:
 
 func _is_player_in_lock_on_range() -> bool:
 	return is_within_lock_on_range(xz_distance_to_target())
+
+
+func _weapon_origin(at: Vector3) -> Vector3:
+	return _optics.muzzle_at(at) if _optics else global_position
 
 
 func _player_cruise_speed_mps() -> float:
@@ -179,6 +187,11 @@ func _steer(delta: float) -> void:
 
 func _update_weapons(delta: float) -> void:
 	if _target == null or not is_instance_valid(_target) or _stun_left > 0.0:
+		if _telegraph_armed and _reticle_power_off_left <= 0.0 and not _has_clear_aim():
+			_cancel_lock()
+			return
+		if _skin_vfx:
+			_skin_vfx.set_laser_focus(0.0)
 		_set_telegraph_cue(&"")
 		if _optics and _telegraph_armed and _reticle_power_off_left <= 0.0:
 			_optics.cancel()
@@ -195,13 +208,18 @@ func _update_weapons(delta: float) -> void:
 
 
 func reset_garrison_weapons() -> void:
+	_attack_phase = AttackPhase.CHARGE
+	_reload_left = 0.0
+	_cancel_lock()
+
+
+func _cancel_lock() -> void:
 	if _optics:
 		_optics.cancel()
-	_attack_phase = AttackPhase.CHARGE
 	_telegraph_armed = false
 	_telegraph_elapsed = 0.0
-	_reload_left = 0.0
 	_clear_reticle()
+	_update_flare()
 
 
 func _tick_shield_siege(delta: float) -> void:
@@ -231,6 +249,8 @@ func _tick_reload(delta: float) -> void:
 func _set_telegraph_cue(cue: StringName, offset_sec := 0.0) -> void:
 	if _telegraph_cue == cue:
 		return
+	if _telegraph_cue == &"laser_charge":
+		EnemyAudio.stop(self, &"laser_lock")
 	if _telegraph_cue != &"":
 		EnemyAudio.stop(self, _telegraph_cue)
 	_telegraph_cue = cue
@@ -247,14 +267,21 @@ func _tick_charge(delta: float) -> void:
 		if not _garrison_aggroed:
 			_update_flare()
 			return
-	if not _telegraph_armed:
+	if not _telegraph_armed and not _is_player_in_lock_on_range():
 		_update_flare()
-		if not _is_player_in_lock_on_range():
-			return
+		return
+	# Cover breaks the countdown even on the last warning tick. The rider
+	# must get a full warning again when the beam has a clear path.
+	if not _has_clear_aim():
+		if _telegraph_armed:
+			_cancel_lock()
+		return
+	if not _telegraph_armed:
 		_telegraph_armed = true
 		_telegraph_elapsed = 0.0
-		EnemyAudio.follow(self, &"drone_lock")
+		EnemyAudio.follow(self, &"laser_lock")
 	_ensure_reticle()
+	var previous := _telegraph_elapsed
 	_telegraph_elapsed += delta
 	_update_reticle(delta)
 	_update_flare()
@@ -263,6 +290,11 @@ func _tick_charge(delta: float) -> void:
 	# A stun freezes the countdown. Resume at the current point of the reticle animation.
 	if _telegraph_elapsed < LaserDroneTelegraphScript.SHRINK_SEC:
 		_set_telegraph_cue(&"laser_charge", _telegraph_elapsed)
+		# Use the reticle clock so stuns and pauses cannot advance the pings.
+		for at: float in TRACKING_REMINDERS:
+			if previous < at and _telegraph_elapsed >= at:
+				EnemyAudio.follow(self, &"laser_lock", EnemyAudio.LASER_REMINDER_OFFSET)
+				break
 		return
 	if _telegraph_elapsed < TELEGRAPH_TOTAL_SEC:
 		_set_telegraph_cue(&"laser_warning", _telegraph_elapsed - LaserDroneTelegraphScript.SHRINK_SEC)
@@ -337,6 +369,10 @@ func _update_reticle(_delta: float) -> void:
 
 
 func _update_flare() -> void:
+	var ratio := clampf(_telegraph_elapsed / TELEGRAPH_TOTAL_SEC, 0.0, 1.0)
+	if _skin_vfx:
+		var charging := _telegraph_armed and _reticle_power_off_left <= 0.0
+		_skin_vfx.set_laser_focus(ratio if charging else 0.0)
 	if _flare == null or not is_instance_valid(_flare):
 		_flare = get_type_flare()
 	if _flare == null:
@@ -349,7 +385,6 @@ func _update_flare() -> void:
 		_flare.set_acquire_phase(true)
 		return
 	_flare.set_acquire_phase(false)
-	var ratio := clampf(_telegraph_elapsed / TELEGRAPH_TOTAL_SEC, 0.0, 1.0)
 	_flare.set_charge_phase(true, ratio)
 
 
@@ -384,6 +419,8 @@ func _fire_blast_at_point(impact: Vector3) -> bool:
 
 
 func _discharge(at: Vector3) -> void:
+	if _skin_vfx:
+		_skin_vfx.laser_discharge()
 	if _optics:
 		_optics.discharge(at)
 	EnemyAudio.play(self, &"laser_fire", _optics.global_position if _optics else global_position)
@@ -393,6 +430,7 @@ func _discharge(at: Vector3) -> void:
 func _clear_reticle() -> void:
 	_set_telegraph_cue(&"")
 	if _ground_reticle != null and is_instance_valid(_ground_reticle):
+		_ground_reticle.hide()
 		_ground_reticle.queue_free()
 	_ground_reticle = null
 	_ground_reticle_active = false

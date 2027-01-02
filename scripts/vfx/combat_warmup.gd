@@ -18,6 +18,7 @@ static func run(view: Viewport) -> void:
 		# Pool nodes belong to this run. Shader and texture caches survive a restart.
 		var world := SceneUtil.world_parent(tree)
 		budget.goo.prefill(world, CrawlerGoo.new, SWARM_BURST_SIZE)
+		budget.shard_blood.prefill(world, CrawlerDeathBurst.ShardBlood.new, DebrisBudget.MAX_SPAWN_PER_FRAME)
 		budget.numbers.prefill(tree.current_scene, DamageFloat._make_label, SWARM_BURST_SIZE)
 		AerialExplosionVfx.prepare_chain_pool(world, budget)
 	if _done:
@@ -25,6 +26,7 @@ static func run(view: Viewport) -> void:
 	LaserReticle.warmup()
 	GroundReticle.warmup()
 	CrawlerDeathBurst.warmup()
+	EnemyHitFragmentVfx.warmup(CombatDrone.DRONE_FRAGMENT_KIT)
 	AerialExplosionVfx.warmup()
 	if DisplayServer.get_name() == "headless":
 		return
@@ -55,6 +57,14 @@ static func run(view: Viewport) -> void:
 
 
 static func _draw_samples(holder: Node3D) -> void:
+	_draw_rifle(holder)
+	var beam := LaserBeam.new()
+	holder.add_child(beam)
+	beam._show_beam(Vector3.LEFT, Vector3.RIGHT)
+	# Only real shots should feed the world's ground lighting.
+	beam._glow_ribbon.mesh_instance.remove_from_group(&"laser_primary_light")
+	holder.add_child(TeslaStrike.new())
+	TeslaStrike._burst_sparks(holder, Vector3.ZERO)
 	var heart := preload("res://scripts/vfx/eon_transfer.gd").new()
 	holder.add_child(heart)
 	heart.start(Vector3.RIGHT * 2.0)
@@ -86,3 +96,25 @@ static func _draw_samples(holder: Node3D) -> void:
 	for emitter: GPUParticles3D in holder.find_children("*", "GPUParticles3D", true, false):
 		emitter.preprocess = 0.02
 		emitter.emitting = true
+
+
+static func _draw_rifle(holder: Node3D) -> void:
+	# Use the real materials and instance formats, without putting a live
+	# projectile, targeting or firing callbacks into the scene tree.
+	const Shot := preload("res://scripts/vfx/rifle_shot_vfx.gd")
+	# Resolve the cached scene here to avoid a load cycle through AutoRifle.
+	var scene := load("res://scenes/weapons/rifle_bullet.tscn") as PackedScene
+	var bullet := scene.instantiate()
+	var visual := bullet.get_node("Visual") as Shot
+	var streak := MeshInstance3D.new()
+	streak.mesh = visual.mesh
+	streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	streak.set_instance_shader_parameter(&"tail_world", Vector3.LEFT)
+	holder.add_child(streak)
+	var wake := Shot.SandWake.new()
+	holder.add_child(wake)
+	wake.start(Vector3.LEFT, Vector3.RIGHT * 8.0, visual.wake_mesh, 1)
+	wake.extend_to(Vector3.RIGHT)
+	wake.set_instance_shader_parameter(&"elapsed", 0.15)
+	Shot.Flash.spawn(holder, Vector3.LEFT, Vector3.RIGHT, true, false, false)
+	bullet.free()

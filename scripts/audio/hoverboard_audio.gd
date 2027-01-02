@@ -54,6 +54,7 @@ const HEAVY_LANDINGS := [
 @onready var _retract := _voice("Retract", preload("res://assets/audio/hoverboard/one_shots/sail_retract_mix.tres"))
 @onready var _boost_cue := _voice("BoostCue")
 @onready var _landing := _voice("Landing")
+@onready var _recovery := _voice("HoverRecovery", preload("res://assets/audio/hoverboard/one_shots/hover_recovery.wav"))
 @onready var _brake_bite := _voice("BrakeBite", preload("res://assets/audio/hoverboard/one_shots/brake_bite.wav"))
 @onready var _power := _voice("Power")
 @onready var _relay := _voice("Headlights")
@@ -70,6 +71,7 @@ var _light_change_sec := 0.0
 var _braking := false
 var _last_speed := 0.0
 var _scrape := 0.0
+var _wall_scrape := 0.0
 var _impact := 0.0
 var _contact_cooldown := 0.0
 var _sail_state := &"sail_down"
@@ -98,6 +100,7 @@ func _ready() -> void:
 	_glider.jumped.connect(_on_jump)
 	_glider.landed.connect(_on_landing)
 	_glider.ground_contact.connect(_on_ground_contact)
+	_glider.wall_contact.connect(_on_wall_contact)
 	_glider.run_ended.connect(_on_run_ended)
 
 
@@ -152,6 +155,7 @@ func _stop_all() -> void:
 	_boost_seconds = 0.0
 	_braking = false
 	_scrape = 0.0
+	_wall_scrape = 0.0
 	_impact = 0.0
 	_contact_cooldown = 0.0
 	_light_change_sec = 0.0
@@ -215,7 +219,7 @@ func _mix_movement(delta: float) -> void:
 	var airspeed := clampf(_glider.velocity.length() / top, 0.0, 1.0)
 	var moving := smoothstep(0.35, 7.0, horizontal)
 	var turn := clampf(absf(_glider.get_yaw_velocity()) / GliderPlayer.SAIL_TURN_RATE, 0.0, 1.0)
-	var carve := maxf(turn, absf(_glider.get_strafe_axis())) * moving
+	var carve := turn * moving
 	var brake := moving if _glider.is_braking() and _powered and not _boosting else 0.0
 	var boost := 1.0 if _boosting else 0.0
 	var glide := _glider.is_gliding()
@@ -256,6 +260,17 @@ func _mix_movement(delta: float) -> void:
 		thrust = 0.31 + 0.07 * speed + 0.06 * drive
 	# Shift the fundamental and the upper harmonics together as power changes.
 	var coil_pitch := 0.91 + 0.19 * speed + 0.02 * carve + 0.11 * thrust + 0.12 * boost
+	if _recovery.playing:
+		if glide or not _powered:
+			_recovery.stop()
+		else:
+			# Follow the recorded suspension stroke. The coil dips under load,
+			# then briefly overshoots as the pressure valve closes at 0.6 s.
+			var t := _recovery.get_playback_position()
+			var compression := smoothstep(0.0, 0.20, t) * (1.0 - smoothstep(0.28, 0.49, t))
+			var rebound := smoothstep(0.33, 0.52, t) * (1.0 - smoothstep(0.54, 0.77, t))
+			coil_pitch *= 1.0 + _recovery.volume_linear * (0.12 * rebound - 0.27 * compression)
+			motor += 0.15 * compression * _recovery.volume_linear
 	_mix_loop(&"Hover", motor * power, coil_pitch, delta)
 	_mix_loop(&"Turbine", turbine * power * db_to_linear(turbine_trim_db), pitch, delta, 3.5)
 	_mix_loop(&"Thruster", thrust * power, coil_pitch, delta, 18.0)
@@ -277,15 +292,25 @@ func _on_ground_contact(inward: float, sliding: float) -> void:
 		_scrape = maxf(_scrape, smoothstep(1.5, 18.0, sliding))
 
 
+func _on_wall_contact(_point: Vector3, _normal: Vector3, _impact_speed: float, slide: Vector3, _steel: bool) -> void:
+	if _running:
+		_wall_scrape = maxf(_wall_scrape, smoothstep(2.0, 21.0, slide.length()))
+
+
 func _mix_contact(delta: float, speed: float) -> void:
 	_contact_cooldown = maxf(0.0, _contact_cooldown - delta)
 	if not _glider.is_grounded():
 		_scrape = 0.0
 	elif _impact >= 3.0 and _contact_cooldown <= 0.0:
-		_on_landing(_impact)
+		# Subsequent hull knocks must not restart the hover recovery.
+		_play_impact(_impact)
 	_impact = 0.0
-	_mix_loop(&"Scrape", 0.41 * _scrape, 0.73 + 0.42 * speed, delta, 28.0)
+	# A missed jump can scrape a wall in mid-air. Share the voice without
+	# triggering the touchdown cue or silencing the scrape until landing.
+	var gain := maxf(0.41 * _scrape, 0.64 * _wall_scrape)
+	_mix_loop(&"Scrape", gain, 0.73 + 0.42 * speed, delta, 28.0)
 	_scrape = move_toward(_scrape, 0.0, delta * 5.0)
+	_wall_scrape = move_toward(_wall_scrape, 0.0, delta * 7.0)
 
 
 func _mix_steering(delta: float, airspeed: float) -> void:
@@ -359,18 +384,30 @@ func _sync_sail() -> void:
 func _on_jump() -> void:
 	if not _running:
 		return
+	_recovery.stop()
 	_jump.volume_db = -5.0
 	_jump.play()
 
 
 func _on_landing(approach: float) -> void:
-	if not _running or approach < 0.7:
+	if not _running:
 		return
+	_recovery.stop()
+	if approach < 0.7:
+		return
+	_play_impact(approach)
+	if approach >= GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT and _glider.has_propulsion():
+		var weight := smoothstep(GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT, 14.0, approach)
+		_recovery.volume_db = lerpf(-8.0, -1.5, weight)
+		_recovery.play()
+
+
+func _play_impact(approach: float) -> void:
 	_contact_cooldown = 0.28
 	if approach >= GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT:
 		_landing.stream = HEAVY_LANDINGS[_heavy_take]
 		_heavy_take = (_heavy_take + 1) % HEAVY_LANDINGS.size()
-		_landing.volume_db = lerpf(-6.0, -2.0, smoothstep(6.0, 12.0, approach))
+		_landing.volume_db = lerpf(-6.0, -2.0, smoothstep(GliderPhysics.CONTACT_DAMAGE_SPEED_SOFT, 12.0, approach))
 	else:
 		_landing.stream = SOFT_LANDINGS[_soft_take]
 		_soft_take = (_soft_take + 1) % SOFT_LANDINGS.size()

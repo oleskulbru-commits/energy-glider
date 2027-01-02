@@ -5,7 +5,7 @@
 [ext_resource type="Texture2D" path="res://assets/ui/main_menu/sunset.webp" id="3_bg"]
 [ext_resource type="Texture2D" path="res://assets/ui/main_menu/vestiges.jpg" id="8_vestiges"]
 [ext_resource type="FontFile" path="res://assets/fonts/Rajdhani-Bold.ttf" id="9_font"]
-[ext_resource type="AudioStream" path="res://assets/audio/ui/main_menu_theme.mp3" id="10_theme"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/martian_main_theme.mp3" id="10_theme"]
 [ext_resource type="Script" path="res://scripts/audio/mars_ambience.gd" id="11_ambience"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_key"]

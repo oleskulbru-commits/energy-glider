@@ -48,12 +48,27 @@ func _initialize() -> void:
 			_check("Martian Silence.ogg" in titles and "Hollow Towers of Mars.ogg" in titles, "Missing peaceful track")
 		_check(not player.playing, "Music started during weapon selection")
 
-	stats.record(&"rifle", 20)
-	_check(music._combat_timer.is_stopped(), "Ignore combat before launch")
-	call_group("gameplay_music", "start_run_music")
-	_check(calm.playing and not danger.playing, "Start with peaceful music")
-	eon.eon_collected.emit()
-	_check(not danger.playing, "Collecting E.O.N. alone should not start danger music")
+	# Hand off during the opening delay, then let the real title song end.
+	var intro := AudioStreamPlayer.new()
+	intro.stream = preload("res://assets/audio/ui/martian_main_theme.mp3")
+	world.add_child(intro)
+	var opening := intro.create_tween()
+	opening.tween_interval(0.2)
+	opening.tween_callback(intro.play)
+	music.continue_menu_theme(intro, opening)
+	await opening.finished
+	_check(intro.playing and not calm.playing, "Early launch lost the pending menu theme")
+	intro.seek(intro.stream.get_length() - 0.3)
+	await create_timer(1.0).timeout
+	_check(not is_instance_valid(intro), "The title song should end and release its player")
+	boss._play_theme()
+	_check(not boss._theme.playing, "A boss trigger started music before E.O.N. recovery")
+	for i in 8:
+		stats.record(&"rifle", 20)
+	_check(music._combat_timer.is_stopped() and not calm.playing and not danger.playing,
+		"Ignore combat before E.O.N. pickup")
+	eon._on_eon_collected()
+	_check(calm.playing and not danger.playing, "E.O.N. pickup should start the peaceful playlist")
 	for i in 4:
 		stats.record(&"rifle", 20)
 		stats.record_kill(&"rifle")
@@ -101,8 +116,10 @@ func _initialize() -> void:
 	_check(music._active == danger and not danger.stream_paused, "Sustained hits should resume danger music")
 	eon.attempt_started.emit()
 	await create_timer(GameplayMusic.CROSSFADE_SEC + 0.1).timeout
-	_check(not calm.stream_paused and danger.stream_paused and music._combat_timer.is_stopped(),
-		"Try Again should clear combat and restore peaceful music")
+	_check(not calm.playing and not danger.playing and music._combat_timer.is_stopped(),
+		"Try Again should stop both playlists until recovery")
+	eon.eon_collected.emit()
+	_check(calm.playing and not danger.playing, "E.O.N. recovery should start a fresh score")
 	for i in 8:
 		stats.record(&"laser", 7)
 	music._tick_combat()

@@ -1,0 +1,38 @@
+[gd_scene format=3 uid="uid://bc6xt6a7awqkb"]
+
+[ext_resource type="PackedScene" uid="uid://drudt8oqrd48v" path="res://scenes/test/badlands_combat_test.tscn" id="1_course"]
+[ext_resource type="Script" uid="uid://dgok0ebgsnuhk" path="res://scripts/test/fractured_combat_terrain.gd" id="2_terrain"]
+[ext_resource type="Script" uid="uid://cpbk1y26mmtfh" path="res://scripts/test/fractured_combat_run.gd" id="3_run"]
+[ext_resource type="Script" uid="uid://cfxsgw1hoc7sv" path="res://scripts/test/fractured_combat_spawner.gd" id="4_spawns"]
+[ext_resource type="Script" uid="uid://bc343eekneftv" path="res://scripts/test/fractured_wasteland_glider.gd" id="5_board"]
+
+[node name="FracturedCombatTest" unique_id=1017809821 instance=ExtResource("1_course")]
+
+[node name="DayNightCycle" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="2" unique_id=1436278968]
+animate_fog = false
+start_offset_sec = 100.0
+
+[node name="TerrainManager" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="3" unique_id=364899545]
+script = ExtResource("2_terrain")
+width_scale = 1.0
+
+[node name="EonDirector" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="11" unique_id=1111127513]
+script = ExtResource("3_run")
+
+[node name="EnemyStreamSpawner" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="14" unique_id=390307571]
+script = ExtResource("4_spawns")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(2126274928) index="0" unique_id=1763567064]
+script = ExtResource("5_board")
+tilted_plates = true
+
+[node name="GliderHUD" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(2126274928) index="6" unique_id=828124853]
+completion_text = "FRACTURED WASTELAND COMPLETE"
+
+[node name="Hint" parent="SubViewport/Course/TestUI/Controls" parent_id_path=PackedInt32Array(1285920421) index="0" unique_id=2059605261]
+text = "Home  New run     1–8  Tower legs     R  Retry     L  Add weapons     H  Hide"
+
+[node name="Label" parent="SubViewport/Course/TestUI/Loading" parent_id_path=PackedInt32Array(734319785) index="0" unique_id=1382493160]
+text = "Loading Fractured Wasteland"
+
+[editable path="SubViewport/Course/PlayerRig"]

@@ -8,6 +8,7 @@ signal detonated(point: Vector3, critical: bool)
 const AutoRocketScript := preload("res://scripts/weapons/auto_rocket.gd")
 const SwarmPillScript := preload("res://scripts/enemies/swarm_pill.gd")
 const DroneMissileProjectileScene := preload("res://scenes/enemies/rebel_drones/drone_missile_projectile.tscn")
+const HOMING_FINISH := preload("res://assets/materials/enemies/homing_missile.res")
 const Trail := preload("res://scripts/vfx/rocket_trail.gd")
 const Blast := preload("res://scripts/vfx/rocket_blast.gd")
 const MOTOR_SHADER := preload("res://shaders/rocket_motor.gdshader")
@@ -93,6 +94,8 @@ func _setup_visual() -> void:
 	var projectile := DroneMissileProjectileScene.instantiate() as Node3D
 	projectile.name = "ProjectileVisual"
 	projectile.rotation.y = PI
+	# The player fires the same mesh at a smaller physical scale.
+	projectile.get_node("Missile_Projectile_1").set_surface_override_material(0, HOMING_FINISH)
 	# Replace only this copy's blue drone streak and light.
 	var streak := projectile.find_child("Streak", true, false)
 	if streak:
@@ -203,10 +206,10 @@ func retarget_if_needed() -> Node3D:
 func _orient() -> void:
 	if _dir.length_squared() < 0.0001:
 		return
-	if absf(_dir.dot(Vector3.UP)) > 0.98:
-		look_at(global_position + _dir, Vector3.FORWARD)
-	else:
-		look_at(global_position + _dir, Vector3.UP)
+	# Far from the origin a one-metre look_at target can compare equal to
+	# the projectile position. The flight direction needs no translation.
+	var up := Vector3.FORWARD if absf(_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
+	global_basis = Basis.looking_at(_dir, up)
 	# Clear the rider and sail on alternating sides, then converge onto
 	# the original homing path. The collision body stays on that path.
 	var age := LIFETIME_SEC - _life

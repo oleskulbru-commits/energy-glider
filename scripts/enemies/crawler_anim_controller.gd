@@ -1,7 +1,7 @@
 class_name CrawlerAnimController
 extends Node
 
-## Drives crawler spawn (ClimbUp once) then chase (Forward loop).
+## Shared emergence gate and ordinary crawler locomotion. Chargers select their own gait.
 
 signal spawn_finished
 
@@ -10,9 +10,15 @@ const SandParticleVfxScript := preload("res://scripts/vfx/sand_particle_vfx.gd")
 
 const ANIM_CLIMB := &"Crawler_ClimbUp"
 const ANIM_FORWARD := &"Crawler_Forward"
+const ANIM_IDLE := &"Crawler_Idle"
+const ANIM_BITE := &"Crawler_Bite"
 const REFERENCE_SPEED := SwarmPill.DEFAULT_SPEED
+const STRIDE_SEC := 0.4
 
 @export var animation_player_path: NodePath = ^"../Model/AnimationPlayer"
+@export var climb_animation: StringName = ANIM_CLIMB
+@export var after_spawn_animation: StringName = ANIM_FORWARD
+## Set to zero for climbs with dust contacts in the animation.
 @export var dig_dust_interval_sec := 0.12
 @export var dig_dust_anchor_path: NodePath = ^"DigDustAnchor"
 
@@ -58,18 +64,19 @@ func begin_spawn() -> void:
 	if _player == null:
 		_finish_spawn()
 		return
-	if not _player.has_animation(String(ANIM_CLIMB)):
+	if not _player.has_animation(climb_animation):
 		push_warning(
 			"CrawlerAnimController: '%s' missing from AnimationPlayer; skipping spawn gate"
-			% ANIM_CLIMB
+			% climb_animation
 		)
 		_spawn_climb_dust()
 		_finish_spawn()
 		return
-	set_process(true)
-	_player.play(ANIM_CLIMB)
-	_spawn_climb_dust()
-	_dig_dust_timer = dig_dust_interval_sec
+	_player.play(climb_animation)
+	set_process(dig_dust_interval_sec > 0.0)
+	if dig_dust_interval_sec > 0.0:
+		_spawn_climb_dust()
+		_dig_dust_timer = dig_dust_interval_sec
 
 
 func is_spawn_active() -> bool:
@@ -79,7 +86,34 @@ func is_spawn_active() -> bool:
 func set_move_speed(speed: float) -> void:
 	if _player == null or _spawn_active:
 		return
-	_player.speed_scale = speed / maxf(REFERENCE_SPEED, 0.001)
+	var moving := speed > 0.0
+	_player.speed_scale = speed / REFERENCE_SPEED if moving else 1.0
+	if _player.current_animation == ANIM_BITE:
+		return
+	var clip := ANIM_FORWARD if moving else ANIM_IDLE
+	if _player.current_animation == clip:
+		return
+	var from_bite := _player.assigned_animation == ANIM_BITE
+	_player.play(clip, 0.065 if from_bite else 0.11)
+	if moving:
+		# Enter mid-support on either tripod. Spread simultaneous spawns over
+		# four strides without consuming any of the gameplay random stream.
+		var beat := 0
+		if not from_bite:
+			beat = posmod(hash(_host.global_position), 8)
+		_player.seek((0.25 + 0.5 * beat) * STRIDE_SEC)
+
+
+func play_bite() -> void:
+	if _player == null or _spawn_active or not _player.has_animation(ANIM_BITE):
+		return
+	if _player.current_animation != ANIM_BITE:
+		_player.play(ANIM_BITE, 0.055)
+
+
+func pause_movement() -> void:
+	if _player != null and not _spawn_active:
+		_player.speed_scale = 0.0
 
 
 func _process(delta: float) -> void:
@@ -91,7 +125,7 @@ func _process(delta: float) -> void:
 
 
 func _on_animation_finished(anim_name: StringName) -> void:
-	if anim_name != ANIM_CLIMB:
+	if anim_name != climb_animation:
 		return
 	_finish_spawn()
 
@@ -101,8 +135,8 @@ func _finish_spawn() -> void:
 		return
 	_spawn_active = false
 	set_process(false)
-	if _player != null and _player.has_animation(String(ANIM_FORWARD)):
-		_player.play(ANIM_FORWARD)
+	if _player != null and _player.has_animation(after_spawn_animation):
+		_player.play(after_spawn_animation)
 	spawn_finished.emit()
 
 

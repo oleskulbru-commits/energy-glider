@@ -179,12 +179,18 @@ func _update_distance_scale() -> void:
 		return
 	var dist := global_position.distance_to(cam.global_position)
 	var raw_distance_scale := clampf(dist / ref_distance_m, min_scale, max_scale)
-	_distance_scale = _apply_near_size_cap(dist, raw_distance_scale)
+	var next_scale := _apply_near_size_cap(dist, raw_distance_scale)
+	if next_scale != _distance_scale:
+		# Keep the two quad meshes immutable. Resizing a PrimitiveMesh rebuilds
+		# its surfaces. Both billboard materials already preserve node scale.
+		_distance_scale = next_scale
+		_core.scale = Vector3.ONE * next_scale
+		_halo.scale = Vector3.ONE * next_scale
 	_proximity_alpha = clampf(dist / proximity_fade_distance, 0.0, 1.0)
-	_presentation_strength = _compute_range_visibility(dist) * _proximity_alpha
-	_core_quad.size = _base_core_size * _distance_scale
-	_halo_quad.size = _base_halo_size * _distance_scale
-	_apply_presentation()
+	var next_strength := _compute_range_visibility(dist) * _proximity_alpha
+	if next_strength != _presentation_strength:
+		_presentation_strength = next_strength
+		_apply_presentation()
 
 
 func _update_pulse(delta: float) -> void:

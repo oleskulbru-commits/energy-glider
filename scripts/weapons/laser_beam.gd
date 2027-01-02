@@ -201,15 +201,13 @@ func _make_beam_ribbon(width: float, mat_template: ShaderMaterial) -> _BeamRibbo
 	var ribbon := _BeamRibbon.new()
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.mesh = _unit_quad
-	var mat := mat_template.duplicate() as ShaderMaterial
-	mesh_instance.material_override = mat
+	mesh_instance.material_override = mat_template
 	mesh_instance.set_instance_shader_parameter(&"is_core", mat_template == _CORE_MAT)
 	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh_instance.visible = false
 	mesh_instance.top_level = true
 	ribbon.mesh_instance = mesh_instance
 	ribbon.width = width
-	ribbon.mat = mat
 	return ribbon
 
 
@@ -483,9 +481,8 @@ class _BeamRibbon:
 	var mesh_instance: MeshInstance3D
 	var contact: Contact
 	var width: float
-	var mat: ShaderMaterial
 
 	func place(pose: Transform3D, length: float, tiles: float) -> void:
 		mesh_instance.global_transform = pose.scaled_local(Vector3(width, length, 1.0))
 		mesh_instance.visible = true
-		mat.set_shader_parameter("beam_tile_count", tiles)
+		mesh_instance.set_instance_shader_parameter(&"ribbon_tiles", tiles)

@@ -1,0 +1,29 @@
+[gd_scene format=3 uid="uid://d07om6ci6oped"]
+
+[ext_resource type="PackedScene" uid="uid://drudt8oqrd48v" path="res://scenes/test/badlands_combat_test.tscn" id="1_course"]
+[ext_resource type="Script" uid="uid://xcvxxemlaeqk" path="res://scripts/test/dunes_combat_terrain.gd" id="2_terrain"]
+[ext_resource type="Script" uid="uid://b1bdsg1t7rino" path="res://scripts/test/dunes_combat_run.gd" id="3_run"]
+[ext_resource type="Script" uid="uid://cbood8bo63qaw" path="res://scripts/player/glider_player.gd" id="4_glider"]
+
+[node name="DunesCombatTest" unique_id=905797847 instance=ExtResource("1_course")]
+
+[node name="TerrainManager" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="3" unique_id=364899545]
+script = ExtResource("2_terrain")
+
+[node name="EonDirector" parent="SubViewport/Course" parent_id_path=PackedInt32Array(158939574) index="11" unique_id=1111127513]
+script = ExtResource("3_run")
+
+[node name="Glider" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(2126274928) index="0" unique_id=1763567064]
+collision_mask = 16
+script = ExtResource("4_glider")
+
+[node name="GliderHUD" parent="SubViewport/Course/PlayerRig" parent_id_path=PackedInt32Array(2126274928) index="6" unique_id=828124853]
+completion_text = "DUNES COMPLETE"
+
+[node name="Hint" parent="SubViewport/Course/TestUI/Controls" parent_id_path=PackedInt32Array(1285920421) index="0" unique_id=2059605261]
+text = "Dunes     1–8  Towers     R  Retry     L  Add weapons     H  Hide"
+
+[node name="Label" parent="SubViewport/Course/TestUI/Loading" parent_id_path=PackedInt32Array(734319785) index="0" unique_id=1382493160]
+text = "Loading Dunes"
+
+[editable path="SubViewport/Course/PlayerRig"]

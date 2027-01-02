@@ -47,6 +47,7 @@ func _run() -> void:
 	if _failed:
 		return
 	_verify_laser_rework()
+	_verify_drone_mechanisms()
 	if _failed:
 		return
 	_verify_laser_drone_weapon_magnet()
@@ -161,6 +162,55 @@ func _verify_spawn_spacing() -> void:
 		not EnemyStreamSpawnerScript.drone_spawn_progress_allows(first_x, 5, 1, even_thresholds),
 		"Second drone should wait for later progress"
 	)
+
+
+func _verify_drone_mechanisms() -> void:
+	for scene in [LaserDroneScene, MissileDroneScene, MachineGunDroneScene]:
+		var drone := scene.instantiate() as CombatDrone
+		root.add_child(drone)
+		var fx := drone._skin_vfx
+		_fail_unless(fx != null and fx._weapon != null, "Missing mechanism on " + drone.name)
+		var hull := fx.get_rebel_drone()
+		for part: MeshInstance3D in [hull, fx._weapon]:
+			var mesh := ImporterMesh.from_mesh(part.mesh)
+			_fail_unless(mesh.get_surface_lod_count(0) >= 3, "Missing distance meshes on " + part.name)
+			var motion := part.get_active_material(part.mesh.get_surface_count() - 1) as ShaderMaterial
+			_fail_unless(motion != null and motion.shader == preload("res://shaders/drone_mechanisms.gdshader"),
+					"Missing mechanical surface on " + part.name)
+		var pivot := drone.find_child("Weapon_Pivot", true, false) as Node3D
+		var at_rest := pivot.global_transform
+		drone.velocity = Vector3.RIGHT * 20.0
+		fx._physics_process(0.1)
+		_fail_unless(absf(hull.rotation.z) > 0.001, "Moving shell should bank")
+		_fail_unless(pivot.global_transform.is_equal_approx(at_rest), "Shell bank moved the gun pivot")
+		if drone is LaserDrone:
+			drone._telegraph_armed = true
+			drone._telegraph_elapsed = drone.TELEGRAPH_TOTAL_SEC * 0.5
+			drone._update_flare()
+			fx._tick_mechanism(0.01)
+			_fail_unless(is_equal_approx(fx._last_pose.x, 0.5), "Focus should follow charge")
+			drone.reset_garrison_weapons()
+			fx._tick_mechanism(0.01)
+			_fail_unless(fx._last_pose.x == 0.0, "Cancelled charge should open the iris")
+		elif drone is MissileDrone:
+			drone._begin_hail(6)
+			fx._tick_mechanism(0.01)
+			_fail_unless(fx._last_pose.x == 1.0 and fx._last_pose.z == 0.0, "First tube must light before launch")
+			for i in 6:
+				drone._hail_rockets_fired = i
+				_fail_unless(drone._next_launch_slot(true) == [0, 5, 1, 3, 2, 4][i], "Ground salvo order")
+				_fail_unless(drone._next_launch_slot(false) == i, "Air salvo order")
+				# The imported bottom row is numbered right to left.
+				var number: int = [1, 2, 3, 6, 5, 4][i]
+				var round_mesh := fx._weapon.get_parent().get_node("Missile_Projectile_%d" % number) as MeshInstance3D
+				var tip := round_mesh.get_aabb().get_center()
+				tip.z = round_mesh.get_aabb().end.z
+				var muzzle: Vector3 = drone._get_spawn_slot(i).global_position
+				_fail_unless(round_mesh.to_global(tip).distance_to(muzzle) < 0.065, "Unseated missile %d" % number)
+			drone.reset_garrison_weapons()
+			fx._tick_mechanism(0.01)
+			_fail_unless(fx._last_pose.x == 0.0, "Cancelled salvo should turn off indicators")
+		drone.free()
 
 
 func _verify_laser_rework() -> void:
@@ -471,6 +521,7 @@ func _verify_laser_rework() -> void:
 		_fail_unless(fireball != null and is_equal_approx(fireball.scale.x, 12.2),
 			"The laser strike should use a 12.2 m fireball billboard")
 	_fail_unless(health.current == 15, "Laser pulse should deal 35 damage on impact")
+	_fail_unless(health.last_hit_direction.is_equal_approx(Vector3.RIGHT), "Laser hit lost its travel direction")
 	_fail_unless(blast.is_finished(), "Laser pulse should finish after impact")
 	blast.advance(DroneLaserBlast.IMPACT_FLASH_SEC)
 	var afterglow := (blast.get_node("TravelLight") as OmniLight3D).light_energy
@@ -1258,6 +1309,7 @@ func _verify_machine_gun_drone() -> void:
 	mg._try_pass_damage()
 	_fail_unless(bool(mg.get("_pass_damage_dealt")), "Pass damage should hit when cube overlaps player")
 	_fail_unless(health.get_current() == 35, "Pass-by should deal 15 damage once")
+	_fail_unless(health.last_hit_direction == Vector3.RIGHT, "Gun pass should push along the charge heading")
 	mg.set("_pass_damage_dealt", false)
 	health.reset_full()
 	mg.global_position = Vector3(10.0, 0.0, 0.0)
@@ -1347,15 +1399,26 @@ func _verify_machine_gun_burst() -> void:
 	gun._begin_charge()
 	for tick in 20:
 		gun._update_weapons(1.0 / 60.0)
+		gun._skin_vfx._tick_mechanism(1.0 / 60.0)
+	var drive := gun._skin_vfx
+	_fail_unless(drive._last_pose.z > 0.0 and drive._last_pose.y == 0.0, "Barrels should spin up cold")
 	_fail_unless(world.get_child_count() == 2, "Tracers should wait for spin-up")
 	for tick in 60:
 		gun._charge_heading = Vector3.RIGHT.rotated(Vector3.UP, float(tick) * 0.01)
 		gun._update_weapons(1.0 / 60.0)
+		drive._tick_mechanism(1.0 / 60.0)
 		var axis := -gun._gun_barrel.global_basis.x.normalized()
 		var aim := MachineGunDrone.straight_fire_direction(gun._charge_heading, gun.MG_AIM_PITCH_DEG)
 		_fail_unless(axis.dot(aim) > 0.999, "Gun muzzle should follow the tracer through a turn")
 	var rounds := world.find_children("*", "DroneMgRound", false, false)
 	_fail_unless(rounds.size() == 20, "Expected 20 tracers per second, got %d" % rounds.size())
+	_fail_unless(drive._last_pose.y > 0.5, "Sustained firing should heat the barrels")
+	gun._begin_exit()
+	gun._update_weapons(0.01)
+	drive._tick_mechanism(0.1)
+	_fail_unless(drive._last_pose.y > 0.0 and drive._last_pose.w == 0.0, "Heat should outlast recoil")
+	drive._tick_mechanism(2.0)
+	_fail_unless(drive._last_pose.y == 0.0 and drive._spin == 0.0, "Gun should cool and stop")
 	current_scene = null
 	world.free()
 
@@ -1546,14 +1609,25 @@ func get_glider() -> Node3D:
 	root.add_child(hit_rocket)
 	hit_rocket.launch_to_air_point(origin, impact)
 	elapsed = 0.0
+	var previous := origin
 	while elapsed < loop_limit:
 		if bool(hit_rocket.get("_spent")):
 			break
+		previous = hit_rocket.global_position
 		hit_rocket._physics_process(step)
 		elapsed += step
 	_fail_unless(bool(hit_rocket.get("_spent")), "Air rocket should detonate when player is in blast radius")
 	_fail_unless(hit_health.current < before, "Air rocket should damage player on hit")
+	_fail_unless(hit_health.last_hit_direction.dot(previous.direction_to(hit_rocket.global_position)) > 0.999,
+		"Air rocket should push along its final approach")
 	hit_rocket.queue_free()
+	var ground_rocket := DroneRocketScript.new()
+	root.add_child(ground_rocket)
+	ground_rocket.launch_from_drone(origin, impact)
+	hit_player.global_position = impact + Vector3.LEFT
+	ground_rocket._detonate()
+	_fail_unless(hit_health.last_hit_direction.is_equal_approx(Vector3.LEFT),
+		"Ground rocket should push away from the blast centre")
 	hit_rig.queue_free()
 
 

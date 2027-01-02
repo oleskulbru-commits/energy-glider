@@ -19,13 +19,15 @@ light_energy = 1.2
 shadow_enabled = true
 
 [node name="Camera3D" type="Camera3D" parent="." unique_id=1624254038]
-transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0, 2.5, 4.5)
+transform = Transform3D(1, 0, 0, 0, 0.9891765, 0.1467305, 0, -0.1467305, 0.9891765, 0, 2.077, 14)
+projection = 1
+size = 6.68
 
 [node name="LaserDroneSkin" parent="." unique_id=558498617 instance=ExtResource("2_laser_skin")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -3, 0, 0)
+transform = Transform3D(3.92651, 0, -0.763236, 0, 4, 0, 0.763236, 0, 3.92651, -2.56, -1.26, 0)
 
 [node name="MissileDroneSkin" parent="." unique_id=1673835871 instance=ExtResource("3_missile_skin")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 3, 0, 0)
+transform = Transform3D(3.881183, 0, -0.967688, 0, 4, 0, 0.967688, 0, 3.881183, 0.08, 1.72, 0)
 
 [node name="GunDroneSkin" parent="." unique_id=663452926 instance=ExtResource("4_gun_skin")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 9, 0, 0)
+transform = Transform3D(3.595176, 0, -1.753485, 0, 4, 0, 1.753485, 0, 3.595176, 2.29, -1.23, 0)

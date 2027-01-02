@@ -12,7 +12,7 @@ const Heartbeat := preload("res://scripts/audio/critical_heartbeat.gd")
 
 const WARNING_ATTACK_SEC := 0.22
 const WARNING_RELEASE_SEC := 0.48
-const HEAVY_DAMAGE_THRESHOLD := 10
+const HEAVY_DAMAGE_THRESHOLD := PlayerHealth.HEAVY_DAMAGE_THRESHOLD
 const SHAKE_STRENGTH_HEAVY := 0.85
 const SHAKE_RADIUS_HEAVY := 38.0
 const SHAKE_STRENGTH_LIGHT := 0.28
@@ -132,8 +132,6 @@ func _on_damaged(amount: int) -> void:
 	if _blood != null:
 		_blood.splash(heavy)
 	if heavy:
-		if _glider != null:
-			_glider.play_hit_reaction()
 		_flash_character()
 
 
@@ -154,7 +152,9 @@ func _request_shake(tree: SceneTree, amount: int, world_pos: Vector3) -> void:
 		tree,
 		world_pos,
 		shake_strength_for(amount),
-		shake_radius_for(amount)
+		shake_radius_for(amount),
+		false,
+		_health.last_hit_direction if _health else Vector3.ZERO
 	)
 
 

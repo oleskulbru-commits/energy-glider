@@ -6,9 +6,11 @@ uniform sampler2D puff : repeat_disable, filter_nearest;
 uniform bool align_to_motion = false;
 instance uniform float density_scale : hint_range(0.0, 10.0) = 1.0;
 instance uniform float camera_clearance = 0.0;
+instance uniform bool expanding_wake = false;
 
 varying flat vec2 cloud_offset;
 varying flat vec2 sprite_size;
+varying flat float wake_blend;
 
 void vertex() {
 	// Preserve the emitter's spin, scale curve and world position. Narrow
@@ -30,6 +32,29 @@ void vertex() {
 		VERTEX.xy *= min(1.0, fade * 2.0);
 	}
 	sprite_size = 2.0 * abs(VERTEX.xy) * vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz));
+	// Fade off the authored mask as the wake outgrows its 64 texels.
+	wake_blend = 0.0;
+	if (expanding_wake) {
+		float width = float(textureSize(puff, 0).x);
+		wake_blend = smoothstep(width, 2.0 * width, sprite_size.x * sand_texels_per_m());
+	}
+}
+
+float puff_mask(vec2 uv) {
+	if (wake_blend <= 0.0) {
+		return texture(puff, uv).a;
+	}
+	// The outline expands, but the turbulence stays at a fixed scale on
+	// the snapped sand grid. Keep the centre dense and the rim irregular.
+	vec2 p = uv - 0.5;
+	float curl = textureLod(sand_noise, cloud_offset.yx + p * sprite_size * 0.065 + vec2(0.37, 0.73), 0.0).r;
+	float edge = max(1.0 - 4.0 * dot(p, p), 0.0);
+	edge += edge * (1.0 - edge) * (2.0 * smoothstep(0.15, 0.85, curl) - 1.0);
+	float mask = 0.81 * edge * edge * edge;
+	if (wake_blend >= 1.0) {
+		return mask;
+	}
+	return mix(texture(puff, uv).a, mask, wake_blend);
 }
 
 void fragment() {
@@ -37,14 +62,20 @@ void fragment() {
 	// itself takes its color from the same palette as airborne dust.
 	NORMAL = sand_ambient_normal(VIEW_MATRIX);
 	vec2 uv = sand_particle_uv(UV, sprite_size);
-	float opacity = texture(puff, uv).a * COLOR.a * density_scale;
+	float mask = puff_mask(uv);
 	if (align_to_motion) {
 		ALBEDO = sand_grain(0.62);
 	} else {
 		vec4 cloud = sand_cloud(cloud_offset, (uv - 0.5) * sprite_size, COLOR.rgb);
 		ALBEDO = cloud.rgb;
-		opacity *= mix(0.22, 1.16, cloud.a);
+		// Fill the shoulders of the authored puff without lifting empty texels.
+		mask += 0.32 * (1.0 - wake_blend) * mask * (1.0 - mask);
+		mask *= mix(0.30, 1.08, cloud.a);
 	}
+	float opacity = mask * COLOR.a * density_scale;
 	opacity *= soft_depth(SCREEN_UV, VERTEX.z, INV_PROJECTION_MATRIX, align_to_motion ? 0.07 : 0.78);
 	ALPHA = sand_opacity * min(opacity, 1.0);
+	if (ALPHA <= 0.0) {
+		discard;
+	}
 }

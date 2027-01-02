@@ -1,7 +1,7 @@
 class_name DroneStreakVfx
 extends Node3D
 
-## Toggles rear thruster streaks when the owning drone moves; hover streaks stay on at half brightness and opacity.
+## Owns the drone's visual state. No weapon sockets or gameplay transforms move here.
 
 const THRUSTER_STREAKS_PATH := NodePath("Body/Rebel_Drone/ThrusterStreaks")
 const HOVER_STREAKS_PATH := NodePath("Body/Rebel_Drone/HoverStreaks")
@@ -17,6 +17,14 @@ var _thruster_streaks: Node3D
 var _hover_streaks: Node3D
 var _thruster_glow_strength := DEFAULT_GLOW_STRENGTH
 var _death_prepared := false
+var _hull: MeshInstance3D
+var _weapon: MeshInstance3D
+var _owner_body: CharacterBody3D
+var _sensor_phase := 0.0
+var _spin := 0.0
+var _spin_up_seconds := 0.0
+var _pose := Vector4.ZERO
+var _last_pose := Vector4.ZERO
 
 
 func _ready() -> void:
@@ -29,6 +37,21 @@ func _ready() -> void:
 
 	_setup_thruster_materials()
 	_setup_hover_materials()
+	_owner_body = _find_owner_body()
+	_hull = get_rebel_drone()
+	var module := get_node_or_null("CSGCylinder3D/Weapon_Pivot/WeaponModule")
+	if module:
+		for child in module.get_children():
+			if not (child is MeshInstance3D and child.mesh and child.mesh.get_surface_count() > 1):
+				continue
+			# Racked missiles also have a second surface, for the red tip.
+			var material := child.get_active_material(1) as ShaderMaterial
+			if material and material.shader == preload("res://shaders/drone_mechanisms.gdshader"):
+				_weapon = child
+				break
+	_sensor_phase = float(get_instance_id() % 97) * (TAU / 97.0)
+	if _hull:
+		_hull.set_instance_shader_parameter(&"mechanism", Vector4(0, 0, _sensor_phase, 0))
 
 	if _hover_streaks != null:
 		_hover_streaks.visible = true
@@ -46,6 +69,50 @@ func prepare_for_death() -> void:
 	if _hover_streaks != null:
 		_hover_streaks.visible = false
 	_mute_rebel_drone_emissives()
+	for mesh in [_hull, _weapon]:
+		if mesh:
+			mesh.set_instance_shader_parameter(&"mechanism", Vector4(0, 0, 0, -1))
+
+
+func set_laser_focus(charge: float) -> void:
+	_pose.x = clampf(charge, 0.0, 1.0)
+
+
+func laser_discharge() -> void:
+	_pose.x = 0.0
+	_pose.y = 1.0
+
+
+func set_ready_tube(slot: int) -> void:
+	_pose.x = 1.0 if slot >= 0 else 0.0
+	_pose.z = float(maxi(slot, 0))
+
+
+func set_barrel_drive(spin_up_seconds: float) -> void:
+	_spin_up_seconds = spin_up_seconds
+
+
+func barrel_fired() -> void:
+	_pose.y = minf(1.0, _pose.y + 0.115)
+	_pose.w = 1.0
+
+
+func _tick_mechanism(delta: float) -> void:
+	if not _weapon:
+		return
+	if _spin_up_seconds > 0.0 or _spin > 0.0:
+		var running := _spin_up_seconds > 0.0
+		_spin = move_toward(_spin, 1.0 if running else 0.0, delta / (_spin_up_seconds if running else 0.54))
+		_pose.z = fmod(_pose.z + _spin * TAU * 4.0 * delta, TAU)
+		_pose.x = _spin if running else 0.0
+	_pose.y = maxf(0.0, _pose.y - delta * 0.78)
+	_pose.w = maxf(0.0, _pose.w - delta * 22.0)
+	if _pose == _last_pose:
+		return
+	if _hull and _pose.x != _last_pose.x:
+		_hull.set_instance_shader_parameter(&"mechanism", Vector4(_pose.x, 0, _sensor_phase, 0))
+	_weapon.set_instance_shader_parameter(&"mechanism", _pose)
+	_last_pose = _pose
 
 
 func find_thruster_streaks() -> Node3D:
@@ -78,14 +145,23 @@ func get_emissive_energy_multiplier() -> float:
 	return -1.0
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if _death_prepared or _thruster_streaks == null:
 		return
-	var owner_body := _find_owner_body()
-	if owner_body == null:
+	_tick_mechanism(delta)
+	if _owner_body == null:
 		_thruster_streaks.visible = false
 		return
-	_thruster_streaks.visible = owner_body.velocity.length() >= MOVE_SPEED_THRESHOLD_MPS
+	var velocity := _owner_body.velocity
+	_thruster_streaks.visible = velocity.length_squared() >= MOVE_SPEED_THRESHOLD_MPS * MOVE_SPEED_THRESHOLD_MPS
+	# Bank the shell slightly around the stabilised weapon. The pivot and
+	# launch markers are siblings of the shell and stay on their firing axes.
+	if _hull:
+		var lateral := velocity.dot(_owner_body.global_basis.x)
+		var bank := clampf(-lateral * 0.002, -0.046, 0.046)
+		var roll := _hull.rotation.z
+		if absf(roll - bank) > 0.0005:
+			_hull.rotation.z = lerpf(roll, bank, minf(delta * 6.0, 1.0))
 
 
 func get_thruster_glow_strength() -> float:

@@ -9,6 +9,9 @@ const DEFAULT_VOLUME := 1.0
 const SILENT_DB := -80.0
 const NATIVE_UNFILTERED := 3
 const NATIVE_TAA := 4
+# Append only. IDs are stored in player settings independently of the picker order.
+enum SkyStyle { MARS, CLASSIC, MARS_V2, FAILED_TERRAFORMING }
+enum LensEffects { OFF, SUBTLE, CINEMATIC }
 
 static var save_path := SAVE_PATH
 
@@ -81,12 +84,27 @@ static func _load() -> ConfigFile:
 # Runtime preferences are cached so input and camera updates never read disk.
 static var preferences := {}
 static var defaults := {}
-const ACTIONS := ["move_forward", "steer_left", "steer_right", "strafe_left", "strafe_right",
-		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game"]
+const ACTIONS := ["move_forward", "steer_left", "steer_right",
+		"boost", "jump", "brake", "cycle_camera", "aim", "pause_game", "show_controls"]
 
 
 static func render_quality() -> int:
 	return clampi(preferences.get("quality", NATIVE_TAA), 0, NATIVE_TAA)
+
+
+static func lens_effects() -> LensEffects:
+	match preferences.get("lens_effects"):
+		LensEffects.OFF: return LensEffects.OFF
+		LensEffects.CINEMATIC: return LensEffects.CINEMATIC
+		_: return LensEffects.SUBTLE
+
+
+static func sky_style() -> SkyStyle:
+	match preferences.get("sky_style"):
+		SkyStyle.MARS: return SkyStyle.MARS
+		SkyStyle.CLASSIC: return SkyStyle.CLASSIC
+		SkyStyle.MARS_V2: return SkyStyle.MARS_V2
+		_: return SkyStyle.FAILED_TERRAFORMING
 
 
 static func always_show_reticle() -> bool:
@@ -119,8 +137,18 @@ static func load_preferences() -> void:
 
 static func bind(action: String, binding: Array) -> void:
 	InputMap.action_erase_events(action)
+	# Older saves contain only keyboard/mouse overrides. Preserve the other
+	# device's defaults when either input family is remapped independently.
+	var has_pad := false
+	var has_desktop := false
+	for pair in binding:
+		if pair[0] == "pad":
+			has_pad = true
+		else:
+			has_desktop = true
 	for original in defaults[action]:
-		if binding.is_empty() or original is InputEventJoypadMotion:
+		var replaced := has_pad if original is InputEventJoypadButton else has_desktop
+		if original is InputEventJoypadMotion or not replaced:
 			InputMap.action_add_event(action, original)
 	for pair in binding:
 		var event: InputEvent
@@ -130,6 +158,7 @@ static func bind(action: String, binding: Array) -> void:
 				event.physical_keycode = pair[1]
 			"pad":
 				event = InputEventJoypadButton.new()
+				event.device = -1
 				event.button_index = pair[1]
 			"mouse":
 				event = InputEventMouseButton.new()

@@ -15,6 +15,8 @@ const PELLETS := [preload(DIR + "shotgun/pellets_1.wav"), preload(DIR + "shotgun
 const IGNITE := [preload(DIR + "laser/ignite.wav")]
 const RELEASE := [preload(DIR + "laser/release.wav")]
 const SEAR := [preload(DIR + "laser/sear_1.wav"), preload(DIR + "laser/sear_2.wav")]
+const BEAM_GAIN_DB := 5.5
+const BEAM_BOOST_GAIN_DB := 3.0
 const STRIKE := [
 	preload(DIR + "tesla/strike_1.wav"),
 	preload(DIR + "tesla/strike_2.wav"),
@@ -146,7 +148,7 @@ func _on_sear(point: Vector3, critical: bool, hop: int) -> void:
 	var distance := _glider.global_position.distance_to(point)
 	var trim := -8.0 * smoothstep(6.0, AutoLaser.RANGE_M, distance)
 	if hop == 0:
-		_cue(&"sear", SEAR, -8.5 + trim, _beam.pitch_scale, 0.12)
+		_cue(&"sear", SEAR, -3.5 + trim, _beam.pitch_scale, 0.12)
 	elif hop == 1:
 		_cue(&"bounce", REFRACT, -9.0 + trim, _beam.pitch_scale, 0.15)
 	if critical:
@@ -161,9 +163,10 @@ func _set_lock(active: bool) -> void:
 		var tier := _tier(UpgradeCatalog.FAMILY_LASER)
 		# The base beam is rendered at its intended pitch. Shift all three layers together.
 		_beam.pitch_scale = lerpf(1.0, 1.065, tier)
-		_cue(&"ignite", IGNITE, 0.0, _beam.pitch_scale, 0.18)
+		# Let the ignition carry short locks while the recorded beam ramps up.
+		_cue(&"ignite", IGNITE, 8.0, _beam.pitch_scale, 0.18)
 	else:
-		_cue(&"release", RELEASE, 0.0, _beam.pitch_scale, 0.18)
+		_cue(&"release", RELEASE, 3.0, _beam.pitch_scale, 0.18)
 
 
 func _on_launch(missile: RocketMissile) -> void:
@@ -192,7 +195,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_set_lock(_laser.has_active_beam())
 	if _locked or _beam.playing:
-		_fade(_beam, db_to_linear(volume_db) if _locked else 0.0, delta)
+		# The boost jet masks the beam. Smooth the extra gain with the existing fade.
+		var beam_db := volume_db + BEAM_GAIN_DB
+		if _glider.is_boost_active():
+			beam_db += BEAM_BOOST_GAIN_DB
+		_fade(_beam, db_to_linear(beam_db) if _locked else 0.0, delta)
 	if _missiles.is_empty() and not _motor.playing:
 		return
 	var nearest := INF

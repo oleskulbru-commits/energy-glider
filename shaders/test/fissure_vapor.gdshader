@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
 
 uniform sampler2D weathering : repeat_enable, filter_nearest;
+uniform bool geothermal = false;
 varying float phase;
 
 void vertex() {
@@ -21,9 +22,18 @@ void fragment() {
 	float height = p.y + curl * 0.22 + eddy * 0.13;
 	float drift = 0.22 * p.y * p.y;
 	float width = 0.055 + 0.31 * p.y;
+	if (geothermal) {
+		// A narrow, pale jet breaks up as the crosswind takes hold.
+		drift *= 0.83 + 0.59 * phase;
+		width *= 0.58 + 0.61 * p.y;
+	}
 	float d = abs(p.x - drift + (curl + eddy * 0.38) * width);
 	float opacity = (1.0 - smoothstep(0.0, width, d)) * (1.0 - smoothstep(0.15, 1.0, height));
 	ALBEDO = vec3(0.53, 0.235, 0.13);
 	ALPHA = clamp(opacity * (0.65 + curl * 0.55 + eddy * 0.38), 0.0, 0.78)
 			* smoothstep(3.0, 22.0, length(VERTEX));
+	if (geothermal) {
+		ALBEDO = mix(vec3(0.39, 0.36, 0.33), vec3(0.69, 0.56, 0.46), height);
+		ALPHA *= (0.51 + 0.32 * eddy) * (1.0 - smoothstep(250.0, 390.0, length(VERTEX)));
+	}
 }

@@ -4,6 +4,7 @@ extends SwarmPill
 ## Flying cube enemy. Kites ahead of the player; no melee contact.
 
 const RunRandom := preload("res://scripts/game/run_random.gd")
+const Clearance := preload("res://scripts/terrain/formation_clearance.gd")
 const AutoRifleScript = preload("res://scripts/weapons/auto_rifle.gd")
 const DroneHitSparkVfxScript := preload("res://scripts/vfx/drone_hit_spark_vfx.gd")
 const DroneDamageSparkVfxScript := preload("res://scripts/vfx/drone_damage_spark_vfx.gd")
@@ -20,6 +21,12 @@ const HEIGHT_FOLLOW_RATE := 4.0
 const KITE_HOLD_M := 40.0
 const CUBE_SIZE_M := 1.4
 const DRONE_SIZE_MULT := 4.0
+# Enclose the hitbox even while banking or pitching toward a target.
+const HULL_RADIUS_M := CUBE_SIZE_M * DRONE_SIZE_MULT * 0.5 * sqrt(3.0)
+const HULL_GAP_M := 0.25
+const CLIFF_LOOKAHEAD_SEC := 0.65
+const CLIFF_PROBE_STEP_M := 2.0
+const CLIFF_CLIMB_MPS := 80.0
 const BASE_MOVE_SPEED_MPS := 15.0
 const DRONE_MIN_LEVEL := 5
 const AIR_TARGETING_ENTER_SEC := 1.0
@@ -49,9 +56,15 @@ var _cube_color := Color(0.85, 0.15, 0.12)
 var _airborne_time := 0.0
 var _grounded_time := 0.0
 var _flight_heading := Vector3(-1.0, 0.0, 0.0)
+var _lead_xz := Vector2.INF
+var _crest_xz := Vector2.ZERO
+var _crest_height := -INF
+var _waiting_for_cliffs := false
 var invulnerable := false
 var never_despawn := false
 var _damage_sparks: GPUParticles3D
+
+@onready var _skin_vfx := get_node_or_null("Visual/Body") as DroneStreakVfxScript
 
 
 func _ready() -> void:
@@ -125,8 +138,9 @@ func _ensure_box_hitbox() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _tick_shield_push(delta, false):
-		_snap_to_cruise_height(false, delta)
+	if not _shield_velocity.is_zero_approx():
+		velocity = Vector3.ZERO
+		_advance_flight(_shield_motion(delta), delta, true)
 		return
 	if _target == null or not is_instance_valid(_target):
 		queue_free()
@@ -142,7 +156,10 @@ func _physics_process(delta: float) -> void:
 	if _stun_left > 0.0:
 		velocity = Vector3.ZERO
 		_hit_velocity = Vector3.ZERO
-		move_and_slide()
+		if _flight_field(global_position.x, _terrain):
+			_recover_hull()
+		elif collision_mask != 0:
+			move_and_slide()
 		_update_weapons(delta)
 		return
 
@@ -153,13 +170,67 @@ func _physics_process(delta: float) -> void:
 		Vector3.ZERO,
 		HIT_KNOCKBACK_SPEED / maxf(HIT_KNOCKBACK_DECAY_SEC, 0.001) * delta
 	)
-	move_and_slide()
-	_snap_to_cruise_height(false, delta)
+	_move_flight(delta)
 	if garrisoned:
 		_face_target()
 	else:
 		_face_heading(delta)
 	_update_weapons(delta)
+
+
+func _move_flight(delta: float) -> void:
+	_advance_flight(velocity * delta, delta)
+
+
+func _advance_flight(motion: Vector3, delta: float, pushed := false) -> void:
+	var start := global_position
+	var finish := start + motion
+	var field := _flight_field(finish.x, _terrain)
+	if not field and finish.x != start.x:
+		field = _flight_field(start.x, _terrain)
+	if not field:
+		if pushed:
+			move_and_collide(motion)
+		elif collision_mask == 0:
+			global_position = finish
+		else:
+			move_and_slide()
+		_snap_to_cruise_height(false, delta)
+		return
+
+	if not Clearance.flight_ready(_terrain, start, finish, HULL_RADIUS_M):
+		_waiting_for_cliffs = true
+		return
+	if _waiting_for_cliffs:
+		_waiting_for_cliffs = false
+		if _recover_hull():
+			return
+	if finish == start:
+		_snap_to_cruise_height(false, delta)
+		return
+
+	_ground_height = flight_ground_y(finish, _terrain)
+	var goal := _cruise_target_y(_ground_height)
+	finish.y = _follow_cliffs(finish, motion / maxf(delta, 0.0001), goal, delta)
+	# A valid end height alone can still cut across the lip of a wall.
+	# Hold the horizontal step and gain altitude until the whole hull fits.
+	var climb := start + Vector3.UP * (CLIFF_CLIMB_MPS * delta)
+	if finish.y > climb.y or not field.flight_clear(start, finish, HULL_RADIUS_M):
+		if _recover_hull() or not field.flight_clear(start, climb, HULL_RADIUS_M):
+			return
+		finish = climb
+	global_position = finish
+
+
+func _recover_hull() -> bool:
+	# A tile can return around an existing drone. Sweeps ignore initial
+	# overlaps, so find the open sky again without drawing a path through rock.
+	var top := flight_ground_y(global_position, _terrain)
+	if global_position.y >= top + HULL_RADIUS_M:
+		return false
+	global_position.y = top + CRUISE_HEIGHT_M
+	reset_physics_interpolation()
+	return true
 
 
 func _update_fly_state() -> void:
@@ -281,18 +352,86 @@ static func rotate_heading_toward(
 	return cur.rotated(Vector3.UP, turn).normalized()
 
 
+static func _flight_field(world_x: float, terrain: TerrainManager) -> Clearance:
+	if not terrain:
+		return null
+	var field := terrain.formation_clearance_at(world_x)
+	if field:
+		return field
+	# The hull can enter the next biome before its centre crosses the seam.
+	var offset := fposmod(world_x, TerrainManager.CHUNK_SIZE)
+	if offset <= HULL_RADIUS_M:
+		return terrain.formation_clearance_at(world_x - HULL_RADIUS_M)
+	if offset >= TerrainManager.CHUNK_SIZE - HULL_RADIUS_M:
+		return terrain.formation_clearance_at(world_x + HULL_RADIUS_M)
+	return null
+
+
+static func spawn_site(world: Vector3, terrain: TerrainManager, target: Node3D) -> Vector3:
+	var field := _flight_field(world.x, terrain)
+	if not field:
+		return world
+	if not Clearance.flight_ready(terrain, world, world, HULL_RADIUS_M):
+		return Vector3.INF
+	# A hull overlap alone misses a spawn entirely inside a hollow mesh.
+	# Descend from open sky first, then validate the final volume.
+	world.y = flight_ground_y(world, terrain) + CRUISE_HEIGHT_M
+	if is_instance_valid(target):
+		world.y = maxf(world.y, target.global_position.y)
+	return world if field.flight_clear(world, world, HULL_RADIUS_M) else Vector3.INF
+
+
+static func flight_ground_y(world: Vector3, terrain: TerrainManager) -> float:
+	if terrain == null:
+		return 0.0
+	world.y = terrain.sample_height(world.x, world.z)
+	var cliffs := _flight_field(world.x, terrain)
+	return cliffs.flight_surface(world, HULL_RADIUS_M) if cliffs else world.y
+
+
+func _cruise_target_y(ground: float) -> float:
+	var target_y := ground + CRUISE_HEIGHT_M
+	if is_instance_valid(_target):
+		target_y = maxf(target_y, _target.global_position.y)
+	return target_y
+
+
 func _snap_to_cruise_height(instant: bool, delta: float = 0.016) -> void:
-	var ground := 0.0
-	if _terrain != null:
-		ground = _terrain.sample_height(global_position.x, global_position.z)
-	var cruise_y := ground + CRUISE_HEIGHT_M
-	var target_y := cruise_y
-	if _target != null and is_instance_valid(_target):
-		target_y = maxf(cruise_y, _target.global_position.y)
+	var p := global_position
+	_ground_height = flight_ground_y(p, _terrain)
+	var target_y := _cruise_target_y(_ground_height)
 	if instant:
+		_lead_xz = Vector2.INF
+		_crest_height = -INF
 		global_position.y = target_y
 		return
-	global_position.y = move_toward(global_position.y, target_y, HEIGHT_FOLLOW_RATE * delta)
+	if _flight_field(p.x, _terrain):
+		global_position.y = _follow_cliffs(p, Vector3.ZERO, target_y, delta)
+	else:
+		global_position.y = move_toward(p.y, target_y, HEIGHT_FOLLOW_RATE * delta)
+
+
+func _follow_cliffs(p: Vector3, travel: Vector3, target_y: float, delta: float) -> float:
+	# Refresh the prediction by distance, but check the hull itself every tick
+	# so sharp turns and newly streamed ledges cannot leave us inside rock.
+	if travel.length_squared() > 1.0:
+		var ahead := p + travel * CLIFF_LOOKAHEAD_SEC
+		var at := Vector2(ahead.x, ahead.z)
+		if at.distance_squared_to(_lead_xz) >= CLIFF_PROBE_STEP_M * CLIFF_PROBE_STEP_M:
+			_lead_xz = at
+			var height := flight_ground_y(ahead, _terrain) + CRUISE_HEIGHT_M
+			# A thin ridge can slip between the lead probe and the hull.
+			# Hold its height until we pass it or turn away.
+			var here := Vector2(p.x, p.z)
+			var near := Geometry2D.get_closest_point_to_segment(_crest_xz, here, at)
+			if height >= _crest_height or near.distance_squared_to(_crest_xz) > HULL_RADIUS_M * HULL_RADIUS_M:
+				_crest_xz = at
+				_crest_height = height
+		target_y = maxf(target_y, _crest_height)
+	var rise := target_y - global_position.y
+	var rate := clampf(rise * 5.0 if rise > 0.0 else -rise * 1.5, HEIGHT_FOLLOW_RATE, CLIFF_CLIMB_MPS)
+	var next_y := move_toward(global_position.y, target_y, rate * delta)
+	return maxf(_ground_height + HULL_RADIUS_M + HULL_GAP_M, next_y)
 
 
 func _face_target() -> void:
@@ -339,7 +478,38 @@ func can_fire_weapons() -> bool:
 		return false
 	if garrisoned and not _garrison_aggroed:
 		return false
-	return xz_distance_to_target() <= WEAPON_RANGE_M
+	return xz_distance_to_target() <= WEAPON_RANGE_M and _has_clear_aim()
+
+
+## Flight clearance protects the hull, but a ridge can still separate it
+## from the rider. Check both sides of a Badlands campaign boundary.
+func _has_clear_aim() -> bool:
+	if _waiting_for_cliffs or not is_instance_valid(_target):
+		return false
+	if not _terrain:
+		return true
+	var at := _target.global_position
+	var source := _terrain.formation_clearance_at(global_position.x)
+	var destination := _terrain.formation_clearance_at(at.x)
+	if not source and not destination:
+		return true
+	if (source and not source.ready_at(global_position)) or (destination and not destination.ready_at(at)):
+		return false
+	if not _clear_segment(global_position, at):
+		return false
+	var muzzle := _weapon_origin(at)
+	return muzzle == global_position or _clear_segment(muzzle, at)
+
+
+func _clear_segment(origin: Vector3, at: Vector3) -> bool:
+	# Jolt can miss the back of a one-sided cliff when a streamed mesh
+	# encloses the shooter. Trace from the rider as well as from the drone.
+	return WeaponTargeting.has_line_of_sight(at, self, origin) \
+			and WeaponTargeting.has_line_of_sight(origin, _target, at)
+
+
+func _weapon_origin(_at: Vector3) -> Vector3:
+	return global_position
 
 
 func uses_air_targeting() -> bool:
@@ -409,7 +579,7 @@ func _try_spawn_hit_fragments(
 	if count <= 0:
 		return
 	var spark_color := Color(1.6, 0.58, 0.12) if is_lethal else Color.TRANSPARENT
-	var debris := EnemyHitFragmentVfxScript.spawn(
+	EnemyHitFragmentVfxScript.spawn(
 		get_tree(),
 		kit,
 		hit_pos,
@@ -424,11 +594,6 @@ func _try_spawn_hit_fragments(
 		_hit_fragment_priority(is_crit, is_lethal),
 		_launch_wreckage if is_lethal else Callable()
 	)
-	if debris != null:
-		# Keep the terrain mask. Neither a nearby chip nor a sibling shard
-		# should trigger landing dust and extinguish the sparks midair.
-		for shard: RigidBody3D in debris.get_children():
-			shard.collision_layer = 0
 	_hit_fragment_cooldown_left = HIT_FRAGMENT_COOLDOWN_SEC
 
 

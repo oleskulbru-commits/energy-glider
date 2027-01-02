@@ -3,6 +3,7 @@ extends RigidBody3D
 
 const GliderCameraScript = preload("res://scripts/player/glider_camera.gd")
 const GliderHeadLookScript = preload("res://scripts/player/glider_head_look.gd")
+const RiderMotion = preload("res://scripts/player/glider_rider_motion.gd")
 const GliderPhysicsScript = preload("res://scripts/player/glider_physics.gd")
 const GliderInputScript = preload("res://scripts/input/glider_input.gd")
 const TerrainProbesScript = preload("res://scripts/player/terrain_probes.gd")
@@ -14,8 +15,8 @@ const GliderAnimControllerScript = preload("res://scripts/player/glider_anim_con
 
 enum State { GROUNDED, GLIDING }
 
-# Steering — A/D yaw the nose; boost turns a little slower. Q/E strafe.
-# Air yaw, grip, and strafe are AIR_STEER_SCALE of the ground rates.
+# A/D or the left stick turn the nose. Boost turns a little slower.
+# Air yaw and grip are AIR_STEER_SCALE of the ground rates.
 const SAIL_TURN_RATE := 1.05
 const BOOST_TURN_RATE := 0.79
 const TURN_RESPONSE := 3.0
@@ -25,7 +26,11 @@ const AIR_STEER_SCALE := 0.50
 const MIN_STEER_SPEED := 0.5
 const YAW_DAMPING := 3.2
 const MAX_YAW_VELOCITY := 1.8
-const STRAFE_ACCEL := 14.0
+## Broadside heading change in degrees. The existing contact impulse supplies the skid.
+const HIT_YAW_DEG := 3.5
+const CHARGER_YAW_DEG := 9.5
+# Limit repeated pushes independently of the shorter rider animation.
+const CHARGER_TURN_COOLDOWN := 2.3
 
 
 static func steering_mul(bonus: float) -> float:
@@ -33,7 +38,6 @@ static func steering_mul(bonus: float) -> float:
 
 # Visual / terrain
 const BANK_ANGLE := 42.0
-const STRAFE_BANK_ANGLE := 8.0
 ## Seconds to reach full bank while steering (shorter = snappier turn-in).
 const BANK_XFADE_IN_DURATION := 1.35
 ## Seconds to return toward level after releasing steer (longer = softer ease-out).
@@ -130,10 +134,13 @@ const HOVER_IDLE_SETTLE_SPEED := 0.35
 
 signal run_ended
 signal boost_unlocked
+signal boost_engaged
 signal jumped
 signal landed(approach_speed: float)
 signal ground_contact(inward_speed: float, sliding_speed: float)
 signal tower_impact(point: Vector3, normal: Vector3, speed: float)
+## A nonzero impact is the initial blow. Sliding can continue across many ticks.
+signal wall_contact(point: Vector3, normal: Vector3, impact: float, slide: Vector3, steel: bool)
 
 var _tower_impact_cooldown := 0.0
 
@@ -142,6 +149,7 @@ var _input: GliderInputScript
 var _visual: Node3D
 var _camera: GliderCameraScript
 var _head_look: GliderHeadLookScript
+var _rider_motion: RiderMotion
 var _impact_dust: GPUParticles3D
 @onready var _landing_wave := get_node_or_null("LandingSandWave") as LandingSandWave
 var _contact_sparks: CPUParticles3D
@@ -150,6 +158,9 @@ var _state: State = State.GROUNDED
 var _yaw: float = 0.0
 var _yaw_velocity: float = 0.0
 var _turn_rate: float = 0.0
+var _hit_yaw := 0.0
+var _hit_elapsed := 0.0
+var _hit_recovery := 0.0
 var _ground_normal := Vector3.UP
 var _predictive_surface: TerrainProbesScript.SurfaceResult = null
 var _predictive_normal := Vector3.UP
@@ -195,6 +206,11 @@ var _was_brake_active := false
 var _air_hold_horizontal_speed := 0.0
 var _saved_collision_layer := 2
 var _physics_ctx: GliderPhysicsScript.Context = null
+# The four live height taps are shared only inside one synchronous callback.
+# A new physics step or solver pass can have different support at the same XZ.
+var _reuse_downhill := false
+var _downhill_at := Vector2.INF
+var _cached_downhill := Vector3.ZERO
 var _last_physics_delta := 1.0 / 60.0
 var _death_physics_active := false
 var _death_sequence: Node
@@ -216,6 +232,11 @@ func _ready() -> void:
 		_camera = get_node_or_null("Camera3D") as GliderCameraScript
 	# The menu uses the same skin with its own idle glance.
 	var hero := get_node_or_null("Visual/GliderSkin/Model/GliderRoot/Hero_Rig/Skeleton3D") as Skeleton3D
+	if hero != null:
+		hero.get_node("MastGrip").bind_pilot(self)
+		_rider_motion = RiderMotion.new(self)
+		hero.add_child(_rider_motion)
+		hero.move_child(_rider_motion, hero.get_node("Left_LegIK").get_index())
 	if hero != null and _camera != null:
 		_head_look = GliderHeadLookScript.new(self, _camera)
 		hero.add_child(_head_look)
@@ -268,6 +289,7 @@ func _physics_process(delta: float) -> void:
 			_update_camera(delta)
 		return
 
+	_reuse_downhill = true
 	_sample_terrain(delta)
 	_apply_steering(delta)
 	if _jump_cooldown > 0.0:
@@ -295,6 +317,7 @@ func _physics_process(delta: float) -> void:
 
 	var boost_active := _is_boost_active()
 	if boost_active and not _was_boost_active:
+		boost_engaged.emit()
 		_boost_anim_pending = true
 		var anim := _get_anim_controller()
 		if anim != null:
@@ -308,6 +331,10 @@ func _physics_process(delta: float) -> void:
 
 	_last_physics_delta = delta
 	_physics_ctx = _build_physics_context()
+	_reuse_downhill = false
+	_downhill_at = Vector2.INF
+	if _rider_motion != null:
+		_rider_motion.step(delta, _physics_ctx.hover_clearance)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -319,10 +346,12 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if _physics_ctx == null or _input == null or not _piloted or _run_ended:
 		return
 
+	_reuse_downhill = true
 	var ctx := _physics_ctx
 	ctx.velocity = state.linear_velocity
 	## Live input — ctx may be one physics frame stale vs IntegrateForces order.
-	ctx.forward_held = _input.is_forward_held()
+	ctx.throttle = _input.throttle()
+	ctx.forward_held = ctx.throttle > 0.0
 	ctx.boost_active = _is_boost_active()
 	ctx.braking = is_braking()
 	ctx.brake_strength = _brake_strength()
@@ -353,10 +382,11 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state
 	)
 	_enforce_floor_contact(state)
+	_reuse_downhill = false
+	_downhill_at = Vector2.INF
 	_apply_pending_knockback(state)
 	if _state == State.GLIDING:
 		_preserve_air_horizontal_speed(state, air_hold_speed)
-	_apply_strafe(state, delta)
 	state.angular_velocity = Vector3(0.0, _yaw_velocity, 0.0)
 
 
@@ -379,33 +409,6 @@ func _check_tower_impact(state: PhysicsDirectBodyState3D) -> void:
 	if best >= 0:
 		_tower_impact_cooldown = 0.22
 		tower_impact.emit(state.get_contact_collider_position(best), state.get_contact_local_normal(best), speed)
-
-
-func _apply_strafe(state: PhysicsDirectBodyState3D, delta: float) -> void:
-	if _input == null:
-		return
-	var strafe := _input.get_strafe()
-	if absf(strafe) <= 0.01:
-		return
-	var air := _state == State.GLIDING
-	var axis := Vector3.UP if air else _ground_normal
-	var nose := _flat_yaw_forward()
-	if not air:
-		var slid := nose.slide(axis)
-		if slid.length_squared() > 0.0001:
-			nose = slid.normalized()
-	var right := axis.cross(nose)
-	if right.length_squared() < 0.0001:
-		return
-	var scale := AIR_STEER_SCALE if air else 1.0
-	var slip := right.normalized() * strafe * STRAFE_ACCEL * scale * delta
-	var vel := state.linear_velocity
-	if air:
-		vel.x += slip.x
-		vel.z += slip.z
-	else:
-		vel += slip.slide(axis)
-	state.linear_velocity = vel
 
 
 func _preserve_air_horizontal_speed(state: PhysicsDirectBodyState3D, speed_before: float) -> void:
@@ -442,20 +445,19 @@ func _corner_hover_samples() -> Array:
 	var points: Array = []
 	if _predictive_surface == null:
 		return points
-	var climbing := _is_climbing(_downhill_dir(), _board_forward_on_ground())
-	var include_nose := _is_boost_climb_active() or climbing
-	var use_deck := climbing or _is_boost_climb_active()
+	var use_deck := _is_boost_active() or _climbing_now()
+	var deck := _deck_probe_pose(global_position) if use_deck else Transform3D.IDENTITY
 	for sample in _predictive_surface.samples:
 		if not sample.valid:
 			continue
-		if sample.tag == "corner" or (include_nose and TerrainProbesScript.is_nose_tag(sample.tag)):
+		if sample.tag == "corner" or (use_deck and TerrainProbesScript.is_nose_tag(sample.tag)):
 			pass
 		else:
 			continue
 		var point := GliderPhysicsScript.HoverPointSample.new()
 		point.local_offset = sample.local_offset
 		point.clearance = (
-			_deck_probe_clearance_at(sample.local_offset)
+			_deck_probe_clearance_at(deck, sample.local_offset)
 			if use_deck
 			else sample.clearance
 		)
@@ -498,15 +500,20 @@ func _apply_hover_forces(
 		return
 
 	for hover_force in corner_forces:
+		# apply_force takes an offset from the body, in world axes. Including
+		# the world origin gives the springs a kilometre-long torque arm.
 		state.apply_force(
 			hover_force.force * strength_scale,
-			state.transform * hover_force.local_offset
+			state.transform.basis * hover_force.local_offset
 		)
 
 
 func _sample_terrain(delta: float) -> void:
 	_update_predictive_probes()
-	_update_smoothed_pitch_normal(delta)
+	# These three calculations share the deck pose until _ground_normal changes.
+	var rise_lead := _ahead_rise_lead()
+	_predictive_normal = _derive_probe_normal(rise_lead)
+	_update_smoothed_pitch_normal(delta, rise_lead)
 
 	var normal_step := clampf(PREDICT_NORMAL_RATE * delta, 0.0, 1.0)
 	_smoothed_predictive_normal = _slerp_normal(
@@ -520,7 +527,9 @@ func _sample_terrain(delta: float) -> void:
 	var blend_step := clampf(blend_rate * delta, 0.0, 1.0)
 	_smoothed_predict_blend = lerpf(_smoothed_predict_blend, raw_blend, blend_step)
 
-	var center_normal := _sample_terrain_normal(global_position.x, global_position.z)
+	var center_normal := _predictive_surface.center_normal
+	if is_nan(_predictive_surface.center_ground_y):
+		center_normal = _sample_terrain_normal(global_position.x, global_position.z)
 	_smoothed_center_normal = _slerp_normal(_smoothed_center_normal, center_normal, normal_step)
 
 	var target_normal := _target_terrain_normal(_smoothed_predict_blend)
@@ -531,7 +540,6 @@ func _sample_terrain(delta: float) -> void:
 
 	var align_step := clampf(align_rate * delta, 0.0, 1.0)
 	var normal_turn := _ground_normal.angle_to(target_normal)
-	var rise_lead := _ahead_rise_lead()
 	var max_normal_step_deg := GROUND_NORMAL_MAX_STEP_DEG
 	if _slope_grade() > GliderPhysicsScript.STEEP_CLIMB_GRADE:
 		max_normal_step_deg = maxf(max_normal_step_deg, BOOST_CLIMB_NORMAL_MAX_STEP_DEG)
@@ -542,7 +550,7 @@ func _sample_terrain(delta: float) -> void:
 		max_normal_step_deg = BOOST_CLIMB_NORMAL_MAX_STEP_DEG
 	# Only accelerate normal tracking on clear rising faces — avoid flat-noise false crest launches.
 	if rise_lead > 0.0 and (
-		_is_climbing(_downhill_dir(), _board_forward_on_ground())
+		_climbing_now()
 		or _slope_grade() > RISE_FACE_GRADE
 	):
 		max_normal_step_deg = lerpf(
@@ -588,7 +596,9 @@ func _update_predictive_probes() -> void:
 
 	var clamp_cb := Callable()
 	if _state == State.GROUNDED and not _is_boost_climb_active():
-		clamp_cb = Callable(self, "_clamp_contact_height")
+		# All probes in this surface share one board centre.
+		var center_y := _get_ground_y(global_position.x, global_position.z)
+		clamp_cb = _clamp_contact_height.bind(center_y)
 
 	_predictive_surface = TerrainProbesScript.build_surface(
 		global_position,
@@ -597,10 +607,8 @@ func _update_predictive_probes() -> void:
 		specs,
 		Callable(self, "_sample_height_at"),
 		Callable(self, "_sample_normal_at"),
-		clamp_cb,
-		_ground_normal
+		clamp_cb
 	)
-	_predictive_normal = _derive_probe_normal()
 
 
 func _ahead_rise_amount() -> float:
@@ -627,13 +635,14 @@ func _ahead_rise_amount() -> float:
 
 	var board_rise := 0.0
 	if _state == State.GROUNDED:
-		var deck_center := _deck_probe_clearance_at(Vector3.ZERO)
+		var deck := _deck_probe_pose(global_position)
+		var deck_center := _deck_probe_clearance_at(deck, Vector3.ZERO)
 		var deck_nose := INF
 		for sample in _predictive_surface.samples:
 			if not sample.valid:
 				continue
 			if TerrainProbesScript.is_nose_tag(sample.tag):
-				deck_nose = minf(deck_nose, _deck_probe_clearance_at(sample.local_offset))
+				deck_nose = minf(deck_nose, _deck_probe_clearance_at(deck, sample.local_offset))
 		if deck_nose != INF:
 			board_rise = maxf(deck_center - deck_nose, 0.0)
 		else:
@@ -652,7 +661,7 @@ func _ahead_rise_lead() -> float:
 	return smoothstep(AHEAD_RISE_TRIGGER, AHEAD_RISE_FULL, _ahead_rise_amount())
 
 
-func _derive_probe_normal() -> Vector3:
+func _derive_probe_normal(rise_lead: float) -> Vector3:
 	if _predictive_surface == null:
 		return _ground_normal
 
@@ -662,9 +671,8 @@ func _derive_probe_normal() -> Vector3:
 		AHEAD_NORMAL_MIN_SPEED + 0.8,
 		tangent_speed
 	)
-	var rise_lead := _ahead_rise_lead()
 	if rise_lead > 0.0 and (
-		_is_climbing(_downhill_dir(), _board_forward_on_ground())
+		_climbing_now()
 		or _slope_grade() > RISE_FACE_GRADE
 	):
 		ahead_weight *= lerpf(1.0, AHEAD_RISE_WEIGHT_SCALE, rise_lead)
@@ -685,10 +693,9 @@ func _derive_probe_normal() -> Vector3:
 			weight = velocity_weight
 		if weight <= 0.0001:
 			continue
-		var aligned := sample.normal
-		if weighted_sum.length_squared() > 0.0001 and weighted_sum.dot(aligned) < 0.0:
-			aligned = -aligned
-		weighted_sum += aligned * weight
+		# Opposite banks can be more than 90 degrees apart. Their lateral
+		# components should cancel while both still support the board.
+		weighted_sum += sample.normal * weight
 		weight_total += weight
 
 	if weight_total <= 0.0001:
@@ -696,15 +703,12 @@ func _derive_probe_normal() -> Vector3:
 	return (weighted_sum / weight_total).normalized()
 
 
-func _update_smoothed_pitch_normal(delta: float) -> void:
+func _update_smoothed_pitch_normal(delta: float, rise_lead: float) -> void:
 	if _predictive_surface == null:
 		return
 	var target := _predictive_surface.board_plane_normal
 	if target.length_squared() < 0.0001:
 		target = _ground_normal
-	if target.dot(_ground_normal) < 0.0:
-		target = -target
-	var rise_lead := _ahead_rise_lead()
 	var pitch_rate := lerpf(PITCH_NORMAL_RATE, AHEAD_RISE_PITCH_RATE, rise_lead)
 	var max_step_deg := lerpf(PITCH_NORMAL_MAX_STEP_DEG, AHEAD_RISE_PITCH_MAX_STEP_DEG, rise_lead)
 	var step := clampf(pitch_rate * delta, 0.0, 1.0)
@@ -724,10 +728,15 @@ func _deck_plane_blend() -> float:
 
 
 func _slerp_normal(from: Vector3, to: Vector3, t: float) -> Vector3:
-	var target := to
-	if from.dot(target) < 0.0:
-		target = -target
-	return from.slerp(target, clampf(t, 0.0, 1.0)).normalized()
+	# A terrain normal has a direction. Flipping it to shorten the arc
+	# across a sharp crest reverses the hover spring on the next landing.
+	var target := -to if to.y < 0.0 else to
+	var weight := clampf(t, 0.0, 1.0)
+	# Over flat tower pads the cross product can be too small to produce
+	# a valid rotation axis. Linear interpolation is stable at this angle.
+	if from.distance_squared_to(target) < 0.000001:
+		return from.lerp(target, weight).normalized()
+	return from.slerp(target, weight).normalized()
 
 
 func _slerp_basis_capped(from: Basis, to: Basis, t: float, max_rad: float) -> Basis:
@@ -754,8 +763,7 @@ func _sample_normal_at(world_x: float, world_z: float) -> Vector3:
 	return _sample_terrain_normal(world_x, world_z)
 
 
-func _clamp_contact_height(raw_y: float) -> float:
-	var center_y := _get_ground_y(global_position.x, global_position.z)
+func _clamp_contact_height(raw_y: float, center_y: float) -> float:
 	if is_nan(center_y):
 		return raw_y
 	return maxf(raw_y, center_y - CONTACT_MAX_DROP)
@@ -797,26 +805,28 @@ func _live_min_deck_probe_clearance() -> float:
 	var min_clearance := _get_raw_clearance()
 	if _predictive_surface == null:
 		return min_clearance
+	var deck := _deck_probe_pose(global_position)
 	return TerrainProbesScript.min_tagged_clearance(
 		_predictive_surface.samples,
 		min_clearance,
 		Callable(TerrainProbesScript, "is_board_tag"),
 		func(sample) -> float:
-			return _deck_probe_clearance_at(sample.local_offset)
+			return _deck_probe_clearance_at(deck, sample.local_offset)
 	)
 
 
-func _deck_probe_clearance_at(local_offset: Vector3) -> float:
-	return _deck_probe_clearance_at_origin(global_position, local_offset)
+func _deck_probe_pose(origin: Vector3) -> Transform3D:
+	# Share the tilt within one probe group. Steering and the solver can
+	# change the pose between groups, even within the same physics step.
+	return Transform3D(_build_deck_world_basis(_ground_normal, 0.0), origin)
 
 
-func _deck_probe_clearance_at_origin(origin: Vector3, local_offset: Vector3) -> float:
-	var deck := _build_deck_world_basis(_ground_normal, 0.0)
+func _deck_probe_clearance_at(deck: Transform3D, local_offset: Vector3) -> float:
 	var local := Vector3(local_offset.x, _probe_bottom_y_offset(), local_offset.z)
-	var world: Vector3 = origin + deck * local
+	var world := deck.origin + deck.basis * local
 	var ground_y := _get_ground_y(world.x, world.z)
 	if is_nan(ground_y):
-		return _raw_clearance_at(origin)
+		return _raw_clearance_at(deck.origin)
 	return world.y - ground_y
 
 
@@ -831,7 +841,7 @@ func _board_floor_probe_locals() -> Array[Vector3]:
 	var hx := BOARD_HALF_EXTENTS.x
 	var hz := BOARD_HALF_EXTENTS.z
 	var nose_z := BOARD_HALF_LENGTH
-	return [
+	var offsets: Array[Vector3] = [
 		Vector3.ZERO,
 		Vector3(-hx, 0.0, -hz),
 		Vector3(hx, 0.0, -hz),
@@ -839,21 +849,26 @@ func _board_floor_probe_locals() -> Array[Vector3]:
 		Vector3(hx, 0.0, hz),
 		Vector3(0.0, 0.0, nose_z),
 		Vector3(0.0, 0.0, -BOARD_HALF_LENGTH),
-		Vector3(-hx, 0.0, nose_z),
-		Vector3(hx, 0.0, nose_z),
 	]
+	if nose_z != hz:
+		offsets.append(Vector3(-hx, 0.0, nose_z))
+		offsets.append(Vector3(hx, 0.0, nose_z))
+	return offsets
 
 
 func _live_board_min_clearance_at(origin: Vector3, use_deck_tilt: bool) -> float:
 	var min_clearance := _raw_clearance_at(origin)
-	var yaw_basis := Basis.from_euler(Vector3(0.0, _yaw, 0.0))
+	var pose := (
+		_deck_probe_pose(origin) if use_deck_tilt
+		else Transform3D(Basis.from_euler(Vector3(0.0, _yaw, 0.0)), origin)
+	)
 	var probe_bottom_y := _probe_bottom_y_offset()
 	for local in _board_floor_probe_locals():
 		var clearance: float
 		if use_deck_tilt:
-			clearance = _deck_probe_clearance_at_origin(origin, local)
+			clearance = _deck_probe_clearance_at(pose, local)
 		else:
-			var world_offset: Vector3 = yaw_basis * local
+			var world_offset: Vector3 = pose.basis * local
 			var ground_y := _get_ground_y(origin.x + world_offset.x, origin.z + world_offset.z)
 			if is_nan(ground_y):
 				continue
@@ -875,10 +890,8 @@ func _enforce_floor_contact(state: PhysicsDirectBodyState3D) -> void:
 				vel_air.y = 0.0
 				state.linear_velocity = vel_air
 		return
-	var boost_climb := _is_boost_climb_active()
-	var climbing := _is_climbing(_downhill_dir(), _board_forward_on_ground())
-	origin = state.transform.origin
-	min_clearance = _live_board_min_clearance_at(origin, false)
+	var climbing := _climbing_now()
+	var boost_climb := _is_boost_active() or climbing
 	if climbing:
 		min_clearance = minf(min_clearance, _live_board_min_clearance_at(origin, true))
 	# Sample the actual deck before the floor correction removes inward velocity.
@@ -890,12 +903,12 @@ func _enforce_floor_contact(state: PhysicsDirectBodyState3D) -> void:
 		)
 	var clip_max := (
 		BOOST_CLIMB_CLIP_MAX
-		if boost_climb or climbing
+		if boost_climb
 		else GROUND_CLIP_MAX
 	)
 	var ny := maxf(_ground_normal.y, 0.2)
 	var max_step := (
-		BOOST_CLIMB_FLOOR_CORRECT_MAX_STEP if boost_climb or climbing else FLOOR_CORRECT_MAX_STEP
+		BOOST_CLIMB_FLOOR_CORRECT_MAX_STEP if boost_climb else FLOOR_CORRECT_MAX_STEP
 	)
 	if min_clearance < clip_max:
 		var needed := (clip_max - min_clearance) / ny
@@ -990,6 +1003,8 @@ func _target_terrain_normal(predict_blend: float) -> Vector3:
 
 
 func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
+	if _terrain_manager != null:
+		return _terrain_manager.sample_normal(world_x, world_z, TERRAIN_NORMAL_EPSILON)
 	return TerrainQuery.sample_normal(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,
@@ -1004,6 +1019,8 @@ func _sample_terrain_normal(world_x: float, world_z: float) -> Vector3:
 
 
 func _get_ground_y(world_x: float, world_z: float) -> float:
+	if _terrain_manager != null:
+		return _terrain_manager.sample_height(world_x, world_z)
 	return TerrainQuery.sample_height(
 		_terrain_manager,
 		get_world_3d().direct_space_state if get_world_3d() != null else null,
@@ -1189,7 +1206,7 @@ func _forward_support_lost() -> bool:
 	if _predictive_surface == null:
 		return false
 	# Climbing faces dig the nose — that is alignment work, not a lip launch.
-	if _is_climbing(_downhill_dir(), _board_forward_on_ground()):
+	if _climbing_now():
 		return false
 	if velocity.slide(_ground_normal).length() < CREST_LIP_MIN_SPEED:
 		return false
@@ -1239,15 +1256,18 @@ func _land() -> void:
 func _play_touchdown_juice(approach: float, heavy: bool) -> void:
 	if approach < 3.0 and not heavy:
 		return
-	if _impact_dust != null:
+	var deck := _terrain_manager != null and _terrain_manager.on_home_deck(global_position)
+	if _impact_dust != null and not deck:
 		_impact_dust.visible = true
 		_impact_dust.restart()
 		_impact_dust.emitting = true
-	if not heavy:
-		return
-	if _landing_wave and _terrain_manager:
-		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw)
-	if _contact_sparks != null:
+	# A flat landing can sound heavy without incurring an uphill speed penalty.
+	var hard_impact := approach >= GliderPhysicsScript.CONTACT_DAMAGE_SPEED_SOFT
+	if (heavy or hard_impact) and _landing_wave and _terrain_manager and not deck:
+		var support_y := _get_ground_y(global_position.x, global_position.z)
+		_landing_wave.play_landing(global_position, _terrain_manager, approach, _yaw,
+				support_y, _smoothed_center_normal)
+	if heavy and _contact_sparks != null:
 		_contact_sparks.restart()
 		_contact_sparks.emitting = true
 
@@ -1256,6 +1276,23 @@ func _on_impact_dust_finished() -> void:
 	if _impact_dust != null:
 		_impact_dust.emitting = false
 		_impact_dust.visible = false
+
+
+func _hit_turn(delta: float, steer: float) -> float:
+	if _hit_elapsed >= _hit_recovery:
+		return 0.0
+	# Deflect only during the initial weight shift. Keep the rest of the
+	# recovery free of further forced turns, even in a swarm.
+	var duration := 0.46 * minf(_hit_recovery, RiderMotion.recovery_seconds(1.0))
+	var start := _hit_elapsed
+	_hit_elapsed += delta
+	if start >= duration or not _input.is_locomotion_enabled():
+		return 0.0
+	var travel := smoothstep(0.0, duration, _hit_elapsed) - smoothstep(0.0, duration, start)
+	# Steering right is negative yaw. Opposing input arrests the shove
+	# immediately without damping the player's own turn or recentering later.
+	var counter := maxf(0.0, steer * signf(_hit_yaw))
+	return _hit_yaw * travel * (1.0 - counter)
 
 
 func _apply_steering(delta: float) -> void:
@@ -1272,11 +1309,11 @@ func _apply_steering(delta: float) -> void:
 	var target_turn_rate := -steer * turn_rate_max if steering else 0.0
 	var turn_response := TURN_RESPONSE if steering else TURN_RELEASE_RESPONSE
 	_turn_rate = lerpf(_turn_rate, target_turn_rate, turn_response * delta)
-	var turn := _turn_rate * delta
+	var turn := _turn_rate * delta + _hit_turn(delta, steer) * air_scale
 
 	if absf(turn) > 0.0001:
 		_yaw += turn
-		_yaw_velocity = lerpf(_yaw_velocity, _turn_rate, 4.5 * delta)
+		_yaw_velocity = lerpf(_yaw_velocity, turn / delta, 4.5 * delta)
 	else:
 		var yaw_damp := YAW_DAMPING if steering else YAW_RELEASE_DAMPING
 		_yaw_velocity = lerpf(_yaw_velocity, 0.0, yaw_damp * delta)
@@ -1382,26 +1419,14 @@ func _update_visual_tilt(delta: float) -> void:
 		return
 
 	var steer_axis := get_steer_axis()
-	var strafe_axis := get_strafe_axis()
 	var steering := absf(steer_axis) > 0.01
-	var strafing := absf(strafe_axis) > 0.01
-	var bank_angle := BANK_ANGLE
-	var raw_bank := 0.0
-	if steering:
-		raw_bank = clampf(steer_axis, -1.0, 1.0)
-	elif strafing:
-		raw_bank = -clampf(strafe_axis, -1.0, 1.0)
-		bank_angle = STRAFE_BANK_ANGLE
-	else:
-		raw_bank = (
-			clampf(-_yaw_velocity / MAX_YAW_VELOCITY, -1.0, 1.0) * BANK_RELEASE_BLEND
-		)
-	var bank_xfade := BANK_XFADE_IN_DURATION if (steering or strafing) else BANK_XFADE_OUT_DURATION
+	var raw_bank := steer_axis if steering else clampf(-_yaw_velocity / MAX_YAW_VELOCITY, -1.0, 1.0) * BANK_RELEASE_BLEND
+	var bank_xfade := BANK_XFADE_IN_DURATION if steering else BANK_XFADE_OUT_DURATION
 	var command_rate := 2.0 / maxf(bank_xfade, 0.0001)
 	_bank_command = move_toward(_bank_command, raw_bank, command_rate * delta)
-	var follow_rate := command_rate * (1.15 if (steering or strafing) else 0.85)
+	var follow_rate := command_rate * (1.15 if steering else 0.85)
 	_smoothed_bank = move_toward(_smoothed_bank, _bank_command, follow_rate * delta)
-	var bank := _smoothed_bank * deg_to_rad(bank_angle)
+	var bank := _smoothed_bank * deg_to_rad(BANK_ANGLE)
 	if _state == State.GROUNDED and (_input == null or not _input.is_steering()):
 		var travel := _travel_direction()
 		var travel_flat := Vector3(travel.x, 0.0, travel.z)
@@ -1448,6 +1473,9 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.velocity = velocity
 	ctx.ground_normal = _ground_normal
 	ctx.board_forward = _board_forward_on_ground()
+	ctx.downhill = _downhill_dir()
+	ctx.slope_grade = _slope_grade()
+	ctx.climbing = _is_climbing(ctx.downhill, ctx.board_forward)
 	var board_min := raw_clearance
 	ctx.clearance = _smoothed_clearance
 	if _state == State.GROUNDED and _predictive_surface != null:
@@ -1462,21 +1490,18 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	else:
 		ctx.hover_clearance = minf(ctx.clearance, raw_clearance)
 	if _state == State.GROUNDED:
-		var climbing := _is_climbing(_downhill_dir(), ctx.board_forward)
-		if climbing:
+		if ctx.climbing:
 			var deck_min := _live_min_deck_probe_clearance()
 			var underside := minf(board_min, deck_min)
 			ctx.hover_clearance = underside
 			ctx.clearance = minf(ctx.clearance, underside)
 		elif (
-			_is_boost_climb_active()
+			_is_boost_active()
 			or raw_clearance - board_min <= CLEARANCE_PROBE_TRIGGER
 		):
 			ctx.hover_clearance = minf(ctx.hover_clearance, board_min)
-	ctx.downhill = _downhill_dir()
-	ctx.slope_grade = _slope_grade()
-	ctx.climbing = _is_climbing(ctx.downhill, ctx.board_forward)
-	ctx.forward_held = _input.is_forward_held()
+	ctx.throttle = _input.throttle()
+	ctx.forward_held = ctx.throttle > 0.0
 	ctx.sail_deployed = is_sail_deployed()
 	ctx.boost_active = _is_boost_active()
 	ctx.thrust_forward = ctx.board_forward
@@ -1485,7 +1510,6 @@ func _build_physics_context() -> GliderPhysicsScript.Context:
 	ctx.coast_blend = _coast_blend()
 	ctx.hover_at_rest = _is_hover_at_rest()
 	ctx.steering = _input != null and _input.is_steering()
-	ctx.strafe = _input.get_strafe() if _input != null else 0.0
 	if _state == State.GLIDING:
 		ctx.air_gravity_scale = smoothstep(
 			0.0,
@@ -1544,7 +1568,20 @@ func _board_forward_on_ground() -> Vector3:
 
 
 func _downhill_dir() -> Vector3:
-	return TerrainQuery.downhill_dir(_terrain_manager, global_position.x, global_position.z)
+	var p := Vector2(global_position.x, global_position.z)
+	if not _reuse_downhill:
+		return TerrainQuery.downhill_dir(_terrain_manager, p.x, p.y)
+	if _downhill_at != p:
+		_cached_downhill = TerrainQuery.downhill_dir(_terrain_manager, p.x, p.y)
+		_downhill_at = p
+	return _cached_downhill
+
+
+func _climbing_now() -> bool:
+	# On gentle ground the grade alone rules out climbing.
+	return _slope_grade() >= GliderPhysicsScript.CLIMB_DRAG_MIN_GRADE and _is_climbing(
+		_downhill_dir(), _board_forward_on_ground()
+	)
 
 
 func _slope_grade() -> float:
@@ -1623,9 +1660,8 @@ func _clear_landing_feedback() -> void:
 func _update_landing_feedback(delta: float) -> void:
 	if _landing_feedback_timer > 0.0:
 		_landing_feedback_timer = maxf(_landing_feedback_timer - delta, 0.0)
-		if _landing_wave and _landing_wave.visible:
-			var progress := 1.0 - _landing_feedback_timer / LANDING_FEEDBACK_DURATION
-			_landing_wave.set_age(progress * LandingSandWave.IMPACT_SEC)
+	if _landing_wave and _landing_wave.visible:
+		_landing_wave.advance(delta)
 	if _landing_stabilize_timer > 0.0:
 		_landing_stabilize_timer = maxf(_landing_stabilize_timer - delta, 0.0)
 	if _grounded_lock_timer > 0.0:
@@ -1669,7 +1705,7 @@ func _coast_blend() -> float:
 func _brake_strength() -> float:
 	if is_braking():
 		var t := clampf(_brake_hold_time / BRAKE_RAMP_SEC, 0.0, 1.0)
-		return t * t
+		return t * t * _input.brake_pressure()
 	return 0.0
 
 
@@ -1685,7 +1721,7 @@ func _is_boost_active() -> bool:
 func _is_boost_climb_active() -> bool:
 	if _is_boost_active():
 		return true
-	if not _is_climbing(_downhill_dir(), _board_forward_on_ground()):
+	if not _climbing_now():
 		return false
 	return _horizontal_velocity().length() >= AHEAD_NORMAL_MIN_SPEED
 
@@ -1719,13 +1755,19 @@ func is_landing() -> bool:
 	return _landing_stabilize_timer > 0.0
 
 
-func play_hit_reaction() -> void:
-	_landing_stabilize_timer = LANDING_STABILIZE_DURATION
-	if _state != State.GROUNDED:
+func play_hit_reaction(strength := 1.0, hit_direction := Vector3.ZERO, charger_hit := false) -> void:
+	if not _piloted or _run_ended:
 		return
-	var anim := _get_anim_controller()
-	if anim != null:
-		anim.force_landing_reaction()
+	# Freeze the incoming direction in deck space before the nose starts turning.
+	var push := Vector3(hit_direction.x, 0.0, hit_direction.z).rotated(Vector3.UP, -_yaw).normalized()
+	if _rider_motion != null:
+		_rider_motion.hit(strength, push)
+	if strength < 0.5 or _hit_elapsed < _hit_recovery or push.is_zero_approx():
+		return
+	var angle := CHARGER_YAW_DEG if charger_hit else HIT_YAW_DEG * strength
+	_hit_yaw = deg_to_rad(angle) * push.x * smoothstep(MIN_STEER_SPEED, 7.0, get_horizontal_speed())
+	_hit_elapsed = 0.0
+	_hit_recovery = CHARGER_TURN_COOLDOWN if charger_hit else RiderMotion.recovery_seconds(strength)
 
 
 func _get_anim_controller() -> GliderAnimControllerScript:
@@ -1778,12 +1820,6 @@ func get_steer_axis() -> float:
 	return clampf(_input.get_steer(), -1.0, 1.0)
 
 
-func get_strafe_axis() -> float:
-	if _input == null:
-		return 0.0
-	return clampf(_input.get_strafe(), -1.0, 1.0)
-
-
 func get_anim_steer() -> float:
 	return get_steer_axis()
 
@@ -1814,6 +1850,7 @@ func end_run(reason: String = "") -> void:
 	_clear_landing_feedback()
 	_end_reason = reason
 	_run_ended = true
+	_hit_recovery = 0.0
 	if reason == "death":
 		if _death_sequence != null and _death_sequence.has_method("begin"):
 			_death_sequence.begin(reason)
@@ -1834,6 +1871,7 @@ func is_death_physics_active() -> bool:
 
 
 func reset_for_respawn() -> void:
+	_hit_recovery = 0.0
 	_clear_landing_feedback()
 	if _death_sequence != null and _death_sequence.has_method("cleanup"):
 		_death_sequence.cleanup()
@@ -1889,6 +1927,8 @@ func clear_accumulated_sand() -> void:
 
 
 func _reset_animation_controllers() -> void:
+	if _rider_motion != null:
+		_rider_motion.reset()
 	var skin := get_node_or_null("Visual/GliderSkin")
 	if skin == null:
 		return
@@ -1902,6 +1942,12 @@ func _reset_animation_controllers() -> void:
 
 ## RigidBody3D teleports must sync PhysicsServer or the body snaps back next tick.
 func teleport_to(world_pos: Vector3, yaw: float) -> void:
+	_hit_recovery = 0.0
+	_pending_knockback = Vector3.ZERO
+	if _landing_wave:
+		_landing_wave.hide()
+	if _rider_motion != null:
+		_rider_motion.reset()
 	if _head_look != null:
 		_head_look.reset()
 	_tower_impact_cooldown = 0.0
@@ -1914,6 +1960,11 @@ func teleport_to(world_pos: Vector3, yaw: float) -> void:
 	angular_velocity = Vector3.ZERO
 	var xf := Transform3D(Basis.from_euler(Vector3(0.0, yaw, 0.0)), world_pos)
 	global_transform = xf
+	reset_physics_interpolation()
+	var sand := get_node_or_null("SandAccumulation") as GliderSandScript
+	if sand != null and sand.is_node_ready():
+		sand.reset_wind()
+		sand.update_bounce(true)
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xf)
 	PhysicsServer3D.body_set_state(
 		get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO
@@ -1932,10 +1983,14 @@ func is_piloted() -> bool:
 
 
 func set_piloted(active: bool) -> void:
+	if _rider_motion != null and active != _piloted:
+		_rider_motion.reset()
 	_piloted = active
 	if active:
 		collision_layer = _saved_collision_layer
 	else:
+		_hit_recovery = 0.0
+		_pending_knockback = Vector3.ZERO
 		_clear_jump_input()
 		_clear_landing_feedback()
 		_crest_jump_timer = 0.0
@@ -1952,6 +2007,14 @@ func get_raw_clearance() -> float:
 
 
 func get_smoothed_clearance() -> float:
+	return _smoothed_clearance
+
+
+func get_bounce_clearance(teleported: bool) -> float:
+	if teleported and _terrain_manager:
+		# Both the smoothed probe and the cached support plane belong to the old position.
+		var p := global_position
+		return p.y - BOARD_BOTTOM_OFFSET - _terrain_manager.sample_height(p.x, p.z)
 	return _smoothed_clearance
 
 
@@ -2056,7 +2119,9 @@ func is_solar_charging() -> bool:
 
 
 func is_sail_deployed() -> bool:
-	return _input != null and _input.is_sail_deployed()
+	if _input == null or not _input.is_sail_deployed():
+		return false
+	return _terrain_manager == null or not _terrain_manager.inside_home_hangar(global_position)
 
 
 func is_boost_unlocked() -> bool:

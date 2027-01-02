@@ -1,6 +1,9 @@
 class_name UpgradeTowerMenu
 extends CanvasLayer
 
+const Pad := preload("res://scripts/input/controller_input.gd")
+var _controller_hints := preload("res://scripts/ui/controller_hints.gd").new()
+
 signal closed
 signal visit_opened(tower: UpgradeTower, arrival_reward: StringName)
 signal selection_changed
@@ -42,6 +45,7 @@ const CLAIMED_TIP := "This reward has been claimed."
 const CLAIMED_MARK := preload("res://assets/ui/upgrade_menu/reward_claimed.png")
 
 @onready var _root: Control = %Root
+@onready var _menu_audio := $"/root/MenuAudio" as MenuAudioPlayer
 @onready var _cards: HBoxContainer = %Cards
 @onready var _wait_button: Button = %WaitButton
 @onready var _keep_button: Button = %KeepButton
@@ -56,6 +60,8 @@ var _card_buttons: Array[Button] = []
 var _card_frames: Array[Control] = []
 var _button_style := StyleBoxEmpty.new()
 var _glows: Array[TextureRect] = []
+@onready var _pad_focus := Control.new()
+var _pad_target: Control
 var _reward_slots: Array[Control] = []
 var _reward_amounts: Array[Label] = []
 var _reward_icons: Array[TextureRect] = []
@@ -130,6 +136,52 @@ func _ready() -> void:
 		_glows.append(glow)
 	_root.resized.connect(_place_selection_glow)
 	_build_reward_slots()
+	# Card panels clip their contents. Keep one focus marker outside them, above the gold selection glows.
+	_pad_focus.name = "ControllerFocus"
+	_pad_focus.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pad_focus.z_index = 6
+	_pad_focus.hide()
+	_root.add_child(_pad_focus)
+	_pad_focus.draw.connect(_draw_pad_focus)
+	_controller_hints.mount(_root, _root, _card_buttons[0], false)
+	add_to_group(&"input_prompts")
+	for control in [_reroll, _wait_button, _keep_button] + _reward_slots:
+		control.focus_entered.connect(_on_pad_focus.bind(control))
+		control.focus_exited.connect(_hide_reward_tip)
+
+
+func _on_pad_focus(control: Control) -> void:
+	if Pad.device < 0:
+		return
+	_menu_audio.navigation_focus(control)
+	if control.has_meta("reward_tip"):
+		_show_reward_tip(control)
+
+
+func update_input_prompts() -> void:
+	if not visible:
+		return
+	var pad := Pad.device >= 0
+	# The highlighted card lifts above its neighbors. Godot can then treat
+	# the next card in the same row as "down" instead of reaching the actions.
+	for i in _card_buttons.size():
+		var button := _card_buttons[i]
+		_highlight_card(i)
+		var above := _reroll if _reroll.visible and not _reroll.disabled else button
+		var below := _keep_button if _actions.visible and not _keep_button.disabled else button
+		button.focus_neighbor_top = button.get_path_to(above) if pad else NodePath()
+		button.focus_neighbor_bottom = button.get_path_to(below) if pad else NodePath()
+	for slot in _reward_slots:
+		var interactive := pad and slot.mouse_filter == Control.MOUSE_FILTER_STOP
+		slot.focus_mode = Control.FOCUS_ALL if interactive else Control.FOCUS_NONE
+	_wait_button.queue_redraw()
+	if pad:
+		if _reward_tip.visible and _reward_tip.get_meta("anchor", null) != get_viewport().gui_get_focus_owner():
+			_hide_reward_tip()
+		_controller_hints.restore_focus.call_deferred()
+	else:
+		_pad_focus.hide()
+		_hide_reward_tip()
 
 
 func is_open() -> bool:
@@ -155,6 +207,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 		_reroll.icon = state.keep_going_rewards.icon_for(KeepGoingRewards.SECOND_OPINION)
 		_reroll.add_theme_color_override("icon_normal_color", Color("152234"))
 		_reroll.add_theme_color_override("icon_hover_color", Color("152234"))
+		_reroll.add_theme_color_override("icon_focus_color", Color("152234"))
 		_reroll.set_meta("reward_tip", "Second Opinion\nChange all upgrades and keep each rarity.\nWeapon unlocks and empty slots stay in place.")
 	_refresh_cards()
 	_set_action_tips(restored_hp)
@@ -170,6 +223,7 @@ func open_for(tower: UpgradeTower, state: RunUpgradeState, rig: PlayerRig, resto
 	if _rig != null:
 		_rig.release_look_mouse()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	update_input_prompts()
 	visit_opened.emit(tower, arrival_reward)
 
 
@@ -187,6 +241,7 @@ func _cache_cards() -> void:
 		button.mouse_entered.connect(_highlight_card.bind(slot))
 		button.mouse_exited.connect(_highlight_card.bind(slot))
 		button.focus_entered.connect(_highlight_card.bind(slot))
+		button.focus_entered.connect(_on_pad_focus.bind(button))
 		button.focus_exited.connect(_highlight_card.bind(slot))
 		for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
 			button.add_theme_stylebox_override(style_name, _button_style)
@@ -267,7 +322,7 @@ func _highlight_card(slot: int) -> void:
 	var button := _card_buttons[slot]
 	if button.disabled:
 		return
-	var active := button.is_hovered() or button.has_focus() or slot in _selected_slots
+	var active := button.has_focus() or slot in _selected_slots or (Pad.device < 0 and button.is_hovered())
 	var brightness := 1.22 if active else 1.0
 	_card_frames[slot].modulate = Color(brightness, brightness, brightness, _card_frames[slot].modulate.a)
 
@@ -300,6 +355,7 @@ func _refresh_cards() -> void:
 			_apply_empty_card(button, wrapper)
 			continue
 		button.disabled = false
+		button.focus_mode = Control.FOCUS_ALL
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		_highlight_card(i)
 		button.icon = null
@@ -337,11 +393,14 @@ func _refresh_cards() -> void:
 	if _reroll.visible:
 		_update_reroll_button(offers)
 	_refresh_reward_slots()
+	if Pad.device >= 0:
+		update_input_prompts()
 	call_deferred("_place_selection_glow")
 
 
 func _apply_empty_card(button: Button, wrapper: Node) -> void:
 	button.disabled = true
+	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	button.icon = null
 	button.text = ""
@@ -459,6 +518,47 @@ func _place_selection_glow() -> void:
 			_place_glow_for(_card_frames[i], _glows[i])
 		else:
 			_glows[i].hide()
+
+
+func _update_pad_focus() -> void:
+	var target := get_viewport().gui_get_focus_owner()
+	if target == null or not _root.is_ancestor_of(target) or not target.is_visible_in_tree() \
+			or (target is BaseButton and target.disabled):
+		_pad_focus.hide()
+		return
+	# The card button only occupies the icon area. Frame the entire card, including its stats.
+	var index := _card_buttons.find(target) if target is Button else -1
+	if index >= 0:
+		target = _card_frames[index]
+	if _pad_target != target:
+		_pad_target = target
+		_pad_focus.queue_redraw()
+	# Follow the lift and fold animations without redrawing the brackets every frame.
+	var pose := _root.get_global_transform().affine_inverse() * target.get_global_transform()
+	_pad_focus.position = pose.origin
+	_pad_focus.scale = pose.get_scale()
+	_pad_focus.size = target.size
+	var group := _hint if target == _reroll else _actions
+	_pad_focus.modulate.a = target.modulate.a if index >= 0 else group.modulate.a
+	_pad_focus.show()
+
+
+func _draw_pad_focus() -> void:
+	const CYAN := Color("92dceec4")
+	var card := _pad_target in _card_frames
+	var reward := _pad_target in _reward_slots
+	var cut := 12.0 if card else (4.0 if reward else 7.0)
+	var length := 32.0 if card else (13.0 if reward else 20.0)
+	var box := Rect2(Vector2.ZERO, _pad_focus.size).grow(4.0)
+	for dx in [-1, 1]:
+		for dy in [-1, 1]:
+			var axis := Vector2(dx, dy)
+			var p := box.get_center() - axis * box.size * 0.5
+			var corner := PackedVector2Array([
+				p + axis * Vector2(length, 0), p + axis * Vector2(cut, 0),
+				p + axis * Vector2(0, cut), p + axis * Vector2(0, length if card else length * 0.84),
+			])
+			_pad_focus.draw_polyline(corner, CYAN, 2.5, true)
 
 
 func _place_glow_for(card: Control, glow: TextureRect) -> void:
@@ -965,7 +1065,7 @@ func _build_reward_tip() -> void:
 
 
 func _show_reward_tip(slot: Control, duration := false) -> void:
-	if _reward_tip == null or _keep_flash > 0:
+	if _reward_tip == null or _keep_flash > 0 or (Pad.device >= 0 and not slot.has_focus()):
 		return
 	var text := "Lasts entire run" if duration else str(slot.get_meta("reward_tip", ""))
 	if _reward_tip.visible and _reward_tip_label.text == text and _reward_tip.get_meta("anchor", null) == slot:
@@ -1021,6 +1121,10 @@ func _on_reward_slot_input(event: InputEvent, index: int) -> void:
 		return
 	if index != _preview_slot or _keep_button == null or _keep_button.disabled:
 		return
+	if event is InputEventJoypadButton and event.is_action_pressed(&"ui_accept"):
+		get_viewport().set_input_as_handled()
+		_on_keep_pressed()
+		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
@@ -1049,6 +1153,7 @@ func _close() -> void:
 	_keep_flash = 0.0
 	_reward_hover = false
 	set_process(false)
+	_pad_focus.hide()
 	_hide_reward_tip()
 	visible = false
 	_root.visible = false
@@ -1112,13 +1217,16 @@ func _process(delta: float) -> void:
 		var button := _card_buttons[i]
 		var intro := smoothstep(0.0, 0.22, _elapsed - 0.32 - i * 0.06)
 		card.modulate.a = intro
-		var lift := -8.0 if not still and button.is_hovered() and not button.disabled else 0.0
+		var active := button.has_focus() if Pad.device >= 0 else button.is_hovered()
+		var lift := -8.0 if not still and active and not button.disabled else 0.0
 		if intro < 1.0:
 			card.position.y = 22.0 * (1.0 - intro)
 		else:
 			card.position.y = lerpf(card.position.y, lift, 1.0 - exp(-delta * 22.0))
 		if button.get_meta("legendary", false):
 			(button.get_parent() as Control).queue_redraw()
+	if Pad.device >= 0:
+		_update_pad_focus()
 	if not _selected_slots.is_empty():
 		_place_selection_glow()
 		for slot in _selected_slots:
@@ -1177,7 +1285,8 @@ func _draw_preview_lights(slot: Control, tint: Color) -> void:
 func _draw_action(button: Button) -> void:
 	var keep := button == _keep_button
 	var accent := Color("ffca72") if keep else Color("88dcff")
-	var active := not button.disabled and (button.is_hovered() or button.has_focus() or (keep and _reward_hover))
+	var hovered := Pad.device < 0 and (button.is_hovered() or (keep and _reward_hover))
+	var active := not button.disabled and (button.has_focus() or hovered)
 	var w := button.size.x
 	var h := button.size.y
 	var y := h * 0.5

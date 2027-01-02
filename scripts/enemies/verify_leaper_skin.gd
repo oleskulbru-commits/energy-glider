@@ -179,6 +179,7 @@ func _verify_wake(pill: LeaperPill, wake: LeaperAirStreaks) -> void:
 	for i in 15:
 		pill.global_position += Vector3(1.5, 0.35 - 0.05 * i, 0.0)
 		wake._physics_process(step)
+	wake._process(step)
 	_fail_unless(wake.visible and wake.mesh.get_surface_count() == 3, "Expected three airborne ribbons")
 	var bounds := wake.global_transform * wake.get_aabb()
 	_fail_unless(bounds.size.x > 10.0 and bounds.size.x < 16.0, "Wake should retain only recent motion")
@@ -186,10 +187,12 @@ func _verify_wake(pill: LeaperPill, wake: LeaperAirStreaks) -> void:
 	pill.global_position += Vector3(1.5, -0.4, 0.0)
 	pill.leap_state = LeaperPill.LeapState.RECOVER
 	wake._physics_process(step)
+	wake._process(step)
 	var landed := wake.global_transform * wake.get_aabb()
 	_fail_unless(landed.end.x > bounds.end.x + 1.0, "Wake should reach the landing point")
 	pill.global_position += Vector3.RIGHT * 3.0
 	wake._physics_process(step)
+	wake._process(step)
 	var faded := wake.global_transform * wake.get_aabb()
 	_fail_unless(
 		wake.visible and is_equal_approx(faded.end.x, landed.end.x) and faded.size.x < landed.size.x,
@@ -197,6 +200,7 @@ func _verify_wake(pill: LeaperPill, wake: LeaperAirStreaks) -> void:
 	)
 	for _i in 12:
 		wake._physics_process(step)
+	wake._process(step)
 	_fail_unless(not wake.visible and wake.mesh.get_surface_count() == 0, "Clear spent ribbons")
 
 

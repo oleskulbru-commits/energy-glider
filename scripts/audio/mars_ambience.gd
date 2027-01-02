@@ -44,6 +44,8 @@ func bind_world() -> void:
 
 
 func mix_under_theme(theme_gain: float) -> void:
+	if not menu_mode:
+		return
 	var level := lerpf(MENU_OPEN_DB, MENU_UNDER_MUSIC_DB, theme_gain)
 	_wind.volume_db = level
 	_sand.volume_db = level

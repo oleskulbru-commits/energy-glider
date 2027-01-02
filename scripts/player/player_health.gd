@@ -9,6 +9,7 @@ signal shield_triggered
 const BASE_HEALTH := 50
 const CRITICAL_RATIO := 0.25
 const CONTACT_DAMAGE := 2
+const HEAVY_DAMAGE_THRESHOLD := 10
 const REGEN_LOCKOUT_SEC := 4.0
 const LASER_BURN_DURATION_SEC := 3.0
 const LASER_BURN_TICK_SEC := 0.5
@@ -18,6 +19,8 @@ const LASER_BURN_DAMAGE := 2
 @export var invulnerable := false
 
 var current: int = BASE_HEALTH
+## World-space travel of the last accepted hit. Zero for damage without a source.
+var last_hit_direction := Vector3.ZERO
 
 var _glider: Node
 var _death_triggered := false
@@ -62,6 +65,7 @@ static func is_critical(ratio: float) -> bool:
 
 func reset_full() -> void:
 	_death_triggered = false
+	last_hit_direction = Vector3.ZERO
 	_regen_lockout = 0.0
 	_regen_accum = 0.0
 	_burn_left = 0.0
@@ -124,7 +128,7 @@ func get_burn_left() -> float:
 	return _burn_left
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, hit_direction := Vector3.ZERO, charger_hit := false) -> void:
 	if amount <= 0:
 		return
 	if invulnerable:
@@ -155,6 +159,11 @@ func take_damage(amount: int) -> void:
 		return
 	current = next
 	_regen_lockout = lockout_on_hit(_regen_lockout)
+	last_hit_direction = hit_direction.normalized()
+	# Steering belongs to accepted, surviving hits even when visual feedback is disabled.
+	if current > 0 and _glider is GliderPlayer:
+		var strength := minf(1.0, float(dealt) / HEAVY_DAMAGE_THRESHOLD)
+		_glider.play_hit_reaction(strength, last_hit_direction, charger_hit)
 	damaged.emit(dealt)
 	health_changed.emit(current, get_max())
 	if current <= 0:

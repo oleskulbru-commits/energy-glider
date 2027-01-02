@@ -1966,7 +1966,7 @@ class FakeBossDirector extends Node:
 class TendrilStubHealth extends Node:
 	var last_damage := 0
 
-	func take_damage(amount: int) -> void:
+	func take_damage(amount: int, _hit_direction := Vector3.ZERO, _charger_hit := false) -> void:
 		last_damage = amount
 
 

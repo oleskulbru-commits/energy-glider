@@ -43,6 +43,11 @@ static var _small := BurnGrid.new(7)
 
 var _mesh: MeshInstance3D
 var _material: ShaderMaterial
+var _terrain: TerrainManager
+var _grid: BurnGrid
+var _diameter: float
+var _vertices := PackedVector3Array()
+var _next_vertex := 0
 
 
 static func spawn_from_preset(
@@ -63,7 +68,7 @@ static func spawn_from_preset(
 	var budget := DebrisBudget.find_in_tree(tree)
 	if budget != null:
 		budget.register_scorch(fx)
-	fx.configure(world_pos, preset, scale_mult, terrain)
+	fx.configure(world_pos, preset, scale_mult, terrain, budget)
 	return fx
 
 
@@ -71,7 +76,8 @@ func configure(
 	world_pos: Vector3,
 	preset: AerialExplosionPreset,
 	scale_mult: float,
-	terrain: TerrainManager
+	terrain: TerrainManager,
+	budget: DebrisBudget = null
 ) -> void:
 	_mesh = MeshInstance3D.new()
 	_mesh.name = "GroundBurnMesh"
@@ -91,8 +97,8 @@ func configure(
 	_mesh.material_override = _material
 	add_child(_mesh)
 
-	var diameter := preset.world_scale * maxf(scale_mult, 0.01) * preset.ground_burn_size_mult
-	_material.set_shader_parameter(&"diameter_m", diameter)
+	_diameter = preset.world_scale * maxf(scale_mult, 0.01) * preset.ground_burn_size_mult
+	_material.set_shader_parameter(&"diameter_m", _diameter)
 	var space := get_world_3d().direct_space_state if terrain == null else null
 	var surface := TerrainQueryScript.sample_surface(
 		terrain,
@@ -104,35 +110,19 @@ func configure(
 	var conforming := not surface.is_empty() and terrain != null
 	_place_on_surface(surface, world_pos, conforming)
 	if conforming:
-		# Do not draw an upright XY quad while the XZ surface is being built.
-		call_deferred(
-			"_finish_conforming_mesh",
-			surface,
-			diameter,
-			terrain,
-			preset.ground_burn_lifetime_sec,
-			preset.ground_burn_fade_sec
-		)
+		# Keep the mesh empty until all vertices conform. Lifetime and fading
+		# start at impact even if several marks share the sampling budget.
+		_terrain = terrain
+		_grid = _small if _diameter <= SMALL_MARK_M else _large
+		_vertices.resize(_grid.uv.size())
+		if budget:
+			budget.queue_scorch_mesh(self)
+		else:
+			build_surface_batch.call_deferred(_vertices.size())
 	else:
 		_mesh.mesh = _build_flat_quad()
-		_mesh.scale = Vector3(diameter, diameter, 1.0)
-		_begin_lifetime(preset.ground_burn_lifetime_sec, preset.ground_burn_fade_sec)
-
-
-func _finish_conforming_mesh(
-	surface: Dictionary,
-	diameter: float,
-	terrain: TerrainManager,
-	lifetime_sec: float,
-	fade_sec: float
-) -> void:
-	if is_queued_for_deletion() or _mesh == null:
-		return
-	if not is_instance_valid(terrain):
-		queue_free()
-		return
-	_mesh.mesh = _build_conforming_mesh(surface, diameter, terrain)
-	_begin_lifetime(lifetime_sec, fade_sec)
+		_mesh.scale = Vector3(_diameter, _diameter, 1.0)
+	_begin_lifetime(preset.ground_burn_lifetime_sec, preset.ground_burn_fade_sec)
 
 
 func _place_on_surface(surface: Dictionary, world_pos: Vector3, conforming: bool) -> void:
@@ -157,20 +147,31 @@ static func warmup_mesh() -> ArrayMesh:
 	return _large.mesh(vertices)
 
 
-func _build_conforming_mesh(surface: Dictionary, diameter: float, terrain: TerrainManager) -> ArrayMesh:
-	var grid := _small if diameter <= SMALL_MARK_M else _large
-	var center: Vector3 = surface.position
+## Return true when the mark is complete or retired. Terrain may use live
+## physics rays, so sample on the main thread even on a render-only frame.
+func build_surface_batch(count: int) -> bool:
+	if is_queued_for_deletion():
+		return true
+	if not is_instance_valid(_terrain) or _terrain.is_queued_for_deletion():
+		queue_free()
+		return true
+	var center := global_position
 	var basis := global_basis
 	var inverse := global_transform.affine_inverse()
-	var vertices := PackedVector3Array()
-	vertices.resize(grid.uv.size())
-	for i in grid.uv.size():
-		var offset := (grid.uv[i] - Vector2(0.5, 0.5)) * diameter
+	var end := mini(_next_vertex + count, _vertices.size())
+	for i in range(_next_vertex, end):
+		var offset := (_grid.uv[i] - Vector2(0.5, 0.5)) * _diameter
 		var point := center + basis.x * offset.x + basis.z * offset.y
-		var height := terrain.sample_height(point.x, point.z)
+		var height := _terrain.sample_height(point.x, point.z)
 		point.y = center.y if is_nan(height) else height
-		vertices[i] = inverse * (point + basis.y * GROUND_LIFT_M)
-	return grid.mesh(vertices)
+		_vertices[i] = inverse * (point + basis.y * GROUND_LIFT_M)
+	_next_vertex = end
+	if end < _vertices.size():
+		return false
+	_mesh.mesh = _grid.mesh(_vertices)
+	_vertices.clear()
+	_terrain = null
+	return true
 
 
 func _build_flat_quad() -> QuadMesh:

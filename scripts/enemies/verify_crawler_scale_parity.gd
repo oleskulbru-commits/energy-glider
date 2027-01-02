@@ -1,9 +1,6 @@
 extends SceneTree
 
 const SwarmPillScene := preload("res://scenes/enemies/crawler/swarm_pill.tscn")
-const FRACTURED_SCENE := preload(
-	"res://assets/3dmodels/enemies/crawler/crawler_fractured_v001.glb"
-)
 
 
 func _init() -> void:
@@ -28,7 +25,7 @@ func _run() -> void:
 	)
 
 	var living_aabb := CrawlerScaleUtil.combined_mesh_global_aabb(model)
-	var fractured: Node3D = FRACTURED_SCENE.instantiate() as Node3D
+	var fractured := CrawlerDeathBurst.FRACTURED_SCENE.instantiate() as Node3D
 	root.add_child(fractured)
 	fractured.global_transform = CrawlerScaleUtil.death_burst_transform(model)
 	fractured.scale = Vector3.ONE * burst_scale

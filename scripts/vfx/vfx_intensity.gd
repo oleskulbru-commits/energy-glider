@@ -8,9 +8,10 @@ const DISCHARGE := 0.78
 const IMPACT := 0.88
 const PEAK := 1.00
 
-# The wide, two-sided boost flame overlaps in the nozzle light. Compensate
-# for that overlap so the white core still has a textured edge at full thrust.
-const BOOST_EXHAUST := 0.48
+# The tapered flame is calibrated for a single additive surface.
+const BOOST_EXHAUST := PEAK
+const GLIDER_JUMP_JETS := 0.25
+const GLIDER_JUMP_DUST := 0.50
 
 
 static func exhaust_material(source: StandardMaterial3D, gain: float) -> StandardMaterial3D:

@@ -53,7 +53,7 @@ func launch(
 		SandImpactDust.spawn(get_tree(), _ground_hit, terrain, SandParticleVfx.BurstPreset.LIGHT, 0.78)
 	if camera is GliderCamera:
 		var chase := camera as GliderCamera
-		chase.add_impact_trauma(maxf(0.0, RECOIL - chase.get_impact_trauma()))
+		chase.add_impact_trauma(maxf(0.0, RECOIL - chase.get_impact_trauma()), -aim)
 
 	_travel = travel
 	_speed = maxf(speed, travel / 0.2)

@@ -1,6 +1,8 @@
 extends Control
 
 ## Fixed flight information. Only changes to the displayed values redraw it.
+signal weapon_layout_changed
+
 const Style := preload("res://scripts/ui/flight_hud_style.gd")
 const WHITE := Color("fff9e9")
 const GOLD := Color("ffdb91")
@@ -8,16 +10,23 @@ const ICE := Color("88ebff")
 const LOW := Color("ff8969")
 const CHARGE_PULSE_SEC := 2.2
 const WeaponReadout := preload("res://scripts/ui/weapon_readout.gd")
+const BiomeTitle := preload("res://scripts/ui/biome_title.gd")
 const INSET := Vector2(38, 50)
+const COMPASS_TOP := BiomeTitle.COMPASS_TOP
 
 var _edge := GradientTexture2D.new()
 var _title := ""
+var biome_title := BiomeTitle.new()
 var _integrity := -1
 var _battery := -1
 var _solar := false
-var _battery_fill := Node2D.new()
+@onready var _battery_fill := Node2D.new()
+@onready var _charge_icon := Style.charging_battery(GOLD)
 var _charge_material := ShaderMaterial.new()
 var _charge_phase := 0.0
+var charge_icon_alpha: float:
+	get:
+		return _charge_icon.self_modulate.a
 var _reduced := false
 var _weapons: Array[WeaponReadout] = []
 var _factor := 1.0
@@ -31,17 +40,21 @@ func _ready() -> void:
 	_edge.fill_to = Vector2.DOWN
 	_edge.gradient = Gradient.new()
 	_edge.gradient.colors = PackedColorArray([Color("0711216d"), Color("07112100")])
-	# Pulse only the filled segments without redrawing the fixed instruments.
+	add_child(biome_title)
+	# The icon shares the bar's transform but has its own opacity.
 	_charge_material.shader = preload("res://shaders/battery_charge.gdshader")
 	_battery_fill.material = _charge_material
 	_battery_fill.draw.connect(_draw_battery_fill)
 	add_child(_battery_fill)
+	_charge_icon.position = Vector2(-233, 0)
+	_battery_fill.add_child(_charge_icon)
 	resized.connect(queue_redraw)
 
 
 func preferences(factor: float, reduced: bool) -> void:
 	_factor = factor
 	_reduced = reduced
+	biome_title.preferences(factor, reduced)
 	if reduced:
 		_reset_charge_pulse()
 	queue_redraw()
@@ -55,10 +68,11 @@ func set_mission(title: String, integrity: int) -> void:
 
 
 func set_battery(ratio: float, solar: bool, delta: float) -> void:
-	var value := roundi(ratio * 100.0)
+	var value := Style.energy_percent(ratio)
 	if _battery != value or _solar != solar:
 		_battery = value
 		_solar = solar
+		_charge_icon.visible = solar
 		if not solar:
 			_reset_charge_pulse()
 		_battery_fill.queue_redraw()
@@ -66,18 +80,24 @@ func set_battery(ratio: float, solar: bool, delta: float) -> void:
 	if solar and not _reduced:
 		_charge_phase = fmod(_charge_phase + delta / CHARGE_PULSE_SEC, 1.0)
 		_charge_material.set_shader_parameter(&"pulse_phase", _charge_phase)
+		# Both icons start bright with each sweep and fade to 82% together.
+		_charge_icon.self_modulate.a = 0.91 + 0.09 * cos(TAU * _charge_phase)
 
 
 func _reset_charge_pulse() -> void:
 	_charge_phase = 0.0
+	_charge_icon.self_modulate.a = 1.0
 	_charge_material.set_shader_parameter(&"pulse_phase", -1.0)
 
 
 func set_loadout(state: RunUpgradeState) -> void:
+	var previous_count := _weapons.size()
 	_weapons.clear()
 	for id in state.owned_weapon_ids():
 		var family := StringName(id)
 		_weapons.append(WeaponReadout.new(family, maxi(state.weapon_level(family), 1)))
+	if previous_count != _weapons.size():
+		weapon_layout_changed.emit()
 	queue_redraw()
 
 
@@ -116,10 +136,14 @@ func _draw() -> void:
 	_draw_battery()
 
 
-func _draw_weapons(inset: Vector2, scale_xy: Vector2) -> void:
+func weapons_wrap(inset_x: float, scale_x: float) -> bool:
 	# Reserve the Safe notice's space even while hidden so the tray never jumps.
+	return _weapons.size() > 2 and inset_x + _weapons.size() * WeaponReadout.SLOT.x * scale_x > %SafeChip.position.x
+
+
+func _draw_weapons(inset: Vector2, scale_xy: Vector2) -> void:
 	var slot := WeaponReadout.SLOT * scale_xy
-	var wrap: bool = _weapons.size() > 2 and inset.x + _weapons.size() * slot.x > %SafeChip.position.x
+	var wrap := weapons_wrap(inset.x, scale_xy.x)
 	for i in _weapons.size():
 		var column := i % 2 if wrap else i
 		var top := wrap and i < 2
@@ -142,13 +166,7 @@ func _draw_battery() -> void:
 	var label := "BATTERY  /  CHARGING" if _solar else "BATTERY"
 	Style.instrument(self, Vector2(-240, -22), label, 18, color, 240)
 	Style.instrument(self, Vector2(-61, 8), "%d%%" % _battery, 25, WHITE, 61)
-	if _solar:
-		var sun := Vector2(-233, 0)
-		draw_circle(sun, 6.0, GOLD, false, 1.5, true)
-		for i in 8:
-			var axis := Vector2.from_angle(i * TAU / 8.0)
-			draw_line(sun + axis * 10, sun + axis * 14, GOLD, 1.5, true)
-	else:
+	if not _solar:
 		draw_rect(Rect2(-245, -7, 22, 14), color, false, 1.3)
 		draw_rect(Rect2(-221, -3, 3, 6), color)
 	_draw_segments(self, 100, Color(color, 0.27))

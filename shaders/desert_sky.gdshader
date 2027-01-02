@@ -1,14 +1,17 @@
 shader_type sky;
 render_mode use_half_res_pass;
 
+#include "res://shaders/horizon_haze.gdshaderinc"
+#include "res://shaders/star_field.gdshaderinc"
+
 uniform vec4 zenith_color : source_color = vec4(0.06, 0.35, 0.64, 1.0);
 uniform vec4 horizon_color : source_color = vec4(0.74, 0.89, 1.0, 1.0);
 uniform vec4 cloud_shade : source_color = vec4(0.47, 0.58, 0.72, 1.0);
 uniform vec4 cloud_light : source_color = vec4(1.0, 0.99, 0.96, 1.0);
 uniform vec4 sun_color : source_color = vec4(1.0, 0.94, 0.85, 1.0);
 uniform vec3 sun_direction = vec3(0.0, 0.53, 0.848);
+uniform float sun_visibility = 1.0;
 uniform float local_night = 0.0;
-uniform float star_gain = 1.0;
 uniform float wind_seconds = 0.0;
 uniform sampler2D weather : repeat_enable, filter_linear_mipmap;
 uniform sampler3D cloud_noise : repeat_enable, filter_linear;
@@ -83,17 +86,6 @@ vec4 clouds(vec3 ray, float facing, float daylight) {
 	return vec4(scatter, 1.0 - transmission) * haze;
 }
 
-// A sparse, direction-locked star field. Project onto the upper hemisphere.
-float stars(vec3 ray) {
-	vec2 p = ray.xz / (1.0 + ray.y) * 340.0;
-	vec2 cell = floor(p);
-	vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
-	h += dot(h, h.yxz + 33.33);
-	h = fract((h.xxy + h.yzz) * h.zyx);
-	vec2 delta = fract(p) - (0.25 + 0.5 * h.xy);
-	return smoothstep(0.977, 1.0, h.z) * exp(-70.0 * dot(delta, delta));
-}
-
 void sky() {
 	vec3 ray = EYEDIR;
 	float facing = max(0.0, dot(ray, sun_direction));
@@ -120,12 +112,13 @@ void sky() {
 			float halo = pow(facing, 11.0) * (0.09 + 0.90 * low_sun) + pow(facing, 160.0) * 1.35;
 			float disk = 1.0 - smoothstep(0.021, 0.025, length(ray - sun_direction));
 			vec3 fire = mix(sun_color.rgb, vec3(1.0, 0.21, 0.055), 0.68 * low_sun);
-			sky_color += fire * halo * daylight;
-			sky_color += mix(vec3(1.0, 0.85, 0.57), vec3(1.0, 0.56, 0.15), low_sun) * 6.0 * daylight * disk;
+			float sunlight = daylight * sun_visibility;
+			sky_color += fire * halo * sunlight;
+			sky_color += mix(vec3(1.0, 0.85, 0.57), vec3(1.0, 0.56, 0.15), low_sun) * 6.0 * sunlight * disk;
 			sky_color += vec3(0.9, 0.12, 0.025) * exp(-altitude * 20.0) * pow(facing, 4.0)
 					* smoothstep(-0.24, -0.06, sun_direction.y) * (1.0 - local_night) * low_sun;
 			sky_color = sky_color * (1.0 - HALF_RES_COLOR.a) + HALF_RES_COLOR.rgb;
 		}
-		COLOR = sky_color;
+		COLOR = AT_CUBEMAP_PASS ? sky_color : hazy_sky(sky_color, ray.y, local_night);
 	}
 }

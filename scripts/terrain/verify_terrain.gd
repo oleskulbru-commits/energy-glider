@@ -37,6 +37,7 @@ func _init() -> void:
 
 	_verify_chunk_seams(sampler)
 	_verify_chunk_builder(sampler)
+	_verify_density_changes(sampler)
 	_verify_cached_heights()
 	_verify_level_progression(sampler)
 	_verify_tower_approach_no_shear(sampler)
@@ -112,6 +113,7 @@ func _verify_chunk_builder(sampler: RefCounted) -> void:
 	assert(int(build_mid.verts_per_side) == ChunkBuilderScript.RENDER_VERTS_MID)
 	for rendered: Dictionary in [build_near, build_mid, build]:
 		var chunk_x := roundi(float(rendered.world_origin_x) / CHUNK_SIZE)
+		_verify_render_seams(sampler, rendered, chunk_x)
 		var reference := ChunkBuilderScript.build_collision(sampler, chunk_x, 0)
 		var original := ArrayMesh.new()
 		original.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, reference.mesh_arrays)
@@ -157,6 +159,49 @@ func _verify_chunk_builder(sampler: RefCounted) -> void:
 	assert(max_err < 0.05, "Mesh vertices should match sampler (err %.3f)" % max_err)
 
 	_verify_collision_builder(sampler, far_chunk_x)
+
+
+func _verify_render_seams(sampler: DuneHeight, tile: Dictionary, x: int) -> void:
+	# The westbound camera looks along z = 0. Identical heights alone can
+	# still leave a straight lighting seam all the way to the horizon.
+	var north := ChunkBuilderScript.build(sampler, x, -1)
+	var east := ChunkBuilderScript.build(sampler, x + 1, 0)
+	var side: int = tile.verts_per_side
+	var normals: PackedVector3Array = tile.mesh_arrays[Mesh.ARRAY_NORMAL]
+	var above: PackedVector3Array = north.mesh_arrays[Mesh.ARRAY_NORMAL]
+	var right: PackedVector3Array = east.mesh_arrays[Mesh.ARRAY_NORMAL]
+	for i in side:
+		_fail_unless(normals[i].is_equal_approx(above[side * (side - 1) + i]),
+				"Split north edge normal at column %d, vertex %d" % [x, i])
+		_fail_unless(normals[(i + 1) * side - 1].is_equal_approx(right[i * side]),
+				"Split east edge normal at column %d, vertex %d" % [x, i])
+
+
+func _verify_density_changes(sampler: DuneHeight) -> void:
+	for boundary in [-20, -35]:
+		var west := ChunkBuilder.build(sampler, boundary - 1, -1)
+		var east := ChunkBuilder.build(sampler, boundary, -1)
+		_fail_unless(west.verts_per_side != east.verts_per_side, "Expected a density change")
+		# Check every extra vertex against the common collision edge. Looking
+		# only at coincident vertices misses triangular openings on a crest.
+		var grid := ChunkBuilder.build_collision(sampler, boundary, -1)
+		var anchors: PackedVector3Array = grid.mesh_arrays[Mesh.ARRAY_VERTEX]
+		for tile: Dictionary in [west, east]:
+			var side: int = tile.verts_per_side
+			var col := 0 if tile.world_origin_x == boundary * CHUNK_SIZE else side - 1
+			var points: PackedVector3Array = tile.mesh_arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = tile.mesh_arrays[Mesh.ARRAY_NORMAL]
+			var stride := (side - 1) / (ChunkBuilder.COLLISION_VERTS_PER_SIDE - 1)
+			for row in side - 1:
+				var i := row * side + col
+				var j := (row / stride) * ChunkBuilder.COLLISION_VERTS_PER_SIDE
+				var a := anchors[j]
+				var b := anchors[j + ChunkBuilder.COLLISION_VERTS_PER_SIDE]
+				var t := inverse_lerp(a.z, b.z, points[i].z)
+				_fail_unless(absf(points[i].y - lerpf(a.y, b.y, t)) < 0.0001, "Open dune edge at %s" % points[i])
+				var start := i - (row % stride) * side
+				var n := normals[start].lerp(normals[start + stride * side], t).normalized()
+				_fail_unless(normals[i].is_equal_approx(n), "Split dune shading at %s" % points[i])
 
 
 func _verify_collision_builder(sampler: RefCounted, chunk_x: int) -> void:

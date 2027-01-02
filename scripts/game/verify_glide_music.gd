@@ -45,6 +45,9 @@ func _initialize() -> void:
 	root.add_child(menu)
 	var selection := menu._picker as WeaponSelectMenu
 	var intro := menu.get_node("MenuTheme") as AudioStreamPlayer
+	var menu_track := intro.stream as AudioStreamMP3
+	_check(menu_track != null and menu_track.resource_path == "res://assets/audio/ui/martian_main_theme.mp3"
+			and not menu_track.loop and intro.bus == &"Music", "Play Martian Main Theme once on the menu music bus")
 	var ambience := menu.get_node("MarsAmbience")
 	var wind := ambience.get_node("Wind") as AudioStreamPlayer
 	var sand := ambience.get_node("Sand") as AudioStreamPlayer
@@ -77,23 +80,31 @@ func _initialize() -> void:
 		"Loadout and Back should keep the song moving")
 	selection._on_weapon_pressed(UpgradeCatalog.FAMILY_RIFLE)
 	selection._on_start_pressed()
-	_check(intro.playing and not song.playing, "Wait for the world before fading the menu theme")
+	_check(intro.playing and not song.playing, "Keep the menu theme while the world loads")
+	var menu_playback := intro.get_stream_playback()
+	position = intro.get_playback_position()
 	menu._loaded = true
 	menu._finish_launch()
 	await create_timer(0.6).timeout
-	_check(not paused and song.playing, "Weapon selection should start Subsurface Howls")
-	var playback := song.get_stream_playback()
+	_check(not paused and not song.playing, "Weapon selection started the gameplay score")
+	_check(intro.get_stream_playback() == menu_playback and intro.get_playback_position() > position
+			and intro.bus == &"MusicUnderDialogue", "Launch restarted or interrupted the menu song")
 	_check(world.get_node("MarsAmbience") == ambience and ambience.is_processing()
 			and wind.get_stream_playback() == wind_playback and sand.get_stream_playback() == sand_playback,
 			"Launch must carry both playing loops into the world without restarting")
 	_check(absf(wind.volume_db) < 1.0 and absf(sand.volume_db) < 1.0, "Gameplay must resume mixing the desert")
-	_check(is_instance_valid(intro) and intro.playing and intro.volume_linear > 0.0
-		and intro.volume_linear < 1.0 and song.volume_linear > 0.0, "Launch should crossfade the two songs")
 	await create_timer(GameplayMusic.CROSSFADE_SEC).timeout
-	_check(not is_instance_valid(intro), "Release the menu audio player after launch")
+	_check(intro.playing and is_equal_approx(intro.volume_linear, 1.0) and not song.playing,
+			"Keep playing only the title song while approaching the E.O.N.")
+	eon._on_eon_collected()
+	var playback := song.get_stream_playback()
+	await create_timer(GameplayMusic.CROSSFADE_SEC * 0.5).timeout
+	_check(intro.playing and intro.volume_linear > 0.0 and intro.volume_linear < 1.0
+			and song.playing and song.volume_linear > 0.0, "E.O.N. pickup should crossfade the two songs")
+	await create_timer(GameplayMusic.CROSSFADE_SEC * 0.5 + 0.15).timeout
+	_check(not is_instance_valid(intro), "Release the menu audio player after the pickup fade")
 	for player in [song, theme]:
 		_check(player.bus == &"MusicUnderDialogue", "Music must duck under Eve's voice")
-	eon.eon_collected.emit()
 	var audio := world.get_node("PlayerRig/EnemyAudio") as EnemyAudio
 	var health := world.get_node("PlayerRig/PlayerHealth") as PlayerHealth
 	audio.cue_started.emit(&"laser_warning", Vector3.ZERO)
@@ -125,8 +136,10 @@ func _initialize() -> void:
 		"Subsurface Howls should resume in place when the boss fade ends in the upgrade menu")
 	upgrades._close()
 	_check(not paused and not song.stream_paused, "Leaving the upgrade menu should keep the score playing")
-	music.start_run_music()
-	_check(song.get_stream_playback() == playback, "Retry should keep the song playing in place")
+	eon._soft_retry()
+	_check(not song.playing and not theme.playing, "Retry must wait for E.O.N. recovery")
+	eon._on_eon_collected()
+	_check(song.playing, "Recovery should restart the gameplay song")
 	music.stop_run_music()
 	_check(not song.playing, "Ending the run should stop the song")
 	world.queue_free()
